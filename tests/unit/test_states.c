@@ -551,7 +551,8 @@ static pid_t fake_parent(pid_t pid)
 }
 
 /* The services topic's directory on the computer, with the latest message
- * in it, which a reader would get first in the next test
+ * in it, which a reader would get first in the next test (on NuttX the
+ * topic keeps it: topic_seen leaves it out)
  */
 
 static void topic_clean(FAR struct fixture_s *f)
@@ -615,6 +616,15 @@ static void topic_seen(FAR struct pnut_service_change_reader_s *reader,
                        FAR const pnut_service_change_t *msg, FAR void *arg)
 {
   FAR struct fixture_s *f = arg;
+
+  /* Before this test's Service states has published anything, a message
+   * is an earlier test's: NuttX's topic keeps its latest for a new reader
+   */
+
+  if (f->states.seq == 0)
+    {
+      return;
+    }
 
   if (f->nseen < 8)
     {
