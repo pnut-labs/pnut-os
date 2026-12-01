@@ -405,6 +405,34 @@ static void call_follow(FAR struct call_s *call,
 }
 
 /****************************************************************************
+ * Name: call_unseen
+ *
+ * Description:
+ *   A call dialled that AT+CLCC has not listed since ATD's answer: given
+ *   up, FAILED, and AT+CHUP sent in case the modem is only slow.  If it
+ *   places the call all the same, a later read takes it up.
+ *
+ ****************************************************************************/
+
+static void call_dropped(FAR void *arg, int result, FAR const char *reply)
+{
+  if (result != -ECANCELED)
+    {
+      call_poll(arg);
+    }
+}
+
+static void call_unseen(FAR struct call_s *call)
+{
+  call_end(call, call_why(call));
+  if (call_send(call, "AT+CHUP", NULL, 0, call_dropped) < 0)
+    {
+      pnut_log(call->module, PNUT_LOG_WARNING, "Call %" PRIu32
+               ": not hung up, the modem busy", call->call.id);
+    }
+}
+
+/****************************************************************************
  * Name: call_update
  *
  * Description:
@@ -482,10 +510,13 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
           call_follow(call, &mine);
         }
       else if (call->seen || call->hanging || call->heard != 0 ||
-               call->lost || call->call.incoming ||
-               call_now() - call->since >= CALL_UNSEEN_MS)
+               call->lost || call->call.incoming)
         {
           call_end(call, call_why(call));
+        }
+      else if (call_now() - call->since >= CALL_UNSEEN_MS)
+        {
+          call_unseen(call);
         }
     }
 
@@ -573,6 +604,9 @@ static void call_dialled(FAR void *arg, int result, FAR const char *reply)
       return;
     }
 
+  /* Placed, or no answer: AT+CLCC has a while from now to list it */
+
+  call->since = call_now();
   call_poll(call);
 }
 

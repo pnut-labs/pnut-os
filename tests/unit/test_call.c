@@ -395,8 +395,9 @@ static void test_call_incoming(void **state)
  * Description:
  *   Calls dialled that end before an answer: ATD refused with BUSY, or an
  *   error (FAILED); BUSY or NO ANSWER said while it rings there; ringing
- *   there, then gone (NO_ANSWER); never listed by AT+CLCC (FAILED, after
- *   a while); hung up here before the other end rang (HUNG_UP).
+ *   there, then gone (NO_ANSWER); never listed by AT+CLCC (FAILED, a
+ *   while after ATD's answer, and AT+CHUP sent); hung up here before the
+ *   other end rang (HUNG_UP).
  *
  ****************************************************************************/
 
@@ -446,19 +447,56 @@ static void test_call_failed(void **state)
   assert_int_equal(call_test_last(&t)->reason,
                    PNUT_TELEPHONY_CALL_REASON_NO_ANSWER);
 
-  /* Not listed yet: kept a while, then failed */
+  /* Not listed yet: kept a while from ATD's answer, a slow one too;
+   * then failed, and AT+CHUP sent in case the modem places it after all
+   */
 
   assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
   assert_int_equal(id, 6);
+  t.call.since -= CALL_UNSEEN_MS;
   call_test_answer(&t, "ATD5550100;", 0, "");
   call_test_answer(&t, "AT+CLCC", 0, "");
   assert_int_equal(call_test_last(&t)->state,
                    PNUT_TELEPHONY_CALL_STATE_DIALING);
+  assert_int_equal(t.ncmds, 0);
+  t.call.since -= CALL_UNSEEN_MS;
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_FAILED);
+  assert_false(t.routed);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_FAILED);
+
+  /* The same, the modem placing it after all: listed once more, taken up
+   * as a call to hang up
+   */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
   t.call.since -= CALL_UNSEEN_MS;
   call_poll(&t.call);
   call_test_answer(&t, "AT+CLCC", 0, "");
   assert_int_equal(call_test_last(&t)->reason,
                    PNUT_TELEPHONY_CALL_REASON_FAILED);
+  call_test_answer(&t, "AT+CHUP", -EIO, "ERROR\n");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_int_equal(call_test_last(&t)->id, id + 1);
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ALERTING);
+  assert_int_equal(call_hangup(&t.call, 0), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_int_equal(t.ncmds, 0);
 
   /* Hung up before ATD's answer */
 

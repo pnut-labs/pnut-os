@@ -33,7 +33,8 @@
 #define CALL_POLL_MS    1000        /* AT+CLCC, while a call is under way */
 #define CALL_DIAL_MS    20000       /* For ATD's and ATA's answer */
 #define CALL_UNSEEN_MS  5000        /* A call dialled that AT+CLCC never
-                                     * lists: gone after this */
+                                     * lists: gone this long after ATD's
+                                     * answer */
 #define CALL_TONES      33          /* Tones waiting, 32, and the NUL */
 
 /****************************************************************************
@@ -83,7 +84,8 @@ struct call_s
 
   /* The call under way */
 
-  uint64_t since;                 /* Its start, ms of the monotonic clock */
+  uint64_t since;                 /* Its start, then ATD's answer: ms of
+                                   * the monotonic clock */
   uint32_t dialled;               /* The call ATD is out for */
   uint8_t index;                  /* AT+CLCC's, once listed */
   uint8_t heard;                  /* The end the modem said: a Reason */
