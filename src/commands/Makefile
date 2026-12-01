@@ -46,6 +46,13 @@ PROGNAME += motion
 MAINSRC  += motion.c
 endif
 
+# The address book and the call history, with the data program (RFC 0038)
+
+ifneq ($(CONFIG_PNUT_DATA),)
+PROGNAME += contacts
+MAINSRC  += contacts.c
+endif
+
 # Keys pressed and the screen read back, with the system UI (RFC 0027)
 
 ifneq ($(CONFIG_PNUT_UI),)
