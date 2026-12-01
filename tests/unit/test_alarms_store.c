@@ -691,6 +691,159 @@ static void test_alarms_off(FAR void **state)
   alarms_store_deinit(&store);
 }
 
+/* An instant up to the last second of 2099, a date's last year: one past
+ * it is refused, and dropped from the file
+ */
+
+static void test_alarms_bound(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct alarms_store_s back;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  struct seen_s s2;
+  pnut_alarm_t a;
+  FAR uint8_t *buf;
+  size_t size;
+  int len;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  /* The bound: the last second of 31 December 2099 */
+
+  a = wall_alarm(CLOCK, 1, 23 * 60 + 59, 0);
+  a.date = 20991231;
+  assert_int_equal(alarms_next(&a, &utc, T0) + 59, ALARMS_AT_MAX);
+
+  a = timer_alarm(CLOCK, 1, ALARMS_AT_MAX);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = timer_alarm(CLOCK, 2, ALARMS_AT_MAX + 1);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = timer_alarm(CLOCK, 2, T0 + INT64_C(9300000000000000));
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = timer_alarm(CLOCK, 2, INT64_MAX);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  assert_int_equal(store.count, 1);
+
+  /* One past it in the file */
+
+  a = timer_alarm(CLOCK, 2, T0 + 60);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_find(&store, CLOCK, 2)->at   = INT64_MAX;
+  alarms_find(&store, CLOCK, 2)->next = INT64_MAX;
+
+  size = alarms_file_max(&store);
+  buf  = malloc(size);
+  assert_non_null(buf);
+  len = alarms_encode(&store, buf, size);
+  assert_true(len > ALARMS_HEADER);
+
+  store_new(&back, &s2, 0);
+  assert_int_equal(alarms_decode(&back, buf, len), 1);
+  assert_non_null(alarms_find(&back, CLOCK, 1));
+  assert_null(alarms_find(&back, CLOCK, 2));
+
+  free(buf);
+  alarms_store_deinit(&back);
+  alarms_store_deinit(&store);
+}
+
+/* The timer's wait for a wake far off, or before the clock's start: the
+ * longest, never none; a wake past is at once
+ */
+
+static void test_alarms_delay_far(FAR void **state)
+{
+  assert_int_equal(alarms_delay(T0 + INT64_C(9300000000000000), T0, 0),
+                   ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(INT64_MAX, T0, 0), ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(INT64_MAX, -1, 999999999),
+                   ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(ALARMS_AT_MAX, T0, 0), ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(INT64_MIN, T0, 0), 0);
+  assert_int_equal(alarms_delay(INT64_MIN, INT64_MAX, 0), 0);
+
+  /* Either side of the longest wait, as before */
+
+  assert_int_equal(alarms_delay(T0 + 43319, T0, 0), 43199000);
+  assert_int_equal(alarms_delay(T0 + 43320, T0, 0), ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(T0 + 43321, T0, 999999999),
+                   ALARMS_ARM_MAX);
+  assert_int_equal(alarms_delay(T0 + 43322, T0, 999999999),
+                   ALARMS_ARM_MAX);
+}
+
+/* A step of the clock as far as it goes, either way: a timer's, a
+ * snooze's and a ring's times stay within 1 and the bound, so they are
+ * still a timer, a snooze and a ring, and read back
+ */
+
+static void test_alarms_step_far(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct alarms_store_s back;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  struct seen_s s2;
+  pnut_alarm_t a;
+  FAR pnut_alarm_t *timer;
+  FAR pnut_alarm_t *snoozed;
+  FAR pnut_alarm_t *ringing;
+  FAR uint8_t *buf;
+  int64_t now = T0 + 3700;
+  size_t size;
+  int len;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = timer_alarm(CLOCK, 1, ALARMS_AT_MAX - 10);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 2, 13 * 60, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 3, 13 * 60 + 1, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, T0 + 3600);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, T0 + 3600), 0);
+  alarms_due(&store, &utc, T0 + 3660);
+
+  timer   = alarms_find(&store, CLOCK, 1);
+  snoozed = alarms_find(&store, CLOCK, 2);
+  ringing = alarms_find(&store, CLOCK, 3);
+  assert_true(ringing->ringing);
+
+  alarms_clock(&store, INT64_MAX, &utc, now);
+  assert_int_equal(timer->at, ALARMS_AT_MAX);
+  assert_int_equal(timer->next, ALARMS_AT_MAX);
+  assert_int_equal(snoozed->until, ALARMS_AT_MAX);
+  assert_int_equal(ringing->rang, ALARMS_AT_MAX);
+  assert_int_equal(alarms_wake(&store), ALARMS_AT_MAX);
+  assert_int_equal(alarms_delay(alarms_wake(&store), now, 0),
+                   ALARMS_ARM_MAX);
+
+  alarms_clock(&store, INT64_MIN, &utc, now);
+  assert_int_equal(timer->at, 1);
+  assert_int_equal(timer->next, 1);
+  assert_int_equal(snoozed->until, 1);
+  assert_int_equal(ringing->rang, 1);
+  assert_true(ringing->ringing);
+
+  size = alarms_file_max(&store);
+  buf  = malloc(size);
+  assert_non_null(buf);
+  len = alarms_encode(&store, buf, size);
+  assert_true(len > ALARMS_HEADER);
+  store_new(&back, &s2, 0);
+  assert_int_equal(alarms_decode(&back, buf, len), 3);
+
+  free(buf);
+  alarms_store_deinit(&back);
+  alarms_store_deinit(&store);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -707,6 +860,9 @@ int main(void)
     cmocka_unit_test(test_alarms_limit),
     cmocka_unit_test(test_alarms_file),
     cmocka_unit_test(test_alarms_off),
+    cmocka_unit_test(test_alarms_bound),
+    cmocka_unit_test(test_alarms_delay_far),
+    cmocka_unit_test(test_alarms_step_far),
   };
 
   return cmocka_run_group_tests_name("alarms_store", tests, NULL, NULL);

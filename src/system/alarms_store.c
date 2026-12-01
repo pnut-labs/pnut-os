@@ -137,6 +137,31 @@ static bool alarms_date_valid(uint32_t date)
 }
 
 /****************************************************************************
+ * Name: alarms_move
+ *
+ * Description:
+ *   A time moved by a step of the clock, kept within 1 and ALARMS_AT_MAX:
+ *   a timer stays a timer, a snooze a snooze, and the file reads it back.
+ *
+ ****************************************************************************/
+
+static int64_t alarms_move(int64_t t, int64_t step)
+{
+  t = t < 1 ? 1 : t > ALARMS_AT_MAX ? ALARMS_AT_MAX : t;
+  if (step > ALARMS_AT_MAX - t)
+    {
+      return ALARMS_AT_MAX;
+    }
+
+  if (step < 1 - t)
+    {
+      return 1;
+    }
+
+  return t + step;
+}
+
+/****************************************************************************
  * Name: alarms_check
  *
  * Description:
@@ -156,8 +181,8 @@ static bool alarms_check(FAR const pnut_alarm_t *in)
 
   if (in->at != 0)
     {
-      return in->at > 0 && in->minute == 0 && in->days == 0 &&
-             in->date == 0;
+      return in->at > 0 && in->at <= ALARMS_AT_MAX && in->minute == 0 &&
+             in->days == 0 && in->date == 0;
     }
 
   if (in->countdown || in->minute >= 24 * 60 || in->days > 0x7f)
@@ -680,20 +705,20 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
       if (step != 0 && store->moves[i] && alarm->countdown &&
           alarm->next != 0)
         {
-          alarm->at     += step;
-          alarm->next   += step;
+          alarm->at      = alarms_move(alarm->at, step);
+          alarm->next    = alarms_move(alarm->next, step);
           store->changed = true;
         }
 
       if (step != 0 && store->moves[i] && alarm->until != 0)
         {
-          alarm->until  += step;
+          alarm->until   = alarms_move(alarm->until, step);
           store->changed = true;
         }
 
       if (step != 0 && store->moves[i] && alarm->ringing)
         {
-          alarm->rang   += step;
+          alarm->rang    = alarms_move(alarm->rang, step);
           store->changed = true;
         }
 
@@ -761,14 +786,28 @@ int64_t alarms_wake(FAR const struct alarms_store_s *store)
  * Description:
  *   The sleep clock drifts (RFC 0028): the timer wakes the device two
  *   minutes early, and Time arms it again, to the second, by the clock as
- *   corrected then.
+ *   corrected then.  A wake further off than the longest wait is clamped
+ *   before it is counted in milliseconds, so that it cannot overflow.
  *
  ****************************************************************************/
 
 uint32_t alarms_delay(int64_t wake, int64_t now, long nsec)
 {
-  int64_t ms = (wake - now) * 1000 - nsec / 1000000;
+  int64_t s;
+  int64_t ms;
 
+  if (wake <= now)
+    {
+      return 0;
+    }
+
+  s = now >= 0 || wake <= INT64_MAX + now ? wake - now : INT64_MAX;
+  if (s > ALARMS_ARM_MAX / 1000 + ALARMS_EARLY + 1)
+    {
+      return ALARMS_ARM_MAX;
+    }
+
+  ms = s * 1000 - nsec / 1000000;
   if (ms <= 0)
     {
       return 0;

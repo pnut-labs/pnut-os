@@ -83,8 +83,9 @@ message Alarm {
   bool on = 4;
   Kind kind = 5;
 
-  int64 at = 6;                   // An instant, seconds since 1970 UTC;
-                                  // 0 for a wall time
+  int64 at = 6;                   // An instant, seconds since 1970 UTC,
+                                  // up to 2099-12-31 23:59:59; 0 for a
+                                  // wall time
   bool countdown = 7;             // At counts down from when it was set (a
                                   // timer): a step of the clock moves it
   uint32 minute = 8;              // The wall time: minutes since midnight

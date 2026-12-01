@@ -35,6 +35,13 @@
 #define ALARMS_ARM_MAX   43200000u  /* The timer's longest wait, in ms */
 #define ALARMS_MAX       96         /* Every app's, when not configured */
 
+/* The latest instant: 31 December 2099, 23:59:59 UTC, in the last year a
+ * date may have.  A step of the clock keeps the times it moves within 1
+ * and it.
+ */
+
+#define ALARMS_AT_MAX    INT64_C(4102444799)
+
 /* The file: a header, then each alarm as a length-delimited pnut.Alarm,
  * so that fields appended later read back
  */
@@ -112,8 +119,9 @@ int64_t alarms_next(FAR const pnut_alarm_t *alarm,
 
 /* Set an alarm, or replace the app's one of its id, ending its ring or
  * snooze: Time's fields are its own.  -EINVAL for one that does not make
- * sense, -ERANGE for one more than ALARMS_LATE in the past, -ENOSPC for an
- * app's 33rd, -ENOMEM past the store's max.
+ * sense (an instant past ALARMS_AT_MAX too), -ERANGE for one more than
+ * ALARMS_LATE in the past, -ENOSPC for an app's 33rd, -ENOMEM past the
+ * store's max.
  */
 
 int alarms_put(FAR struct alarms_store_s *store,
@@ -148,8 +156,9 @@ void alarms_due(FAR struct alarms_store_s *store,
                 FAR const struct pnut_tz_s *tz, int64_t now);
 
 /* The clock stepped (step seconds; 0 for a change of the zone): timers'
- * and snoozes' times, and a ring's start, taken in this run move with it;
- * wall times follow the zone.  Then call alarms_due().
+ * and snoozes' times, and a ring's start, taken in this run move with it,
+ * kept within 1 and ALARMS_AT_MAX; wall times follow the zone.  Then call
+ * alarms_due().
  */
 
 void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
