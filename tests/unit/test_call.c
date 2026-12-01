@@ -728,6 +728,92 @@ static void test_call_waiting(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_hangup_again
+ *
+ * Description:
+ *   A hang-up that does not end the call can be tried again: AT+CHUP and
+ *   ATH both refused, the call still listed: HangUp sends AT+CHUP again.
+ *   AT+CHUP answered OK, the call still listed: HangUp sends ATH.  While a
+ *   hang-up is out, a second HangUp sends nothing.  The end is HUNG_UP.
+ *
+ ****************************************************************************/
+
+static void test_call_hangup_again(void **state)
+{
+  struct call_test_s t;
+  uint32_t id;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+
+  /* Both refused: listed still, and tried again */
+
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CHUP", -EIO, "ERROR\n");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "ATH", -EIO, "ERROR\n");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_int_equal(t.ncmds, 0);
+
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.ncmds, 0);
+
+  /* AT+CHUP taken, the call still listed: ATH */
+
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "ATH", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_int_equal(t.ncmds, 0);
+
+  /* The next call starts with AT+CHUP again */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+
+  /* The modem gone with a hang-up out: none out once it is back */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_gone(&t.call);
+  call_test_answer(&t, "AT+CHUP", -ECANCELED, "");
+  call_ready(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  id = call_test_last(&t)->id;
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_int_equal(t.ncmds, 0);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -741,6 +827,7 @@ int main(void)
     cmocka_unit_test(test_call_refused),
     cmocka_unit_test(test_call_lost),
     cmocka_unit_test(test_call_waiting),
+    cmocka_unit_test(test_call_hangup_again),
   };
 
   return cmocka_run_group_tests_name("call", tests, NULL, NULL);

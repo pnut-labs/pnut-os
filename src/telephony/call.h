@@ -89,6 +89,9 @@ struct call_s
   uint8_t heard;                  /* The end the modem said: a Reason */
   bool seen;                      /* AT+CLCC listed it */
   bool hanging;                   /* Hung up, or declined, here */
+  bool hupping;                   /* AT+CHUP out, or ATH after it */
+  bool hup_ath;                   /* AT+CHUP taken, the call kept: ATH
+                                   * next */
   bool lost;                      /* Off the air: the modem dropped it */
   bool routed;                    /* The speaker asked for */
   bool waiting;                   /* A second call waits */
@@ -182,7 +185,10 @@ bool call_busy(FAR const struct call_s *call);
  *   what follows is announced.  id is the call's, or 0 for the one under
  *   way.  The number dialled: a phone's characters (tel_number()), not
  *   ending in '#' (codes come later).  An emergency number is dialled as
- *   any: the modem decides.  Tones: 1 to 32 of 0-9, '*', '#', A-D.
+ *   any: the modem decides.  Tones: 1 to 32 of 0-9, '*', '#', A-D.  A
+ *   hang-up that did not end the call may be asked again: AT+CHUP again,
+ *   or ATH after an AT+CHUP the modem took; while one is out, nothing
+ *   more is sent.
  *
  * Returned Value:
  *   Zero (OK); -ENODEV: the modem is not on; -EBUSY: a call is under way;

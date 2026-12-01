@@ -193,6 +193,8 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->heard    = 0;
   call->seen     = false;
   call->hanging  = false;
+  call->hupping  = false;
+  call->hup_ath  = false;
   call->lost     = false;
   call->waiting  = false;
   call->tones[0] = '\0';
@@ -537,7 +539,8 @@ static void call_poll_done(FAR void *arg, int result, FAR const char *reply)
  * Description:
  *   ATD, ATA, AT+CHUP and ATH answered: the calls read again.  ATD
  *   refused: the call was not placed, and ends; its error line says why
- *   (BUSY, NO ANSWER, or another).
+ *   (BUSY, NO ANSWER, or another).  A hang-up answered, taken or not, may
+ *   be tried again.
  *
  ****************************************************************************/
 
@@ -596,9 +599,13 @@ static void call_answered(FAR void *arg, int result, FAR const char *reply)
 
 static void call_athed(FAR void *arg, int result, FAR const char *reply)
 {
+  FAR struct call_s *call = arg;
+
+  call->hupping = false;
+  call->hup_ath = false;
   if (result != -ECANCELED)
     {
-      call_poll(arg);
+      call_poll(call);
     }
 }
 
@@ -607,9 +614,17 @@ static void call_hung(FAR void *arg, int result, FAR const char *reply)
   FAR struct call_s *call = arg;
   char last[48];
 
+  call->hupping = false;
   if (result == -ECANCELED)
     {
       return;
+    }
+
+  /* Taken, but if the call stays, ATH the next time */
+
+  if (result == OK)
+    {
+      call->hup_ath = true;
     }
 
   /* ATH only when AT+CHUP is refused: on the AT channel it may end what
@@ -624,6 +639,7 @@ static void call_hung(FAR void *arg, int result, FAR const char *reply)
                result == -EIO ? last : "no answer");
       if (call_send(call, "ATH", NULL, 0, call_athed) >= 0)
         {
+          call->hupping = true;
           return;
         }
     }
@@ -786,6 +802,7 @@ void call_ready(FAR struct call_s *call)
   call->again   = false;
   call->muting  = false;
   call->toning  = false;
+  call->hupping = false;
   if (call->unmute)
     {
       call_unmute(call);
@@ -802,6 +819,7 @@ void call_gone(FAR struct call_s *call)
   call->polling  = false;
   call->again    = false;
   call->toning   = false;
+  call->hupping  = false;
   call->clip     = false;
   call->clipping = false;
   if (call_busy(call))
@@ -1012,21 +1030,27 @@ int call_hangup(FAR struct call_s *call, uint32_t id)
       return -ENOENT;
     }
 
-  if (call->hanging)
+  /* One out: its answer reads the calls.  Else sent again, since the one
+   * before did not end the call
+   */
+
+  if (call->hupping)
     {
       return OK;
     }
 
-  if (call_send(call, "AT+CHUP", NULL, 0, call_hung) < 0)
+  if (call_send(call, call->hup_ath ? "ATH" : "AT+CHUP", NULL, 0,
+                call->hup_ath ? call_athed : call_hung) < 0)
     {
       return -EAGAIN;
     }
 
   call->hanging = true;
-  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+  call->hupping = true;
+  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s%s",
            call->call.id,
            call->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING ?
-           "declining" : "hanging up");
+           "declining" : "hanging up", call->hup_ath ? ", ATH" : "");
   return OK;
 }
 
