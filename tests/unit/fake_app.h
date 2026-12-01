@@ -161,6 +161,12 @@ static int g_start_fail_first;
 static struct pnut_request_s g_start_req;
 static FAR const char *g_manifest_name;
 
+/* A Start answered OK this many ms late (0: at once), its task started at
+ * once, as when NxInit is slow to answer
+ */
+
+static uint32_t g_start_late;
+
 /* Service states gone for the rest of a run (fake_services_down()): its
  * server closed, so that the UI's calls to it fail
  */
@@ -487,6 +493,16 @@ static void fake_start_fail(FAR struct pnut_loop_s *loop,
                      "late failure");
 }
 
+static void fake_start_ok(FAR struct pnut_loop_s *loop,
+                          FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  pnut_services_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  pnut_services_start_reply(&g_services, &g_start_req, PNUT_STATUS_OK,
+                            &out);
+}
+
 static void fake_start(FAR struct pnut_services_server_s *server,
                        FAR const struct pnut_request_s *req,
                        FAR const pnut_services_name_request_t *in,
@@ -513,6 +529,14 @@ static void fake_start(FAR struct pnut_services_server_s *server,
     {
       fake_state(in->name, PNUT_SERVICE_STATE_STATE_STARTING,
                  FAKE_PID + g_starts);
+    }
+
+  if (g_start_late > 0)
+    {
+      g_start_req = *req;
+      assert_int_equal(pnut_timer_start(g_loop, g_start_late, 0,
+                                        fake_start_ok, NULL, NULL), 0);
+      return;
     }
 
   memset(&out, 0, sizeof(out));
@@ -1050,6 +1074,7 @@ static int fake_setup(void **state)
   g_stopped[0] = '\0';
   memset(&g_times, 0, sizeof(g_times));
   g_start_fail_first = 0;
+  g_start_late = 0;
   g_start_quiet = false;
   g_stop_stays = false;
   g_svc_none = false;

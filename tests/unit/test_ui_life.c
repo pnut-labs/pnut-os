@@ -5159,6 +5159,35 @@ static void test_open_failed(void **state)
   assert_string_equal(g_after, "menu");
 }
 
+/****************************************************************************
+ * Name: test_start_waits_open
+ *
+ * Description:
+ *   Service states' Start waits as long as the Open's deadline (the owner,
+ *   L53): answered after the library's 5 s, but before that deadline, the
+ *   app is still opening, and its Open is welcomed, not told to stop.
+ ****************************************************************************/
+
+static void test_start_waits_open(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 5200, connect },
+    { 5210, open_app },
+    { 5300, look },
+    { 5400, NULL },
+  };
+
+  g_times.open = 5600;
+  g_start_late = 5100;
+  run(steps, 5);
+  assert_int_equal(g_starts, 1);
+  assert_int_equal(g_app.opened, PNUT_STATUS_OK);
+  assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_string_equal(g_top, "opening");  /* "Opening Notes…", no Stop */
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5273,6 +5302,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_start_waits_open, setup, teardown),
     cmocka_unit_test_setup_teardown(test_open_failed, setup, teardown),
   };
 

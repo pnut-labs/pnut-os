@@ -1559,7 +1559,10 @@ static void host_started(FAR struct pnut_services_client_s *client,
 }
 
 /* Start an app in a free slot: Service states' Start, the UI's Busy at
- * the times' opening unless it is up already, the Open's deadline
+ * the times' opening unless it is up already, the Open's deadline.  The
+ * Start waits as long as the Open (the owner, L53): Service states answers
+ * when NxInit does, and an answer given up on would forget the slot of an
+ * app still to open.
  */
 
 static int host_launch(FAR struct host_app_s *app, FAR const char *id,
@@ -1576,8 +1579,8 @@ static int host_launch(FAR struct host_app_s *app, FAR const char *id,
 
   memset(&in, 0, sizeof(in));
   strlcpy(in.name, id, sizeof(in.name));
-  ret = pnut_services_start(&h->services, &in, 0, host_started,
-                            (FAR void *)(uintptr_t)app->start);
+  ret = pnut_services_start(&h->services, &in, h->ui->config.times.open,
+                            host_started, (FAR void *)(uintptr_t)app->start);
   if (ret >= 0 && app->wait == HOST_WAIT_NONE)
     {
       ret = pnut_timer_start(h->loop, h->ui->config.times.opening, 0,
