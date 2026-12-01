@@ -1,0 +1,635 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_alarms_store.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* Time's alarms' records (alarms_store.c), without a loop: when each goes
+ * off, the timer's waits, a step of the clock and a change of the zone,
+ * the late window, the ring's end, an app's limit, and the file.  The
+ * apps and labels are made up.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+#include <cmocka.h>
+
+#include <pnut/tz.h>
+
+#include "alarms_store.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* Friday 23 October 2026, 12:00 UTC: 14:00 in Warsaw, summer time, which
+ * ends on Sunday the 25th
+ */
+
+#define T0       1792756800
+
+#define CLOCK    "org.pnut.clock"
+#define CAL      "org.pnut.calendar"
+
+#define MON_FRI  0x1f
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* The events the store told of */
+
+struct seen_s
+{
+  int count;
+  uint8_t what[16];
+  uint32_t id[16];
+  int64_t due[16];
+};
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static void zone(FAR const char *name, FAR struct pnut_tz_s *tz)
+{
+  FAR const char *rule = pnut_tz_find(name);
+
+  assert_non_null(rule);
+  assert_int_equal(pnut_tz_parse(rule, tz), 0);
+}
+
+static void seen(FAR void *arg, FAR const pnut_alarm_t *alarm,
+                 uint8_t what, int64_t due)
+{
+  FAR struct seen_s *s = arg;
+
+  assert_true(s->count < 16);
+  s->what[s->count] = what;
+  s->id[s->count]   = alarm->id;
+  s->due[s->count]  = due;
+  s->count++;
+}
+
+static void store_new(FAR struct alarms_store_s *store,
+                      FAR struct seen_s *s, uint16_t max)
+{
+  memset(s, 0, sizeof(*s));
+  assert_int_equal(alarms_store_init(store, max, seen, s), 0);
+}
+
+/* A wall-time alarm, on */
+
+static pnut_alarm_t wall_alarm(FAR const char *app, uint32_t id,
+                               uint32_t minute, uint32_t days)
+{
+  pnut_alarm_t a;
+
+  memset(&a, 0, sizeof(a));
+  strlcpy(a.app, app, sizeof(a.app));
+  strlcpy(a.label, "Gym", sizeof(a.label));
+  a.id     = id;
+  a.on     = true;
+  a.minute = minute;
+  a.days   = days;
+  return a;
+}
+
+/* A timer: an instant counted down */
+
+static pnut_alarm_t timer_alarm(FAR const char *app, uint32_t id,
+                                int64_t at)
+{
+  pnut_alarm_t a;
+
+  memset(&a, 0, sizeof(a));
+  strlcpy(a.app, app, sizeof(a.app));
+  strlcpy(a.label, "Eggs", sizeof(a.label));
+  a.id        = id;
+  a.on        = true;
+  a.at        = at;
+  a.countdown = true;
+  return a;
+}
+
+/****************************************************************************
+ * Tests
+ ****************************************************************************/
+
+/* When a wall time comes: on weekdays, once, on a date, across the end
+ * of summer time and in the hour skipped at its start
+ */
+
+static void test_alarms_next(FAR void **state)
+{
+  struct pnut_tz_s warsaw;
+  pnut_alarm_t a;
+
+  zone("Europe/Warsaw", &warsaw);
+
+  /* 07:00 Monday to Friday, after Friday 14:00: Monday 07:00 CET */
+
+  a = wall_alarm(CLOCK, 1, 7 * 60, MON_FRI);
+  assert_int_equal(alarms_next(&a, &warsaw, T0), T0 + 237600);
+
+  /* Once: Saturday 07:00 CEST */
+
+  a.days = 0;
+  assert_int_equal(alarms_next(&a, &warsaw, T0), T0 + 61200);
+
+  /* Sundays: the 25th, 07:00 CET, summer time just over */
+
+  a.days = 1 << 6;
+  assert_int_equal(alarms_next(&a, &warsaw, T0), T0 + 151200);
+
+  /* On 25 December at 09:00 CET, whenever asked */
+
+  a.days = 0;
+  a.date = 20261225;
+  a.minute = 9 * 60;
+  assert_int_equal(alarms_next(&a, &warsaw, T0), 1798185600);
+  assert_int_equal(alarms_next(&a, &warsaw, 1798185600 + 1), 1798185600);
+
+  /* 02:30 on 29 March 2026 does not happen: moved on by the hour */
+
+  a.date   = 0;
+  a.minute = 2 * 60 + 30;
+  assert_int_equal(alarms_next(&a, &warsaw, 1774699200), 1774747800);
+
+  /* An instant is its own */
+
+  a = timer_alarm(CLOCK, 2, T0 + 360);
+  assert_int_equal(alarms_next(&a, &warsaw, T0), T0 + 360);
+}
+
+/* The timer: two minutes early, then to the second; never past, capped */
+
+static void test_alarms_arming(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+
+  assert_int_equal(alarms_delay(T0 + 600, T0, 0), 480000);
+  assert_int_equal(alarms_delay(T0 + 100, T0, 0), 100000);
+  assert_int_equal(alarms_delay(T0 + 100, T0, 250000000), 99750);
+  assert_int_equal(alarms_delay(T0 + 120, T0 - 1, 0), 121000);
+  assert_int_equal(alarms_delay(T0 - 5, T0, 0), 0);
+  assert_int_equal(alarms_delay(T0 + 30 * 86400, T0, 0), ALARMS_ARM_MAX);
+
+  /* The store's next look: the nearest alarm that is on */
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+  assert_int_equal(alarms_wake(&store), 0);
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = timer_alarm(CLOCK, 2, T0 + 600);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  assert_int_equal(alarms_wake(&store), T0 + 600);
+
+  a = wall_alarm(CLOCK, 3, 12 * 60 + 5, 0);
+  a.on = false;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  assert_int_equal(alarms_wake(&store), T0 + 600);
+  assert_true(store.changed);
+
+  /* Due: it rings, and the next look is the ring's end */
+
+  alarms_due(&store, &utc, T0 + 600);
+  assert_int_equal(s.count, 1);
+  assert_int_equal(s.what[0], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[0], 2);
+  assert_true(alarms_ringing(&store));
+  assert_int_equal(alarms_wake(&store), T0 + 600 + ALARMS_RING);
+
+  /* Stopped, a timer is gone; then the wall time is next */
+
+  assert_int_equal(alarms_stop(&store, CLOCK, 2), 1);
+  assert_int_equal(s.what[1], PNUT_ALARM_EVENT_WHAT_STOPPED);
+  assert_null(alarms_find(&store, CLOCK, 2));
+  assert_false(alarms_ringing(&store));
+  assert_int_equal(alarms_wake(&store), T0 + 3600);
+
+  alarms_store_deinit(&store);
+}
+
+/* A step of the clock: a timer moves with it, a wall time does not; one
+ * the step passed over still goes off; one that rang does not again when
+ * the clock steps back.  A change of the zone moves wall times.
+ */
+
+static void test_alarms_step(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s warsaw;
+  struct pnut_tz_s london;
+  struct seen_s s;
+  pnut_alarm_t a;
+  FAR pnut_alarm_t *p;
+
+  zone("Europe/Warsaw", &warsaw);
+  zone("Europe/London", &london);
+  store_new(&store, &s, 0);
+
+  /* 15:00 CEST is 13:00 UTC */
+
+  a = wall_alarm(CLOCK, 1, 15 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &warsaw, T0), 0);
+  a = timer_alarm(CLOCK, 2, T0 + 360);
+  assert_int_equal(alarms_put(&store, &a, &warsaw, T0), 0);
+
+  /* The clock was 30 minutes slow */
+
+  alarms_clock(&store, 1800, &warsaw, T0 + 1800);
+  alarms_due(&store, &warsaw, T0 + 1800);
+  assert_int_equal(s.count, 0);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next, T0 + 3600);
+  assert_int_equal(alarms_find(&store, CLOCK, 2)->next, T0 + 2160);
+  assert_int_equal(alarms_wake(&store), T0 + 2160);
+
+  alarms_due(&store, &warsaw, T0 + 2160);
+  assert_int_equal(s.count, 1);
+  assert_int_equal(s.what[0], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[0], 2);
+  assert_int_equal(alarms_stop(&store, NULL, 0), 1);
+
+  /* Five seconds before 15:00 the clock steps 10 s on: it goes off */
+
+  alarms_clock(&store, 10, &warsaw, T0 + 3605);
+  alarms_due(&store, &warsaw, T0 + 3605);
+  assert_int_equal(s.count, 3);
+  assert_int_equal(s.what[2], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[2], 1);
+  assert_int_equal(s.due[2], T0 + 3600);
+  assert_int_equal(alarms_stop(&store, NULL, 0), 1);
+
+  /* Daily at 15:00: rang today; the clock steps back 5 s: not again */
+
+  a = wall_alarm(CLOCK, 3, 15 * 60, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &warsaw, T0 + 3500), 0);
+  alarms_due(&store, &warsaw, T0 + 3600);
+  assert_int_equal(s.count, 5);
+  assert_int_equal(s.what[4], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(alarms_stop(&store, CLOCK, 3), 1);
+  alarms_clock(&store, -5, &warsaw, T0 + 3597);
+  alarms_due(&store, &warsaw, T0 + 3597);
+  assert_int_equal(s.count, 6);
+  p = alarms_find(&store, CLOCK, 3);
+  assert_int_equal(p->next, T0 + 3600 + 86400);
+
+  /* To London: 15:00 BST is 14:00 UTC, still today */
+
+  alarms_clock(&store, 0, &london, T0 + 3700);
+  assert_int_equal(p->next, T0 + 7200);
+
+  alarms_store_deinit(&store);
+}
+
+/* After a restart, or a step: up to 15 minutes late goes off, older is
+ * missed; a repeating alarm then waits for its next day
+ */
+
+static void test_alarms_late(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 2, 13 * 60, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+
+  alarms_due(&store, &utc, T0 + 3600 + 14 * 60);
+  assert_int_equal(s.count, 2);
+  assert_int_equal(s.what[0], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.what[1], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(alarms_stop(&store, CLOCK, 0), 2);
+
+  /* Once: rang, now off; daily: tomorrow */
+
+  assert_false(alarms_find(&store, CLOCK, 1)->on);
+  assert_int_equal(alarms_find(&store, CLOCK, 2)->next, T0 + 3600 + 86400);
+
+  /* 16 minutes late: missed, never rings */
+
+  alarms_due(&store, &utc, T0 + 3600 + 86400 + 16 * 60);
+  assert_int_equal(s.count, 5);
+  assert_int_equal(s.what[4], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_int_equal(s.due[4], T0 + 3600 + 86400);
+  assert_false(alarms_ringing(&store));
+  assert_int_equal(alarms_find(&store, CLOCK, 2)->next,
+                   T0 + 3600 + 2 * 86400);
+
+  /* A notify alarm 10 minutes late is announced, and then gone */
+
+  a = timer_alarm(CAL, 7, T0 + 2 * 86400 + 1200);
+  a.countdown = false;
+  a.kind = PNUT_ALARM_KIND_NOTIFY;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0 + 2 * 86400), 0);
+  alarms_due(&store, &utc, T0 + 2 * 86400 + 1800);
+  assert_int_equal(s.count, 6);
+  assert_int_equal(s.what[5], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_null(alarms_find(&store, CAL, 7));
+  assert_false(alarms_ringing(&store));
+
+  /* Set when 15 minutes or more past: refused; less: goes off now */
+
+  a = timer_alarm(CAL, 8, T0 - ALARMS_LATE - 1);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -ERANGE);
+  a = timer_alarm(CAL, 8, T0 - 60);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, T0);
+  assert_int_equal(s.count, 7);
+  assert_int_equal(s.what[6], PNUT_ALARM_EVENT_WHAT_DUE);
+
+  alarms_store_deinit(&store);
+}
+
+/* Nobody answers: 10 minutes ringing, then a snooze, three times; then it
+ * ends as missed.  Snoozed by hand, and with no snooze.
+ */
+
+static void test_alarms_unanswered(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  FAR pnut_alarm_t *p;
+  int64_t now = T0 + 3600;
+  int i;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, now);
+  p = alarms_find(&store, CLOCK, 1);
+  assert_true(p->ringing);
+
+  for (i = 0; i < ALARMS_SNOOZES; i++)
+    {
+      now += ALARMS_RING;
+      assert_int_equal(alarms_wake(&store), now);
+      alarms_due(&store, &utc, now);
+      assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_SNOOZED);
+      assert_false(p->ringing);
+      assert_int_equal(p->until, now + 300);
+      now += 300;
+      alarms_due(&store, &utc, now);
+      assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_DUE);
+      assert_true(p->ringing);
+    }
+
+  now += ALARMS_RING;
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_false(p->ringing);
+  assert_false(p->on);
+  assert_int_equal(alarms_wake(&store), 0);
+
+  /* By hand: 10 minutes; no snooze left after three */
+
+  a = wall_alarm(CLOCK, 2, 14 * 60, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  now = T0 + 7200;
+  alarms_due(&store, &utc, now);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 10, now), 0);
+  p = alarms_find(&store, CLOCK, 2);
+  assert_int_equal(p->until, now + 600);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, now), 0);
+  assert_int_equal(p->until, now + 300);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, now), 0);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, now), -EPERM);
+  assert_int_equal(alarms_stop(&store, CLOCK, 2), 1);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, now), -EALREADY);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 9, 0, now), -ENOENT);
+
+  /* No snooze: ten minutes, then missed */
+
+  a = wall_alarm(CLOCK, 3, 15 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  now = T0 + 3 * 3600;
+  alarms_due(&store, &utc, now);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 3, 0, now), -EPERM);
+  alarms_due(&store, &utc, now + ALARMS_RING);
+  assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_MISSED);
+
+  alarms_store_deinit(&store);
+}
+
+/* 32 per app, replacing one of them too; then the store's own limit.
+ * Alarms that make no sense are refused.
+ */
+
+static void test_alarms_limit(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  uint32_t i;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 40);
+
+  for (i = 1; i <= ALARMS_PER_APP; i++)
+    {
+      a = wall_alarm(CLOCK, i, i, 0);
+      assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+    }
+
+  assert_int_equal(alarms_app_count(&store, CLOCK), ALARMS_PER_APP);
+  a = wall_alarm(CLOCK, 100, 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -ENOSPC);
+  a = wall_alarm(CLOCK, 5, 61, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  assert_int_equal(alarms_find(&store, CLOCK, 5)->minute, 61);
+  assert_int_equal(alarms_app_count(&store, CLOCK), ALARMS_PER_APP);
+
+  for (i = 1; i <= 8; i++)
+    {
+      a = wall_alarm(CAL, i, i, 0);
+      assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+    }
+
+  a = wall_alarm(CAL, 9, 9, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -ENOMEM);
+
+  /* Removed, there is room again; by app and id, in order */
+
+  assert_int_equal(alarms_remove(&store, CLOCK, 0), 0);
+  assert_int_equal(alarms_app_count(&store, CLOCK), 0);
+  assert_int_equal(alarms_remove(&store, CLOCK, 1), -ENOENT);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  assert_string_equal(store.alarms[0].app, CAL);
+  assert_int_equal(store.alarms[8].id, 9);
+
+  /* What makes no sense */
+
+  a = wall_alarm(CLOCK, 0, 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm(CLOCK, 1, 1440, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm(CLOCK, 1, 60, 0x80);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm(CLOCK, 1, 60, 1);
+  a.date = 20261225;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm(CLOCK, 1, 60, 0);
+  a.date = 20260230;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = timer_alarm(CLOCK, 1, T0 + 60);
+  a.minute = 1;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm(CLOCK, 1, 60, 0);
+  a.snooze = 61;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm("../etc", 1, 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+  a = wall_alarm("", 1, 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), -EINVAL);
+
+  alarms_store_deinit(&store);
+}
+
+/* The file: written beside and renamed, read back whole, Time's fields
+ * too; a crash's ".new" read; a file that is not one refused
+ */
+
+static void test_alarms_file(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct alarms_store_s back;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  struct seen_s s2;
+  pnut_alarm_t a;
+  FAR uint8_t *buf;
+  char dir[64];
+  char path[80];
+  char temp[96];
+  size_t size;
+  int len;
+  int n;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+  store_new(&back, &s2, 0);
+  snprintf(dir, sizeof(dir), "/tmp/pnut-alarms-%d", (int)getpid());
+  snprintf(path, sizeof(path), "%s/alarms", dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  assert_int_equal(mkdir(dir, 0700), 0);
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, MON_FRI);
+  a.snooze = 10;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = timer_alarm(CLOCK, 2, T0 + 60);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CAL, 3, 9 * 60, 0);
+  a.kind = PNUT_ALARM_KIND_NOTIFY;
+  a.date = 20261225;
+  strlcpy(a.channel, "reminders", sizeof(a.channel));
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, T0 + 60);
+  assert_true(alarms_find(&store, CLOCK, 2)->ringing);
+
+  size = alarms_file_max(&store);
+  assert_true(size >= ALARMS_HEADER + ALARMS_MAX * PNUT_ALARM_SIZE);
+  buf = malloc(size);
+  assert_non_null(buf);
+
+  len = alarms_encode(&store, buf, size);
+  assert_true(len > ALARMS_HEADER);
+  assert_int_equal(alarms_encode(&store, buf, ALARMS_HEADER + 4), -ENOSPC);
+  len = alarms_encode(&store, buf, size);
+  assert_int_equal(alarms_read(path, buf, size), -ENOENT);
+  len = alarms_encode(&store, buf, size);
+  assert_int_equal(alarms_write(path, buf, len), 0);
+  assert_int_equal(access(temp, F_OK), -1);
+
+  memset(buf, 0, size);
+  n = alarms_read(path, buf, size);
+  assert_int_equal(n, len);
+  assert_int_equal(alarms_decode(&back, buf, n), 3);
+  assert_int_equal(back.count, 3);
+  assert_memory_equal(back.alarms, store.alarms,
+                      3 * sizeof(pnut_alarm_t));
+
+  /* A crash between the remove and the rename */
+
+  assert_int_equal(rename(path, temp), 0);
+  memset(buf, 0, size);
+  assert_int_equal(alarms_read(path, buf, size), len);
+  alarms_store_deinit(&back);
+  store_new(&back, &s2, 0);
+  assert_int_equal(alarms_decode(&back, buf, len), 3);
+  assert_string_equal(alarms_find(&back, CAL, 3)->channel, "reminders");
+  unlink(temp);
+
+  /* Not a file of alarms; one cut short keeps what came whole */
+
+  memcpy(buf, "nope", 4);
+  assert_int_equal(alarms_decode(&back, buf, len), -EINVAL);
+  len = alarms_encode(&store, buf, size);
+  alarms_store_deinit(&back);
+  store_new(&back, &s2, 0);
+  assert_int_equal(alarms_decode(&back, buf, len - 10), 2);
+
+  /* Into a smaller store: what fits */
+
+  alarms_store_deinit(&back);
+  store_new(&back, &s2, 2);
+  assert_int_equal(alarms_decode(&back, buf, len), 2);
+
+  free(buf);
+  rmdir(dir);
+  alarms_store_deinit(&back);
+  alarms_store_deinit(&store);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test(test_alarms_next),
+    cmocka_unit_test(test_alarms_arming),
+    cmocka_unit_test(test_alarms_step),
+    cmocka_unit_test(test_alarms_late),
+    cmocka_unit_test(test_alarms_unanswered),
+    cmocka_unit_test(test_alarms_limit),
+    cmocka_unit_test(test_alarms_file),
+  };
+
+  return cmocka_run_group_tests_name("alarms_store", tests, NULL, NULL);
+}
