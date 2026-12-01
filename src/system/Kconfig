@@ -285,4 +285,21 @@ config PNUT_TIME_TOLERANCE
 		it than this, plus the drift since the last reading allows, is
 		held until a reading from another source agrees with it.
 
+config PNUT_TIME_ALARMS
+	string "Time's alarms' file"
+	default "/tmp/alarms"
+	---help---
+		Where Time keeps the apps' alarms (proto/pnut/alarms.proto), 32
+		per app, so that they ring after a restart: on persistent
+		storage, /var/lib/alarms.  Empty keeps them until a restart only.
+
+config PNUT_TIME_ALARMS_MAX
+	int "Time's alarms, every app's together"
+	default 96
+	range 32 1024
+	---help---
+		Each takes about 260 bytes of the system program's memory, and as
+		much of the file at most.  96: Clock's, Calendar's and Reminders'
+		32 each.
+
 endif # PNUT_SYSTEM

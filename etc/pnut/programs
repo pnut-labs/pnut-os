@@ -5,7 +5,7 @@
 #
 # program     services
 
-system        states settings power time notifications log board
+system        states settings power time alarms notifications log board
 telephony     telephony
 radios        radio bluetooth nfc
 network       wifi network
