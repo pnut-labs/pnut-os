@@ -1372,7 +1372,7 @@ static void host_show(FAR struct pnut_ui_server_s *server,
   if (ret == 0)
     {
       host_unowe(app);            /* Answered */
-      if (app->paged)
+      if (app->paged && app->state == HOST_OPEN)
         {
           host_owe(app);
         }
@@ -1438,7 +1438,7 @@ static void host_rows(FAR struct pnut_ui_server_s *server,
       if (ret > 0)
         {
           host_unowe(app);        /* Answered */
-          if (app->paged)
+          if (app->paged && app->state == HOST_OPEN)
             {
               host_owe(app);
             }

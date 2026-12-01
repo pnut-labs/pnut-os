@@ -5596,6 +5596,7 @@ static void test_start_unanswered(void **state)
 
   g_start_late = 60000;                   /* Never, in this run */
   g_stop_stays = true;
+  g_times.stop = 5000;                    /* Only the task frees it */
   g_state_later = -1;
   catch_start();
   run(steps, 6);
@@ -5625,7 +5626,8 @@ static void test_start_unanswered(void **state)
  *   A page the app's own new list asks for, as its Show or its Rows is
  *   drawn, is owed like any other (the owner, L56): the Show or the Rows
  *   answers what was owed before it, not that page.  Unanswered, "Waiting
- *   for Notes…" comes 3 s after it was asked.
+ *   for Notes…" comes 3 s after it was asked, not after what was owed
+ *   before.
  ****************************************************************************/
 
 /* Six rows of forty: the list asks the next page at once */
@@ -5694,11 +5696,12 @@ static void test_page_own_owed(void **state)
   {
     { 20, tile_notes },
     { 30, connect },
-    { 40, open_app },
-    { 80, show_six },                     /* Asks the page from 6 */
-    { 180 + T_BUSY, count_pages },
-    { 190 + T_BUSY, look_busy },
-    { 300 + T_BUSY, NULL },
+    { 40, open_app },                     /* Its first screen owed */
+    { 200, show_six },                    /* Asks the page from 6 */
+    { 120 + T_BUSY, look2 },              /* Not from the Welcome */
+    { 300 + T_BUSY, count_pages },
+    { 310 + T_BUSY, look_busy },
+    { 400 + T_BUSY, NULL },
   };
 
   static const struct step_s rows[] =
@@ -5708,19 +5711,23 @@ static void test_page_own_owed(void **state)
     { 40, open_app },
     { 80, show_long },
     { 700, down19 },                      /* Asks the page from 20 */
-    { 800, rows_three },                  /* Answers; asks from 23 */
-    { 900 + T_BUSY, count_pages },
-    { 910 + T_BUSY, look_busy },
-    { 1000 + T_BUSY, NULL },
+    { 900, rows_three },                  /* Answers; asks from 23 */
+    { 800 + T_BUSY, look2 },              /* Not from 700 */
+    { 1000 + T_BUSY, count_pages },
+    { 1010 + T_BUSY, look_busy },
+    { 1100 + T_BUSY, NULL },
   };
 
-  run(shown, 7);
+  run(shown, 8);
+  assert_string_equal(g_top2, "app");
   assert_int_equal(g_pages_asked, 1);
   assert_string_equal(g_top, "opening");
   assert_string_equal(g_busy, "Waiting for Notes\xe2\x80\xa6");
 
   g_busy[0] = '\0';
-  run(rows, 9);
+  g_top2[0] = '\0';
+  run(rows, 10);
+  assert_string_equal(g_top2, "app");
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
   assert_int_equal(g_pages_asked, 2);
   assert_string_equal(g_top, "opening");
@@ -5764,8 +5771,8 @@ static void test_failed_close(void **state)
     { 20, tile_notes },
     { 350, look_right_key },
     { 400, tap_body },
-    { 500, look_after },
-    { 600, NULL },
+    { 700, look_after },                  /* Past a Busy's 0.7 s */
+    { 800, NULL },
   };
 
   static const struct step_s close[] =
@@ -5773,8 +5780,8 @@ static void test_failed_close(void **state)
     { 20, tile_notes },
     { 350, look_failed },
     { 400, tap_close },
-    { 500, look_after },
-    { 600, NULL },
+    { 700, look_after },
+    { 800, NULL },
   };
 
   g_start_fail_first = 250;
@@ -5782,12 +5789,14 @@ static void test_failed_close(void **state)
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_right_key, "Close");
   assert_string_equal(g_after, "menu");
+  assert_int_equal(g_starts, 1);          /* The tap went no further */
 
   g_starts = 0;
   g_after[0] = '\0';
   run(close, 5);
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_after, "menu");
+  assert_int_equal(g_starts, 1);
 }
 
 /****************************************************************************
