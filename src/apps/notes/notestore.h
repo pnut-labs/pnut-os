@@ -135,8 +135,10 @@ int notes_init(FAR struct notes_s *n, FAR const char *dir);
  *
  * Description:
  *   List the notes: at most NOTES_MAX, pinned first, then the newest; and
- *   count them all.  A save's file left by a restart is removed.  No
- *   folder yet is no notes.
+ *   count them all.  No folder yet is no notes.  A save's file left by a
+ *   restart may be a note's only copy (NuttX's rename removes the file it
+ *   replaces first): it becomes a note named after its first line, beside
+ *   the old one if that is still there, or goes when it has no text.
  *
  * Returned Value:
  *   Zero (OK), or a negated errno value.

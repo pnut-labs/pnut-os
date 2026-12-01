@@ -528,6 +528,7 @@ static int notes_scan(FAR struct notes_s *n, bool list)
   FAR const char *p;
   FAR DIR *dir;
   size_t got;
+  int ret = OK;
   int fd;
 
   n->all   = 0;
@@ -549,8 +550,16 @@ static int notes_scan(FAR struct notes_s *n, bool list)
       return OK;                    /* No folder yet: no notes */
     }
 
-  while ((de = readdir(dir)) != NULL)
+  for (; ; )
     {
+      errno = 0;
+      de = readdir(dir);
+      if (de == NULL)
+        {
+          ret = -errno;
+          break;
+        }
+
       if (!notes_valid(de->d_name))
         {
           continue;
@@ -587,6 +596,11 @@ static int notes_scan(FAR struct notes_s *n, bool list)
     }
 
   closedir(dir);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
   if (list)
     {
       qsort(n->entries, n->count, sizeof(n->entries[0]), notes_order);
@@ -768,6 +782,60 @@ static int notes_put(FAR struct notes_s *n,
   return ret;
 }
 
+/* A save's file left by a restart.  On NuttX a rename removes the file
+ * it replaces first, so it may be a note's only copy: it is put in place
+ * under a free name from its first line, beside the old note when that
+ * is still there; with nothing in it, it goes.
+ */
+
+static void notes_recover(FAR struct notes_s *n)
+{
+  struct notes_front_s fm;
+  struct stat st;
+  char temp[NOTES_PATH_MAX];
+  char path[NOTES_PATH_MAX];
+  char base[NOTES_BASE_MAX + 1];
+  char name[NOTES_NAME_MAX + 1];
+  ssize_t got;
+  ssize_t i;
+  int fd;
+
+  notes_path(n, NOTES_TEMP, temp);
+  fd = open(temp, O_RDONLY);
+  if (fd < 0)
+    {
+      return;
+    }
+
+  got = fstat(fd, &st) < 0 ? -errno :
+        notes_readn(fd, n->head, sizeof(n->head));
+  close(fd);
+  if (got < 0)
+    {
+      return;                       /* Left as it is */
+    }
+
+  notes_front(n->head, got, (size_t)got < sizeof(n->head), &fm);
+  i = fm.body;
+  while (i < got && notes_space(n->head[i]))
+    {
+      i++;
+    }
+
+  if (i == got && got >= st.st_size)
+    {
+      unlink(temp);
+      return;
+    }
+
+  notes_base(n->head + fm.body, got - fm.body, base, NOTES_BASE_MAX);
+  if (notes_pick(n, base, NULL, name) == OK)
+    {
+      notes_path(n, name, path);
+      rename(temp, path);
+    }
+}
+
 static void notes_job_run(FAR void *arg)
 {
   FAR struct notes_s *n = arg;
@@ -868,10 +936,7 @@ int notes_init(FAR struct notes_s *n, FAR const char *dir)
 
 int notes_list(FAR struct notes_s *n)
 {
-  char temp[NOTES_PATH_MAX];
-
-  notes_path(n, NOTES_TEMP, temp);
-  unlink(temp);
+  notes_recover(n);
   return notes_scan(n, true);
 }
 

@@ -398,7 +398,7 @@ static void test_notes_order(void **state)
 
   put("readme.txt", "x", 0);
   put(".hidden.md", "x", 0);
-  put(NOTES_TEMP, "half a note", 0);
+  put(NOTES_TEMP, " \n\n", 0);
   assert_int_equal(mkdir(strcat(strcpy((char *)g_text, g_dir), "/sub.md"),
                          0700), 0);
 
@@ -412,6 +412,40 @@ static void test_notes_order(void **state)
   assert_string_equal(n->entries[4].name, "One.md");
   assert_null(get(NOTES_TEMP));
   rmdir(g_text);
+}
+
+/* A save's file left by a restart: on NuttX, a rename removes the old
+ * note first, so it may be the only copy; it is put in place under a
+ * name of its own, unless there is nothing in it
+ */
+
+static void test_notes_recover(void **state)
+{
+  FAR struct notes_s *n = *state;
+
+  put(NOTES_TEMP, "Draft\nhalf", 0);
+  assert_int_equal(notes_list(n), 0);
+  assert_null(get(NOTES_TEMP));
+  assert_string_equal(get("Draft.md"), "Draft\nhalf");
+  assert_int_equal(n->count, 1);
+  assert_int_equal(n->all, 1);
+
+  /* Its name taken: beside it */
+
+  put(NOTES_TEMP, "---\npinned: true\n---\nDraft\nnewer", 0);
+  assert_int_equal(notes_list(n), 0);
+  assert_string_equal(get("Draft.md"), "Draft\nhalf");
+  assert_string_equal(get("Draft 2.md"),
+                      "---\npinned: true\n---\nDraft\nnewer");
+  assert_int_equal(n->count, 2);
+  assert_true(n->entries[0].pinned);
+
+  /* Nothing in it: gone */
+
+  put(NOTES_TEMP, "---\npinned: true\n---\n \n", 0);
+  assert_int_equal(notes_list(n), 0);
+  assert_null(get(NOTES_TEMP));
+  assert_int_equal(n->count, 2);
 }
 
 static void test_notes_limits(void **state)
@@ -646,6 +680,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_notes_dashes, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_pin, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_order, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_notes_recover, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_limits, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_many, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_read_delete, setup,
