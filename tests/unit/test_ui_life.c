@@ -5188,6 +5188,368 @@ static void test_start_waits_open(void **state)
   assert_string_equal(g_top, "opening");  /* "Opening Notes…", no Stop */
 }
 
+/****************************************************************************
+ * Name: test_taken_off_kept
+ *
+ * Description:
+ *   An app taken off, for events waiting or for no Open by its deadline,
+ *   is no crash and keeps its resume token (the owner, L19).
+ ****************************************************************************/
+
+static void keep_notes(void)
+{
+  g_crash_count = crash_count(NOTES);
+  keep_token();
+}
+
+static void test_taken_off_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_one },
+    { 80, show_inbox },
+    { 90, resume_inbox },
+    { 120, backs17 },                     /* Taken off: events wait */
+    { 300, tile_notes },                  /* Never opens */
+    { 400 + T_OPEN, keep_notes },
+    { 500 + T_OPEN, NULL },
+  };
+
+  FAR const char *out;
+
+  g_token_kept = false;
+  g_crash_count = -1;
+  catch_start();
+  run(steps, 9);
+  out = catch_end();
+  assert_int_equal(g_app.ended, PNUT_STATUS_BUSY);
+  assert_int_equal(g_starts, 2);
+  assert_non_null(strstr(out, "app " NOTES " did not open"));
+  assert_null(strstr(out, "crashed"));
+  assert_int_equal(g_crash_count, 0);
+  assert_true(g_token_kept);
+}
+
+/****************************************************************************
+ * Name: test_stopped_clears
+ *
+ * Description:
+ *   An app told to stop whose task then exits, with no Leave, ended well:
+ *   its crashes in a row are forgotten.
+ ****************************************************************************/
+
+static void plant_two(void)
+{
+  plant_for(NOTES, HOST_CRASHED - 1);
+}
+
+static void close_notes(void)
+{
+  host_close_app(host_app(&g_ui.host));
+}
+
+static void test_stopped_clears(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, plant_two },
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 100, close_notes },                 /* Told to stop */
+    { 150, crash },                       /* Exits, no Leave */
+    { 250, keep_notes },
+    { 300, NULL },
+  };
+
+  g_crash_count = -1;
+  run(steps, 9);
+  assert_int_equal(g_app.events[g_app.nevents - 1].which_kind,
+                   PNUT_UI_EVENT_STOP_TAG);
+  assert_int_equal(g_crash_count, 0);
+}
+
+/****************************************************************************
+ * Name: test_mark_on_gone
+ *
+ * Description:
+ *   Only a line saying an app's old task is gone takes its exiting mark
+ *   off: a STOPPING line leaves the new start waiting, STOPPED starts it.
+ ****************************************************************************/
+
+static int g_starts_at[2];
+
+static void mark_starts(void)
+{
+  g_starts_at[g_nmarks++] = g_starts;
+}
+
+static void notes_stopping(void)
+{
+  publish_service(NOTES, PNUT_SERVICE_STATE_STATE_STOPPING, FAKE_PID + 1);
+}
+
+static void notes_stopped(void)
+{
+  task_exits(NOTES);
+}
+
+static void test_mark_on_gone(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 40, home_now },                     /* Cancelled: its task stays */
+    { 300 + T_STOP, tile_notes },         /* Its old task marked: waits */
+    { 400 + T_STOP, notes_stopping },
+    { 500 + T_STOP, mark_starts },
+    { 600 + T_STOP, notes_stopped },
+    { 700 + T_STOP, mark_starts },
+    { 800 + T_STOP, NULL },
+  };
+
+  g_stop_stays = true;
+  g_nmarks = 0;
+  run(steps, 8);
+  assert_int_equal(g_starts_at[0], 1);
+  assert_int_equal(g_starts_at[1], 2);
+}
+
+/****************************************************************************
+ * Name: test_sheet_answers
+ *
+ * Description:
+ *   A sheet the app shows answers what it owes, as any Show drawn: Back
+ *   answered with a Busy sheet brings no "Waiting for Notes…".
+ ****************************************************************************/
+
+static const int g_list_busy[2] =
+{
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST, PNUT_UI_TEMPLATE_UI_TEMPLATE_BUSY
+};
+
+static void busy_sheet(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = 2;
+  in.sheet = true;
+  in.which_content = PNUT_UI_SHOW_REQUEST_BUSY_TAG;
+  strcpy(in.content.busy.heading, "Loading");
+  app_send_show(&g_app, &in);
+}
+
+static void test_sheet_answers(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, key_back },                    /* Owed */
+    { 750, busy_sheet },
+    { 800 + T_BUSY, look },
+    { 900 + T_BUSY, NULL },
+  };
+
+  write_manifest(NOTES, "notes", 2, g_list_busy);
+  run(steps, 8);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_top, "app");
+}
+
+/****************************************************************************
+ * Name: test_rows_gathered
+ *
+ * Description:
+ *   Rows nothing owes (the page asked was answered by a Busy sheet) are
+ *   the app's own change: gathered, not drawn at once.
+ ****************************************************************************/
+
+static void down19(void)
+{
+  int i;
+
+  for (i = 0; i < 19; i++)
+    {
+      key('s', false);
+    }
+}
+
+static void test_rows_gathered(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_long },
+    { 700, down19 },                      /* A page asked for */
+    { 750, busy_sheet },                  /* Answers it */
+    { 1500, mark },
+    { 1510, rows_page },                  /* Rows 20 to 23 come in view */
+    { 1560, mark },
+    { 2200, mark },
+    { 2300, NULL },
+  };
+
+  write_manifest(NOTES, "notes", 2, g_list_busy);
+  g_nmarks = 0;
+  run(steps, 11);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_marks[1], g_marks[0]);
+  assert_true(g_marks[2] > g_marks[1]);
+}
+
+/****************************************************************************
+ * Name: test_hung_answer_now
+ *
+ * Description:
+ *   An answer that comes after "Notes isn't responding" is drawn at once,
+ *   though the times owed have run out.
+ ****************************************************************************/
+
+static void test_hung_answer_now(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, key_back },                    /* Never answered in time */
+    { 900 + T_HUNG, look_busy },          /* "isn't responding" */
+    { 1000 + T_HUNG, mark },
+    { 1010 + T_HUNG, show_inbox },
+    { 1060 + T_HUNG, mark },
+    { 1160 + T_HUNG, look2 },
+    { 1200 + T_HUNG, NULL },
+  };
+
+  g_nmarks = 0;
+  run(steps, 11);
+  assert_string_equal(g_busy, "Notes isn\xe2\x80\x99t responding");
+  assert_string_equal(g_top2, "app");
+  assert_true(g_marks[1] > g_marks[0]);
+}
+
+/****************************************************************************
+ * Name: test_opening_stays
+ *
+ * Description:
+ *   An app opened but not drawn 3 s after its Welcome keeps "Opening
+ *   Notes…": the first screen owed does not turn it into "Waiting for".
+ ****************************************************************************/
+
+static void test_opening_stays(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 200, connect },
+    { 210, open_app },
+    { 300 + T_BUSY, look_busy },
+    { 400 + T_BUSY, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_app.opened, PNUT_STATUS_OK);
+  assert_string_equal(g_top, "opening");
+  assert_string_equal(g_busy, "Opening Notes\xe2\x80\xa6");
+}
+
+/****************************************************************************
+ * Name: test_warm_unowed
+ *
+ * Description:
+ *   An app kept warm because another opened owes nothing: brought back,
+ *   its times run from its Shown, not from the Back it owed before.
+ ****************************************************************************/
+
+static void test_warm_unowed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, key_back },                    /* Owed, never answered */
+    { 750, tile_todo },
+    { 760, connect_todo },
+    { 770, open_todo },                   /* Notes warm */
+    { 800, show_todo },
+    { 900, tile_notes },                  /* Shown: owed afresh */
+    { 1600, look },                       /* Before 900 + busy */
+    { 1800, look2 },                      /* After */
+    { 1900, NULL },
+  };
+
+  g_times.busy = 800;
+  g_times.hung = 1600;
+  write_manifest(TODO, "reminders", 2, g_two);
+  run(steps, 13);
+  assert_string_equal(g_top, "menu");
+  assert_string_equal(g_top2, "opening");
+}
+
+/****************************************************************************
+ * Name: test_launch_fails_stops
+ *
+ * Description:
+ *   A start that fails once Service states was asked (no timer left for
+ *   the Open's deadline) asks Service states to stop the app again, so
+ *   that no task of it runs with no slot.
+ ****************************************************************************/
+
+static int g_launched;
+
+static void timer_unused(FAR struct pnut_loop_s *loop,
+                         FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+}
+
+static void start_no_timers(void)
+{
+  FAR struct pnut_timer_s *t[64];
+  int n = 0;
+
+  while (n < 64 && pnut_timer_start(g_loop, 60000, 0, timer_unused, NULL,
+                                    &t[n]) == 0)
+    {
+      n++;
+    }
+
+  g_launched = host_start(&g_ui.host, NOTES);
+  while (n > 0)
+    {
+      pnut_timer_cancel(g_loop, t[--n]);
+    }
+}
+
+static void test_launch_fails_stops(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, start_no_timers },
+    { 200, keep_states },
+    { 300, NULL },
+  };
+
+  g_launched = 0;
+  run(steps, 3);
+  assert_true(g_launched < 0);
+  assert_int_equal(g_starts, 1);
+  assert_int_equal(g_stops, 1);
+  assert_string_equal(g_stopped, NOTES);
+  assert_int_equal(g_states[0], HOST_FREE);
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5301,6 +5663,16 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_get_gone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_taken_off_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_stopped_clears, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_mark_on_gone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_sheet_answers, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_rows_gathered, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_hung_answer_now, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_opening_stays, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_warm_unowed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_launch_fails_stops, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_start_waits_open, setup, teardown),
     cmocka_unit_test_setup_teardown(test_open_failed, setup, teardown),
