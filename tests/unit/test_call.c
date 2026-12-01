@@ -1,0 +1,681 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_call.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* Telephony's calls (RFC 0030, step 3) against a fake AT channel: each
+ * command the call module sends is kept, and the test answers it as the
+ * modem would; what it announces, and when it wants the speaker, is kept.
+ * Numbers are made up.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <cmocka.h>
+
+#include <pnut/loop.h>
+#include <pnut/module.h>
+
+#include "call.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define T_CMDS  16                  /* Commands waiting for an answer */
+#define T_MSGS  64                  /* Messages announced */
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+struct call_test_s
+{
+  FAR struct pnut_loop_s *loop;
+  struct pnut_module_s module;
+  struct call_s call;
+
+  /* Commands sent and not answered, oldest first */
+
+  char cmds[T_CMDS][64];
+  at_done_t dones[T_CMDS];
+  FAR void *args[T_CMDS];
+  int ncmds;
+  bool full;                      /* The AT queue takes nothing */
+
+  /* What was announced, and the speaker */
+
+  pnut_telephony_call_t msgs[T_MSGS];
+  int nmsgs;
+  bool routed;
+  int routes;
+};
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int call_test_command(FAR void *arg, FAR const char *command,
+                             FAR const char *prefix, uint32_t timeout,
+                             at_done_t done, FAR void *done_arg)
+{
+  FAR struct call_test_s *t = arg;
+
+  if (t->full)
+    {
+      return -EBUSY;
+    }
+
+  assert_true(t->ncmds < T_CMDS);
+  assert_true(timeout > 0);
+  strlcpy(t->cmds[t->ncmds], command, sizeof(t->cmds[0]));
+  t->dones[t->ncmds] = done;
+  t->args[t->ncmds]  = done_arg;
+  t->ncmds++;
+  return 0;
+}
+
+static void call_test_changed(FAR void *arg,
+                              FAR const pnut_telephony_call_t *msg)
+{
+  FAR struct call_test_s *t = arg;
+
+  assert_true(t->nmsgs < T_MSGS);
+  t->msgs[t->nmsgs++] = *msg;
+}
+
+static void call_test_route(FAR void *arg, bool modem)
+{
+  FAR struct call_test_s *t = arg;
+
+  assert_true(modem != t->routed);
+  t->routed = modem;
+  t->routes++;
+}
+
+static const struct call_ops_s g_call_test_ops =
+{
+  .command = call_test_command,
+  .changed = call_test_changed,
+  .route   = call_test_route,
+};
+
+static void call_test_init(FAR struct call_test_s *t)
+{
+  memset(t, 0, sizeof(*t));
+  assert_int_equal(pnut_loop_create(NULL, &t->loop), 0);
+  t->module.name = "telephony";
+  assert_int_equal(pnut_module_add(t->loop, &t->module), 0);
+  call_init(&t->call, &t->module, &g_call_test_ops, t);
+}
+
+static void call_test_end(FAR struct call_test_s *t)
+{
+  call_stop(&t->call);
+  pnut_loop_destroy(t->loop);
+}
+
+/* The oldest command waiting must be cmd: answered with result, its
+ * lines reply ("" for none)
+ */
+
+static void call_test_answer(FAR struct call_test_s *t, FAR const char *cmd,
+                             int result, FAR const char *reply)
+{
+  at_done_t done;
+  FAR void *arg;
+
+  assert_true(t->ncmds > 0);
+  assert_string_equal(t->cmds[0], cmd);
+  done = t->dones[0];
+  arg  = t->args[0];
+  t->ncmds--;
+  memmove(t->cmds[0], t->cmds[1], t->ncmds * sizeof(t->cmds[0]));
+  memmove(&t->dones[0], &t->dones[1], t->ncmds * sizeof(t->dones[0]));
+  memmove(&t->args[0], &t->args[1], t->ncmds * sizeof(t->args[0]));
+  done(arg, result, reply);
+}
+
+static FAR const pnut_telephony_call_t *call_test_last(
+  FAR struct call_test_s *t)
+{
+  assert_true(t->nmsgs > 0);
+  return &t->msgs[t->nmsgs - 1];
+}
+
+/* The modem on, no call listed */
+
+static void call_test_ready(FAR struct call_test_s *t)
+{
+  call_ready(&t->call);
+  call_test_answer(t, "AT+CLCC", 0, "");
+  assert_int_equal(t->ncmds, 0);
+  assert_int_equal(t->nmsgs, 0);
+}
+
+/****************************************************************************
+ * Name: test_call_dial
+ *
+ * Description:
+ *   A call dialled: refused while the modem is off; then DIALING at once,
+ *   the speaker asked for; ALERTING and ACTIVE as AT+CLCC lists it;
+ *   muted; tones sent one at a time; hung up here: ENDED, HUNG_UP, the
+ *   microphone unmuted and the speaker given back.  CallInfo has its
+ *   number, after its end too.
+ *
+ ****************************************************************************/
+
+static void test_call_dial(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  char number[TEL_NUMBER];
+  uint32_t id = 0;
+
+  call_test_init(&t);
+
+  assert_int_equal(call_dial(&t.call, "+15550100", &id), -ENODEV);
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 0);
+  assert_string_equal(number, "");
+
+  call_test_ready(&t);
+  assert_int_equal(call_dial(&t.call, "+15550100", &id), 0);
+  assert_int_equal(id, 1);
+  assert_string_equal(t.cmds[0], "ATD+15550100;");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_DIALING);
+  assert_false(m->incoming);
+  assert_true(m->began > 0);
+  assert_int_equal(m->answered, 0);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_NOT_ENDED);
+  assert_true(t.routed);
+  assert_true(call_busy(&t.call));
+
+  /* One at a time */
+
+  assert_int_equal(call_dial(&t.call, "+15550111", &id), -EBUSY);
+  assert_int_equal(t.ncmds, 1);
+
+  call_test_answer(&t, "ATD+15550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,3,0,0,\"+15550100\",145\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ALERTING);
+
+  /* Nothing changed: nothing announced */
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,3,0,0,\"+15550100\",145\n");
+  assert_int_equal(t.nmsgs, 2);
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,0,0,0,\"+15550100\",145\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_true(m->answered > 0);
+  assert_int_equal(m->ended, 0);
+
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 1);
+  assert_string_equal(number, "+15550100");
+
+  /* Muted, once the modem has it */
+
+  assert_int_equal(call_mute(&t.call, 1, true), 0);
+  assert_false(call_test_last(&t)->muted);
+  call_test_answer(&t, "AT+CMUT=1", 0, "");
+  assert_true(call_test_last(&t)->muted);
+  assert_int_equal(call_mute(&t.call, 0, true), 0);
+  assert_int_equal(t.ncmds, 0);
+
+  /* Tones, one command each, in order; more while they go */
+
+  assert_int_equal(call_tones(&t.call, 0, "1#"), 0);
+  assert_int_equal(call_tones(&t.call, 1, "*a"), 0);
+  call_test_answer(&t, "AT+VTS=1", 0, "");
+  call_test_answer(&t, "AT+VTS=#", 0, "");
+  call_test_answer(&t, "AT+VTS=*", -EIO, "ERROR\n");
+  call_test_answer(&t, "AT+VTS=A", 0, "");
+  assert_int_equal(t.ncmds, 0);
+
+  /* Hung up here */
+
+  assert_int_equal(call_hangup(&t.call, 1), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_true(m->ended >= m->answered);
+  assert_false(m->muted);
+  assert_false(t.routed);
+  assert_int_equal(t.routes, 2);
+  assert_false(call_busy(&t.call));
+  call_test_answer(&t, "AT+CMUT=0", 0, "");
+  assert_int_equal(t.ncmds, 0);
+
+  /* Its number stays until the next call */
+
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 1);
+  assert_string_equal(number, "+15550100");
+  assert_int_equal(call_hangup(&t.call, 1), -ENOENT);
+
+  /* The next */
+
+  assert_int_equal(call_dial(&t.call, "5550111", &id), 0);
+  assert_int_equal(id, 2);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 2);
+  assert_string_equal(number, "5550111");
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_incoming
+ *
+ * Description:
+ *   A call ringing here, from RING and +CLIP: answered, then ended by the
+ *   other end (REMOTE); one with its number withheld, found by AT+CLCC
+ *   alone, that the caller gives up on (MISSED); one declined here
+ *   (DECLINED).
+ *
+ ****************************************************************************/
+
+static void test_call_incoming(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  char number[TEL_NUMBER];
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_true(call_urc(&t.call, "RING"));
+  assert_int_equal(t.nmsgs, 0);
+  assert_true(call_urc(&t.call, "+CLIP: \"5550199\",129,,,,0"));
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_true(m->incoming);
+  assert_true(m->began > 0);
+  assert_false(t.routed);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 1);
+  assert_string_equal(number, "5550199");
+
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550199\",129\n");
+  assert_int_equal(t.nmsgs, 1);
+
+  /* RING again: the same call */
+
+  assert_true(call_urc(&t.call, "RING"));
+  assert_int_equal(t.nmsgs, 1);
+
+  assert_int_equal(call_answer(&t.call, 2), -ENOENT);
+  assert_int_equal(call_tones(&t.call, 1, "1"), -ENOENT);
+  assert_int_equal(call_mute(&t.call, 1, true), -ENOENT);
+  assert_int_equal(call_answer(&t.call, 1), 0);
+  call_test_answer(&t, "ATA", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"5550199\",129\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_true(m->answered > 0);
+  assert_true(t.routed);
+
+  /* The other end hangs up: VOICE CALL: END and NO CARRIER, both */
+
+  assert_true(call_urc(&t.call, "VOICE CALL: END: 000042"));
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_REMOTE);
+  assert_false(t.routed);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_REMOTE);
+
+  /* Withheld: RING, and AT+CLCC lists it with no number */
+
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"\",128\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 2);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 2);
+  assert_string_equal(number, "");
+
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_MISSED);
+  assert_int_equal(m->answered, 0);
+  assert_true(m->ended > 0);
+
+  /* Declined here */
+
+  assert_true(call_urc(&t.call, "+CLIP: \"+15550123\",145"));
+  assert_int_equal(call_test_last(&t)->id, 3);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,1,4,0,0,\"+15550123\",145\n");
+  assert_int_equal(call_hangup(&t.call, 0), 0);
+  assert_int_equal(call_hangup(&t.call, 3), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_DECLINED);
+  assert_false(t.routed);
+  assert_int_equal(t.ncmds, 0);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_failed
+ *
+ * Description:
+ *   Calls dialled that end before an answer: ATD refused with BUSY, or an
+ *   error (FAILED); BUSY or NO ANSWER said while it rings there; ringing
+ *   there, then gone (NO_ANSWER); never listed by AT+CLCC (FAILED, after
+ *   a while); hung up here before the other end rang (HUNG_UP).
+ *
+ ****************************************************************************/
+
+static void test_call_failed(void **state)
+{
+  struct call_test_s t;
+  uint32_t id;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", -EIO, "BUSY\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_BUSY);
+  assert_false(t.routed);
+  assert_int_equal(t.ncmds, 0);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", -EIO, "+CME ERROR: 3\n");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_FAILED);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_true(call_urc(&t.call, "BUSY"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_BUSY);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_true(call_urc(&t.call, "NO ANSWER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_NO_ANSWER);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_NO_ANSWER);
+
+  /* Not listed yet: kept a while, then failed */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  assert_int_equal(id, 6);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_DIALING);
+  t.call.since -= CALL_UNSEEN_MS;
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_FAILED);
+
+  /* Hung up before ATD's answer */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+
+  /* AT+CHUP refused: ATH */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", -EIO, "ERROR\n");
+  call_test_answer(&t, "ATH", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_int_equal(t.ncmds, 0);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_refused
+ *
+ * Description:
+ *   What is refused: numbers not of a phone's characters, codes ending in
+ *   '#' (and so a PIN's change); requests with no such call, or not in
+ *   its state; tones not of DTMF's; a full AT queue, which leaves no call.
+ *   An emergency number is any number: dialled.
+ *
+ ****************************************************************************/
+
+static void test_call_refused(void **state)
+{
+  struct call_test_s t;
+  uint32_t id = 0;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "", &id), -EINVAL);
+  assert_int_equal(call_dial(&t.call, "555 0100", &id), -EINVAL);
+  assert_int_equal(call_dial(&t.call, "5550100;H", &id), -EINVAL);
+  assert_int_equal(call_dial(&t.call, "55+50100", &id), -EINVAL);
+  assert_int_equal(call_dial(&t.call, "*#06#", &id), -ENOTSUP);
+  assert_int_equal(call_dial(&t.call, "**04*1111*2222*2222#", &id),
+                   -ENOTSUP);
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(t.nmsgs, 0);
+
+  assert_int_equal(call_answer(&t.call, 0), -ENOENT);
+  assert_int_equal(call_hangup(&t.call, 0), -ENOENT);
+  assert_int_equal(call_mute(&t.call, 0, true), -ENOENT);
+  assert_int_equal(call_tones(&t.call, 0, "1"), -ENOENT);
+
+  t.full = true;
+  assert_int_equal(call_dial(&t.call, "112", &id), -EAGAIN);
+  assert_int_equal(t.nmsgs, 0);
+  t.full = false;
+
+  assert_int_equal(call_dial(&t.call, "112", &id), 0);
+  call_test_answer(&t, "ATD112;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,2,0,0,\"112\",129\n");
+  assert_int_equal(call_answer(&t.call, id), -ENOENT);
+  assert_int_equal(call_tones(&t.call, id, "1"), -ENOENT);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"112\",129\n");
+  assert_int_equal(call_tones(&t.call, id, ""), -EINVAL);
+  assert_int_equal(call_tones(&t.call, id, "1x"), -EINVAL);
+  assert_int_equal(call_tones(&t.call, id,
+                              "123456789012345678901234567890123"),
+                   -EINVAL);
+  assert_int_equal(call_tones(&t.call, id + 1, "1"), -ENOENT);
+
+  t.full = true;
+  assert_int_equal(call_hangup(&t.call, id), -EAGAIN);
+  t.full = false;
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_lost
+ *
+ * Description:
+ *   The modem goes while a call is under way: ENDED, LOST, at once, and
+ *   nothing dialled until it is back; airplane mode comes on: LOST when
+ *   the call goes.  A call already ringing as the modem comes on is
+ *   found; the caller's number, and AT+CLIP, once the SIM is ready or its
+ *   phone book read.
+ *
+ ****************************************************************************/
+
+static void test_call_lost(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  char number[TEL_NUMBER];
+  uint32_t id;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  call_gone(&t.call);
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_LOST);
+  assert_false(t.routed);
+  assert_int_equal(call_dial(&t.call, "5550100", &id), -ENODEV);
+  assert_false(call_urc(&t.call, "+CMTI: \"ME\",3"));
+
+  /* Back, with a call ringing */
+
+  call_ready(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,1,4,0,0,\"+15550123\",145\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 2);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 2);
+  assert_string_equal(number, "+15550123");
+
+  assert_int_equal(call_answer(&t.call, 2), 0);
+  call_test_answer(&t, "ATA", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,1,0,0,0,\"+15550123\",145\n");
+  call_off_air(&t.call);
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_LOST);
+
+  /* The caller's number shown */
+
+  call_sim(&t.call);
+  call_test_answer(&t, "AT+CLIP=1", -EIO, "+CME ERROR: SIM busy\n");
+  assert_true(call_urc(&t.call, "PB DONE"));
+  call_test_answer(&t, "AT+CLIP=1", 0, "");
+  assert_int_equal(t.ncmds, 0);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_waiting
+ *
+ * Description:
+ *   A second call while one is under way is left alone: not announced,
+ *   nothing sent to it.  Once the first ends, it rings as any call.
+ *
+ ****************************************************************************/
+
+static void test_call_waiting(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  uint32_t id;
+  int n;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  n = t.nmsgs;
+
+  assert_true(call_urc(&t.call, "+CLIP: \"5550199\",129,,,,0"));
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,0,0,0,\"5550100\",129\n"
+                   "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  assert_int_equal(t.nmsgs, n);
+  assert_int_equal(t.ncmds, 0);
+
+  /* Ours ends; the other rings */
+
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 2,1,4,0,0,\"5550199\",129\n");
+  m = &t.msgs[t.nmsgs - 2];
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_REMOTE);
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 2);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test(test_call_dial),
+    cmocka_unit_test(test_call_incoming),
+    cmocka_unit_test(test_call_failed),
+    cmocka_unit_test(test_call_refused),
+    cmocka_unit_test(test_call_lost),
+    cmocka_unit_test(test_call_waiting),
+  };
+
+  return cmocka_run_group_tests_name("call", tests, NULL, NULL);
+}
