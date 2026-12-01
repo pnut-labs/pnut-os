@@ -102,6 +102,7 @@ struct tel_test_s
   bool mux;                       /* In 27.010 */
   bool silent;                    /* Asked to stop: answers nothing */
   bool no_sim;
+  bool sim_pin;                   /* The SIM needs its PIN */
   bool left_on;                   /* On, in a multiplexer, at start */
   bool timed;                     /* The network's time sent */
   int cfun;                       /* 1 on the air, 4 off it */
@@ -200,6 +201,7 @@ struct tel_test_s
    */
 
   bool calls;                     /* The calls' run */
+  bool emergency;                 /* or the emergency number's */
   struct pnut_services_server_s services;
   bool serving;
   FAR const char *who;            /* The caller's program; NULL: a shell */
@@ -463,12 +465,20 @@ static bool tel_test_sms(FAR struct tel_test_s *t, FAR const char *cmd)
 }
 
 /* The modem's call commands: its one call dialled (ringing there at
- * once), listed, answered, hung up; the microphone muted; tones
+ * once; refused off the air), listed, answered, hung up; the microphone
+ * muted; tones
  */
 
 static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
 {
   char line[80];
+
+  if (strncmp(cmd, "ATD", 3) == 0 && cmd[strlen(cmd) - 1] == ';' &&
+      t->cfun == 4)
+    {
+      tel_test_say(t, "+CME ERROR: operation not allowed");
+      return true;
+    }
 
   if (strncmp(cmd, "ATD", 3) == 0 && cmd[strlen(cmd) - 1] == ';')
     {
@@ -582,8 +592,12 @@ static void tel_test_command(FAR struct tel_test_s *t, FAR const char *cmd)
   if (strcmp(cmd, "AT+CPIN?") == 0)
     {
       tel_test_say(t, t->no_sim ? "+CME ERROR: SIM not inserted" :
-                   "+CPIN: READY");
-      if (!t->no_sim)
+                   t->sim_pin ? "+CPIN: SIM PIN" : "+CPIN: READY");
+      if (t->sim_pin)
+        {
+          tel_test_say(t, "OK");
+        }
+      else if (!t->no_sim)
         {
           tel_test_say(t, "OK");
           if (t->ready_at == 0)
@@ -1565,6 +1579,64 @@ static void tel_test_calls_tick(FAR struct tel_test_s *t,
   t->cstep++;
 }
 
+/* The emergency number's run, as the calls' */
+
+static void tel_test_emergency_tick(FAR struct tel_test_s *t,
+                                    FAR struct pnut_loop_s *loop)
+{
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:                     /* On, the SIM locked, off the air */
+        if (t->info.modem != PNUT_TELEPHONY_INFO_MODEM_ON ||
+            t->info.sim != PNUT_TELEPHONY_INFO_SIM_NEEDS_PIN ||
+            t->cfun != 4 || t->calls_seen == 0)
+          {
+            return;
+          }
+
+        assert_int_not_equal(t->info.registration,
+                             PNUT_TELEPHONY_INFO_REGISTRATION_HOME);
+        t->who = "org.pnut.phone";
+        tel_test_dial(t, "112");
+        break;
+
+      case 1:                     /* Telephony refused nothing */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 1);
+        assert_non_null(strstr(t->commands, "ATD112;"));
+        break;
+
+      case 2:                     /* The modem did */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 1);
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_FAILED);
+        tel_test_call_info(t);
+        break;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 1);
+        assert_string_equal(t->got_number, "112");
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
 static void tel_test_tick(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -1588,6 +1660,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->data_wifi)
     {
       tel_test_wifi_tick(t, loop);
+      return;
+    }
+
+  if (t->calls && t->emergency)
+    {
+      tel_test_emergency_tick(t, loop);
       return;
     }
 
@@ -1744,8 +1822,11 @@ static int tel_test_start(FAR struct pnut_module_s *module,
       assert_int_equal(pnut_telephony_call_subscribe(loop,
                                                      tel_test_calltopic,
                                                      t, &t->callr), 0);
-      assert_int_equal(pnut_airplane_mode_advertise(loop, &t->airplanes),
-                       0);
+      if (t->airplanes == NULL)
+        {
+          assert_int_equal(pnut_airplane_mode_advertise(loop,
+                                                        &t->airplanes), 0);
+        }
     }
 
   pnut_module_ready(module);
@@ -2869,6 +2950,30 @@ static void test_telephony_calls(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_emergency
+ *
+ * Description:
+ *   An emergency number reaches the modem whatever the state: the SIM
+ *   needing its PIN, not registered, in airplane mode.  Telephony refuses
+ *   nothing; the modem, off the air, refuses the call, which ends FAILED.
+ *
+ ****************************************************************************/
+
+static void test_telephony_emergency(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls     = true;
+  t->emergency = true;
+  t->airplane  = true;
+  t->sim_pin   = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 4);
+  assert_null(strstr(t->commands, "AT+CPIN="));
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2899,6 +3004,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_fail),
     cmocka_unit_test(test_telephony_data_stop),
     cmocka_unit_test(test_telephony_calls),
+    cmocka_unit_test(test_telephony_emergency),
   };
 
   return cmocka_run_group_tests_name("telephony", tests, NULL, NULL);
