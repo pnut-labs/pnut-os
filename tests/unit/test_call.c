@@ -956,6 +956,79 @@ static void test_call_unmute_owed(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_emergency_after
+ *
+ * Description:
+ *   An emergency number while a call is under way, ringing here or
+ *   answered: Telephony knows no emergency numbers, so Dial answers
+ *   -EBUSY (IN_CALL) as for any number; which side ends the other call
+ *   first is the owner's choice (phone.md P4).  The way that works today:
+ *   HangUp, ENDED, then Dial, which goes at once; also when the first
+ *   hang-up did not take.
+ *
+ ****************************************************************************/
+
+static void test_call_emergency_after(void **state)
+{
+  struct call_test_s t;
+  uint32_t id = 0;
+  uint32_t in;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  /* Ringing here */
+
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550199\",129\n");
+  in = call_test_last(&t)->id;
+  assert_int_equal(call_dial(&t.call, "112", &id), -EBUSY);
+  assert_int_equal(t.ncmds, 0);
+
+  /* Declined; refused once, and the call still listed: declined again */
+
+  assert_int_equal(call_hangup(&t.call, in), 0);
+  assert_int_equal(call_dial(&t.call, "112", &id), -EBUSY);
+  call_test_answer(&t, "AT+CHUP", -EIO, "ERROR\n");
+  call_test_answer(&t, "ATH", -EIO, "ERROR\n");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550199\",129\n");
+  assert_int_equal(call_hangup(&t.call, in), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_DECLINED);
+
+  /* ENDED: the emergency number goes at once */
+
+  assert_int_equal(call_dial(&t.call, "112", &id), 0);
+  assert_int_equal(id, in + 1);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "ATD112;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,2,0,0,\"112\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_DIALING);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"112\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+
+  /* Answered, then hung up: the same */
+
+  assert_int_equal(call_dial(&t.call, "911", &in), -EBUSY);
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  assert_int_equal(call_dial(&t.call, "911", &in), 0);
+  call_test_answer(&t, "ATD911;", 0, "");
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -971,6 +1044,7 @@ int main(void)
     cmocka_unit_test(test_call_waiting),
     cmocka_unit_test(test_call_hangup_again),
     cmocka_unit_test(test_call_unmute_owed),
+    cmocka_unit_test(test_call_emergency_after),
   };
 
   return cmocka_run_group_tests_name("call", tests, NULL, NULL);
