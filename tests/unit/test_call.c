@@ -650,7 +650,8 @@ static void test_call_lost(void **state)
  *
  * Description:
  *   A second call while one is under way is left alone: not announced,
- *   nothing sent to it.  Once the first ends, it rings as any call.
+ *   nothing sent to it.  Once the first ends, it rings as any call, also
+ *   when the modem still lists it as waiting; it is declined, or answered.
  *
  ****************************************************************************/
 
@@ -687,6 +688,41 @@ static void test_call_waiting(void **state)
   m = call_test_last(&t);
   assert_int_equal(m->id, 2);
   assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_int_equal(call_hangup(&t.call, 2), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_DECLINED);
+
+  /* Again, the other still listed as waiting once ours ends: it rings
+   * all the same, is answered, and followed by its index
+   */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,0,0,0,\"5550100\",129\n"
+                   "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 4);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_true(m->incoming);
+  assert_int_equal(t.msgs[t.nmsgs - 2].id, 3);
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_int_equal(call_answer(&t.call, 4), 0);
+  call_test_answer(&t, "ATA", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 2,1,0,0,0,\"5550199\",129\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 4);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
 
   call_test_end(&t);
 }

@@ -409,7 +409,8 @@ static void call_follow(FAR struct call_s *call,
  *   AT+CLCC's answer: the call under way followed, or ended when it is no
  *   longer listed; with none under way, one listed is taken up: ringing
  *   here, or one already there as the modem came (Telephony restarted, the
- *   modem left on).  A second call waiting is left alone.
+ *   modem left on), or else one still listed as waiting.  A second call
+ *   waiting is left alone while one is under way.
  *
  ****************************************************************************/
 
@@ -418,6 +419,7 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
   FAR const char *p = reply;
   struct tel_clcc_s mine;
   struct tel_clcc_s other;
+  struct tel_clcc_s waiter;
   struct tel_clcc_s c;
   char line[128];
   bool found = false;
@@ -434,14 +436,19 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
           line[n] = '\0';
           if (tel_clcc(line, &c) == OK && c.voice)
             {
-              if (c.stat == TEL_CLCC_WAITING)
-                {
-                  waits = true;
-                }
-              else if (call_busy(call) && !found && call_mine(call, &c))
+              if (call_busy(call) && !found && call_mine(call, &c))
                 {
                   mine  = c;
                   found = true;
+                }
+              else if (c.stat == TEL_CLCC_WAITING)
+                {
+                  if (!waits)
+                    {
+                      waiter = c;
+                    }
+
+                  waits = true;
                 }
               else if (c.stat != TEL_CLCC_DISCONNECT && !another)
                 {
@@ -478,6 +485,16 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
         {
           call_end(call, call_why(call));
         }
+    }
+
+  /* A call waiting with none other may stay listed as waiting: it rings
+   * here all the same
+   */
+
+  if (!call_busy(call) && !another && waits)
+    {
+      other   = waiter;
+      another = true;
     }
 
   if (!call_busy(call) && another)
