@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Contacts (RFC 0038): the owner's address book and the call history, in
+// the data program.  Each contact is kept in a file of its own, as
+// ContactsContact, and numbers match by their last 9 digits.  The system
+// UI, org.pnut.phone and the developer's shell read and write;
+// org.pnut.messages reads.  The contacts topic counts changes, and says
+// nothing of who changed or what (RFC 0005).
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/options.proto";
+
+service Contacts {
+  option (pnut.iface) = 17;
+
+  // Contacts a page at a time: favourites first, then by name.  The page
+  // after a row is the same whatever changed meanwhile: a row deleted
+  // since is no cursor lost
+  rpc List (ContactsListRequest) returns (ContactsPage) {
+    option (pnut.method) = 1;
+  }
+
+  // One contact, whole
+  rpc Get (ContactsGetRequest) returns (ContactsContact) {
+    option (pnut.method) = 2;
+  }
+
+  // A contact, whole: a new one when its id is 0, answered with the id
+  // it was given; else the contact of that id replaced, refused (CHANGED)
+  // unless its revision is still the one kept, the one Get gave.  Its uid
+  // and revision are Contacts' own.  Answered once it is on flash.
+  rpc Put (ContactsContact) returns (ContactsPut) {
+    option (pnut.method) = 3;
+  }
+
+  // 4 is kept for Edit, single fields of a contact (RFC 0038)
+
+  // A contact deleted; its calls stay in the history
+  rpc Delete (ContactsDeleteRequest) returns (ContactsReply) {
+    option (pnut.method) = 5;
+  }
+
+  // 6 is kept for Find, contacts by a text in their names (RFC 0038)
+
+  // A number to a contact, by the number's last 9 digits: the first by
+  // name of the contacts that hold it, and whether there are more
+  rpc Match (ContactsMatchRequest) returns (ContactsMatch) {
+    option (pnut.method) = 7;
+  }
+
+  // The call history of the last 90 days, newest first, a page at a time
+  rpc Calls (ContactsCallsRequest) returns (ContactsCalls) {
+    option (pnut.method) = 8;
+  }
+
+  // One call forgotten (Recent's X), or all of them
+  rpc ForgetCall (ContactsForgetRequest) returns (ContactsReply) {
+    option (pnut.method) = 9;
+  }
+}
+
+// The detail of an error answer (pnut.Error's code)
+message ContactsError {
+  enum Code {
+    NONE = 0;
+    NOT_FOUND = 1;                // No such contact or call
+    CHANGED = 2;                  // Put: the contact changed since the
+                                  // revision it was made from
+    FULL = 3;                     // As many contacts as Contacts keeps
+    STORE = 4;                    // The store failed: the flash
+    DENIED = 5;                   // Not for this caller
+    INVALID = 6;                  // Nothing to keep, a number with no
+                                  // digit, a default number not there
+  }
+}
+
+message ContactsReply {
+}
+
+// A phone number, kept as typed
+message ContactsNumber {
+  enum Kind {
+    MOBILE = 0;
+    HOME = 1;
+    WORK = 2;
+    OTHER = 3;
+  }
+
+  string number = 1 [(nanopb).max_size = 33];
+  Kind kind = 2;
+}
+
+message ContactsEmail {
+  enum Kind {
+    HOME = 0;
+    WORK = 1;
+    OTHER = 2;
+  }
+
+  string address = 1 [(nanopb).max_size = 129];
+  Kind kind = 2;
+}
+
+// A LoRa node: its mesh, and its id there, in the form the mesh's stack
+// gives (RFC 0038 leaves it open: MeshCore's key or its prefix,
+// Meshtastic's node number)
+message ContactsNode {
+  enum Mesh {
+    MESHCORE = 0;
+    MESHTASTIC = 1;
+  }
+
+  Mesh mesh = 1;
+  string id = 2 [(nanopb).max_size = 65];
+}
+
+// A contact, as Get gives it and Put takes it, and as its file keeps it
+message ContactsContact {
+  uint32 id = 1;                  // Contacts' own; 0 for a new one, to Put
+  string first = 2 [(nanopb).max_size = 65];     // First name
+  string last = 3 [(nanopb).max_size = 65];      // Last name
+  string show_as = 4 [(nanopb).max_size = 65];   // vCard's NICKNAME: what
+                                                 // lists show
+  repeated ContactsNumber numbers = 5 [(nanopb).max_count = 8];
+  uint32 default_number = 6;      // Its index in numbers: the one called
+  repeated ContactsEmail emails = 7 [(nanopb).max_count = 4];
+  repeated ContactsNode nodes = 8 [(nanopb).max_count = 4];
+  bool favourite = 9;
+  string uid = 10 [(nanopb).max_size = 49];      // vCard's UID, made when
+                                                 // the contact is
+  int64 revision = 11;            // vCard's REV: the last change, in ms
+                                  // since 1970, UTC, by the device's
+                                  // clock; each change's later than the
+                                  // last
+}
+
+message ContactsListRequest {
+  // The last row of the page before, as it came: its id, favourite mark
+  // and name.  An id of 0 for the first page.
+  uint32 after = 1;
+  bool after_favourite = 2;
+  string after_name = 3 [(nanopb).max_size = 65];
+}
+
+// A row of the list
+message ContactsRow {
+  uint32 id = 1;
+  string name = 2 [(nanopb).max_size = 65];      // Show as; else the first
+                                                 // and last names; else
+                                                 // the default number, or
+                                                 // the first email address
+                                                 // or node
+  string number = 3 [(nanopb).max_size = 33];    // The default number, as
+                                                 // typed; empty for none
+  bool favourite = 4;
+}
+
+message ContactsPage {
+  repeated ContactsRow rows = 1 [(nanopb).max_count = 16];
+  bool more = 2;
+  uint32 count = 3;               // The contacts in all
+}
+
+message ContactsGetRequest {
+  uint32 id = 1;
+}
+
+message ContactsPut {
+  uint32 id = 1;
+  int64 revision = 2;             // Its revision now, for the next Put
+}
+
+message ContactsDeleteRequest {
+  uint32 id = 1;
+}
+
+message ContactsMatchRequest {
+  string number = 1 [(nanopb).max_size = 33];    // As it came or was typed
+}
+
+message ContactsMatch {
+  uint32 id = 1;                  // 0 for no contact
+  string name = 2 [(nanopb).max_size = 65];      // As a row's
+  bool more = 3;                  // Other contacts hold the number too:
+                                  // the app offers to merge them
+}
+
+// A call of the history
+message ContactsCall {
+  enum Direction {
+    IN = 0;
+    OUT = 1;
+  }
+
+  enum Result {
+    ANSWERED = 0;
+    MISSED = 1;                   // In, not answered
+    DECLINED = 2;                 // In, turned down by the owner
+    UNANSWERED = 3;               // Out, not answered
+  }
+
+  uint32 id = 1;                  // Contacts' own, never given again
+  string number = 2 [(nanopb).max_size = 33];    // As it came; empty when
+                                                 // hidden
+  uint32 contact = 3;             // The contact matched when it came, or
+                                  // now when that one is gone; 0 none
+  string name = 4 [(nanopb).max_size = 65];      // That contact's name now;
+                                                 // never kept on flash
+  Direction direction = 5;
+  Result result = 6;
+  int64 began = 7;                // Seconds since 1970, UTC, by the
+                                  // device's clock
+  uint32 seconds = 8;             // How long it lasted, once answered
+}
+
+message ContactsCallsRequest {
+  uint32 after = 1;               // The last id of the page before; 0 for
+                                  // the newest
+}
+
+message ContactsCalls {
+  repeated ContactsCall calls = 1 [(nanopb).max_count = 8];
+  bool more = 2;
+}
+
+message ContactsForgetRequest {
+  uint32 call = 1;                // The call; with all, none
+  bool all = 2;                   // Every call
+}
+
+// That contacts or calls changed, on the contacts topic: counts only, no
+// name, no number (RFC 0005).  Each count moves when its part changes,
+// and starts again from 1 when Contacts does: a reader reads again
+// whenever one differs from the last it saw.
+message ContactsChange {
+  option (pnut.topic) = "contacts";
+  option (pnut.depth) = 2;
+
+  uint32 contacts = 1;            // Moves when a contact changes
+  uint32 calls = 2;               // Moves when the call history changes
+}
+
+// The store's records (RFC 0038), each framed by its length and a
+// checksum: a folder's index is a head, then an entry for each of its
+// contacts; a month's file of calls is call records, appended.
+
+message ContactsIndexHead {
+  uint32 version = 1;             // The records' format, 1
+  string country = 2 [(nanopb).max_size = 5];    // The country code the
+                                                 // keys were made for:
+                                                 // another, and the index
+                                                 // is made again
+}
+
+message ContactsIndexEntry {
+  uint32 id = 1;
+  string name = 2 [(nanopb).max_size = 65];      // As a row's
+  string first = 3 [(nanopb).max_size = 65];
+  string last = 4 [(nanopb).max_size = 65];
+  string number = 5 [(nanopb).max_size = 33];    // The default, as typed
+  repeated fixed32 keys = 6 [(nanopb).max_count = 8];  // Its numbers'
+  bool favourite = 7;
+}
+
+message ContactsIndexRecord {
+  oneof kind {
+    ContactsIndexHead head = 1;
+    ContactsIndexEntry entry = 2;
+  }
+}
+
+message ContactsCallRecord {
+  oneof kind {
+    ContactsCall call = 1;        // Its name left empty
+    uint32 forget = 2;            // A call of this file forgotten
+  }
+}
