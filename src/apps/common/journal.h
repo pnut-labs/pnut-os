@@ -286,4 +286,19 @@ int journal_rewrite(FAR struct journal_s *j, journal_drop_t drop,
 
 int journal_write(FAR struct journal_s *j);
 
+/****************************************************************************
+ * Name: journal_save
+ *
+ * Description:
+ *   A small file of an app's written whole, as RFC 0011's whole files
+ *   are: as <path>.new, synced, then renamed over the old, so that a
+ *   reset leaves one or the other; its folders made if missing.
+ *
+ * Returned Value:
+ *   Zero (OK) or a negated errno.
+ *
+ ****************************************************************************/
+
+int journal_save(FAR const char *path, FAR const void *data, size_t len);
+
 #endif /* __PNUT_OS_APPS_COMMON_JOURNAL_H */

@@ -1079,3 +1079,48 @@ int journal_rewrite(FAR struct journal_s *j, journal_drop_t drop,
 
   return journal_write(j);
 }
+
+int journal_save(FAR const char *path, FAR const void *data, size_t len)
+{
+  char temp[JOURNAL_PATH_MAX];
+  int ret;
+  int fd;
+
+  if (strlen(path) + sizeof(JOURNAL_TEMP) > sizeof(temp))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  strlcpy(temp, path, sizeof(temp));
+  strlcat(temp, JOURNAL_TEMP, sizeof(temp));
+  ret = journal_mkdirs(path);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0)
+    {
+      return -errno;
+    }
+
+  ret = journal_writeall(fd, data, len);
+  if (ret == OK && fsync(fd) < 0)
+    {
+      ret = -errno;
+    }
+
+  close(fd);
+  if (ret == OK && rename(temp, path) < 0)
+    {
+      ret = -errno;
+    }
+
+  if (ret < 0)
+    {
+      unlink(temp);
+    }
+
+  return ret;
+}
