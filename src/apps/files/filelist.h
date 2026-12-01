@@ -160,7 +160,10 @@ int files_details(FAR struct files_s *f, uint16_t first, uint8_t count);
  * Description:
  *   The calls above, on one of the loop's workers: done is called on the
  *   loop with what the call returned.  One job at a time: until done
- *   runs, the loop leaves the listing alone.
+ *   runs, the loop leaves the listing alone, but for its names during a
+ *   details job, which writes the page alone: files_name(),
+ *   files_row_name() and files_join() may be called meanwhile.  The loop
+ *   needs a worker, with a stack of 6 KB as Data's has, for FAT.
  *
  * Returned Value:
  *   Zero (OK); -EBUSY while a job runs, or when the queue is full;

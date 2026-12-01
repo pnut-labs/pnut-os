@@ -184,11 +184,15 @@ static void test_files_details(void **state)
 {
   FAR struct files_s *f = *state;
   FAR const struct files_detail_s *d;
+  FAR struct files_s *copy;
   char path[FILES_PATH_MAX + 64];
 
   card();
   assert_int_equal(files_list(f, g_dir), 0);
   assert_null(files_detail(f, 0));
+  copy = malloc(sizeof(*copy));
+  assert_non_null(copy);
+  memcpy(copy, f, sizeof(*f));
 
   /* A page from the fourth: as many as there are */
 
@@ -196,6 +200,15 @@ static void test_files_details(void **state)
   assert_int_equal(f->first, 3);
   assert_int_equal(f->npage, 4);
   assert_null(files_detail(f, 2));
+
+  /* The names as they were: the loop may read them meanwhile */
+
+  assert_string_equal(f->path, copy->path);
+  assert_int_equal(f->count, copy->count);
+  assert_int_equal(f->used, copy->used);
+  assert_memory_equal(f->entries, copy->entries, sizeof(f->entries));
+  assert_memory_equal(f->names, copy->names, sizeof(f->names));
+  free(copy);
 
   d = files_detail(f, 4);         /* README.txt */
   assert_non_null(d);
