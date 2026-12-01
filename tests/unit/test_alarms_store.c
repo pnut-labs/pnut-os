@@ -614,6 +614,83 @@ static void test_alarms_file(FAR void **state)
   alarms_store_deinit(&store);
 }
 
+/* Off for two hours, after a power loss: the clock starts at the time
+ * kept, and the first reading steps it on.  What was counted down, or
+ * snoozed, or rang, before the restart does not move with that step: it
+ * came due while the phone was off, and is missed; a ring whose 10
+ * minutes ended long ago too.  A restart soon after keeps a ring ringing.
+ */
+
+static void test_alarms_off(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct alarms_store_s back;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  struct seen_s s2;
+  pnut_alarm_t a;
+  FAR uint8_t *buf;
+  size_t size;
+  int len;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = timer_alarm(CLOCK, 1, T0 + 5000);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 2, 13 * 60, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 3, 13 * 60 + 1, 0);
+  a.snooze = 5;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, T0 + 3600);
+  assert_int_equal(alarms_snooze(&store, CLOCK, 2, 0, T0 + 3600), 0);
+  alarms_due(&store, &utc, T0 + 3660);
+  assert_true(alarms_find(&store, CLOCK, 3)->ringing);
+
+  size = alarms_file_max(&store);
+  buf  = malloc(size);
+  assert_non_null(buf);
+  len = alarms_encode(&store, buf, size);
+  assert_true(len > 0);
+
+  /* Restarted at once: the ring goes on */
+
+  store_new(&back, &s2, 0);
+  assert_int_equal(alarms_decode(&back, buf, len), 3);
+  alarms_due(&back, &utc, T0 + 3700);
+  assert_int_equal(s2.count, 0);
+  assert_true(alarms_ringing(&back));
+
+  /* The first reading: two hours on */
+
+  alarms_clock(&back, 7200, &utc, T0 + 10900);
+  alarms_due(&back, &utc, T0 + 10900);
+  assert_int_equal(s2.count, 3);
+  assert_int_equal(s2.what[0], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_int_equal(s2.id[0], 1);
+  assert_int_equal(s2.due[0], T0 + 5000);
+  assert_int_equal(s2.what[1], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_int_equal(s2.id[1], 2);
+  assert_int_equal(s2.what[2], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_int_equal(s2.id[2], 3);
+  assert_false(alarms_ringing(&back));
+  assert_int_equal(alarms_wake(&back), 0);
+
+  /* Not restarted: the same step moves them, as counted in this run */
+
+  alarms_clock(&store, 7200, &utc, T0 + 10900);
+  alarms_due(&store, &utc, T0 + 10900);
+  assert_true(alarms_find(&store, CLOCK, 3)->ringing);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next, T0 + 12200);
+  assert_int_equal(alarms_find(&store, CLOCK, 2)->until, T0 + 11100);
+
+  free(buf);
+  alarms_store_deinit(&back);
+  alarms_store_deinit(&store);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -629,6 +706,7 @@ int main(void)
     cmocka_unit_test(test_alarms_unanswered),
     cmocka_unit_test(test_alarms_limit),
     cmocka_unit_test(test_alarms_file),
+    cmocka_unit_test(test_alarms_off),
   };
 
   return cmocka_run_group_tests_name("alarms_store", tests, NULL, NULL);

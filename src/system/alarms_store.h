@@ -66,6 +66,15 @@ typedef CODE void (*alarms_event_t)(FAR void *arg,
 struct alarms_store_s
 {
   FAR pnut_alarm_t *alarms;       /* Sorted by app, then id */
+
+  /* For each, whether its times were taken by this run's clock (set,
+   * snoozed or gone off since the store was read), so that a step of
+   * the clock moves them.  Not kept in the file: after a power loss the
+   * clock starts behind, and its first step is the time the phone was
+   * off, which a time read back must not move with.
+   */
+
+  FAR uint8_t *moves;
   uint16_t count;
   uint16_t max;
   bool changed;                   /* Since the file was last written */
@@ -139,8 +148,8 @@ void alarms_due(FAR struct alarms_store_s *store,
                 FAR const struct pnut_tz_s *tz, int64_t now);
 
 /* The clock stepped (step seconds; 0 for a change of the zone): timers'
- * and snoozes' times move with it; wall times follow the zone.  Then call
- * alarms_due().
+ * and snoozes' times, and a ring's start, taken in this run move with it;
+ * wall times follow the zone.  Then call alarms_due().
  */
 
 void alarms_clock(FAR struct alarms_store_s *store, int64_t step,

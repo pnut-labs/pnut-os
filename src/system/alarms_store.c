@@ -92,9 +92,24 @@ static void alarms_drop(FAR struct alarms_store_s *store, uint16_t i)
 {
   memmove(&store->alarms[i], &store->alarms[i + 1],
           (store->count - i - 1) * sizeof(store->alarms[0]));
+  memmove(&store->moves[i], &store->moves[i + 1], store->count - i - 1);
   store->count--;
   memset(&store->alarms[store->count], 0, sizeof(store->alarms[0]));
+  store->moves[store->count] = 0;
   store->changed = true;
+}
+
+/* Put an alarm at i, the others moved on */
+
+static void alarms_insert(FAR struct alarms_store_s *store, uint16_t i,
+                          FAR const pnut_alarm_t *alarm, uint8_t moves)
+{
+  memmove(&store->alarms[i + 1], &store->alarms[i],
+          (store->count - i) * sizeof(store->alarms[0]));
+  memmove(&store->moves[i + 1], &store->moves[i], store->count - i);
+  store->alarms[i] = *alarm;
+  store->moves[i]  = moves;
+  store->count++;
 }
 
 /****************************************************************************
@@ -227,9 +242,10 @@ static bool alarms_go_off(FAR struct alarms_store_s *store, uint16_t i,
       alarm->next = alarms_next(alarm, tz, now > due ? now : due);
     }
 
-  alarm->rang    = now;
-  alarm->snoozed = 0;
-  store->changed = true;
+  alarm->rang     = now;
+  alarm->snoozed  = 0;
+  store->moves[i] = 1;
+  store->changed  = true;
 
   if (!late && alarm->kind == PNUT_ALARM_KIND_RING)
     {
@@ -259,13 +275,22 @@ int alarms_store_init(FAR struct alarms_store_s *store, uint16_t max,
   store->event  = event;
   store->arg    = arg;
   store->alarms = calloc(store->max, sizeof(store->alarms[0]));
-  return store->alarms != NULL ? OK : -ENOMEM;
+  store->moves  = calloc(store->max, 1);
+  if (store->alarms == NULL || store->moves == NULL)
+    {
+      alarms_store_deinit(store);
+      return -ENOMEM;
+    }
+
+  return OK;
 }
 
 void alarms_store_deinit(FAR struct alarms_store_s *store)
 {
   free(store->alarms);
+  free(store->moves);
   store->alarms = NULL;
+  store->moves  = NULL;
   store->count  = 0;
 }
 
@@ -431,7 +456,8 @@ int alarms_put(FAR struct alarms_store_s *store,
         }
 
       *alarm = copy;
-      store->changed = true;
+      store->moves[i] = 1;
+      store->changed  = true;
       return OK;
     }
 
@@ -445,10 +471,7 @@ int alarms_put(FAR struct alarms_store_s *store,
       return -ENOMEM;
     }
 
-  memmove(&store->alarms[i + 1], &store->alarms[i],
-          (store->count - i) * sizeof(store->alarms[0]));
-  store->alarms[i] = copy;
-  store->count++;
+  alarms_insert(store, i, &copy, 1);
   store->changed = true;
   return OK;
 }
@@ -560,6 +583,7 @@ int alarms_snooze(FAR struct alarms_store_s *store, FAR const char *app,
   alarm->ringing = false;
   alarm->until   = now + (int64_t)minutes * 60;
   alarm->snoozed++;
+  store->moves[alarm - store->alarms] = 1;
   store->changed = true;
   alarms_tell(store, alarm, PNUT_ALARM_EVENT_WHAT_SNOOZED, alarm->rang);
   return OK;
@@ -584,11 +608,15 @@ void alarms_due(FAR struct alarms_store_s *store,
 
       if (alarm->ringing)
         {
-          /* Nobody answers: a snooze, while one is left; then missed */
+          /* Nobody answers: a snooze, while one is left; then missed.  A
+           * ring whose end is long past (read back after the phone was
+           * off) is missed at once.
+           */
 
           if (now - alarm->rang >= ALARMS_RING)
             {
-              if (alarm->snooze != 0 && alarm->snoozed < ALARMS_SNOOZES)
+              if (alarm->snooze != 0 && alarm->snoozed < ALARMS_SNOOZES &&
+                  now - alarm->rang - ALARMS_RING <= ALARMS_LATE)
                 {
                   alarms_snooze(store, alarm->app, alarm->id, 0, now);
                 }
@@ -610,10 +638,11 @@ void alarms_due(FAR struct alarms_store_s *store,
             }
           else
             {
-              alarm->until   = 0;
-              alarm->rang    = now;
-              alarm->ringing = true;
-              store->changed = true;
+              alarm->until    = 0;
+              alarm->rang     = now;
+              alarm->ringing  = true;
+              store->moves[i] = 1;
+              store->changed  = true;
               alarms_tell(store, alarm, PNUT_ALARM_EVENT_WHAT_DUE, due);
             }
         }
@@ -644,22 +673,25 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
     {
       alarm = &store->alarms[i];
 
-      /* Times counted down move with the clock: the time to go stays */
+      /* Times counted down in this run move with the clock: the time to
+       * go stays
+       */
 
-      if (step != 0 && alarm->countdown && alarm->next != 0)
+      if (step != 0 && store->moves[i] && alarm->countdown &&
+          alarm->next != 0)
         {
           alarm->at     += step;
           alarm->next   += step;
           store->changed = true;
         }
 
-      if (step != 0 && alarm->until != 0)
+      if (step != 0 && store->moves[i] && alarm->until != 0)
         {
           alarm->until  += step;
           store->changed = true;
         }
 
-      if (step != 0 && alarm->ringing)
+      if (step != 0 && store->moves[i] && alarm->ringing)
         {
           alarm->rang   += step;
           store->changed = true;
@@ -806,6 +838,7 @@ int alarms_decode(FAR struct alarms_store_s *store, FAR const uint8_t *buf,
     }
 
   memset(store->alarms, 0, store->max * sizeof(store->alarms[0]));
+  memset(store->moves, 0, store->max);
   store->count = 0;
   count  = (uint16_t)(buf[6] | buf[7] << 8);
   stream = pb_istream_from_buffer(buf + ALARMS_HEADER, len - ALARMS_HEADER);
@@ -829,10 +862,7 @@ int alarms_decode(FAR struct alarms_store_s *store, FAR const uint8_t *buf,
           continue;
         }
 
-      memmove(&store->alarms[at + 1], &store->alarms[at],
-              (store->count - at) * sizeof(store->alarms[0]));
-      store->alarms[at] = alarm;
-      store->count++;
+      alarms_insert(store, at, &alarm, 0);
     }
 
   store->changed = false;
