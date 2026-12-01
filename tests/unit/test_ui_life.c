@@ -5599,6 +5599,115 @@ static void test_start_unanswered(void **state)
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
 }
 
+/****************************************************************************
+ * Name: test_page_own_owed
+ *
+ * Description:
+ *   A page the app's own new list asks for, as its Show or its Rows is
+ *   drawn, is owed like any other (the owner, L56): the Show or the Rows
+ *   answers what was owed before it, not that page.  Unanswered, "Waiting
+ *   for Notes…" comes 3 s after it was asked.
+ ****************************************************************************/
+
+/* Six rows of forty: the list asks the next page at once */
+
+static void show_six(void)
+{
+  static pnut_ui_show_request_t in;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  strcpy(in.title, "Inbox");
+  in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+  in.content.list.count = 40;
+  in.content.list.rows_count = 6;
+  for (i = 0; i < 6; i++)
+    {
+      in.content.list.rows[i].id = i + 1;
+      snprintf(in.content.list.rows[i].title,
+               sizeof(in.content.list.rows[i].title), "Row %d", i);
+    }
+
+  app_send_show(&g_app, &in);
+}
+
+/* Three rows from 20: the focus, at 19, still near the end */
+
+static void rows_three(void)
+{
+  static pnut_ui_rows_request_t in;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  in.first = 20;
+  in.rows_count = 3;
+  for (i = 0; i < 3; i++)
+    {
+      in.rows[i].id = 21 + i;
+      snprintf(in.rows[i].title, sizeof(in.rows[i].title), "Row %d",
+               20 + i);
+    }
+
+  app_send_rows(&g_app, &in);
+}
+
+static int g_pages_asked;
+
+static void count_pages(void)
+{
+  int i;
+
+  g_pages_asked = 0;
+  for (i = 0; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_PAGE_TAG)
+        {
+          g_pages_asked++;
+        }
+    }
+}
+
+static void test_page_own_owed(void **state)
+{
+  static const struct step_s shown[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_six },                     /* Asks the page from 6 */
+    { 180 + T_BUSY, count_pages },
+    { 190 + T_BUSY, look_busy },
+    { 300 + T_BUSY, NULL },
+  };
+
+  static const struct step_s rows[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_long },
+    { 700, down19 },                      /* Asks the page from 20 */
+    { 800, rows_three },                  /* Answers; asks from 23 */
+    { 900 + T_BUSY, count_pages },
+    { 910 + T_BUSY, look_busy },
+    { 1000 + T_BUSY, NULL },
+  };
+
+  run(shown, 7);
+  assert_int_equal(g_pages_asked, 1);
+  assert_string_equal(g_top, "opening");
+  assert_string_equal(g_busy, "Waiting for Notes\xe2\x80\xa6");
+
+  g_busy[0] = '\0';
+  run(rows, 9);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_pages_asked, 2);
+  assert_string_equal(g_top, "opening");
+  assert_string_equal(g_busy, "Waiting for Notes\xe2\x80\xa6");
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5713,6 +5822,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_page_own_owed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_start_unanswered, setup, teardown),
     cmocka_unit_test_setup_teardown(test_taken_off_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_stopped_clears, setup, teardown),

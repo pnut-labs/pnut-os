@@ -100,6 +100,8 @@ struct host_app_s
   FAR struct pnut_timer_s *due;   /* Its Open's deadline, or its Stop's */
   FAR struct pnut_timer_s *owe;   /* An answer owed: Back, a page, Shown,
                                    * its first screen */
+  bool paged;                     /* A page asked while a Show or Rows of
+                                   * its was drawn: owed afresh */
   FAR struct pnut_timer_s *stall; /* Events waiting with no credit */
   uint8_t wait;                   /* What the UI's Busy says */
   bool closed;                    /* The owner closed it: its place is

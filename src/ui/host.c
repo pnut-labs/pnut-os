@@ -1351,14 +1351,19 @@ static void host_show(FAR struct pnut_ui_server_s *server,
     }
 
   /* Only a Show drawn answers what is owed: one refused leaves the times
-   * running
+   * running.  A page its new list asks is owed afresh (the owner, L56).
    */
 
   host_draw_begin(app, in->now, in->quiet);
+  app->paged = false;
   ret = app_show(h->ui, in);
   if (ret == 0)
     {
       host_unowe(app);            /* Answered */
+      if (app->paged)
+        {
+          host_owe(app);
+        }
     }
 
   host_draw_end(app);
@@ -1411,14 +1416,20 @@ static void host_rows(FAR struct pnut_ui_server_s *server,
   if (app != NULL)
     {
       /* Only a page taken answers the page owed (the owner, 2026-11-22,
-       * as for Show): one dropped leaves the times running
+       * as for Show): one dropped leaves the times running.  The next
+       * page the list then asks is owed afresh (L56).
        */
 
       host_draw_begin(app, false, false);
+      app->paged = false;
       ret = app_rows(h->ui, in);
       if (ret > 0)
         {
           host_unowe(app);        /* Answered */
+          if (app->paged)
+            {
+              host_owe(app);
+            }
         }
 
       host_draw_end(app);
@@ -2194,6 +2205,7 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
         ev->kind.input.action == PNUT_UI_INPUT_ACTION_BACK)))
     {
       host_owe(app);
+      app->paged |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG;
     }
 
   host_flush(app);
