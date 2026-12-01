@@ -57,6 +57,10 @@ static void host_got(FAR struct pnut_services_client_s *client, int status,
                      FAR const pnut_service_state_t *out,
                      FAR const pnut_error_t *err, FAR void *arg);
 static void host_resume_forget(FAR struct host_s *h, FAR const char *id);
+static void host_failed(FAR struct host_s *h,
+                        FAR const struct host_app_s *app,
+                        FAR const char *id,
+                        FAR const struct manifest_s *manifest);
 
 /* The app whose connection a request comes from, or NULL */
 
@@ -599,7 +603,10 @@ static void host_one_warm(FAR struct host_s *h)
     }
 }
 
-/* No Open since the app was started: stopped, its Busy off */
+/* No Open since the app was started: stopped, its Busy off.  Its Start
+ * not answered either, it could not be opened, as when that Start's call
+ * times out (the owner, L55), whichever of the two comes first.
+ */
 
 static void host_open_due(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
@@ -612,6 +619,11 @@ static void host_open_due(FAR struct pnut_loop_s *loop,
     {
       pnut_log(&h->ui->module, PNUT_LOG_WARNING, "app %s did not open",
                app->id);
+      if (!app->answered)
+        {
+          host_failed(h, app, app->id, &app->manifest);
+        }
+
       host_stop_slot(app);
       host_end(app);
     }
@@ -1534,11 +1546,13 @@ static void host_failed(FAR struct host_s *h,
 }
 
 /* Service states answered a Start, which may be late (it answers when
- * NxInit does): a failure of the app it started, found by its Start's
- * number, if still opening and not connected, says it could not be opened.
- * Refused, the app has no task: its slot is free.  Not answered by the
- * Open's deadline, its task may run, never to open: it is stopped as at
- * that deadline, its slot kept until the task is gone (the owner, L55).
+ * NxInit does), for the app it started, found by its Start's number.  A
+ * failure, if the app is still opening and not connected, says it could
+ * not be opened.  Not answered by the Open's deadline, its task may run,
+ * never to open: it is stopped as at that deadline, its slot kept until
+ * the task is gone (the owner, L55).  Any other failure (refused, or the
+ * call lost with the connection) frees its slot at once: no task is known
+ * to run.
  */
 
 static void host_started(FAR struct pnut_services_client_s *client,
@@ -1553,6 +1567,15 @@ static void host_started(FAR struct pnut_services_client_s *client,
 
   if (status == PNUT_STATUS_OK)
     {
+      for (i = 0; i < HOST_APPS; i++)
+        {
+          if (h->slots[i].start == start &&
+              h->slots[i].state != HOST_FREE)
+            {
+              h->slots[i].answered = true;
+            }
+        }
+
       return;
     }
 
@@ -1597,6 +1620,7 @@ static int host_launch(FAR struct host_app_s *app, FAR const char *id,
   app->state    = HOST_OPENING;
   app->manifest = *manifest;
   app->start    = ++h->starts;
+  app->answered = false;
   strlcpy(app->id, id, sizeof(app->id));
 
   memset(&in, 0, sizeof(in));

@@ -5560,7 +5560,9 @@ static void test_launch_fails_stops(void **state)
  *   A Start Service states never answers, past the Open's deadline, acts
  *   as that deadline does (the owner, L55): Service states is asked to
  *   stop the app's task, its slot is kept until the task is gone, and
- *   "Couldn't open Notes" is shown.
+ *   "Couldn't open Notes" is shown.  So too when the Open's deadline
+ *   comes first, as when another call left the services' timer behind
+ *   it: here an earlier tile's Start timing out.
  ****************************************************************************/
 
 static int g_state_later;
@@ -5582,6 +5584,14 @@ static void test_start_unanswered(void **state)
     { 300 + T_OPEN, NULL },
   };
 
+  static const struct step_s two[] =
+  {
+    { 20, tile_notes },
+    { 60, tile_todo },                    /* Notes cancelled */
+    { 160 + T_OPEN, look_failed },
+    { 260 + T_OPEN, NULL },
+  };
+
   FAR const char *out;
 
   g_start_late = 60000;                   /* Never, in this run */
@@ -5597,6 +5607,15 @@ static void test_start_unanswered(void **state)
   assert_int_equal(g_state_later, HOST_FREE);
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
+
+  g_stops = 0;
+  g_busy[0] = '\0';
+  g_manifest_name = "Todo";
+  write_manifest(TODO, "reminders", 2, g_two);
+  run(two, 4);
+  assert_int_equal(g_stops, 2);           /* Notes', then Todo's */
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Todo");
 }
 
 /****************************************************************************

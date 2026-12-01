@@ -96,6 +96,7 @@ struct host_app_s
                                    * takes the full refresh */
   uint32_t order;                 /* When it was last open */
   uint32_t start;                 /* Its Start's, which its answer names */
+  bool answered;                  /* Its Start answered OK */
   FAR struct pnut_timer_s *busy;  /* Nothing drawn: the UI's Busy */
   FAR struct pnut_timer_s *due;   /* Its Open's deadline, or its Stop's */
   FAR struct pnut_timer_s *owe;   /* An answer owed: Back, a page, Shown,
