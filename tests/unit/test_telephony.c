@@ -172,6 +172,7 @@ struct tel_test_s
   int probes2;                    /* AT&D2 on channel 2 */
   bool dialing;                   /* ATD taken, CONNECT not yet sent */
   uint64_t connect_at;            /* When CONNECT goes */
+  int connect_ms;                 /* After the dial; 0 for 300 */
   int dials;
   int hangups;
   int at_during_dial;             /* AT channel commands while dialing */
@@ -202,6 +203,11 @@ struct tel_test_s
 
   bool calls;                     /* The calls' run */
   bool emergency;                 /* or the emergency number's */
+  bool data_call;                 /* or a call against mobile data's dial */
+  bool data_later;                /* Data wanted once a call rings */
+  uint64_t mark;                  /* A step's start */
+  int dials_at;                   /* Channel 2's dials and probes then */
+  int probes_at;
   struct pnut_services_server_s services;
   bool serving;
   FAR const char *who;            /* The caller's program; NULL: a shell */
@@ -787,7 +793,8 @@ static void tel_test_data(FAR struct tel_test_s *t, FAR const uint8_t *p,
            */
 
           t->dialing    = true;
-          t->connect_at = pnut_now() + 300;
+          t->connect_at = pnut_now() +
+                          (t->connect_ms > 0 ? t->connect_ms : 300);
           tel_test_say(t, "+CEREG: 1");
         }
     }
@@ -1637,6 +1644,139 @@ static void tel_test_emergency_tick(FAR struct tel_test_s *t,
   t->cstep++;
 }
 
+/* A call against mobile data's dial: the Phone app dials while channel
+ * 2 dials (its CONNECT slow); or, data_later, data is wanted while a call
+ * rings here.  The call ends; data dials then.
+ */
+
+static void tel_test_data_call_tick(FAR struct tel_test_s *t,
+                                    FAR struct pnut_loop_s *loop)
+{
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:
+        if (!t->data_later)
+          {
+            /* Channel 2 dials: the Phone app too.  Data's next dial
+             * connects at once
+             */
+
+            if (!t->dialing)
+              {
+                return;
+              }
+
+            t->connect_ms = 0;
+            t->mark       = pnut_now();
+            t->dials_at   = t->dials;
+            t->probes_at  = t->probes2;
+            t->who        = "org.pnut.phone";
+            tel_test_dial(t, "+15550100");
+            t->cstep = 1;
+            return;
+          }
+
+        /* Registered, data not wanted yet: a call rings here */
+
+        if (!t->was_on || t->calls_seen == 0 ||
+            t->info.registration != PNUT_TELEPHONY_INFO_REGISTRATION_HOME)
+          {
+            return;
+          }
+
+        assert_int_equal(t->dials, 0);
+        tel_test_ring(t, "+15550123", true);
+        t->cstep = 5;
+        return;
+
+      case 1:                     /* ATD long before CONNECT would come */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (strstr(t->commands, "ATD+15550100;") == NULL)
+          {
+            return;
+          }
+
+        assert_true(pnut_now() - t->mark < 2000);
+        assert_int_equal(t->at_during_dial, 0);
+        assert_true(t->hangups >= 1);
+        assert_int_equal(t->tel.data.fails, 0);
+        break;
+
+      case 2:                     /* Ringing there: answered there */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ALERTING)
+          {
+            return;
+          }
+
+        t->call_stat = 0;
+        t->mark      = pnut_now();
+        break;
+
+      case 3:                     /* A while in the call: no dial */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE ||
+            pnut_now() - t->mark < 1500)
+          {
+            return;
+          }
+
+        assert_int_equal(t->dials, t->dials_at);
+        assert_int_equal(t->probes2, t->probes_at);
+        assert_false(t->dialing);
+        tel_test_hang_up(t, t->call.id);
+        t->cstep = 7;
+        return;
+
+      case 5:                     /* Ringing here: data wanted now */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_INCOMING)
+          {
+            return;
+          }
+
+        data_want(&t->tel.data, true, "");
+        t->mark = pnut_now();
+        break;
+
+      case 6:                     /* A while, the call read: no dial */
+        if (pnut_now() - t->mark < 1500)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+        assert_int_equal(t->dials, 0);
+        assert_int_equal(t->probes2, 0);
+        assert_int_equal(t->info.data, PNUT_TELEPHONY_INFO_DATA_CONNECTING);
+        t->dials_at = 0;
+        t->who      = "ui";
+        tel_test_hang_up(t, t->call.id);
+        break;
+
+      case 7:                     /* Ended: data dials once, and is up */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->info.data != PNUT_TELEPHONY_INFO_DATA_DATA_ON)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+        assert_int_equal(t->dials, t->dials_at + 1);
+        assert_int_equal(t->tel.data.fails, 0);
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
 static void tel_test_tick(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -1660,6 +1800,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->data_wifi)
     {
       tel_test_wifi_tick(t, loop);
+      return;
+    }
+
+  if (t->data_call)
+    {
+      tel_test_data_call_tick(t, loop);
       return;
     }
 
@@ -1800,7 +1946,7 @@ static int tel_test_start(FAR struct pnut_module_s *module,
       assert_int_equal(pnut_airplane_mode_publish(t->airplanes, &msg), 0);
     }
 
-  if (t->data)
+  if (t->data && !t->data_later)
     {
       data_want(&t->tel.data, true, t->apn != NULL ? t->apn : "");
     }
@@ -1993,6 +2139,13 @@ static int tel_test_run(FAR struct tel_test_s *t)
   pnut_loop_defaults(&config);
   config.rundir = t->dir;
   config.finish = 10000;
+
+  /* The program's (main.c: 4 more of each), and the test's own on the
+   * same loop: Board, its services, its client and readers
+   */
+
+  config.fds    = CONFIG_PNUT_LIB_FDS + 8;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 8;
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
   bconfig.path = t->path;
@@ -2974,6 +3127,47 @@ static void test_telephony_emergency(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_data_call
+ *
+ * Description:
+ *   A call needs the AT channel, which mobile data's dial holds until
+ *   CONNECT: the Phone app dials while channel 2 dials, CONNECT slow.  The
+ *   data dial is given up at once, channel 2 hung up before anything goes
+ *   on the AT channel, with no failure counted; ATD reaches the modem
+ *   within a moment.  No data dial while the call is under way; one once
+ *   it ended, and data comes up.  Data wanted while a call rings here:
+ *   no dial until the call is declined.
+ *
+ ****************************************************************************/
+
+static void test_telephony_data_call(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls      = true;
+  t->data       = true;
+  t->data_call  = true;
+  t->connect_ms = 10000;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 8);
+  assert_int_equal(t->dials, 2);
+  assert_int_equal(t->link_starts, 1);
+  tel_test_free(t);
+
+  t = tel_test_new();
+  t->calls      = true;
+  t->data       = true;
+  t->data_call  = true;
+  t->data_later = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 8);
+  assert_int_equal(t->dials, 1);
+  assert_int_equal(t->link_starts, 1);
+  assert_non_null(strstr(t->commands, "AT+CHUP;"));
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -3003,6 +3197,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_apn),
     cmocka_unit_test(test_telephony_data_fail),
     cmocka_unit_test(test_telephony_data_stop),
+    cmocka_unit_test(test_telephony_data_call),
     cmocka_unit_test(test_telephony_calls),
     cmocka_unit_test(test_telephony_emergency),
   };

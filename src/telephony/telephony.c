@@ -3889,13 +3889,20 @@ static int tel_call_command(FAR void *arg, FAR const char *command,
                             at_done_t done, FAR void *done_arg)
 {
   FAR struct telephony_s *tel = arg;
+  int ret;
 
   if (tel->step != STEP_ON)
     {
       return -ENODEV;
     }
 
-  return at_command(&tel->at, command, prefix, timeout, 0, done, done_arg);
+  /* Calls first: a data dial that holds the AT channel is given up, once
+   * the command waits there
+   */
+
+  ret = at_command(&tel->at, command, prefix, timeout, 0, done, done_arg);
+  data_yield(&tel->data);
+  return ret;
 }
 
 static void tel_call_changed(FAR void *arg,
@@ -3990,7 +3997,8 @@ static bool tel_data_idle(FAR void *arg)
 {
   FAR struct telephony_s *tel = arg;
 
-  return tel->step == STEP_ON && at_idle(&tel->at);
+  return tel->step == STEP_ON && at_idle(&tel->at) &&
+         !call_busy(&tel->call);
 }
 
 static void tel_data_apn_done(FAR void *arg, int result,
