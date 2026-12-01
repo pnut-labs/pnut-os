@@ -276,6 +276,25 @@ static void states_announce(FAR struct states_s *states,
 }
 
 /****************************************************************************
+ * Name: states_tell
+ *
+ * Description:
+ *   Publish a state and task of a service's, kept as what the topic
+ *   carried last about it.
+ *
+ ****************************************************************************/
+
+static void states_tell(FAR struct states_s *states,
+                        FAR struct states_service_s *service, uint8_t state,
+                        pid_t pid)
+{
+  service->told       = true;
+  service->told_state = state;
+  service->told_pid   = pid;
+  states_announce(states, service->name, state, pid);
+}
+
+/****************************************************************************
  * Name: states_publish
  *
  * Description:
@@ -284,9 +303,9 @@ static void states_announce(FAR struct states_s *states,
  ****************************************************************************/
 
 static void states_publish(FAR struct states_s *states,
-                           FAR const struct states_service_s *service)
+                           FAR struct states_service_s *service)
 {
-  states_announce(states, service->name, service->state, service->pid);
+  states_tell(states, service, service->state, service->pid);
 }
 
 /****************************************************************************
@@ -503,12 +522,13 @@ static void states_ready_check(FAR struct states_s *states)
  *   A line "<service> <state> <pid>" of NxInit's, as a list's line or an
  *   event's: changes are published once a whole list has come.  A change
  *   Who's lookup made and held is published with the line, though the
- *   line is the same; one that differs is published as itself, after
- *   what Who found when that is early and the line has another task, or
- *   none.  Either way the service is held no more, but for a start held
- *   on a whole watch, which a line with another task, or none, leaves as
- *   it is: that line is older, and is published as it is, unless it is
- *   the same as the last NxInit showed.
+ *   line is the same; one that differs is published as itself, unless the
+ *   topic carried the same last, after what Who found when that is early
+ *   and the line has another task, or none.  Either way the service is
+ *   held no more, but for a start held on a whole watch, which a line
+ *   with another task, or none, leaves as it is: that line is older, and
+ *   is published as it is, unless it is the same as the last NxInit
+ *   showed.
  *
  ****************************************************************************/
 
@@ -581,8 +601,7 @@ static void states_update(FAR struct states_s *states, FAR char *line)
         {
           service->shown     = (uint8_t)state;
           service->shown_pid = (pid_t)pid;
-          states_announce(states, service->name, (uint8_t)state,
-                          (pid_t)pid);
+          states_tell(states, service, (uint8_t)state, (pid_t)pid);
         }
 
       return;
@@ -603,9 +622,15 @@ static void states_update(FAR struct states_s *states, FAR char *line)
           states_publish(states, service);
         }
 
+      /* The table may have held what Who found, unpublished: a line the
+       * same as the topic carried last is not published again (L54)
+       */
+
       service->state = state;
       service->pid   = (pid_t)pid;
-      if (states->listed)
+      if (states->listed &&
+          (!service->told || service->told_state != state ||
+           service->told_pid != (pid_t)pid))
         {
           states_publish(states, service);
         }

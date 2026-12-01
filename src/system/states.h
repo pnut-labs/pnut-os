@@ -145,6 +145,15 @@ struct states_service_s
 
   uint8_t shown;                  /* pnut_service_state_state_t */
   pid_t shown_pid;
+
+  /* The state and task the services topic carried last about the
+   * service, once it has: not the table, which may hold what Who found,
+   * unpublished, or what the first list showed, never published
+   */
+
+  bool told;
+  uint8_t told_state;             /* pnut_service_state_state_t */
+  pid_t told_pid;
 };
 
 enum states_command_e

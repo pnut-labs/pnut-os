@@ -140,6 +140,13 @@ struct fixture_s
   FAR const char *older;
   CODE void (*later)(FAR struct fixture_s *f);
 
+  /* The state and task of a line about "late" published before the watch
+   * is lost
+   */
+
+  FAR const char *told;
+  int told_pid;
+
   /* The services topic, for a test that reads it: the first messages,
    * and how many came
    */
@@ -2772,8 +2779,8 @@ static void who_unwatched(FAR struct fixture_s *f)
   f->then  = list_then;
 }
 
-/* The watch lost, and the new list to be held back.  The wait to watch
- * again is made long enough for a step to come in it.
+/* The watch lost, and the new list to be held back; then f->after.  The
+ * wait to watch again is made long enough for a step to come in it.
  */
 
 static void watch_lost(FAR struct fixture_s *f)
@@ -2785,7 +2792,7 @@ static void watch_lost(FAR struct fixture_s *f)
   f->states.backoff = 500;
   assert_int_equal(write(f->fake.wake[1], "k", 1), 1);
   f->until = unwatched;
-  f->then  = who_unwatched;
+  f->then  = f->after;
 }
 
 static void test_states_who_unwatched(void **state)
@@ -2799,6 +2806,7 @@ static void test_states_who_unwatched(void **state)
   fixture_read(&f);
 
   f.list  = "ok 2\nconsole ready 7\nlate starting 12\n";
+  f.after = who_unwatched;
   f.until = listed;
   f.then  = watch_lost;
   fixture_run(&f);
@@ -2821,6 +2829,7 @@ static void test_states_who_unwatched(void **state)
   fixture_read(&f);
 
   f.list  = "ok 2\nconsole ready 7\nlate stopped 0\n";
+  f.after = who_unwatched;
   f.until = listed;
   f.then  = watch_lost;
   fixture_run(&f);
@@ -3272,6 +3281,238 @@ static void test_states_who_repeated(void **state)
 }
 
 /****************************************************************************
+ * Name: test_states_who_relisted_same
+ *
+ * Description:
+ *   After a lost watch, a line of the new list the same as the services
+ *   topic carried last about its service is not published again (the
+ *   owner's answer L54), as for L48's older lines.  "late" restarting is
+ *   published; a start Who finds while the new list is read, or while no
+ *   watch is open, is held, and the list's line, restarting again,
+ *   differs from the start in the table but not from the topic.  The
+ *   table takes the line all the same, and the watch's line about the
+ *   start publishes it.  What the topic carried is what was published,
+ *   not what the table had: a state only a first list showed was not (C
+ *   of test_states_who_relisted).  A start Who found before the loss is
+ *   published early, just before the line (L37), which then differs from
+ *   what the topic carried last, and is published too.  Another state,
+ *   or another task, is published.
+ ****************************************************************************/
+
+/* A whole list has come on the watch */
+
+static bool watch_whole(FAR struct fixture_s *f)
+{
+  return f->states.current;
+}
+
+/* The table once the list is whole; then the watch's line about "late",
+ * if f->next, and another service's change
+ */
+
+static void same_listed(FAR struct fixture_s *f)
+{
+  table_kept(f, 3, "late");
+  if (f->next != NULL)
+    {
+      fake_set(&f->fake, "late", f->next, f->next_pid, true);
+    }
+
+  fake_set(&f->fake, "mark", "ready", 50, true);
+  f->until = mark_published;
+  f->then  = NULL;
+}
+
+/* The held list's lines, f->list; then same_listed() */
+
+static void same_list(FAR struct fixture_s *f)
+{
+  list_send(f, f->list);
+  f->until = watch_whole;
+  f->then  = same_listed;
+}
+
+/* Task 12 of "late" started, with no line yet, and found by Who */
+
+static void same_who(FAR struct fixture_s *f)
+{
+  FAR const char *name;
+
+  fake_set(&f->fake, "late", "starting", 12, false);
+  f->rets[0] = states_who(&f->states, 12, &name);
+  table_kept(f, 1, "late");
+}
+
+/* Who during the new list, after its line about "console" */
+
+static void same_half_who(FAR struct fixture_s *f)
+{
+  same_who(f);
+  same_list(f);
+}
+
+static void same_half(FAR struct fixture_s *f)
+{
+  list_send(f, "ok 2\nconsole ready 7\n");
+  f->until = half_listed;
+  f->then  = same_half_who;
+}
+
+/* Who while no watch is open; then the new list, held back */
+
+static void same_unwatched(FAR struct fixture_s *f)
+{
+  same_who(f);
+  accepts_kept(f);
+  f->until = relisting_again;
+  f->then  = same_list;
+}
+
+/* Who on the whole watch; then the watch lost, the new list held back */
+
+static void same_before(FAR struct fixture_s *f)
+{
+  same_who(f);
+  relist_held(f);
+}
+
+static bool late_told(FAR struct fixture_s *f)
+{
+  return f->nseen >= 1;
+}
+
+/* NxInit's line about "late", f->told, published; then f->later */
+
+static void same_told(FAR struct fixture_s *f)
+{
+  fake_set(&f->fake, "late", f->told, f->told_pid, true);
+  f->until = late_told;
+  f->then  = f->later;
+}
+
+/* "late" stopped in the first list, then told as told and told_pid; the
+ * watch lost by later, after it after; the new list's lines list, and the
+ * watch's line next about task 12 (NULL: none)
+ */
+
+static void same_run(FAR struct fixture_s *f, FAR const char *told,
+                     int told_pid,
+                     CODE void (*later)(FAR struct fixture_s *f),
+                     CODE void (*after)(FAR struct fixture_s *f),
+                     FAR const char *list, FAR const char *next)
+{
+  fixture_setup(f, "");
+  fake_set(&f->fake, "console", "ready", 7, false);
+  fake_set(&f->fake, "late", "stopped", 0, false);
+  fixture_read(f);
+
+  f->told     = told;
+  f->told_pid = told_pid;
+  f->later    = later;
+  f->after    = after;
+  f->list     = list;
+  f->next     = next;
+  f->next_pid = 12;
+  f->until    = listed;
+  f->then     = same_told;
+  fixture_run(f);
+
+  assert_int_equal(f->rets[0], OK);
+}
+
+static void test_states_who_relisted_same(void **state)
+{
+  struct fixture_s f;
+
+  /* Who during the new list: restarting once, then the start */
+
+  same_run(&f, "restarting", 0, relist_held, same_half,
+           "late restarting 0\n", "starting");
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 2);
+  seen_is(&f, 2, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 3);
+  assert_int_equal(f.nseen, 3);
+  assert_int_equal(f.rets[1], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[2], 12);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_RESTARTING);
+  assert_int_equal(f.rets[4], 0);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Who with no watch open: the same */
+
+  same_run(&f, "restarting", 0, watch_lost, same_unwatched,
+           "ok 2\nconsole ready 7\nlate restarting 0\n", "starting");
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 2);
+  seen_is(&f, 2, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 3);
+  assert_int_equal(f.nseen, 3);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_RESTARTING);
+  assert_int_equal(f.rets[4], 0);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Who before the loss: the start early, then restarting again, then
+   * the start the watch's line has
+   */
+
+  same_run(&f, "restarting", 0, same_before, same_list,
+           "ok 2\nconsole ready 7\nlate restarting 0\n", "starting");
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 3);
+  seen_is(&f, 3, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 4);
+  seen_is(&f, 4, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 5);
+  assert_int_equal(f.nseen, 5);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_RESTARTING);
+  assert_int_equal(f.rets[4], 0);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Another state, no task either: stopped while restarting */
+
+  same_run(&f, "restarting", 0, relist_held, same_half,
+           "late stopped 0\n", "starting");
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STOPPED, 0, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Task 11 was published ready, and Who's task 12 is held ready (L43):
+   * the list's line, taken before task 12 started, is the same as the
+   * topic's last; with a newer task 13, ready too, it is another line
+   */
+
+  same_run(&f, "ready", 11, relist_held, same_half, "late ready 11\n",
+           NULL);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_READY, 11, 1);
+  seen_is(&f, 1, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 2);
+  assert_int_equal(f.nseen, 2);
+  assert_int_equal(f.rets[1], PNUT_SERVICE_STATE_STATE_READY);
+  assert_int_equal(f.rets[2], 12);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_READY);
+  assert_int_equal(f.rets[4], 11);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  same_run(&f, "ready", 11, relist_held, same_half, "late ready 13\n",
+           NULL);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_READY, 11, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_READY, 13, 2);
+  seen_is(&f, 2, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 3);
+  assert_int_equal(f.nseen, 3);
+  assert_int_equal(f.rets[1], PNUT_SERVICE_STATE_STATE_READY);
+  assert_int_equal(f.rets[2], 12);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_READY);
+  assert_int_equal(f.rets[4], 13);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+}
+
+/****************************************************************************
  * Name: test_states_who_first_list
  *
  * Description:
@@ -3648,6 +3889,7 @@ int main(void)
     cmocka_unit_test(test_states_who_unwatched),
     cmocka_unit_test(test_states_who_older),
     cmocka_unit_test(test_states_who_repeated),
+    cmocka_unit_test(test_states_who_relisted_same),
     cmocka_unit_test(test_states_who_first_list),
     cmocka_unit_test(test_states_ready_who),
     cmocka_unit_test(test_states_ready_task),
