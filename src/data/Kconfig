@@ -15,8 +15,9 @@ config PNUT_DATA
 		/var/lib/messages; and Storage's first part (RFC 0011), the
 		external storage of the slots Board's description gives,
 		mounted as the program starts, FAT only and never formatted,
-		and announced on the storage topic.  Contacts and Packages
-		come later.
+		and announced on the storage topic; and Contacts (RFC 0038),
+		the address book and the call history.  Packages comes
+		later.
 
 if PNUT_DATA
 
@@ -55,5 +56,24 @@ config PNUT_MESSAGES_LIMIT
 		takes no more.  The device's fact, in Board's description once
 		its schema has it (RFC 0029): the system partition also holds
 		the settings, Time's state and the log.
+
+config PNUT_CONTACTS_DIR
+	string "Where the contacts' files are"
+	default "/tmp/contacts"
+	---help---
+		A file for each contact in 32 folders, their indexes, and the
+		call history in calls/: /var/lib/contacts on a device with a
+		file system in flash there (RFC 0038).  In /tmp, contacts are
+		lost at a restart.
+
+config PNUT_CONTACTS_COUNTRY
+	string "The home country's calling code"
+	default ""
+	---help---
+		Its digits, "48" for Poland: a number written with it (+48 or
+		0048) matches the same number written without it.  Empty
+		matches by the last 9 digits alone, which is enough where
+		numbers have 9 digits or more.  The SIM's or the network's
+		country replaces it (pnut-labs/pnut-os#120).
 
 endif
