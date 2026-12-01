@@ -2018,12 +2018,16 @@ int host_start(FAR struct host_s *h, FAR const char *id)
           return -EACCES;         /* The owner turns it on again */
         }
 
+      /* -EACCES says the app is disabled: a manifest not read for want
+       * of permission is -EIO, its tile "Couldn't open" (the owner, L58)
+       */
+
       ret = manifest_load(h->apps, id, &manifest);
       if (ret < 0)
         {
           pnut_log(&h->ui->module, PNUT_LOG_WARNING,
                    "app %s: no manifest: %d", id, ret);
-          return ret;
+          return ret == -EACCES ? -EIO : ret;
         }
     }
 

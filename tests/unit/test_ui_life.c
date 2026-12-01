@@ -5771,6 +5771,46 @@ static void test_failed_close(void **state)
   assert_string_equal(g_after, "menu");
 }
 
+/****************************************************************************
+ * Name: test_manifest_unreadable
+ *
+ * Description:
+ *   A manifest that cannot be read for want of permission is not a
+ *   disabled app (the owner, L58): its tile says "Couldn't open <app>",
+ *   not "<app> stopped working", and the status is logged.
+ ****************************************************************************/
+
+static void test_manifest_unreadable(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, menu },
+    { 30, enter },                        /* Memo's tile */
+    { 100, look_failed },
+    { 200, NULL },
+  };
+
+  FAR const char *out;
+  char path[160];
+  char line[96];
+
+  if (geteuid() == 0)
+    {
+      skip();                             /* Root reads it anyway */
+    }
+
+  snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, NOTES);
+  assert_int_equal(chmod(path, 0), 0);
+  catch_start();
+  run(steps, 4);
+  out = catch_end();
+  snprintf(line, sizeof(line), "app %s: no manifest: %d", NOTES, -EACCES);
+  assert_non_null(strstr(out, line));
+  assert_int_equal(g_starts, 0);
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Memo");
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5884,6 +5924,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_get_gone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_manifest_unreadable, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_failed_close, setup, teardown),
     cmocka_unit_test_setup_teardown(test_page_own_owed, setup, teardown),

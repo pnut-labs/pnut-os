@@ -227,7 +227,8 @@ void host_close(FAR struct host_s *h);
  * the topic may have missed it.  0 when it is started, brought back,
  * waits to start, or is opening already;
  * -ENOENT with no manifest; -EACCES for an app disabled after
- * HOST_CRASHED crashes in a row.
+ * HOST_CRASHED crashes in a row, and never otherwise (a manifest not
+ * read for want of permission is -EIO); another error when it fails.
  */
 
 int host_start(FAR struct host_s *h, FAR const char *id);
