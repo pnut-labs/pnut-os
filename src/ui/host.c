@@ -10,10 +10,10 @@
  * through Service states, the app opens this service, is named by Service
  * states' Who from its connection's task, and may show the templates its
  * manifest lists.  Up to HOST_APPS apps at once: the open one, one kept
- * warm, one being opened.  An app the system UI did not start (after the
- * system UI's own restart, or a second task of one running) has its Open
- * answered with Stop; a program typed in a developer's shell opens as it
- * comes, under an id no app has, and is never given a place or counted
+ * warm, one being opened, one stopping.  An app the system UI did not
+ * start (after its own restart, or a second task of one running) has its
+ * Open answered with Stop; a program typed in a developer's shell opens as
+ * it comes, under an id no app has, and is never given a place or counted
  * crashes.  An app's slot is kept until its task has exited, as Service
  * states' services topic tells, or Stop's deadline passes; the app is
  * started again only once its old task is gone, past the deadline too:
@@ -1507,8 +1507,6 @@ static const struct pnut_ui_handlers_s g_host_handlers =
   .leave  = host_leave,
   .resume = host_resume
 };
-
-/* Service states answered a Start: a failure frees the app's slot */
 
 /* Service states answered a Start, which may be late (it answers when
  * NxInit does): a failure frees the slot of the app it started, found by
