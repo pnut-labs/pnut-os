@@ -1921,7 +1921,9 @@ static void test_updates_gathered(void **state)
  * Name: test_switch_full
  *
  * Description:
- *   Switching to an app, and going Home, take a full refresh.
+ *   Switching to an app, and going Home, take a full refresh: from Menu,
+ *   and from an app opened from Home itself (the owner, L1, L51).  Home on
+ *   Home switches nothing: the screen after it, Menu, is drawn partial.
  ****************************************************************************/
 
 static int g_fulls_at[4];
@@ -1946,10 +1948,39 @@ static void test_switch_full(void **state)
     { 1100, NULL },
   };
 
+  static const struct step_s from_home[] =
+  {
+    { 20, start_notes },                  /* Only Home beneath */
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, mark_fulls },
+    { 800, home_now },
+    { 1000, mark_fulls },
+    { 1100, NULL },
+  };
+
+  static const struct step_s at_home[] =
+  {
+    { 600, mark_fulls },
+    { 620, home_now },
+    { 700, menu },
+    { 1300, mark_fulls },                 /* Menu: not full */
+    { 1400, NULL },
+  };
+
   g_nmarks = 0;
   run(steps, 9);
   assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
   assert_int_equal(g_fulls_at[2], g_fulls_at[1] + 1);
+
+  g_nmarks = 0;
+  run(from_home, 8);
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+
+  g_nmarks = 0;
+  run(at_home, 5);
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0]);
 }
 
 /****************************************************************************

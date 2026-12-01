@@ -838,16 +838,24 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
 
 void ui_home(FAR struct ui_s *ui)
 {
+  bool away;
+
   if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
     {
       return;
     }
 
+  /* Home from any screen above it is a full refresh (the owner, L1), told
+   * before the app's screen goes: an app opened from Home itself leaves
+   * Home alone
+   */
+
+  away = ui->depth > 1;
   ui_options_close(ui);
   host_home(&ui->host);
-  if (ui->depth > 1)
+  if (away)
     {
-      display_switch(&ui->display);  /* Home: a full refresh */
+      display_switch(&ui->display);
     }
 
   /* The screens beneath the top go undrawn, then the top: Home is loaded
