@@ -161,6 +161,12 @@ static int g_start_fail_first;
 static struct pnut_request_s g_start_req;
 static FAR const char *g_manifest_name;
 
+/* Service states gone for the rest of a run (fake_services_down()): its
+ * server closed, so that the UI's calls to it fail
+ */
+
+static bool g_services_down;
+
 /* What the services topic tells (Service states' changes, RFC 0006): a
  * task started is STARTING with its pid, unless g_start_quiet; one
  * stopped exits at once (STOPPED), unless g_stop_stays
@@ -541,6 +547,12 @@ static const struct pnut_services_handlers_s g_fake_services =
   .stop  = fake_stop,
   .who   = fake_who
 };
+
+static void fake_services_down(void)
+{
+  pnut_services_close(&g_services);
+  g_services_down = true;
+}
 
 /* A manifest in the apps' folder */
 
@@ -927,7 +939,11 @@ static void run_end(void)
 
   pnut_ui_disconnect(&g_app.client);
   pnut_ui_disconnect(&g_app2.client);
-  pnut_services_close(&g_services);
+  if (!g_services_down)
+    {
+      pnut_services_close(&g_services);
+    }
+
   pnut_topic_unadvertise(g_time);
   pnut_topic_unadvertise(g_tel);
   pnut_topic_unadvertise(g_svc);
@@ -951,6 +967,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   int i;
 
   memset(g_svc_states, 0, sizeof(g_svc_states));
+  g_services_down = false;
   g_app.connecting = false;
   g_app2.connecting = false;
   g_nheld = 0;

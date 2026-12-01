@@ -772,7 +772,8 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
     {
       /* With no room, or while the app's old task exits, it waits to
        * start, its Busy up; with no manifest, the app is not there;
-       * disabled, the owner is asked to try again
+       * disabled, the owner is asked to try again; failing otherwise
+       * (logged), it could not be opened (the owner, L52)
        */
 
       ret = host_start(&ui->host, a->id);
@@ -783,6 +784,10 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
       else if (ret == -EACCES)
         {
           ui_push(ui, &g_scr_stopped, a);
+        }
+      else if (ret < 0)
+        {
+          app_failed(ui, NULL, a->icon, a->name);
         }
     }
 }

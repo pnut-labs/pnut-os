@@ -11,9 +11,10 @@
  * <app>…" when it has drawn nothing 0.7 s after it was started, Cancel
  * stopping it, its first Show taking the Busy's place (app.c); "Waiting for
  * <app>…" when an answer is owed for 3 s, Cancel closing it; "<app> isn't
- * responding" at 10 s, Wait or Close.  And for an app disabled after it
+ * responding" at 10 s, Wait or Close.  For an app disabled after it
  * crashed three times in a row, "<app> stopped working", Try again or
- * Cancel.
+ * Cancel.  And for a tile whose start failed, "Couldn't open <app>", until
+ * the next key.
  */
 
 /****************************************************************************
@@ -40,6 +41,16 @@ struct opening_s
 {
   struct tpl_busy_s busy;         /* First: the tests read it */
   FAR struct host_app_s *app;
+};
+
+/* What "Couldn't open <app>" is built with: the caller's, for the build
+ * alone
+ */
+
+struct failed_s
+{
+  FAR const char *icon;
+  FAR const char *name;
 };
 
 /****************************************************************************
@@ -161,6 +172,28 @@ static bool stopped_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   return action != UI_ACT_BACK && action != UI_ACT_SOFT_RIGHT;
 }
 
+/* A tile's start failed: "Couldn't open <app>", no softkey named, as any
+ * key takes it off (the owner, L52)
+ */
+
+static void failed_build(FAR struct screen_s *s)
+{
+  FAR const struct failed_s *f = s->arg;
+  FAR char *heading = s->ui->texts[0];
+
+  ui_header(s, f->icon, f->name);
+  snprintf(heading, UI_TEXT_MAX, UI_T_OPEN_FAILED, f->name);
+  opening_parts(s, s->state, heading, "");
+  block_softkeys(s->root, "", "", "");
+  s->arg = NULL;                  /* Gone with the caller */
+}
+
+static bool failed_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
+{
+  ui_remove(s->ui, s);
+  return true;
+}
+
 /****************************************************************************
  * Public Data
  ****************************************************************************/
@@ -181,6 +214,17 @@ const struct screen_class_s g_scr_stopped =
   "stopped",
   stopped_build,
   stopped_key,
+  NULL,
+  NULL,
+  NULL,
+  sizeof(struct tpl_busy_s)
+};
+
+const struct screen_class_s g_scr_failed =
+{
+  "failed",
+  failed_build,
+  failed_key,
   NULL,
   NULL,
   NULL,
@@ -262,5 +306,27 @@ void app_opening_gone(FAR struct ui_s *ui, FAR const struct host_app_s *app)
   if (s != NULL)
     {
       ui_remove(ui, s);
+    }
+}
+
+void app_failed(FAR struct ui_s *ui, FAR const struct host_app_s *app,
+                FAR const char *icon, FAR const char *name)
+{
+  FAR struct screen_s *s = app != NULL ? app_opening_screen(ui, app) : NULL;
+  struct failed_s f;
+
+  f.icon = icon;
+  f.name = name;
+  if (s != NULL)
+    {
+      ui_replace(ui, s, &g_scr_failed, &f);
+    }
+  else if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
+    {
+      ui_insert(ui, ui->depth - 1, &g_scr_failed, &f);
+    }
+  else
+    {
+      ui_push(ui, &g_scr_failed, &f);
     }
 }

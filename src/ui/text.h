@@ -91,6 +91,7 @@
 #define UI_T_STOPPED          N_("%s stopped working")
 #define UI_T_TRY_AGAIN_Q      N_("Try again?")
 #define UI_T_TRY_AGAIN        N_("Try again")
+#define UI_T_OPEN_FAILED      N_("Couldn\xe2\x80\x99t open %s")
 
 /* The options' heading; an app's Confirm's (Cat-Confirm) */
 

@@ -38,6 +38,7 @@
 #include <pnut/msg.h>
 
 #include "app.h"
+#include "apptpl.h"
 #include "host.h"
 #include "ui.h"
 
@@ -1508,9 +1509,23 @@ static const struct pnut_ui_handlers_s g_host_handlers =
   .resume = host_resume
 };
 
+/* A tile's start failed: "Couldn't open <app>" in place of its Busy (the
+ * owner, L52), with its manifest's name, or its id
+ */
+
+static void host_failed(FAR struct host_s *h,
+                        FAR const struct host_app_s *app,
+                        FAR const char *id,
+                        FAR const struct manifest_s *manifest)
+{
+  app_failed(h->ui, app, app_icon(manifest->icon),
+             manifest->name[0] != '\0' ? manifest->name : id);
+}
+
 /* Service states answered a Start, which may be late (it answers when
  * NxInit does): a failure frees the slot of the app it started, found by
- * its Start's number, if still opening and not connected
+ * its Start's number, if still opening and not connected, and says it
+ * could not be opened
  */
 
 static void host_started(FAR struct pnut_services_client_s *client,
@@ -1536,6 +1551,7 @@ static void host_started(FAR struct pnut_services_client_s *client,
         {
           pnut_log(&h->ui->module, PNUT_LOG_WARNING,
                    "app %s not started: %d", app->id, status);
+          host_failed(h, app, app->id, &app->manifest);
           host_forget(app);
           return;
         }
@@ -1660,7 +1676,8 @@ static void host_got(FAR struct pnut_services_client_s *client, int status,
 }
 
 /* The app waiting to start, started once no task of its id is left and a
- * slot is free: in that slot, its Busy (up since the tile) moved with it.
+ * slot is free: in that slot, its Busy (up since the tile) moved with it;
+ * a start that fails says it could not be opened.
  * Its old task last seen exiting, past its slot's deadline: the topic
  * tells when it stops, and Service states' Get is asked once for the wait
  * (again at a gap in the topic, or a tap), as the topic may have missed
@@ -1720,7 +1737,10 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
   app->wait = HOST_WAIT_OPENING;
   app_opening_move(h->ui, n, app);
   host_next_clear(h);
-  host_launch(app, id, &manifest);
+  if (host_launch(app, id, &manifest) < 0)
+    {
+      host_failed(h, NULL, id, &manifest);   /* Its Busy gone with it */
+    }
 }
 
 /* A change of a service's state, on Service states' services topic.  An

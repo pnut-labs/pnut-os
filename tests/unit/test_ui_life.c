@@ -5043,6 +5043,122 @@ static void test_run_after_failure(void **state)
   assert_string_equal(g_top2, "app");
 }
 
+/****************************************************************************
+ * Name: test_open_failed
+ *
+ * Description:
+ *   A tile whose start fails says "Couldn't open <app>" in the UI's own
+ *   Busy, gone at the next key, the status logged (the owner, L52): a
+ *   Start Service states refuses late, in place of "Opening <app>…"; a
+ *   start that fails at the tile (Service states gone), with the tile's
+ *   name; and an app waiting to start whose start then fails.
+ ****************************************************************************/
+
+static char g_after[32];
+
+static void look_failed(void)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+  FAR struct tpl_busy_s *t = s->state;
+
+  look();
+  if (strcmp(g_top, "failed") == 0)
+    {
+      strlcpy(g_busy, lv_label_get_text(t->heading), sizeof(g_busy));
+    }
+}
+
+static void look_after(void)
+{
+  strlcpy(g_after, ui_top(&g_ui)->cls->name, sizeof(g_after));
+}
+
+static void img_failed(void)
+{
+  save("app-open-failed");
+}
+
+static void services_down(void)
+{
+  fake_services_down();
+}
+
+static void test_open_failed(void **state)
+{
+  static const struct step_s late[] =
+  {
+    { 20, tile_notes },
+    { 60 + T_OPENING, look2 },            /* "Opening Notes…" */
+    { 350, look_failed },
+    { 360, img_failed },
+    { 400, right },                       /* Any key */
+    { 500, look_after },
+    { 600, NULL },
+  };
+
+  static const struct step_s at_tile[] =
+  {
+    { 20, services_down },
+    { 200, menu },
+    { 210, enter },                       /* Memo's tile */
+    { 260, look_failed },
+    { 300, enter },
+    { 400, look_after },
+    { 500, NULL },
+  };
+
+  static const struct step_s waiting[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 100, leave_alone },                 /* Its task still exits */
+    { 150, tile_notes },                  /* Waits to start */
+    { 160, look2 },
+    { 170, services_down },
+    { 200, notes_exits },
+    { 300, look_failed },
+    { 400, right },
+    { 500, look_after },
+    { 600, NULL },
+  };
+
+  FAR const char *out;
+
+  g_start_fail_first = 250;
+  catch_start();
+  run(late, 7);
+  out = catch_end();
+  assert_string_equal(g_top2, "opening");
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_title, "Notes");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
+  assert_int_equal(g_depth, 3);           /* In the Busy's place */
+  assert_string_equal(g_after, "menu");
+  assert_non_null(strstr(out, "app " NOTES " not started: "));
+
+  g_start_fail_first = 0;
+  g_starts = 0;
+  g_busy[0] = '\0';
+  catch_start();
+  run(at_tile, 7);
+  out = catch_end();
+  assert_int_equal(g_starts, 0);
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_title, "Memo");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Memo");
+  assert_string_equal(g_after, "menu");
+  assert_non_null(strstr(out, "app " NOTES " not started: "));
+
+  g_busy[0] = '\0';
+  run(waiting, 13);
+  assert_string_equal(g_top2, "opening");
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
+  assert_string_equal(g_after, "menu");
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5157,6 +5273,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_open_failed, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_life", tests, NULL, NULL);
