@@ -231,6 +231,7 @@ static void test_cstore_key(void **state)
   assert_int_equal(cst_key("112", "48"), cst_key("112", "48"));
   assert_int_not_equal(cst_key("112", "48"), cst_key("000000112", "48"));
   assert_int_not_equal(cst_key("112", "48"), cst_key("0112", "48"));
+  assert_int_not_equal(cst_key("112", "48"), cst_key("600000112", "48"));
   assert_int_not_equal(cst_key("601234567", "48"),
                        cst_key("601234568", "48"));
 

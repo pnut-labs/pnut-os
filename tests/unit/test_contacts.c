@@ -84,6 +84,15 @@ struct ctt_s
   uint32_t missed_contact;
   char missed_name[CSTORE_NAME_MAX];
   char missed_number[CSTORE_NUMBER_MAX];
+
+  /* A fake Service states, when asked for: who it says calls */
+
+  bool states;
+  struct pnut_module_s states_module;
+  struct pnut_services_server_s states_server;
+  char who[64];
+  bool who_shell;
+  int who_status;
 };
 
 /****************************************************************************
@@ -565,6 +574,130 @@ static const ctt_step_t g_forget[] =
   forget_1, forget_2, forget_3, forget_4, NULL
 };
 
+/* Who may, as Service states names the caller: Messages reads and may
+ * not write; another app nothing; the system UI writes; Phone reads; the
+ * developer's shell deletes; a caller Service states does not know
+ * nothing
+ */
+
+static void ctt_as(FAR struct ctt_s *t, FAR const char *who, bool shell)
+{
+  strlcpy(t->who, who, sizeof(t->who));
+  t->who_shell  = shell;
+  t->who_status = PNUT_STATUS_OK;
+}
+
+static void who_1(FAR struct ctt_s *t)
+{
+  ctt_as(t, "org.pnut.messages", false);
+  ctt_list(t);
+}
+
+static void who_2(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_put(t, 0, 0, "Ada", "600 000 001", false);
+}
+
+static void who_3(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_DENIED);
+  ctt_as(t, "org.example.notes", false);
+  ctt_match(t, "600 000 001");
+}
+
+static void who_4(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  ctt_as(t, "ui", false);
+  ctt_put(t, 0, 0, "Ada", "600 000 001", false);
+}
+
+static void who_5(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a = t->put.id;
+  ctt_as(t, "org.pnut.phone", false);
+  ctt_get(t, t->a);
+}
+
+static void who_6(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_string_equal(t->contact.show_as, "Ada");
+  ctt_as(t, "", false);
+  t->who_status = PNUT_STATUS_NOTFOUND;
+  ctt_list(t);
+}
+
+static void who_7(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  ctt_as(t, "", true);
+  ctt_delete(t, t->a);
+}
+
+static void who_8(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_next(t);
+}
+
+static const ctt_step_t g_who[] =
+{
+  who_1, who_2, who_3, who_4, who_5, who_6, who_7, who_8, NULL
+};
+
+/* The fake Service states: Who alone */
+
+static void ctt_who(FAR struct pnut_services_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_services_who_request_t *in,
+                    FAR void *arg)
+{
+  FAR struct ctt_s *t = arg;
+  pnut_services_who_reply_t out;
+
+  if (t->who_status != PNUT_STATUS_OK)
+    {
+      pnut_services_fail(server, req, t->who_status, 0, "no such task");
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  strlcpy(out.name, t->who, sizeof(out.name));
+  out.shell = t->who_shell;
+  pnut_services_who_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_services_handlers_s g_ctt_states =
+{
+  .who = ctt_who,
+};
+
+static int ctt_states_start(FAR struct pnut_module_s *module,
+                            FAR struct pnut_loop_s *loop)
+{
+  FAR struct ctt_s *t = (FAR struct ctt_s *)
+    ((FAR uint8_t *)module - offsetof(struct ctt_s, states_module));
+
+  assert_int_equal(pnut_services_serve(loop, "test-states", 0,
+                                       &g_ctt_states, t,
+                                       &t->states_server), 0);
+  pnut_module_ready(module);
+  return 0;
+}
+
+static void ctt_states_stop(FAR struct pnut_module_s *module,
+                            FAR struct pnut_loop_s *loop)
+{
+  FAR struct ctt_s *t = (FAR struct ctt_s *)
+    ((FAR uint8_t *)module - offsetof(struct ctt_s, states_module));
+
+  pnut_services_close(&t->states_server);
+}
+
 /* The harness */
 
 static void ctt_change(FAR struct pnut_contacts_change_reader_s *reader,
@@ -642,9 +775,19 @@ static int ctt_run(FAR struct ctt_s *t, FAR const ctt_step_t *steps)
   config.rundir = t->dir;
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
+  if (t->states)
+    {
+      memset(&t->states_module, 0, sizeof(t->states_module));
+      t->states_module.name  = "states";
+      t->states_module.start = ctt_states_start;
+      t->states_module.stop  = ctt_states_stop;
+      assert_int_equal(pnut_module_add(t->loop, &t->states_module), 0);
+    }
+
   memset(&cconfig, 0, sizeof(cconfig));
   cconfig.dir        = t->store;
   cconfig.country    = "48";
+  cconfig.services   = t->states ? "test-states" : NULL;
   cconfig.missed     = ctt_missed;
   cconfig.missed_arg = t;
   cconfig.retry      = 100;
@@ -764,6 +907,27 @@ static void test_contacts_may(void **state)
 }
 
 /****************************************************************************
+ * Name: test_contacts_who
+ *
+ * Description:
+ *   Who may, through the interface, as Service states names each caller:
+ *   Messages reads but is refused a write; another app is refused; the
+ *   system UI writes, Phone reads, the developer's shell deletes; a
+ *   caller Service states does not know is refused.
+ *
+ ****************************************************************************/
+
+static void test_contacts_who(void **state)
+{
+  FAR struct ctt_s *t = ctt_new();
+
+  t->states = true;
+  assert_int_equal(ctt_run(t, g_who), 0);
+  assert_null(g_who[t->step]);
+  ctt_free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -774,6 +938,7 @@ int main(void)
     cmocka_unit_test(test_contacts_life),
     cmocka_unit_test(test_contacts_calls),
     cmocka_unit_test(test_contacts_may),
+    cmocka_unit_test(test_contacts_who),
   };
 
   return cmocka_run_group_tests_name("contacts", tests, NULL, NULL);
