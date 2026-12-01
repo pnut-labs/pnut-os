@@ -5134,7 +5134,7 @@ static void test_open_failed(void **state)
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_title, "Notes");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
-  assert_int_equal(g_depth, 3);           /* In the Busy's place */
+  assert_int_equal(g_depth, 3);           /* The Busy gone */
   assert_string_equal(g_after, "menu");
   assert_non_null(strstr(out, "app " NOTES " not started: "));
 
@@ -5152,11 +5152,14 @@ static void test_open_failed(void **state)
   assert_non_null(strstr(out, "app " NOTES " not started: "));
 
   g_busy[0] = '\0';
+  catch_start();
   run(waiting, 13);
+  out = catch_end();
   assert_string_equal(g_top2, "opening");
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
   assert_string_equal(g_after, "menu");
+  assert_non_null(strstr(out, "app " NOTES " not started: "));
 }
 
 /****************************************************************************
