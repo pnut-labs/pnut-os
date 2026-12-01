@@ -138,6 +138,50 @@ static void test_calc_percent(void **state)
   assert_string_equal(sum("50%%"), "0,005");
 }
 
+/* Binary floating point's leftovers, where a sum cancels: each + and -
+ * keeps 15 significant digits of its larger operand, so these give 0
+ * (they gave -1,7763568394E-15 and the like), and small results that are
+ * not leftovers stay
+ */
+
+static void test_calc_leftovers(void **state)
+{
+  double value;
+
+  assert_string_equal(sum("19,99 - 9,99 - 10"), "0");
+  assert_string_equal(sum("1,10 + 2,20 - 3,30"), "0");
+  assert_string_equal(sum("0,1 " TIMES " 3 - 0,3"), "0");
+  assert_string_equal(sum("10000 - 9999,99 - 0,01"), "0");
+  assert_string_equal(sum("123456,78 - 123456 - 0,78"), "0");
+  assert_string_equal(sum("0,7 " DIVIDE " 0,1 - 7"), "0");
+  assert_string_equal(sum("1,1 + 10% - 1,21"), "0");
+  assert_string_equal(sum("(19,99 - 9,99 - 10) " TIMES " 1000"), "0");
+
+  /* A 0 that is a plain one, not -0 */
+
+  assert_int_equal(calc_eval("-19,99 + 9,99 + 10", &value), CALC_OK);
+  assert_true(value == 0 && 1 / value > 0);
+
+  /* Small, and kept: tidier than before */
+
+  assert_string_equal(sum("1 - 0,999999999"), "1E-9");
+  assert_string_equal(sum("5E-20 - 4E-20"), "1E-20");
+  assert_string_equal(sum("0,3 - 0,1"), "0,2");
+  assert_string_equal(sum("1E+12 + 0,5 - 1E+12"), "0,5");
+  assert_string_equal(sum("1E+14 + 1 - 1E+14"), "1");
+
+  /* Past 15 digits of the larger operand: gone, as 0,5 past 1E+15 */
+
+  assert_string_equal(sum("1E+15 + 1 - 1E+15"), "0");
+
+  /* Too large, before the cut and after it */
+
+  assert_int_equal(calc_eval("1E+308 + 1E+308", &value), CALC_ERANGE);
+  assert_int_equal(calc_eval("1E+300 + 1E+300%", &value), CALC_ERANGE);
+  assert_int_equal(calc_eval("1,7976931348623157E+308 + 0", &value),
+                   CALC_ERANGE);
+}
+
 static void test_calc_errors(void **state)
 {
   double value;
@@ -298,6 +342,7 @@ int main(void)
     cmocka_unit_test(test_calc_separators),
     cmocka_unit_test(test_calc_signs),
     cmocka_unit_test(test_calc_percent),
+    cmocka_unit_test(test_calc_leftovers),
     cmocka_unit_test(test_calc_errors),
     cmocka_unit_test(test_calc_format),
     cmocka_unit_test(test_calc_tidy),

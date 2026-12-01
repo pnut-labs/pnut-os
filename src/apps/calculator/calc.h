@@ -23,8 +23,11 @@
 
 /* Calculator's evaluator (the canvas's CA1 and Tools-Spec): + - * / with
  * * and / first, brackets, and percent the shop's way.  Binary floating
- * point, shown to 12 significant digits.  Both separators are read
- * (1,5 and 1.5); the result is written with the language's.
+ * point, shown to 12 significant digits.  Each + and - keeps 15
+ * significant digits of its larger operand, which drops what binary
+ * rounding leaves where a sum cancels: 19,99 - 9,99 - 10 is 0, not
+ * -1,78E-15; 1E+15 + 1 - 1E+15 is 0 too.  Both separators are read (1,5
+ * and 1.5); the result is written with the language's.
  *
  * A sum is UTF-8: * or U+00D7 times, / or U+00F7 divide, - or U+2212
  * (or U+2013) minus, and spaces.  Its only letter is the E of a number
@@ -62,6 +65,8 @@
  *   Calculate a sum.  * and / come before + and -, left to right;
  *   brackets first.  Percent: a + b% and a - b% add or take b percent of
  *   a (200 + 10% = 220); anywhere else b% is b / 100 (200 * 10% = 20).
+ *   A + or - result is rounded to 15 significant digits of its larger
+ *   operand (of a, and of b percent of a).
  *
  * Input Parameters:
  *   sum    - The sum, as typed.

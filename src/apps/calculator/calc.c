@@ -53,6 +53,10 @@
 #define CALC_VALUES  (CALC_SUM_MAX / 2 + 1)
 #define CALC_OPS     (CALC_SUM_MAX + 1)
 
+/* Significant digits of its larger operand that a + or - keeps */
+
+#define CALC_KEPT    15
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -85,6 +89,55 @@ static bool calc_finite(double v)
 static bool calc_digit(char c)
 {
   return c >= '0' && c <= '9';
+}
+
+static double calc_abs(double v)
+{
+  return v < 0 ? -v : v;
+}
+
+/* A finite number's decimal exponent, as CALC_KEPT digits write it */
+
+static int calc_exp(double v)
+{
+  char buf[32];
+  FAR const char *e;
+
+  snprintf(buf, sizeof(buf), "%.*e", CALC_KEPT - 1, v);
+  e = strchr(buf, 'e');
+  return e != NULL ? atoi(e + 1) : 0;
+}
+
+/* A + or - result, r, kept to CALC_KEPT significant digits of its larger
+ * operand, big, and at most CALC_KEPT of its own (NuttX's printf writes
+ * no more: DBL_DIG).  The digits under them are binary rounding's, which
+ * a sum that cancels would show: 19,99 - 9,99 - 10 gives -1,78E-15, and
+ * is 0.
+ */
+
+static double calc_keep(double r, double big)
+{
+  char buf[32];
+  int n;
+
+  if (r == 0 || !calc_finite(r))
+    {
+      return r == 0 ? 0 : r;      /* 0, not -0 */
+    }
+
+  n = CALC_KEPT - (calc_exp(big) - calc_exp(r));
+  if (n <= 0)
+    {
+      return 0;
+    }
+
+  if (n > CALC_KEPT)
+    {
+      n = CALC_KEPT;              /* r carried past big: 6 + 6 */
+    }
+
+  snprintf(buf, sizeof(buf), "%.*e", n - 1, r);
+  return strtod(buf, NULL);
 }
 
 /* The characters of a UTF-8 text */
@@ -306,6 +359,7 @@ static int calc_reduce(FAR struct calc_stack_s *st)
 {
   uint8_t op = st->ops[--st->nops];
   FAR double *a;
+  double big;
   double b;
   bool pct;
 
@@ -323,11 +377,10 @@ static int calc_reduce(FAR struct calc_stack_s *st)
   switch (op)
     {
       case TOK_ADD:
-        *a += pct ? *a * b : b;
-        break;
-
       case TOK_SUB:
-        *a -= pct ? *a * b : b;
+        b   = pct ? *a * b : b;
+        big = calc_abs(*a) > calc_abs(b) ? calc_abs(*a) : calc_abs(b);
+        *a  = calc_keep(op == TOK_ADD ? *a + b : *a - b, big);
         break;
 
       case TOK_MUL:
