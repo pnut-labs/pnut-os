@@ -787,15 +787,24 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
     }
 }
 
-void app_gone(FAR struct ui_s *ui)
+void app_gone(FAR struct ui_s *ui, bool back)
 {
   FAR struct screen_s *s = app_screen(ui);
 
-  /* A switch to it not drawn yet is not taken on the screen beneath */
+  /* A switch to it not drawn yet is not taken on the screen beneath: the
+   * app never reached the glass.  Drawn, the way back from it is a switch
+   * of its own, beneath the SIM PIN taken when the PIN goes (as L21).
+   */
 
+  back = back && s != NULL && !display_switching(&ui->display);
   display_unswitch(&ui->display);
   if (s != NULL)
     {
       ui_remove(ui, s);
+    }
+
+  if (back)
+    {
+      display_switch(&ui->display);
     }
 }

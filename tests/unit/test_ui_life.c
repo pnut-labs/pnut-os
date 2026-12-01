@@ -793,6 +793,11 @@ static void sim_locked(void)
   publish_sim(PNUT_TELEPHONY_INFO_SIM_NEEDS_PIN);
 }
 
+static void sim_ready(void)
+{
+  publish_sim(PNUT_TELEPHONY_INFO_SIM_READY);
+}
+
 static void start_notes(void)
 {
   assert_int_equal(host_start(&g_ui.host, NOTES), 0);
@@ -2103,6 +2108,163 @@ static void test_switch_on_screen(void **state)
 
   g_nmarks = 0;
   run(shown, 11);
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0]);
+  assert_int_equal(g_fulls_at[2], g_fulls_at[1] + 1);
+}
+
+/****************************************************************************
+ * Name: test_back_full
+ *
+ * Description:
+ *   Back from an app whose screen was drawn is a full refresh of the
+ *   screen beneath (the owner, L51): the app leaving, crashing, or closed
+ *   by the owner on "isn't responding"; from Menu or from Home itself; a
+ *   shell's program too; beneath the SIM PIN, when the PIN goes (as L21).
+ *   A switch to another app is one full refresh, the new app's first
+ *   screen's, not also the screen's between.
+ ****************************************************************************/
+
+static void shell_over(void)
+{
+  g_who = WHO_SHELL;
+  app_open(&g_app2, DEV, 4);
+}
+
+static void show_over(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  strcpy(in.title, "Dev");
+  in.which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
+  strcpy(in.content.empty.heading, "Nothing");
+  app_send_show(&g_app2, &in);
+}
+
+static void leave_over(void)
+{
+  app_leave(&g_app2);
+}
+
+static void leave_alone(void)
+{
+  app_leave(&g_app);                /* Its task exits later */
+}
+
+static void test_back_full(void **state)
+{
+  static const struct step_s left[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, mark_fulls },
+    { 800, leave_alone },
+    { 1400, mark_fulls },
+    { 1500, look },
+    { 1600, NULL },
+  };
+
+  static const struct step_s crashed[] =
+  {
+    { 20, start_notes },                  /* Only Home beneath */
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, mark_fulls },
+    { 800, crash },
+    { 1400, mark_fulls },
+    { 1500, look },
+    { 1600, NULL },
+  };
+
+  static const struct step_s closed[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, key_back },                    /* Never answered */
+    { 1400 + T_HUNG, mark_fulls },        /* "isn't responding" */
+    { 1500 + T_HUNG, soft_right },        /* Close */
+    { 2100 + T_HUNG, mark_fulls },
+    { 2200 + T_HUNG, look },
+    { 2300 + T_HUNG, NULL },
+  };
+
+  static const struct step_s pinned[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, sim_locked },                  /* The PIN over Notes */
+    { 800, crash },
+    { 1400, mark_fulls },
+    { 1500, sim_ready },                  /* The PIN goes */
+    { 2100, mark_fulls },
+    { 2200, look },
+    { 2300, NULL },
+  };
+
+  static const struct step_s program[] =
+  {
+    { 30, connect_todo },
+    { 40, shell_over },                   /* A shell's, over Home */
+    { 80, show_over },
+    { 700, mark_fulls },
+    { 800, leave_over },
+    { 1400, mark_fulls },
+    { 1500, look },
+    { 1600, NULL },
+  };
+
+  static const struct step_s switched[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 700, mark_fulls },
+    { 710, connect_todo },
+    { 720, shell_over },                  /* Notes warm, its screen off */
+    { 1400, mark_fulls },                 /* Menu redrawn: not full */
+    { 1500, show_over },
+    { 2100, mark_fulls },                 /* The program's screen: full */
+    { 2200, NULL },
+  };
+
+  g_nmarks = 0;
+  run(left, 9);
+  assert_string_equal(g_top, "menu");
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+
+  g_nmarks = 0;
+  run(crashed, 9);
+  assert_string_equal(g_top, "home");
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+
+  g_nmarks = 0;
+  run(closed, 10);
+  assert_string_equal(g_top, "menu");
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+
+  g_nmarks = 0;
+  run(pinned, 11);
+  assert_string_equal(g_top, "menu");
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+
+  g_nmarks = 0;
+  run(program, 8);
+  assert_string_equal(g_top, "home");
+  assert_int_equal(g_fulls_at[1], g_fulls_at[0] + 1);
+  g_who = WHO_NAMED;
+
+  times_long();
+  g_nmarks = 0;
+  run(switched, 11);
   assert_int_equal(g_fulls_at[1], g_fulls_at[0]);
   assert_int_equal(g_fulls_at[2], g_fulls_at[1] + 1);
 }
@@ -4106,11 +4268,6 @@ static void test_switch_in_field(void **state)
  *   the owner's L21).
  ****************************************************************************/
 
-static void sim_ready(void)
-{
-  publish_sim(PNUT_TELEPHONY_INFO_SIM_READY);
-}
-
 static void pin_digit(void)
 {
   key('1', false);
@@ -4938,6 +5095,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_switch_full, setup, teardown),
     cmocka_unit_test_setup_teardown(test_switch_on_screen, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_back_full, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sheet_gathered, setup, teardown),
     cmocka_unit_test_setup_teardown(test_shell_app_id, setup, teardown),
     cmocka_unit_test_setup_teardown(test_shell_tables, setup, teardown),

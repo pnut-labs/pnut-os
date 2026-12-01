@@ -247,7 +247,7 @@ static void host_forget(FAR struct host_app_s *app)
   app->queue = queue;
   if (open)
     {
-      app_gone(h->ui);
+      app_gone(h->ui, true);
     }
 
   host_kick(h);
@@ -363,7 +363,7 @@ static void host_end(FAR struct host_app_s *app)
   app_opening_gone(h->ui, app);
   if (open)
     {
-      app_gone(h->ui);
+      app_gone(h->ui, true);
     }
 }
 
@@ -547,7 +547,7 @@ static void host_stop(FAR struct host_app_s *app)
   app_opening_gone(h->ui, app);
   if (app->state == HOST_OPEN)
     {
-      app_gone(h->ui);
+      app_gone(h->ui, true);
     }
 
   app->state = HOST_STOPPING;
@@ -891,7 +891,7 @@ static void host_bring(FAR struct host_app_s *app)
         {
           host_unowe(&h->slots[i]);
           h->slots[i].state = HOST_WARM;
-          app_gone(h->ui);
+          app_gone(h->ui, false);   /* The switch: the new app's */
         }
     }
 
@@ -2124,7 +2124,7 @@ void host_home(FAR struct host_s *h)
           pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s warm", app->id);
           host_unowe(app);
           app->state = HOST_WARM;
-          app_gone(h->ui);
+          app_gone(h->ui, false);  /* Home's switch: ui_home() */
         }
       else if (app->state == HOST_OPENING || app->state == HOST_OPEN)
         {

@@ -37,9 +37,13 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in);
 int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in);
 int app_rows(FAR struct ui_s *ui, FAR const pnut_ui_rows_request_t *in);
 
-/* The app is gone: its screen and its sheet off */
+/* The app is gone: its screen and its sheet off.  Back from it (it left,
+ * crashed, was taken off or closed; not another app brought up), its
+ * screen drawn, the screen beneath takes a switch's full refresh (the
+ * owner, L51).
+ */
 
-void app_gone(FAR struct ui_s *ui);
+void app_gone(FAR struct ui_s *ui, bool back);
 
 /* The UI's Busy over an app (scr_opening.c), saying what its wait is:
  * drawn, drawn again as the wait changes (or drawn), taken off, and found

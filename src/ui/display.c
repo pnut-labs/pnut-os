@@ -343,6 +343,11 @@ void display_unswitch(FAR struct display_s *d)
   redraw_unswitch(&d->redraw);
 }
 
+bool display_switching(FAR const struct display_s *d)
+{
+  return d->redraw.switched;
+}
+
 void display_draw_now(FAR struct display_s *d)
 {
   if (redraw_next(&d->redraw) == UINT64_MAX)
