@@ -222,7 +222,7 @@ message TelephonyCall {
 
   // Why it ended
   enum Reason {
-    NOT_ENDED = 0;
+    NOT_ENDED = 0;                // Under way, or no call yet
     HUNG_UP = 1;                  // Ended here, once answered or dialled
     REMOTE = 2;                   // Ended by the other end, once answered
     MISSED = 3;                   // Rang here; the caller gave up
@@ -237,7 +237,7 @@ message TelephonyCall {
 
   uint32 id = 1;                  // From 1 since Telephony started; 0
                                   // before the first call
-  State state = 2;
+  State state = 2;                // Where the call is
   bool incoming = 3;              // The other end called; false for a
                                   // call dialled here
   bool muted = 4;                 // The microphone, for the other end
@@ -255,7 +255,8 @@ message TelephonyCall {
 // perhaps; not ending in '#', since codes (USSD, the network's services)
 // come later
 message TelephonyDialRequest {
-  string number = 1 [(nanopb).max_size = 33];
+  string number = 1 [(nanopb).max_size = 33];  // As above; an emergency
+                                               // number as any
 }
 
 message TelephonyCallReply {
@@ -268,7 +269,7 @@ message TelephonyCallRequest {
 
 message TelephonyMuteRequest {
   uint32 id = 1;                  // As TelephonyCallRequest's
-  bool muted = 2;
+  bool muted = 2;                 // The microphone muted, or unmuted
 }
 
 message TelephonyTonesRequest {
