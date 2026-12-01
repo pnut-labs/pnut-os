@@ -105,6 +105,11 @@ message Alarm {
   bool ringing = 15;
   int64 until = 16;
   uint32 snoozed = 17;
+
+  // Time's: the time it last went off for, 0 never.  If the clock is put
+  // back, and by it the alarm went off more than 15 minutes before that,
+  // it was the clock's mistake: the alarm comes again.
+  int64 due = 18;
 }
 
 message AlarmsIdRequest {

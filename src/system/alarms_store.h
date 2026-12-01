@@ -156,9 +156,11 @@ void alarms_due(FAR struct alarms_store_s *store,
                 FAR const struct pnut_tz_s *tz, int64_t now);
 
 /* The clock stepped (step seconds; 0 for a change of the zone): timers'
- * and snoozes' times, and a ring's start, taken in this run move with it,
- * kept within 1 and ALARMS_AT_MAX; wall times follow the zone.  Then call
- * alarms_due().
+ * and snoozes' times, and when one went off, taken in this run move with
+ * it, kept within 1 and ALARMS_AT_MAX; wall times follow the zone.  A
+ * wall time that went off, by the clock as put back, more than
+ * ALARMS_LATE before its time comes again: the clock was ahead.  Then
+ * call alarms_due().
  */
 
 void alarms_clock(FAR struct alarms_store_s *store, int64_t step,

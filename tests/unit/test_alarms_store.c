@@ -844,6 +844,154 @@ static void test_alarms_step_far(FAR void **state)
   alarms_store_deinit(&store);
 }
 
+/* The clock stepped two days on by mistake, and put back a minute later:
+ * what went off by the wrong clock comes again at its time, a repeating
+ * alarm, a once one and one on a date, which are on again; one that rings
+ * as the clock is put back rings on, and comes again too
+ */
+
+static void test_alarms_put_back(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  int64_t now  = T0 + 10 * 3600;            /* Friday 22:00 */
+  int64_t sat7 = T0 + 19 * 3600;            /* Saturday 07:00 */
+  int64_t sun  = T0 + 2 * 86400 + 9 * 3600 + 55 * 60;
+  int i;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = wall_alarm(CLOCK, 1, 7 * 60, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+  a = wall_alarm(CLOCK, 2, 7 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+  a = wall_alarm(CLOCK, 3, 9 * 60, 0);
+  a.date = 20261024;
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+
+  /* Sunday 21:55: five minutes late by the wrong clock, it rings */
+
+  a = wall_alarm(CLOCK, 4, 21 * 60 + 55, 0);
+  a.date = 20261025;
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+
+  /* Two days on: the first three are missed, the fourth rings */
+
+  now += 2 * 86400;
+  alarms_clock(&store, 2 * 86400, &utc, now);
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.count, 4);
+  for (i = 0; i < 3; i++)
+    {
+      assert_int_equal(s.what[i], PNUT_ALARM_EVENT_WHAT_MISSED);
+      assert_int_equal(s.id[i], i + 1);
+    }
+
+  assert_int_equal(s.what[3], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.due[3], sun);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next,
+                   sat7 + 2 * 86400);
+  assert_false(alarms_find(&store, CLOCK, 2)->on);
+  assert_false(alarms_find(&store, CLOCK, 3)->on);
+  assert_true(alarms_find(&store, CLOCK, 4)->ringing);
+
+  /* Put back a minute later: each comes again at its time */
+
+  now += 60 - 2 * 86400;
+  alarms_clock(&store, -2 * 86400, &utc, now);
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.count, 4);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next, sat7);
+  assert_true(alarms_find(&store, CLOCK, 2)->on);
+  assert_int_equal(alarms_find(&store, CLOCK, 2)->next, sat7);
+  assert_true(alarms_find(&store, CLOCK, 3)->on);
+  assert_int_equal(alarms_find(&store, CLOCK, 3)->next, sat7 + 7200);
+  assert_true(alarms_find(&store, CLOCK, 4)->ringing);
+  assert_int_equal(alarms_find(&store, CLOCK, 4)->next, sun);
+
+  /* Stopped, the fourth stays on; it rang its 10 minutes from when it
+   * started, as the clock now has it
+   */
+
+  assert_int_equal(alarms_wake(&store), now - 60 + ALARMS_RING);
+  assert_int_equal(alarms_stop(&store, CLOCK, 4), 1);
+  assert_true(alarms_find(&store, CLOCK, 4)->on);
+  assert_int_equal(alarms_wake(&store), sat7);
+
+  alarms_due(&store, &utc, sat7);
+  assert_int_equal(s.count, 7);
+  assert_int_equal(s.what[5], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[5], 1);
+  assert_int_equal(s.what[6], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[6], 2);
+  assert_int_equal(s.due[6], sat7);
+  assert_int_equal(alarms_stop(&store, CLOCK, 0), 2);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next, sat7 + 86400);
+  assert_false(alarms_find(&store, CLOCK, 2)->on);
+
+  alarms_due(&store, &utc, sat7 + 7200);
+  assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[s.count - 1], 3);
+  alarms_due(&store, &utc, sun);
+  assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(s.id[s.count - 1], 4);
+
+  alarms_store_deinit(&store);
+}
+
+/* Set while the clock was two days ahead: by it, a once alarm went off on
+ * Monday at 07:00, which was Saturday's 07:00 in fact.  Put back, it does
+ * not come again, and the daily one comes on Sunday.  One missed for real
+ * stays missed when the clock is put back a few seconds.
+ */
+
+static void test_alarms_set_ahead(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  int64_t sat7 = T0 + 19 * 3600;            /* Saturday 07:00 */
+  int64_t now  = T0 + 10 * 3600 + 2 * 86400;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = wall_alarm(CLOCK, 1, 7 * 60, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+  a = wall_alarm(CLOCK, 2, 7 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+  assert_int_equal(alarms_wake(&store), sat7 + 2 * 86400);
+
+  alarms_due(&store, &utc, sat7 + 2 * 86400);
+  assert_int_equal(s.count, 2);
+  assert_int_equal(alarms_stop(&store, CLOCK, 0), 2);
+
+  now = sat7 + 30 * 60;
+  alarms_clock(&store, -2 * 86400, &utc, now);
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.count, 4);
+  assert_false(alarms_find(&store, CLOCK, 2)->on);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next, sat7 + 86400);
+
+  /* 08:00, missed by 20 minutes; the clock put back 5 s */
+
+  a = wall_alarm(CLOCK, 3, 8 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, now), 0);
+  now = sat7 + 3600 + 20 * 60;
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.what[4], PNUT_ALARM_EVENT_WHAT_MISSED);
+  alarms_clock(&store, -5, &utc, now - 5);
+  alarms_due(&store, &utc, now - 5);
+  assert_int_equal(s.count, 5);
+  assert_false(alarms_find(&store, CLOCK, 3)->on);
+
+  alarms_store_deinit(&store);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -863,6 +1011,8 @@ int main(void)
     cmocka_unit_test(test_alarms_bound),
     cmocka_unit_test(test_alarms_delay_far),
     cmocka_unit_test(test_alarms_step_far),
+    cmocka_unit_test(test_alarms_put_back),
+    cmocka_unit_test(test_alarms_set_ahead),
   };
 
   return cmocka_run_group_tests_name("alarms_store", tests, NULL, NULL);

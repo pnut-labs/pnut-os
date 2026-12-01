@@ -162,6 +162,33 @@ static int64_t alarms_move(int64_t t, int64_t step)
 }
 
 /****************************************************************************
+ * Name: alarms_owed
+ *
+ * Description:
+ *   Whether a wall time went off only because the clock was ahead: by the
+ *   clock as put back, more than ALARMS_LATE before the time it went off
+ *   for, and not within ALARMS_LATE of a time of its own (one set while
+ *   the clock was ahead went off at its wall time, on the right day).
+ *
+ ****************************************************************************/
+
+static bool alarms_owed(FAR const pnut_alarm_t *alarm,
+                        FAR const struct pnut_tz_s *tz)
+{
+  int64_t near;
+
+  if (alarm->at != 0 || alarm->rang <= 0 || alarm->due <= alarm->rang ||
+      alarm->due - alarm->rang <= ALARMS_LATE)
+    {
+      return false;
+    }
+
+  near = alarms_next(alarm, tz, alarm->rang > ALARMS_LATE ?
+                                alarm->rang - ALARMS_LATE - 1 : 0);
+  return near == 0 || near - alarm->rang > ALARMS_LATE;
+}
+
+/****************************************************************************
  * Name: alarms_check
  *
  * Description:
@@ -268,6 +295,7 @@ static bool alarms_go_off(FAR struct alarms_store_s *store, uint16_t i,
     }
 
   alarm->rang     = now;
+  alarm->due      = due;
   alarm->snoozed  = 0;
   store->moves[i] = 1;
   store->changed  = true;
@@ -458,6 +486,7 @@ int alarms_put(FAR struct alarms_store_s *store,
   copy.ringing = false;
   copy.until   = 0;
   copy.snoozed = 0;
+  copy.due     = 0;
   if (copy.on)
     {
       copy.next = alarms_next(&copy, tz, now);
@@ -691,6 +720,7 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
                   FAR const struct pnut_tz_s *tz, int64_t now)
 {
   FAR pnut_alarm_t *alarm;
+  int64_t after;
   int64_t next;
   uint16_t i;
 
@@ -716,20 +746,39 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
           store->changed = true;
         }
 
-      if (step != 0 && store->moves[i] && alarm->ringing)
+      /* So does when it went off: a ring's 10 minutes, and whether it
+       * went off by a clock that was ahead
+       */
+
+      if (step != 0 && store->moves[i] && alarm->rang != 0)
         {
           alarm->rang    = alarms_move(alarm->rang, step);
           store->changed = true;
         }
 
-      /* A wall time not yet come: as the zone now has it, after it last
-       * went off.  One passed by a step goes off late (alarms_due()).
+      /* A wall time that went off by a clock ahead comes again, on again
+       * if it was once: its first time after it went off, which may have
+       * passed by now.  Another not yet come: as the zone now has it,
+       * after it last went off and the late window, so that a time it
+       * went off for comes no more.  One passed by a step goes off late
+       * (alarms_due()).
        */
 
-      if (alarm->on && alarm->at == 0 && alarm->next > now)
+      if (alarms_owed(alarm, tz))
         {
-          next = alarms_next(alarm, tz, now > alarm->rang ? now :
-                                                            alarm->rang);
+          next = alarms_next(alarm, tz, alarm->rang + ALARMS_LATE);
+          if (next != 0 && (!alarm->on || next != alarm->next))
+            {
+              alarm->on      = true;
+              alarm->next    = next;
+              store->changed = true;
+            }
+        }
+      else if (alarm->on && alarm->at == 0 && alarm->next > now)
+        {
+          after = alarm->rang == 0 ? now :
+                  alarms_move(alarm->rang, ALARMS_LATE);
+          next  = alarms_next(alarm, tz, now > after ? now : after);
           if (next != 0 && next != alarm->next)
             {
               alarm->next    = next;
