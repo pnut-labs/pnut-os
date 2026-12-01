@@ -16,7 +16,7 @@ import "nanopb.proto";
 import "pnut/options.proto";
 
 service Contacts {
-  option (pnut.iface) = 17;
+  option (pnut.iface) = 18;
 
   // Contacts a page at a time: favourites first, then by name.  The page
   // after a row is the same whatever changed meanwhile: a row deleted
