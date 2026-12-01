@@ -40,7 +40,12 @@ int app_rows(FAR struct ui_s *ui, FAR const pnut_ui_rows_request_t *in);
 /* The app is gone: its screen and its sheet off.  Back from it (it left,
  * crashed, was taken off or closed; not another app brought up), its
  * screen drawn, the screen beneath takes a switch's full refresh (the
- * owner, L51).
+ * owner, L51).  Two gaps, for a developer's shell program alone, are
+ * accepted (L60): a program that opens over an app's drawn screen and
+ * goes before its first Show leaves the screen beneath a partial
+ * refresh; and the switch still to be drawn is one flag for all, so such
+ * a program gone beneath the SIM PIN can take back the switch an app
+ * gone before it left for when the PIN goes.
  */
 
 void app_gone(FAR struct ui_s *ui, bool back);
