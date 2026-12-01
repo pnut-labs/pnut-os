@@ -11,7 +11,9 @@
  * and its key pressed, takes AT+CMUX, opens 27.010's channels, answers the
  * commands on the AT channel, reports the network's time, and stops
  * answering after AT+CPOF.  The program powers it up, announces its state
- * and the time, and powers it down in order as it is asked to stop.
+ * and the time, and powers it down in order as it is asked to stop.  SMS
+ * (step 2), calls (step 3) and mobile data (step 4) on the same modem.
+ * Numbers are made up.
  */
 
 /****************************************************************************
@@ -42,6 +44,8 @@
 #include <pnut/module.h>
 #include <pnut/timer.h>
 #include <pnut/topic.h>
+
+#include "pnut/services.pnut.h"
 
 #include "board.h"
 #include "messages.h"
@@ -190,6 +194,33 @@ struct tel_test_s
   uint8_t to_modem[64];           /* What channel 2 carried after CONNECT */
   size_t tm_len;
   struct data_link_ops_s link;
+
+  /* Calls: Service states' Who, as the test sets it; a client of
+   * Telephony's, its requests one at a time; the modem's one call
+   */
+
+  bool calls;                     /* The calls' run */
+  struct pnut_services_server_s services;
+  bool serving;
+  FAR const char *who;            /* The caller's program; NULL: a shell */
+  struct pnut_telephony_client_s client;
+  bool client_open;
+  struct pnut_telephony_call_reader_s callr;
+  pnut_telephony_call_t call;     /* The call topic's last */
+  int calls_seen;
+  uint8_t cstep;
+  bool asked;                     /* A request out */
+  int status;                     /* Its answer's */
+  uint32_t code;                  /* Its error's code */
+  uint32_t got_id;
+  char got_number[33];
+  bool call_on;                   /* The modem has a call */
+  bool call_in;
+  int call_stat;                  /* As AT+CLCC gives it */
+  char call_number[33];
+  char vts[16];                   /* Tones sent */
+  bool muted;
+  int unmutes;
 
   /* What the program announced */
 
@@ -431,6 +462,85 @@ static bool tel_test_sms(FAR struct tel_test_s *t, FAR const char *cmd)
   return false;
 }
 
+/* The modem's call commands: its one call dialled (ringing there at
+ * once), listed, answered, hung up; the microphone muted; tones
+ */
+
+static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
+{
+  char line[80];
+
+  if (strncmp(cmd, "ATD", 3) == 0 && cmd[strlen(cmd) - 1] == ';')
+    {
+      t->call_on   = true;
+      t->call_in   = false;
+      t->call_stat = 3;
+      snprintf(t->call_number, sizeof(t->call_number), "%.*s",
+               (int)strlen(cmd) - 4, cmd + 3);
+      tel_test_say(t, "OK");
+      return true;
+    }
+
+  if (strcmp(cmd, "AT+CLCC") == 0)
+    {
+      if (t->call_on)
+        {
+          snprintf(line, sizeof(line), "+CLCC: 1,%d,%d,0,0,\"%s\",%d",
+                   t->call_in, t->call_stat, t->call_number,
+                   t->call_number[0] == '+' ? 145 : 129);
+          tel_test_say(t, line);
+        }
+
+      tel_test_say(t, "OK");
+      return true;
+    }
+
+  if (strcmp(cmd, "ATA") == 0)
+    {
+      if (t->call_on && t->call_stat == 4)
+        {
+          t->call_stat = 0;
+          tel_test_say(t, "OK");
+          tel_test_say(t, "VOICE CALL: BEGIN");
+        }
+      else
+        {
+          tel_test_say(t, "NO CARRIER");
+        }
+
+      return true;
+    }
+
+  if (strcmp(cmd, "AT+CHUP") == 0)
+    {
+      tel_test_say(t, "OK");
+      if (t->call_on)
+        {
+          t->call_on = false;
+          tel_test_say(t, "VOICE CALL: END: 000004");
+        }
+
+      return true;
+    }
+
+  if (strncmp(cmd, "AT+CMUT=", 8) == 0)
+    {
+      t->muted = cmd[8] == '1';
+      t->unmutes += !t->muted;
+      tel_test_say(t, "OK");
+      return true;
+    }
+
+  if (strncmp(cmd, "AT+VTS=", 7) == 0)
+    {
+      strlcat(t->vts, cmd + 7, sizeof(t->vts));
+      tel_test_say(t, "OK");
+      return true;
+    }
+
+  return false;
+}
+
 /* A command, as the modem answers it */
 
 static void tel_test_command(FAR struct tel_test_s *t, FAR const char *cmd)
@@ -456,7 +566,7 @@ static void tel_test_command(FAR struct tel_test_s *t, FAR const char *cmd)
       return;
     }
 
-  if (tel_test_sms(t, cmd))
+  if (tel_test_sms(t, cmd) || tel_test_call(t, cmd))
     {
       return;
     }
@@ -499,6 +609,13 @@ static void tel_test_command(FAR struct tel_test_s *t, FAR const char *cmd)
       if (!t->flipped || !t->air_stubborn)
         {
           t->cfun = cmd[8] - '0';
+        }
+
+      /* Off the air: its call dropped, nothing said */
+
+      if (t->cfun == 4)
+        {
+          t->call_on = false;
         }
 
       tel_test_say(t, "OK");
@@ -1046,6 +1163,408 @@ static void tel_test_wifi_tick(FAR struct tel_test_s *t,
     }
 }
 
+/* Service states' Who, as the test sets it */
+
+static void tel_test_who(FAR struct pnut_services_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_services_who_request_t *in,
+                         FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+  pnut_services_who_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  if (t->who == NULL)
+    {
+      out.shell = true;
+    }
+  else
+    {
+      strlcpy(out.name, t->who, sizeof(out.name));
+    }
+
+  pnut_services_who_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_services_handlers_s g_tel_test_services =
+{
+  .who = tel_test_who,
+};
+
+/* The call topic */
+
+static void tel_test_calltopic(FAR struct pnut_telephony_call_reader_s *r,
+                               FAR const pnut_telephony_call_t *msg,
+                               FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+
+  t->call = *msg;
+  t->calls_seen++;
+}
+
+/* Calls' requests, one at a time, and their answers */
+
+static void tel_test_answered(FAR struct tel_test_s *t, int status,
+                              FAR const pnut_error_t *err)
+{
+  t->status = status;
+  t->code   = err != NULL ? err->code : 0;
+  t->asked  = false;
+}
+
+static void tel_test_dialled(FAR struct pnut_telephony_client_s *client,
+                             int status,
+                             FAR const pnut_telephony_call_reply_t *out,
+                             FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+
+  t->got_id = out != NULL ? out->id : 0;
+  tel_test_answered(t, status, err);
+}
+
+static void tel_test_replied(FAR struct pnut_telephony_client_s *client,
+                             int status,
+                             FAR const pnut_telephony_reply_t *out,
+                             FAR const pnut_error_t *err, FAR void *arg)
+{
+  tel_test_answered(arg, status, err);
+}
+
+static void tel_test_informed(FAR struct pnut_telephony_client_s *client,
+                              int status,
+                              FAR const pnut_telephony_call_info_t *out,
+                              FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+
+  t->got_id = out != NULL ? out->id : 0;
+  strlcpy(t->got_number, out != NULL ? out->number : "?",
+          sizeof(t->got_number));
+  tel_test_answered(t, status, err);
+}
+
+static void tel_test_asking(FAR struct tel_test_s *t)
+{
+  t->asked  = true;
+  t->status = -1;
+  t->code   = 0;
+}
+
+static void tel_test_dial(FAR struct tel_test_s *t, FAR const char *number)
+{
+  pnut_telephony_dial_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.number, number, sizeof(in.number));
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_dial(&t->client, &in, 2000,
+                                       tel_test_dialled, t), 0);
+}
+
+static void tel_test_call_info(FAR struct tel_test_s *t)
+{
+  pnut_telephony_call_info_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_call_info(&t->client, &in, 2000,
+                                            tel_test_informed, t), 0);
+}
+
+static void tel_test_answer(FAR struct tel_test_s *t, uint32_t id)
+{
+  pnut_telephony_call_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.id = id;
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_answer(&t->client, &in, 2000,
+                                         tel_test_replied, t), 0);
+}
+
+static void tel_test_hang_up(FAR struct tel_test_s *t, uint32_t id)
+{
+  pnut_telephony_call_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.id = id;
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_hang_up(&t->client, &in, 2000,
+                                          tel_test_replied, t), 0);
+}
+
+static void tel_test_mute(FAR struct tel_test_s *t, uint32_t id, bool on)
+{
+  pnut_telephony_mute_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.id    = id;
+  in.muted = on;
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_mute(&t->client, &in, 2000,
+                                       tel_test_replied, t), 0);
+}
+
+static void tel_test_tones(FAR struct tel_test_s *t, uint32_t id,
+                           FAR const char *tones)
+{
+  pnut_telephony_tones_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.id = id;
+  strlcpy(in.tones, tones, sizeof(in.tones));
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_send_tones(&t->client, &in, 2000,
+                                             tel_test_replied, t), 0);
+}
+
+/* A ringing call, as the modem tells of it */
+
+static void tel_test_ring(FAR struct tel_test_s *t, FAR const char *number,
+                          bool clip)
+{
+  char line[64];
+
+  t->call_on   = true;
+  t->call_in   = true;
+  t->call_stat = 4;
+  strlcpy(t->call_number, number, sizeof(t->call_number));
+  tel_test_say(t, "RING");
+  if (clip)
+    {
+      snprintf(line, sizeof(line), "+CLIP: \"%s\",129,,,,0", number);
+      tel_test_say(t, line);
+    }
+}
+
+/* The calls' run, a step at a time: a step returns to wait, and breaks
+ * to go on to the next
+ */
+
+static void tel_test_calls_tick(FAR struct tel_test_s *t,
+                                FAR struct pnut_loop_s *loop)
+{
+  pnut_airplane_mode_t air;
+
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:                     /* On, no call: a stranger may not */
+        if (!t->was_on || t->calls_seen == 0)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.state, PNUT_TELEPHONY_CALL_STATE_IDLE);
+        assert_int_equal(t->call.id, 0);
+        t->who = "media";
+        tel_test_dial(t, "+15550100");
+        break;
+
+      case 1:                     /* Contacts may read, not call */
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        assert_int_equal(t->code, PNUT_TELEPHONY_ERROR_CODE_DENIED);
+        t->who = "data";
+        tel_test_dial(t, "+15550100");
+        break;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        tel_test_call_info(t);
+        break;
+
+      case 3:                     /* The Phone app: no codes yet */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 0);
+        assert_string_equal(t->got_number, "");
+        t->who = "org.pnut.phone";
+        tel_test_dial(t, "*#06#");
+        break;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        assert_null(strstr(t->commands, "ATD*#06#"));
+        tel_test_dial(t, "+15550100");
+        break;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 1);
+        assert_non_null(strstr(t->commands, "ATD+15550100;"));
+        break;
+
+      case 6:                     /* Ringing there; answered there */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ALERTING)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 1);
+        assert_false(t->call.incoming);
+        assert_true(t->call.began > 0);
+        t->call_stat = 0;
+        tel_test_say(t, "VOICE CALL: BEGIN");
+        break;
+
+      case 7:
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+          {
+            return;
+          }
+
+        assert_true(t->call.answered > 0);
+        t->who = "data";
+        tel_test_call_info(t);
+        break;
+
+      case 8:                     /* Muted, tones, hung up */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 1);
+        assert_string_equal(t->got_number, "+15550100");
+        t->who = "org.pnut.phone";
+        tel_test_mute(t, 1, true);
+        break;
+
+      case 9:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (!t->call.muted)
+          {
+            return;
+          }
+
+        assert_true(t->muted);
+        tel_test_tones(t, 0, "12#");
+        break;
+
+      case 10:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (strcmp(t->vts, "12#") != 0)
+          {
+            return;
+          }
+
+        tel_test_hang_up(t, 0);
+        break;
+
+      case 11:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED ||
+            t->unmutes == 0)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+        assert_false(t->call.muted);
+        assert_true(t->call.ended >= t->call.answered);
+        assert_false(t->muted);
+
+        /* Ringing here; the system UI answers */
+
+        tel_test_ring(t, "5550199", true);
+        break;
+
+      case 12:
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_INCOMING)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 2);
+        assert_true(t->call.incoming);
+        t->who = "ui";
+        tel_test_answer(t, 2);
+        break;
+
+      case 13:                    /* Ended there */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+          {
+            return;
+          }
+
+        t->call_on = false;
+        tel_test_say(t, "NO CARRIER");
+        break;
+
+      case 14:                    /* Withheld, given up on */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 2);
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_REMOTE);
+        tel_test_ring(t, "", false);
+        break;
+
+      case 15:
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_INCOMING)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 3);
+        tel_test_call_info(t);
+        break;
+
+      case 16:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 3);
+        assert_string_equal(t->got_number, "");
+        t->call_on = false;
+        tel_test_say(t, "NO CARRIER");
+        break;
+
+      case 17:                    /* Under way as airplane mode comes */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_MISSED);
+        assert_int_equal(t->call.answered, 0);
+        tel_test_dial(t, "5550111");
+        break;
+
+      case 18:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->got_id, 4);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ALERTING)
+          {
+            return;
+          }
+
+        memset(&air, 0, sizeof(air));
+        air.on = true;
+        assert_int_equal(pnut_airplane_mode_publish(t->airplanes, &air), 0);
+        break;
+
+      case 19:
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.id, 4);
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_LOST);
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
 static void tel_test_tick(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -1069,6 +1588,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->data_wifi)
     {
       tel_test_wifi_tick(t, loop);
+      return;
+    }
+
+  if (t->calls)
+    {
+      tel_test_calls_tick(t, loop);
       return;
     }
 
@@ -1207,6 +1732,22 @@ static int tel_test_start(FAR struct pnut_module_s *module,
       assert_int_equal(pnut_network_info_advertise(loop, &t->links), 0);
     }
 
+  if (t->calls)
+    {
+      assert_int_equal(pnut_services_serve(loop, "services", 0,
+                                           &g_tel_test_services, t,
+                                           &t->services), 0);
+      t->serving = true;
+      assert_int_equal(pnut_telephony_connect(loop, TELEPHONY_SERVICE, NULL,
+                                              t, &t->client), 0);
+      t->client_open = true;
+      assert_int_equal(pnut_telephony_call_subscribe(loop,
+                                                     tel_test_calltopic,
+                                                     t, &t->callr), 0);
+      assert_int_equal(pnut_airplane_mode_advertise(loop, &t->airplanes),
+                       0);
+    }
+
   pnut_module_ready(module);
   return 0;
 }
@@ -1219,6 +1760,23 @@ static void tel_test_stop_module(FAR struct pnut_module_s *module,
 
   pnut_telephony_info_unsubscribe(&t->infos);
   pnut_network_time_unsubscribe(&t->times);
+  if (t->calls)
+    {
+      pnut_telephony_call_unsubscribe(&t->callr);
+    }
+
+  if (t->client_open)
+    {
+      pnut_telephony_disconnect(&t->client);
+      t->client_open = false;
+    }
+
+  if (t->serving)
+    {
+      pnut_services_close(&t->services);
+      t->serving = false;
+    }
+
   if (t->airplanes != NULL)
     {
       pnut_topic_unadvertise(t->airplanes);
@@ -1303,7 +1861,7 @@ static void tel_test_free(FAR struct tel_test_s *t)
   static FAR const char * const topics[] =
   {
     "telephony", "network_time", "airplane_mode", "settings", "messages",
-    "network"
+    "network", "call"
   };
 
   char path[128 + 256];
@@ -1372,6 +1930,11 @@ static int tel_test_run(FAR struct tel_test_s *t)
   tconfig.ready     = 20;
   tconfig.wait      = 50;
   tconfig.open      = 50;
+  if (t->calls)
+    {
+      tconfig.services = "services";
+    }
+
   if (t->data)
     {
       t->link.start = tel_test_link_start;
@@ -2279,6 +2842,33 @@ static void test_telephony_no_channels(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_calls
+ *
+ * Description:
+ *   Calls through the interface (RFC 0030, step 3), the caller told by a
+ *   fake Service states: refused to a stranger; CallInfo alone to the data
+ *   program (Contacts); a code refused.  The Phone app dials: ringing
+ *   there, answered there, muted, tones, hung up here, unmuted after.  A
+ *   call ringing here, answered by the system UI, ended there; one
+ *   withheld, missed.  A call under way as airplane mode comes on: LOST.
+ *
+ ****************************************************************************/
+
+static void test_telephony_calls(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 20);
+  assert_non_null(strstr(t->commands, "AT+CLIP=1;"));
+  assert_non_null(strstr(t->commands, "ATA;"));
+  assert_non_null(strstr(t->commands, "AT+CHUP;"));
+  assert_null(strstr(t->commands, "ATD5550111;ATH"));
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2308,6 +2898,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_apn),
     cmocka_unit_test(test_telephony_data_fail),
     cmocka_unit_test(test_telephony_data_stop),
+    cmocka_unit_test(test_telephony_calls),
   };
 
   return cmocka_run_group_tests_name("telephony", tests, NULL, NULL);

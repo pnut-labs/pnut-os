@@ -73,9 +73,14 @@
 #define TEL_CNMP_AUTO     2
 #define TEL_CNMP_LTE      38
 
-/* The system UI's program (RFC 0007) */
+/* The system UI's program (RFC 0007); the Phone app (RFC 0037), which
+ * may make calls; the data program, where Contacts keeps the call
+ * history from CallInfo (RFC 0038)
+ */
 
 #define TEL_UI            "ui"
+#define TEL_PHONE         "org.pnut.phone"
+#define TEL_DATA          "data"
 
 /****************************************************************************
  * Private Types
@@ -151,6 +156,30 @@ static void tel_command(FAR struct pnut_telephony_server_s *server,
                         FAR const struct pnut_request_s *req,
                         FAR const pnut_telephony_command_request_t *in,
                         FAR void *arg);
+static void tel_dial(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_dial_request_t *in,
+                     FAR void *arg);
+static void tel_answer(FAR struct pnut_telephony_server_s *server,
+                       FAR const struct pnut_request_s *req,
+                       FAR const pnut_telephony_call_request_t *in,
+                       FAR void *arg);
+static void tel_hang_up(FAR struct pnut_telephony_server_s *server,
+                        FAR const struct pnut_request_s *req,
+                        FAR const pnut_telephony_call_request_t *in,
+                        FAR void *arg);
+static void tel_mute(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_mute_request_t *in,
+                     FAR void *arg);
+static void tel_send_tones(FAR struct pnut_telephony_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_telephony_tones_request_t *in,
+                           FAR void *arg);
+static void tel_call_info(FAR struct pnut_telephony_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_telephony_call_info_request_t *in,
+                          FAR void *arg);
 
 /****************************************************************************
  * Private Data
@@ -177,10 +206,16 @@ static FAR const char *const g_tel_setup[] =
 
 static const struct pnut_telephony_handlers_s g_tel_handlers =
 {
-  .status    = tel_status,
-  .enter_pin = tel_enter_pin,
-  .enter_puk = tel_enter_puk,
-  .command   = tel_command,
+  .status     = tel_status,
+  .enter_pin  = tel_enter_pin,
+  .enter_puk  = tel_enter_puk,
+  .command    = tel_command,
+  .dial       = tel_dial,
+  .answer     = tel_answer,
+  .hang_up    = tel_hang_up,
+  .mute       = tel_mute,
+  .send_tones = tel_send_tones,
+  .call_info  = tel_call_info,
 };
 
 /****************************************************************************
@@ -312,14 +347,23 @@ static void tel_untime(FAR struct telephony_s *tel)
 static void tel_step(FAR struct telephony_s *tel, uint8_t step)
 {
   bool left = tel->step == STEP_ON && step != STEP_ON;
+  bool came = tel->step != STEP_ON && step == STEP_ON;
 
   if (left)
     {
       transport_gone(&tel->transport);
+      call_gone(&tel->call);
     }
 
   tel->step  = step;
   tel->since = tel_now();
+
+  /* On: a call already there is read */
+
+  if (came)
+    {
+      call_ready(&tel->call);
+    }
 
   /* After the step changed: data's reset publishes, and the state it
    * publishes must no longer say the modem is on
@@ -2009,6 +2053,7 @@ static void tel_sim_state(FAR struct telephony_s *tel, int sim)
           {
             pnut_log(&tel->module, PNUT_LOG_INFO, "The SIM is ready");
             tel_air_keep(tel, false);
+            call_sim(&tel->call);
             tel_refresh(tel);
           }
         break;
@@ -2565,7 +2610,7 @@ static void tel_urc(FAR void *arg, FAR const char *line)
       return;
     }
 
-  if (transport_urc(&tel->transport, line))
+  if (call_urc(&tel->call, line) || transport_urc(&tel->transport, line))
     {
       return;
     }
@@ -2861,6 +2906,11 @@ static void tel_airplane(FAR struct pnut_airplane_mode_reader_s *reader,
     }
 
   tel->airplane = msg->on;
+  if (tel->airplane)
+    {
+      call_off_air(&tel->call);
+    }
+
   tel_air(tel);
 }
 
@@ -3419,11 +3469,186 @@ static void tel_do_command(FAR struct telephony_s *tel,
 }
 
 /****************************************************************************
+ * Name: tel_call_fail
+ *
+ * Description:
+ *   A call's request refused, as call.h's negated errno value says.
+ *
+ ****************************************************************************/
+
+static void tel_call_fail(FAR struct telephony_s *tel,
+                          FAR const struct pnut_request_s *req, int ret)
+{
+  switch (ret)
+    {
+      case -ENODEV:
+        tel_fail(tel, req, PNUT_STATUS_UNAVAILABLE,
+                 PNUT_TELEPHONY_ERROR_CODE_NO_MODEM, "the modem is not on");
+        break;
+
+      case -EBUSY:
+        tel_fail(tel, req, PNUT_STATUS_BUSY,
+                 PNUT_TELEPHONY_ERROR_CODE_IN_CALL, "a call is under way");
+        break;
+
+      case -ENOENT:
+        tel_fail(tel, req, PNUT_STATUS_NOTFOUND,
+                 PNUT_TELEPHONY_ERROR_CODE_NO_CALL,
+                 "no such call, or not in that state");
+        break;
+
+      case -EINVAL:
+        tel_fail(tel, req, PNUT_STATUS_INVALID,
+                 PNUT_TELEPHONY_ERROR_CODE_NONE,
+                 "digits, '*', '#', a '+' first; tones also A-D");
+        break;
+
+      case -ENOTSUP:
+        tel_fail(tel, req, PNUT_STATUS_INVALID,
+                 PNUT_TELEPHONY_ERROR_CODE_NONE, "codes come later");
+        break;
+
+      case -EAGAIN:
+        tel_fail(tel, req, PNUT_STATUS_BUSY, PNUT_TELEPHONY_ERROR_CODE_BUSY,
+                 "too many commands wait");
+        break;
+
+      default:
+        tel_fail(tel, req, PNUT_STATUS_INTERNAL,
+                 PNUT_TELEPHONY_ERROR_CODE_NONE, "failed");
+        break;
+    }
+}
+
+/****************************************************************************
+ * Name: tel_do_call
+ *
+ * Description:
+ *   A call's request, from a caller who may: done once the modem has the
+ *   command (call.h); CallInfo at once.
+ *
+ ****************************************************************************/
+
+static void tel_do_call(FAR struct telephony_s *tel,
+                        FAR struct telephony_ask_s *ask)
+{
+  pnut_telephony_call_reply_t dialled;
+  pnut_telephony_call_info_t info;
+  pnut_telephony_reply_t out;
+  uint32_t id = 0;
+  int ret;
+
+  memset(&out, 0, sizeof(out));
+  switch (ask->method)
+    {
+      case PNUT_TELEPHONY_DIAL:
+        ret = call_dial(&tel->call, ask->in.dial.number, &id);
+        if (ret == OK)
+          {
+            memset(&dialled, 0, sizeof(dialled));
+            dialled.id = id;
+            pnut_telephony_dial_reply(&tel->server, &ask->req,
+                                      PNUT_STATUS_OK, &dialled);
+            return;
+          }
+        break;
+
+      case PNUT_TELEPHONY_ANSWER:
+        ret = call_answer(&tel->call, ask->in.call.id);
+        if (ret == OK)
+          {
+            pnut_telephony_answer_reply(&tel->server, &ask->req,
+                                        PNUT_STATUS_OK, &out);
+            return;
+          }
+        break;
+
+      case PNUT_TELEPHONY_HANG_UP:
+        ret = call_hangup(&tel->call, ask->in.call.id);
+        if (ret == OK)
+          {
+            pnut_telephony_hang_up_reply(&tel->server, &ask->req,
+                                         PNUT_STATUS_OK, &out);
+            return;
+          }
+        break;
+
+      case PNUT_TELEPHONY_MUTE:
+        ret = call_mute(&tel->call, ask->in.mute.id, ask->in.mute.muted);
+        if (ret == OK)
+          {
+            pnut_telephony_mute_reply(&tel->server, &ask->req,
+                                      PNUT_STATUS_OK, &out);
+            return;
+          }
+        break;
+
+      case PNUT_TELEPHONY_SEND_TONES:
+        ret = call_tones(&tel->call, ask->in.tones.id, ask->in.tones.tones);
+        if (ret == OK)
+          {
+            pnut_telephony_send_tones_reply(&tel->server, &ask->req,
+                                            PNUT_STATUS_OK, &out);
+            return;
+          }
+        break;
+
+      case PNUT_TELEPHONY_CALL_INFO:
+        memset(&info, 0, sizeof(info));
+        info.id = call_info(&tel->call, info.number, sizeof(info.number));
+        pnut_telephony_call_info_reply(&tel->server, &ask->req,
+                                       PNUT_STATUS_OK, &info);
+        return;
+
+      default:
+        ret = -ENOSYS;
+        break;
+    }
+
+  tel_call_fail(tel, &ask->req, ret);
+}
+
+/****************************************************************************
+ * Name: tel_may
+ *
+ * Description:
+ *   Who may send a request: the system UI and the developer's shell
+ *   anything (RFC 0030); the Phone app the calls' (RFC 0037); the data
+ *   program, where Contacts keeps the call history, CallInfo (RFC 0038).
+ *
+ ****************************************************************************/
+
+static bool tel_may(uint16_t method,
+                    FAR const pnut_services_who_reply_t *who)
+{
+  if (who->shell || strcmp(who->name, TEL_UI) == 0)
+    {
+      return true;
+    }
+
+  switch (method)
+    {
+      case PNUT_TELEPHONY_CALL_INFO:
+        return strcmp(who->name, TEL_PHONE) == 0 ||
+               strcmp(who->name, TEL_DATA) == 0;
+
+      case PNUT_TELEPHONY_DIAL:
+      case PNUT_TELEPHONY_ANSWER:
+      case PNUT_TELEPHONY_HANG_UP:
+      case PNUT_TELEPHONY_MUTE:
+      case PNUT_TELEPHONY_SEND_TONES:
+        return strcmp(who->name, TEL_PHONE) == 0;
+
+      default:
+        return false;
+    }
+}
+
+/****************************************************************************
  * Name: tel_who
  *
  * Description:
- *   Service states said who sent a request that only the system UI and
- *   the developer's shell may send.
+ *   Service states said who sent a request that not everyone may send.
  *
  ****************************************************************************/
 
@@ -3437,24 +3662,33 @@ static void tel_who(FAR struct pnut_services_client_s *client, int status,
   ask->used = false;
 
   if (status != PNUT_STATUS_OK || out == NULL ||
-      (strcmp(out->name, TEL_UI) != 0 && !out->shell))
+      !tel_may(ask->method, out))
     {
       tel_fail(tel, &ask->req, status == PNUT_STATUS_UNAVAILABLE ||
                status == PNUT_STATUS_TIMEOUT ? PNUT_STATUS_UNAVAILABLE :
                PNUT_STATUS_DENIED, PNUT_TELEPHONY_ERROR_CODE_DENIED,
-               "for the system UI and the developer's shell");
-    }
-  else if (ask->method == PNUT_TELEPHONY_ENTER_PIN)
-    {
-      tel_do_pin(tel, &ask->req, ask->in.pin.pin, NULL);
-    }
-  else if (ask->method == PNUT_TELEPHONY_ENTER_PUK)
-    {
-      tel_do_pin(tel, &ask->req, ask->in.puk.pin, ask->in.puk.puk);
+               "not for this caller");
     }
   else
     {
-      tel_do_command(tel, &ask->req, &ask->in.command);
+      switch (ask->method)
+        {
+          case PNUT_TELEPHONY_ENTER_PIN:
+            tel_do_pin(tel, &ask->req, ask->in.pin.pin, NULL);
+            break;
+
+          case PNUT_TELEPHONY_ENTER_PUK:
+            tel_do_pin(tel, &ask->req, ask->in.puk.pin, ask->in.puk.puk);
+            break;
+
+          case PNUT_TELEPHONY_COMMAND:
+            tel_do_command(tel, &ask->req, &ask->in.command);
+            break;
+
+          default:
+            tel_do_call(tel, ask);
+            break;
+        }
     }
 
   explicit_bzero(&ask->in, sizeof(ask->in));
@@ -3567,6 +3801,63 @@ static void tel_command(FAR struct pnut_telephony_server_s *server,
 }
 
 /****************************************************************************
+ * Name: tel_dial, tel_answer, tel_hang_up, tel_mute, tel_send_tones,
+ *       tel_call_info
+ *
+ * Description:
+ *   Calls' requests: who sent each is asked first (tel_may()).
+ *
+ ****************************************************************************/
+
+static void tel_dial(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_dial_request_t *in,
+                     FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_DIAL, in, sizeof(*in));
+}
+
+static void tel_answer(FAR struct pnut_telephony_server_s *server,
+                       FAR const struct pnut_request_s *req,
+                       FAR const pnut_telephony_call_request_t *in,
+                       FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_ANSWER, in, sizeof(*in));
+}
+
+static void tel_hang_up(FAR struct pnut_telephony_server_s *server,
+                        FAR const struct pnut_request_s *req,
+                        FAR const pnut_telephony_call_request_t *in,
+                        FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_HANG_UP, in, sizeof(*in));
+}
+
+static void tel_mute(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_mute_request_t *in,
+                     FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_MUTE, in, sizeof(*in));
+}
+
+static void tel_send_tones(FAR struct pnut_telephony_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_telephony_tones_request_t *in,
+                           FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_SEND_TONES, in, sizeof(*in));
+}
+
+static void tel_call_info(FAR struct pnut_telephony_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_telephony_call_info_request_t *in,
+                          FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_CALL_INFO, in, sizeof(*in));
+}
+
+/****************************************************************************
  * Name: tel_start
  ****************************************************************************/
 
@@ -3581,6 +3872,67 @@ static const struct at_ops_s g_tel_at_ops =
 {
   .send = tel_at_send,
   .urc  = tel_urc,
+};
+
+/****************************************************************************
+ * Name: tel_call_*
+ *
+ * Description:
+ *   What calls need of Telephony (call.h): the AT channel, the call
+ *   topic, and the speaker.
+ *
+ ****************************************************************************/
+
+static int tel_call_command(FAR void *arg, FAR const char *command,
+                            FAR const char *prefix, uint32_t timeout,
+                            at_done_t done, FAR void *done_arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  if (tel->step != STEP_ON)
+    {
+      return -ENODEV;
+    }
+
+  return at_command(&tel->at, command, prefix, timeout, 0, done, done_arg);
+}
+
+static void tel_call_changed(FAR void *arg,
+                             FAR const pnut_telephony_call_t *msg)
+{
+  FAR struct telephony_s *tel = arg;
+  int ret;
+
+  if (tel->calls == NULL)
+    {
+      return;
+    }
+
+  ret = pnut_telephony_call_publish(tel->calls, msg);
+  if (ret < 0)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "Cannot announce the call: %d", ret);
+    }
+}
+
+/* Audio's Route (RFC 0032) is not built yet: the speaker stays the
+ * codec's, and a call is silent on this side until it is
+ */
+
+static void tel_call_route(FAR void *arg, bool modem)
+{
+  FAR struct telephony_s *tel = arg;
+
+  pnut_log(&tel->module, PNUT_LOG_INFO, "The speaker %s: no Audio yet",
+           modem ? "wanted for a call" : "given back");
+}
+
+static const struct call_ops_s g_tel_call_ops =
+{
+  .command = tel_call_command,
+  .changed = tel_call_changed,
+  .route   = tel_call_route,
 };
 
 /****************************************************************************
@@ -3727,7 +4079,15 @@ static int tel_start(FAR struct pnut_module_s *module,
       tel->times = NULL;
     }
 
+  ret = pnut_telephony_call_advertise(loop, &tel->calls);
+  if (ret < 0)
+    {
+      pnut_log(module, PNUT_LOG_WARNING, "No call topic: %d", ret);
+      tel->calls = NULL;
+    }
+
   tel_publish(tel);
+  tel_call_changed(tel, &tel->call.call);
 
   ret = pnut_telephony_serve(loop, TELEPHONY_SERVICE, 0, &g_tel_handlers,
                              tel, &tel->server);
@@ -3865,6 +4225,7 @@ static void tel_stop(FAR struct pnut_module_s *module,
   int i;
 
   transport_stop(&tel->transport);
+  call_stop(&tel->call);
   data_stop(&tel->data);
   tel_untime(tel);
   at_cancel(&tel->at, -ECANCELED);
@@ -3933,6 +4294,8 @@ static void tel_stop(FAR struct pnut_module_s *module,
       tel->serving = false;
     }
 
+  pnut_topic_unadvertise(tel->calls);
+  tel->calls = NULL;
   pnut_topic_unadvertise(tel->times);
   tel->times = NULL;
   pnut_topic_unadvertise(tel->states);
@@ -3961,6 +4324,7 @@ void telephony_init(FAR struct telephony_s *tel,
     }
 
   transport_init(&tel->transport, tel, config->messages, config->sms_tick);
+  call_init(&tel->call, &tel->module, &g_tel_call_ops, tel);
   data_init(&tel->data, &tel->module, &g_tel_data_ops, tel, config->link);
   tel->data.wifi_hold = config->data_wifi_hold;
 }

@@ -198,6 +198,8 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->tones[0] = '\0';
 
   call_timer(call, true);
+  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+           call->call.id, incoming ? "ringing here" : "dialling");
 
   /* A call dialled is heard from the start: the network's ringing */
 
@@ -206,8 +208,6 @@ static void call_begin(FAR struct call_s *call, bool incoming,
       call_route(call, true);
     }
 
-  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
-           call->call.id, incoming ? "ringing here" : "dialling");
   call_announce(call);
 }
 
