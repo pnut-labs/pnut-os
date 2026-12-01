@@ -8,8 +8,9 @@
 
 /* Files' listing: folders first, then names, case aside; dot names left
  * out; up to 1,000 names; a page's sizes and dates; what to show for no
- * card, a card it can't read, an empty folder; sizes as rows show them;
- * the jobs on a worker.  Made-up files in a folder of their own.
+ * card, a card it can't read, a folder it can't open, an empty folder;
+ * sizes as rows show them; the jobs on a worker.  Made-up files in a
+ * folder of their own.
  */
 
 /****************************************************************************
@@ -259,14 +260,26 @@ static void test_files_states(void **state)
   assert_int_equal(files_state(&info, FILES_VOLUME), FILES_CANTREAD);
   assert_int_equal(files_state(&info, "sd1"), FILES_NOCARD);
 
-  /* A listing that failed */
+  /* A listing that failed: the card gone; else its root, which can't be
+   * read, or a folder in it, which can't be opened and is not the card's
+   * fault (FAT without its UTF-8 option looks up no name with an
+   * e-ogonek: -EINVAL)
+   */
 
-  assert_int_equal(files_failed(-ENOENT), FILES_NOCARD);
-  assert_int_equal(files_failed(-ENODEV), FILES_NOCARD);
-  assert_int_equal(files_failed(-EIO), FILES_NOCARD);
-  assert_int_equal(files_failed(-ENXIO), FILES_NOCARD);
-  assert_int_equal(files_failed(-ENOTDIR), FILES_CANTREAD);
-  assert_int_equal(files_failed(-EINVAL), FILES_CANTREAD);
+  assert_int_equal(files_failed(-ENOENT, true), FILES_NOCARD);
+  assert_int_equal(files_failed(-ENODEV, true), FILES_NOCARD);
+  assert_int_equal(files_failed(-EIO, true), FILES_NOCARD);
+  assert_int_equal(files_failed(-ENXIO, true), FILES_NOCARD);
+  assert_int_equal(files_failed(-ENOTDIR, true), FILES_CANTREAD);
+  assert_int_equal(files_failed(-EINVAL, true), FILES_CANTREAD);
+
+  assert_int_equal(files_failed(-ENODEV, false), FILES_NOCARD);
+  assert_int_equal(files_failed(-EIO, false), FILES_NOCARD);
+  assert_int_equal(files_failed(-ENXIO, false), FILES_NOCARD);
+  assert_int_equal(files_failed(-EINVAL, false), FILES_CANTOPEN);
+  assert_int_equal(files_failed(-ENOENT, false), FILES_CANTOPEN);
+  assert_int_equal(files_failed(-ENOTDIR, false), FILES_CANTOPEN);
+  assert_int_equal(files_failed(-ENAMETOOLONG, false), FILES_CANTOPEN);
 
   /* No folder; a file for one; one too long; empty, or dot names alone */
 
@@ -358,22 +371,29 @@ static void test_files_long_names(void **state)
   files_row_name(f, 1, row);
   assert_int_equal(strlen(row), 47);
 
-  /* Bytes that start no character, as FAT gives names without its
-   * UTF-8 option: each a '?', never a step past the end
+  /* Bytes that start no character, and controls, as FAT gives names
+   * without its UTF-8 option (each letter's low byte: e-ogonek 0x19):
+   * each a '?', never a step past the end
    */
 
   clean(g_dir);
   assert_int_equal(mkdir(g_dir, 0700), 0);
   put("caf\xe9", 0, 0);
+  put("del\x7f", 0, 0);
   put("x\xf0", 0, 0);
+  put("Zdj\x19" "cia", 0, 0);
   put("\xc5\xbc", 0, 0);
   assert_int_equal(files_list(f, g_dir), 0);
-  assert_int_equal(f->count, 3);
+  assert_int_equal(f->count, 5);
   files_row_name(f, 0, row);
   assert_string_equal(row, "caf?");
   files_row_name(f, 1, row);
-  assert_string_equal(row, "x?");
+  assert_string_equal(row, "del?");
   files_row_name(f, 2, row);
+  assert_string_equal(row, "x?");
+  files_row_name(f, 3, row);
+  assert_string_equal(row, "Zdj?cia");
+  files_row_name(f, 4, row);
   assert_string_equal(row, "\xc5\xbc");
 
   /* Names fill the pool before 1,000 */

@@ -106,7 +106,8 @@ static int files_path(FAR const char *dir, FAR const char *name,
 }
 
 /* A UTF-8 character's length, or 0 for a byte that starts none (FAT
- * without CONFIG_FAT_LFN_UTF8 gives each letter's low byte)
+ * without CONFIG_FAT_LFN_UTF8 gives each letter's low byte, which may
+ * be a control: e-ogonek's is 0x19)
  */
 
 static size_t files_char(FAR const char *s)
@@ -297,7 +298,7 @@ int files_details(FAR struct files_s *f, uint16_t first, uint8_t count)
           d->modified = (int64_t)st.st_mtime;
           d->ok       = true;
         }
-      else if (files_failed(-errno) == FILES_NOCARD && errno != ENOENT)
+      else if (files_failed(-errno, false) == FILES_NOCARD)
         {
           ret = -errno;             /* The card, not the name, is gone */
         }
@@ -369,7 +370,8 @@ void files_row_name(FAR const struct files_s *f, uint16_t i,
           break;
         }
 
-      if (c == 0)
+      if (c == 0 || (c == 1 && ((uint8_t)name[len] < 0x20 ||
+                                name[len] == 0x7f)))
         {
           out[len++] = '?';         /* Not a character: shown as one */
           continue;
@@ -420,18 +422,20 @@ int files_state(FAR const pnut_storage_info_t *info, FAR const char *name)
   return FILES_NOCARD;
 }
 
-int files_failed(int ret)
+int files_failed(int ret, bool root)
 {
   switch (ret)
     {
-      case -ENOENT:
+      case -ENOENT:                 /* The root: its mount gone */
+        return root ? FILES_NOCARD : FILES_CANTOPEN;
+
       case -ENODEV:
       case -ENXIO:
       case -EIO:
         return FILES_NOCARD;
 
       default:
-        return FILES_CANTREAD;
+        return root ? FILES_CANTREAD : FILES_CANTOPEN;
     }
 }
 

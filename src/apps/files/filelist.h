@@ -54,6 +54,7 @@
 #define FILES_NOCARD     1                /* "No SD card" */
 #define FILES_CANTREAD   2                /* "Can't read this card" */
 #define FILES_EMPTY      3                /* "Empty folder" */
+#define FILES_CANTOPEN   4                /* "Can't open this folder" */
 
 /* A name's kind */
 
@@ -179,8 +180,9 @@ int files_start_details(FAR struct pnut_loop_s *loop,
                         uint8_t count, files_done_t done, FAR void *arg);
 
 /* A name listed, its details when its page is read (else NULL), its row
- * text (FILES_ROW_NAME + 1 bytes, cut on a character's edge), and its
- * path (FILES_PATH_MAX bytes: zero, or -ENAMETOOLONG)
+ * text (FILES_ROW_NAME + 1 bytes, cut on a character's edge, a '?' for
+ * a control or a byte that starts no UTF-8 character), and its path
+ * (FILES_PATH_MAX bytes: zero, or -ENAMETOOLONG)
  */
 
 FAR const char *files_name(FAR const struct files_s *f, uint16_t i);
@@ -198,12 +200,15 @@ int files_join(FAR const struct files_s *f, uint16_t i, FAR char *out);
  *   mounted, FILES_NOCARD when not in (or not on the topic),
  *   FILES_CANTREAD when it is not FAT or failed.  What to show when a
  *   listing failed: FILES_NOCARD when the card is gone (a card pulled
- *   out stays mounted, and its calls fail), else FILES_CANTREAD.
+ *   out stays mounted, and its calls fail); else FILES_CANTREAD for the
+ *   card's root (root true), FILES_CANTOPEN for a folder in it, which is
+ *   not the card's fault: without CONFIG_FAT_LFN_UTF8, FAT looks up no
+ *   name with a letter outside ASCII (-EINVAL).
  *
  ****************************************************************************/
 
 int files_state(FAR const pnut_storage_info_t *info, FAR const char *name);
-int files_failed(int ret);
+int files_failed(int ret, bool root);
 
 /****************************************************************************
  * Name: files_size_text
