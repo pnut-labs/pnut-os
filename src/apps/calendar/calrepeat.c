@@ -146,8 +146,13 @@ static bool calrepeat_rule(FAR struct calrepeat_rule_s *r,
   r->month = DATES_MONTH(date);
   r->mday  = DATES_DAY(date);
   r->wday  = dates_wday(r->first);
-  r->until = dates_valid(ev->until) ? dates_days(ev->until) :
-             CALREPEAT_NONE;
+  r->until = CALREPEAT_NONE;
+  if (ev->repeat != PNUT_CALENDAR_EVENT_REPEAT_NEVER &&
+      dates_valid(ev->until))
+    {
+      r->until = dates_days(ev->until);
+    }
+
   return true;
 }
 
@@ -244,10 +249,19 @@ static int32_t calrepeat_next(FAR const struct calrepeat_rule_s *r,
   return day <= r->until ? day : CALREPEAT_NONE;
 }
 
+/* Whether the occurrence on date is skipped: never the one of an event
+ * that does not repeat, whose end date and skipped dates mean nothing
+ */
+
 static bool calrepeat_skipped(FAR const pnut_calendar_event_t *ev,
                               uint32_t date)
 {
   pb_size_t i;
+
+  if (ev->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER)
+    {
+      return false;
+    }
 
   for (i = 0; i < ev->skipped_count && i < CALREPEAT_SKIPS; i++)
     {
@@ -604,6 +618,7 @@ int calrepeat_split(FAR pnut_calendar_event_t *ev,
                     FAR pnut_calendar_event_t *tail)
 {
   pnut_calendar_event_t old = *ev;
+  int32_t start;
   pb_size_t i;
   int ret;
 
@@ -616,13 +631,26 @@ int calrepeat_split(FAR pnut_calendar_event_t *ev,
   *tail = *edited;
   tail->id = 0;
   tail->skipped_count = 0;
+  if (tail->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER)
+    {
+      tail->until = 0;
+      return OK;
+    }
+
+  /* The end date, as the form left it, moves as the occurrence did */
+
+  start = calrepeat_start(tail, phone);
+  if (start != CALREPEAT_NONE && edited->until == old.until &&
+      dates_valid(old.until))
+    {
+      tail->until = dates_add(old.until, start - dates_days(date));
+    }
 
   /* The skipped dates after it stay skipped, while it repeats as it did
    * from the same day
    */
 
-  if (tail->repeat == old.repeat &&
-      calrepeat_start(tail, phone) == dates_days(date))
+  if (tail->repeat == old.repeat && start == dates_days(date))
     {
       for (i = 0; i < old.skipped_count && i < CALREPEAT_SKIPS; i++)
         {
@@ -654,8 +682,14 @@ void calrepeat_shift(FAR const pnut_calendar_event_t *ev,
 
   *out = *edited;
   out->id = ev->id;
+  if (edited->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER)
+    {
+      out->until         = 0;
+      out->skipped_count = 0;
+      return;
+    }
+
   if (ev->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER ||
-      edited->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER ||
       !dates_valid(date) || !calrepeat_rule(&r, edited, phone))
     {
       return;
@@ -685,14 +719,19 @@ void calrepeat_shift(FAR const pnut_calendar_event_t *ev,
       out->end   = out->start + len;
     }
 
-  if (edited->repeat != ev->repeat)
-    {
-      return;
-    }
+  /* The end date, as the form left it, moves too; the skipped dates
+   * while the repeat stays, or else go: they were the old rule's
+   */
 
   if (edited->until == ev->until && dates_valid(ev->until))
     {
       out->until = dates_add(ev->until, delta);
+    }
+
+  if (edited->repeat != ev->repeat)
+    {
+      out->skipped_count = 0;
+      return;
     }
 
   for (i = 0; i < ev->skipped_count && i < CALREPEAT_SKIPS; i++)

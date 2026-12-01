@@ -48,10 +48,12 @@ message CalendarEvent {
   Repeat repeat = 10;
   uint32 until = 11;              // RRULE's UNTIL: the last date an
                                   // occurrence starts on, in its zone,
-                                  // YYYYMMDD (inclusive); 0: none
+                                  // YYYYMMDD (inclusive); 0: none, as
+                                  // for an event that does not repeat
   repeated uint32 skipped = 12 [(nanopb).max_count = 8];  // EXDATE: the
                                   // dates skipped occurrences start on, in
-                                  // its zone, YYYYMMDD
+                                  // its zone, YYYYMMDD; none for an event
+                                  // that does not repeat
 
   // VALARM's TRIGGER, RELATED=START: seconds from the start, negative
   // before it; an all-day event's from its first day's 00:00 on the

@@ -91,30 +91,36 @@ FAR const pnut_calendar_event_t *calstore_find(FAR struct calstore_s *s,
  * Description:
  *   Whether an event may be saved: an all-day one's dates are dates, its
  *   end after its start; a timed one's end not before its start; its
- *   repeat one of the simple ones; its end date and skipped dates dates.
+ *   repeat one of the simple ones; its end date and skipped dates dates;
+ *   and it has an occurrence not skipped (calrepeat_any(), in the phone's
+ *   zone when it has none of its own).
  *
  * Returned Value:
  *   Zero (OK) or -EINVAL.
  *
  ****************************************************************************/
 
-int calstore_check(FAR const pnut_calendar_event_t *ev);
+int calstore_check(FAR const pnut_calendar_event_t *ev,
+                   FAR const struct pnut_tz_s *phone);
 
 /****************************************************************************
  * Name: calstore_save, calstore_delete
  *
  * Description:
  *   An event saved: new when its id is 0 (it is given one, in ev too), or
- *   else changed whole; an event deleted, all of it.
+ *   else changed whole; an event deleted, all of it.  One that does not
+ *   repeat is saved with no end date or skipped dates (cleared in ev
+ *   too).
  *
  * Returned Value:
  *   Zero (OK); -ENOSPC for a new one past CALSTORE_MAX: the calendar is
- *   full; -ENOENT for no event with that id; -EINVAL (calstore_check());
- *   another negated errno when the flash fails.
+ *   full; -ENOENT for no event with that id; -EINVAL (calstore_check()),
+ *   nothing written; another negated errno when the flash fails.
  *
  ****************************************************************************/
 
-int calstore_save(FAR struct calstore_s *s, FAR pnut_calendar_event_t *ev);
+int calstore_save(FAR struct calstore_s *s, FAR pnut_calendar_event_t *ev,
+                  FAR const struct pnut_tz_s *phone);
 int calstore_delete(FAR struct calstore_s *s, uint64_t id);
 
 /****************************************************************************
@@ -152,7 +158,9 @@ int calstore_delete_following(FAR struct calstore_s *s, uint64_t id,
  *
  * Returned Value:
  *   Zero (OK); -ENOSPC when the new event would be one past CALSTORE_MAX;
- *   -ENOENT; -EINVAL; another negated errno when the flash fails.
+ *   -ENOENT; -EINVAL when the event changed, or the new one, would have
+ *   no occurrence (calstore_check()), nothing written; another negated
+ *   errno when the flash fails.
  *
  ****************************************************************************/
 

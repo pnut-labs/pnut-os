@@ -41,7 +41,8 @@
  * - An occurrence is known by its date: the date it starts on in the
  *   event's zone (an all-day one's first day).  UNTIL and the skipped
  *   dates (EXDATE) name such dates, never the day shown in the phone's
- *   zone.
+ *   zone.  An event that does not repeat has no RRULE: its one
+ *   occurrence, whatever end date or skipped dates are left in it.
  *
  * Nothing here reads the clock or the files: the caller gives the phone's
  * zone, parsed (pnut_tz_parse() of Time's rule), and the instants.
@@ -197,8 +198,10 @@ int calrepeat_end_before(FAR pnut_calendar_event_t *ev,
  * Description:
  *   Change this and following (C14): the event ends the day before the
  *   occurrence on date, and tail, a new event (id 0), is edited, the form
- *   as saved for that occurrence.  The skipped dates from date on move to
- *   tail when it repeats as the event did from that date.
+ *   as saved for that occurrence.  Its end date, as the form left it,
+ *   moves as the occurrence did; the skipped dates from date on move to
+ *   tail when it repeats as the event did from that date.  A tail that
+ *   does not repeat has neither.
  *
  * Returned Value:
  *   Zero (OK); -ENOENT when date is on or before the event's first: all
@@ -219,8 +222,10 @@ int calrepeat_split(FAR pnut_calendar_event_t *ev,
  *   occurrence on date, with the event's id, its start moved back to the
  *   series' first day by as many days as the occurrence is after it: a
  *   new time, or a move by some days, applies to every occurrence.  Its
- *   end date and skipped dates move with it while the repeat stays.  An
- *   event that does not repeat, or no longer does, is edited as it is.
+ *   end date, as the form left it, moves with it; its skipped dates too
+ *   while the repeat stays, and go when it changes.  An event that does
+ *   not repeat is edited as it is; one that no longer does, with no end
+ *   date or skipped dates.
  *
  ****************************************************************************/
 

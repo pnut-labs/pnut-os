@@ -10,7 +10,8 @@
  * the event's zone, across summer time and from another zone; weekdays;
  * the 31st and 29 Feb skipped where there is none; the end date and
  * skipped dates; all-day events on the phone's days; events that run
- * past midnight; a day's order; and the "which ones" of C14.
+ * past midnight; a day's order; the "which ones" of C14; and a repeat
+ * changed, or dropped, for all of them or this and following.
  */
 
 /****************************************************************************
@@ -558,6 +559,99 @@ static void test_calrepeat_which(void **state)
 }
 
 /****************************************************************************
+ * Name: test_calrepeat_rule_changed
+ *
+ * Description:
+ *   An event that does not repeat has its one occurrence, whatever end
+ *   date or skipped dates are left in it, and one changed to Never keeps
+ *   none.  A repeat changed for all of them, or this and following,
+ *   moves the end date as the occurrence moved and drops the skipped
+ *   dates, which were the old rule's.
+ *
+ ****************************************************************************/
+
+static void test_calrepeat_rule_changed(void **state)
+{
+  pnut_calendar_event_t ev;
+  pnut_calendar_event_t edited;
+  pnut_calendar_event_t tail;
+  pnut_calendar_event_t out;
+  struct calrepeat_occ_s occ;
+  struct r_list_s l;
+
+  /* Never, with an end date before it and its own date skipped */
+
+  r_timed(&ev, "Europe/Warsaw", &g_warsaw, 20260920, 18, 0, 60, R_NEVER);
+  ev.until         = 20260909;
+  ev.skipped[0]    = 20260920;
+  ev.skipped_count = 1;
+  assert_true(calrepeat_any(&ev, &g_warsaw));
+  assert_int_equal(calrepeat_first(&ev, &g_warsaw), 20260920);
+  assert_true(calrepeat_on(&ev, &g_warsaw, 20260920, &occ));
+  assert_int_equal(r_walk(&ev, &g_warsaw, r_z(20260901, 0, 0),
+                          r_z(20261001, 0, 0), &l), 1);
+
+  /* A daily one from 1 Sep to 9 Sep, 7 Sep skipped: all of them, the
+   * 5 Sep one to Never on 20 Sep
+   */
+
+  r_timed(&ev, "Europe/Warsaw", &g_warsaw, 20260901, 18, 0, 60, R_DAILY);
+  ev.id            = 5;
+  ev.until         = 20260909;
+  ev.skipped[0]    = 20260907;
+  ev.skipped_count = 1;
+  edited        = ev;
+  edited.repeat = R_NEVER;
+  edited.start  = r_at(&g_warsaw, 20260920, 18, 0);
+  edited.end    = edited.start + 3600;
+  calrepeat_shift(&ev, &edited, 20260905, &g_warsaw, &out);
+  assert_int_equal(out.id, 5);
+  assert_int_equal(out.start, r_at(&g_warsaw, 20260920, 18, 0));
+  assert_int_equal(out.until, 0);
+  assert_int_equal(out.skipped_count, 0);
+
+  /* ... to weekly, the 5 Sep one moved to 15 Sep: from 11 Sep to 19 Sep */
+
+  edited.repeat = R_WEEKLY;
+  edited.start  = r_at(&g_warsaw, 20260915, 18, 0);
+  edited.end    = edited.start + 3600;
+  calrepeat_shift(&ev, &edited, 20260905, &g_warsaw, &out);
+  assert_int_equal(out.start, r_at(&g_warsaw, 20260911, 18, 0));
+  assert_int_equal(out.until, 20260919);
+  assert_int_equal(out.skipped_count, 0);
+  assert_int_equal(r_walk(&out, &g_warsaw, r_z(20260901, 0, 0),
+                          r_z(20261101, 0, 0), &l), 2);
+  assert_int_equal(l.occ[0].date, 20260911);
+  assert_int_equal(l.occ[1].date, 20260918);
+
+  /* This and following from 5 Sep, moved to 15 Sep: to 19 Sep */
+
+  edited.repeat = R_DAILY;
+  assert_int_equal(calrepeat_split(&ev, &edited, 20260905, &g_warsaw,
+                                   &tail), 0);
+  assert_int_equal(ev.until, 20260904);
+  assert_int_equal(tail.start, r_at(&g_warsaw, 20260915, 18, 0));
+  assert_int_equal(tail.until, 20260919);
+  assert_int_equal(tail.skipped_count, 0);
+  assert_int_equal(r_walk(&tail, &g_warsaw, r_z(20260901, 0, 0),
+                          r_z(20261101, 0, 0), &l), 5);
+
+  /* ... to Never */
+
+  r_timed(&ev, "Europe/Warsaw", &g_warsaw, 20260901, 18, 0, 60, R_DAILY);
+  ev.until      = 20260909;
+  edited        = ev;
+  edited.repeat = R_NEVER;
+  edited.start  = r_at(&g_warsaw, 20260915, 18, 0);
+  edited.end    = edited.start + 3600;
+  assert_int_equal(calrepeat_split(&ev, &edited, 20260905, &g_warsaw,
+                                   &tail), 0);
+  assert_int_equal(tail.until, 0);
+  assert_int_equal(tail.skipped_count, 0);
+  assert_true(calrepeat_on(&tail, &g_warsaw, 20260915, &occ));
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -572,6 +666,7 @@ int main(void)
     cmocka_unit_test(test_calrepeat_days),
     cmocka_unit_test(test_calrepeat_order),
     cmocka_unit_test(test_calrepeat_which),
+    cmocka_unit_test(test_calrepeat_rule_changed),
   };
 
   return cmocka_run_group_tests_name("calrepeat", tests, r_setup, NULL);

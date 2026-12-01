@@ -104,7 +104,8 @@ FAR const pnut_calendar_event_t *calstore_find(FAR struct calstore_s *s,
   return journal_find(&s->j, id);
 }
 
-int calstore_check(FAR const pnut_calendar_event_t *ev)
+int calstore_check(FAR const pnut_calendar_event_t *ev,
+                   FAR const struct pnut_tz_s *phone)
 {
   pb_size_t i;
 
@@ -137,14 +138,25 @@ int calstore_check(FAR const pnut_calendar_event_t *ev)
         }
     }
 
-  return OK;
+  /* Kept with no occurrence, it would show on no day */
+
+  return calrepeat_any(ev, phone) ? OK : -EINVAL;
 }
 
-int calstore_save(FAR struct calstore_s *s, FAR pnut_calendar_event_t *ev)
+int calstore_save(FAR struct calstore_s *s, FAR pnut_calendar_event_t *ev,
+                  FAR const struct pnut_tz_s *phone)
 {
   int ret;
 
-  ret = calstore_check(ev);
+  /* One that does not repeat keeps no end date or skipped dates */
+
+  if (ev->repeat == PNUT_CALENDAR_EVENT_REPEAT_NEVER)
+    {
+      ev->until         = 0;
+      ev->skipped_count = 0;
+    }
+
+  ret = calstore_check(ev, phone);
   if (ret < 0)
     {
       return ret;
@@ -209,7 +221,7 @@ int calstore_delete_one(FAR struct calstore_s *s, uint64_t id,
       return calstore_delete(s, id);
     }
 
-  return calstore_save(s, &ev);
+  return calstore_save(s, &ev, phone);
 }
 
 int calstore_delete_following(FAR struct calstore_s *s, uint64_t id,
@@ -241,7 +253,7 @@ int calstore_delete_following(FAR struct calstore_s *s, uint64_t id,
       return ret;
     }
 
-  return calstore_save(s, &ev);
+  return calstore_save(s, &ev, phone);
 }
 
 int calstore_change_following(FAR struct calstore_s *s, uint64_t id,
@@ -275,7 +287,7 @@ int calstore_change_following(FAR struct calstore_s *s, uint64_t id,
       return ret;
     }
 
-  ret = calstore_check(&tail);
+  ret = calstore_check(&tail, phone);
   if (ret < 0)
     {
       return ret;
@@ -324,7 +336,7 @@ int calstore_change_all(FAR struct calstore_s *s, uint64_t id,
     }
 
   calrepeat_shift(&ev, edited, date, phone, &out);
-  ret = calstore_save(s, &out);
+  ret = calstore_save(s, &out, phone);
   if (ret == OK)
     {
       edited->id = id;
