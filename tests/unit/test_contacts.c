@@ -8,7 +8,8 @@
 
 /* Contacts (RFC 0038) through its interface: each call, the topic told,
  * all of it the same after a restart; calls ended kept, named by their
- * contact, a missed one told; who may.  Only made-up names and numbers.
+ * contact, a missed one told; Dial's rows and a number's calls; who may.
+ * Only made-up names and numbers.
  */
 
 /****************************************************************************
@@ -226,6 +227,22 @@ static void ctt_put(FAR struct ctt_s *t, uint32_t id, int64_t revision,
                    0);
 }
 
+/* A contact of two numbers, the first its default */
+
+static void ctt_put2(FAR struct ctt_s *t, FAR const char *show_as,
+                     FAR const char *first, FAR const char *second)
+{
+  static pnut_contacts_contact_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.show_as, show_as, sizeof(in.show_as));
+  in.numbers_count = 2;
+  strlcpy(in.numbers[0].number, first, sizeof(in.numbers[0].number));
+  strlcpy(in.numbers[1].number, second, sizeof(in.numbers[1].number));
+  assert_int_equal(pnut_contacts_put(&t->client, &in, 0, ctt_put_done, t),
+                   0);
+}
+
 static void ctt_list(FAR struct ctt_s *t)
 {
   pnut_contacts_list_request_t in;
@@ -255,6 +272,16 @@ static void ctt_match(FAR struct ctt_s *t, FAR const char *number)
                                        t), 0);
 }
 
+static void ctt_part(FAR struct ctt_s *t, FAR const char *digits)
+{
+  pnut_contacts_match_part_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.digits, digits, sizeof(in.digits));
+  assert_int_equal(pnut_contacts_match_part(&t->client, &in, 0,
+                                            ctt_page_done, t), 0);
+}
+
 static void ctt_delete(FAR struct ctt_s *t, uint32_t id)
 {
   pnut_contacts_delete_request_t in;
@@ -270,6 +297,18 @@ static void ctt_calls(FAR struct ctt_s *t)
   pnut_contacts_calls_request_t in;
 
   memset(&in, 0, sizeof(in));
+  assert_int_equal(pnut_contacts_calls(&t->client, &in, 0, ctt_calls_done,
+                                       t), 0);
+}
+
+static void ctt_calls_of(FAR struct ctt_s *t, FAR const char *number,
+                         bool hidden)
+{
+  pnut_contacts_calls_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.number, number, sizeof(in.number));
+  in.hidden = hidden;
   assert_int_equal(pnut_contacts_calls(&t->client, &in, 0, ctt_calls_done,
                                        t), 0);
 }
@@ -574,10 +613,127 @@ static const ctt_step_t g_forget[] =
   forget_1, forget_2, forget_3, forget_4, NULL
 };
 
+/* Dial's rows and a number's screen: contacts by the digits typed, each
+ * with the number that holds them; one number's calls, however it came,
+ * and the hidden ones; a number of no digit refused
+ */
+
+static void part_1(FAR struct ctt_s *t)
+{
+  ctt_put(t, 0, 0, "Mama", "600 000 002", true);
+}
+
+static void part_2(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a = t->put.id;
+  ctt_put2(t, "Bolek", "22 100 00 01", "+48 609 876 543");
+}
+
+static void part_3(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->b = t->put.id;
+  ctt_part(t, "60");
+}
+
+static void part_4(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->page.count, 2);
+  assert_int_equal(t->page.rows_count, 2);
+  assert_false(t->page.more);
+  assert_int_equal(t->page.rows[0].id, t->a);
+  assert_string_equal(t->page.rows[0].number, "600 000 002");
+  assert_int_equal(t->page.rows[1].id, t->b);
+  assert_string_equal(t->page.rows[1].name, "Bolek");
+  assert_string_equal(t->page.rows[1].number, "+48 609 876 543");
+
+  ctt_ended(t, "609876543", PNUT_CONTACTS_CALL_DIRECTION_IN,
+            PNUT_CONTACTS_CALL_RESULT_MISSED, 1796083200);
+  ctt_ended(t, "+48 600 000 077", PNUT_CONTACTS_CALL_DIRECTION_OUT,
+            PNUT_CONTACTS_CALL_RESULT_UNANSWERED, 1796083300);
+  ctt_ended(t, "", PNUT_CONTACTS_CALL_DIRECTION_IN,
+            PNUT_CONTACTS_CALL_RESULT_ANSWERED, 1796083400);
+  ctt_ended(t, "+48 609 876 543", PNUT_CONTACTS_CALL_DIRECTION_OUT,
+            PNUT_CONTACTS_CALL_RESULT_ANSWERED, 1796083500);
+  ctt_calls_of(t, "0048 609 876 543", false);
+}
+
+static void part_5(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->calls.calls_count, 2);
+  assert_false(t->calls.more);
+  assert_string_equal(t->calls.calls[0].number, "+48 609 876 543");
+  assert_string_equal(t->calls.calls[1].number, "609876543");
+  assert_int_equal(t->calls.calls[0].contact, t->b);
+  assert_string_equal(t->calls.calls[1].name, "Bolek");
+  ctt_calls_of(t, "", true);
+}
+
+static void part_6(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->calls.calls_count, 1);
+  assert_string_equal(t->calls.calls[0].number, "");
+  ctt_calls_of(t, "abc", false);
+}
+
+static void part_7(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INVALID);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_INVALID);
+  ctt_part(t, "+48");
+}
+
+static void part_8(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->page.count, 0);
+  assert_int_equal(t->page.rows_count, 0);
+  ctt_next(t);
+}
+
+static const ctt_step_t g_part[] =
+{
+  part_1, part_2, part_3, part_4, part_5, part_6, part_7, part_8, NULL
+};
+
+/* After a restart: the second number read from its file again; the
+ * number's calls kept
+ */
+
+static void part_again_1(FAR struct ctt_s *t)
+{
+  ctt_part(t, "9876");
+}
+
+static void part_again_2(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->page.rows_count, 1);
+  assert_int_equal(t->page.rows[0].id, t->b);
+  assert_string_equal(t->page.rows[0].number, "+48 609 876 543");
+  ctt_calls_of(t, "609876543", false);
+}
+
+static void part_again_3(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->calls.calls_count, 2);
+  ctt_next(t);
+}
+
+static const ctt_step_t g_part_again[] =
+{
+  part_again_1, part_again_2, part_again_3, NULL
+};
+
 /* Who may, as Service states names the caller: Messages reads and may
  * not write; another app nothing; the system UI writes; Phone reads; the
  * developer's shell deletes; a caller Service states does not know
- * nothing
+ * nothing; Dial's rows read by Messages, refused another app
  */
 
 static void ctt_as(FAR struct ctt_s *t, FAR const char *who, bool shell)
@@ -641,12 +797,27 @@ static void who_7(FAR struct ctt_s *t)
 static void who_8(FAR struct ctt_s *t)
 {
   assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_as(t, "org.pnut.messages", false);
+  ctt_part(t, "600");
+}
+
+static void who_9(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_as(t, "org.example.notes", false);
+  ctt_part(t, "600");
+}
+
+static void who_10(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
   ctt_next(t);
 }
 
 static const ctt_step_t g_who[] =
 {
-  who_1, who_2, who_3, who_4, who_5, who_6, who_7, who_8, NULL
+  who_1, who_2, who_3, who_4, who_5, who_6, who_7, who_8, who_9, who_10,
+  NULL
 };
 
 /* The fake Service states: Who alone */
@@ -881,6 +1052,28 @@ static void test_contacts_calls(void **state)
 }
 
 /****************************************************************************
+ * Name: test_contacts_part
+ *
+ * Description:
+ *   MatchPart and Calls of one number through the interface: Dial's rows
+ *   with the number that holds the digits, a contact's second number
+ *   among them; a number's calls and the hidden ones; a number of no
+ *   digit refused; the same after a restart.
+ *
+ ****************************************************************************/
+
+static void test_contacts_part(void **state)
+{
+  FAR struct ctt_s *t = ctt_new();
+
+  assert_int_equal(ctt_run(t, g_part), 0);
+  assert_null(g_part[t->step]);
+  assert_int_equal(ctt_run(t, g_part_again), 0);
+  assert_null(g_part_again[t->step]);
+  ctt_free(t);
+}
+
+/****************************************************************************
  * Name: test_contacts_may
  *
  * Description:
@@ -913,7 +1106,8 @@ static void test_contacts_may(void **state)
  *   Who may, through the interface, as Service states names each caller:
  *   Messages reads but is refused a write; another app is refused; the
  *   system UI writes, Phone reads, the developer's shell deletes; a
- *   caller Service states does not know is refused.
+ *   caller Service states does not know is refused; MatchPart is a read
+ *   as Match is.
  *
  ****************************************************************************/
 
@@ -937,6 +1131,7 @@ int main(void)
   {
     cmocka_unit_test(test_contacts_life),
     cmocka_unit_test(test_contacts_calls),
+    cmocka_unit_test(test_contacts_part),
     cmocka_unit_test(test_contacts_may),
     cmocka_unit_test(test_contacts_who),
   };

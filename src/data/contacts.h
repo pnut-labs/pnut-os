@@ -66,7 +66,8 @@ enum contacts_kind_e
   CONTACTS_CALLS,                 /* From memory */
   CONTACTS_FORGET,
   CONTACTS_CALL,                  /* A call ended: Contacts' own */
-  CONTACTS_EXPIRE                 /* Calls past 90 days: Contacts' own */
+  CONTACTS_EXPIRE,                /* Calls past 90 days: Contacts' own */
+  CONTACTS_MATCH_PART             /* From memory, and files at times */
 };
 
 /* The work a worker has: which part of the union is in use */
@@ -79,7 +80,8 @@ enum contacts_work_e
   CONTACTS_WORK_DELETE,
   CONTACTS_WORK_GET,
   CONTACTS_WORK_ADD,              /* A call, or one forgotten */
-  CONTACTS_WORK_CLEAR             /* Calls' months removed */
+  CONTACTS_WORK_CLEAR,            /* Calls' months removed */
+  CONTACTS_WORK_PART              /* MatchPart's numbers from files */
 };
 
 struct contacts_s;
@@ -101,6 +103,7 @@ struct contacts_job_s
       pnut_contacts_calls_request_t calls;
       pnut_contacts_forget_request_t forget;
       pnut_contacts_call_t call;  /* CALL's */
+      pnut_contacts_match_part_request_t part;
     } in;
 };
 
@@ -179,6 +182,7 @@ struct contacts_s
       struct cstore_get_s get;
       struct ccalls_add_s add;
       struct ccalls_clear_s clear;
+      struct cstore_part_s part;
     } work;
 
   /* Jobs waiting */

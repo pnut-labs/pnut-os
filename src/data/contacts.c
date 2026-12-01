@@ -247,6 +247,11 @@ static void ct_clear_run(FAR void *arg)
   ccalls_clear_run((FAR struct ccalls_clear_s *)arg);
 }
 
+static void ct_part_run(FAR void *arg)
+{
+  cstore_part_run((FAR struct cstore_part_s *)arg);
+}
+
 /****************************************************************************
  * Name: ct_load, ct_retry
  *
@@ -402,7 +407,8 @@ static void ct_status(FAR struct contacts_s *c,
     {
       case -EINVAL:
         ct_fail(c, req, PNUT_STATUS_INVALID, CT_CODE(INVALID),
-                "nothing to keep, or a number with no digit");
+                "nothing to keep, a number with no digit, or one with "
+                "hidden");
         break;
 
       case -ENOENT:
@@ -500,6 +506,12 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
             pnut_contacts_get_reply(&c->server, &job->req, PNUT_STATUS_OK,
                                     &c->work.get.contact);
           }
+        break;
+
+      case CONTACTS_WORK_PART:
+        pnut_contacts_match_part_reply(&c->server, &job->req,
+                                       PNUT_STATUS_OK,
+                                       &c->work.part.page);
         break;
 
       case CONTACTS_WORK_ADD:
@@ -637,7 +649,12 @@ static void ct_calls(FAR struct contacts_s *c,
   pnut_contacts_match_t m;
   pb_size_t i;
 
-  ccalls_page(&c->calls, in->after, ct_cutoff(c), out);
+  if (ccalls_page(&c->calls, in, c->store.country, ct_cutoff(c), out) < 0)
+    {
+      ct_status(c, req, -EINVAL);
+      return;
+    }
+
   for (i = 0; i < out->calls_count; i++)
     {
       call = &out->calls[i];
@@ -690,6 +707,20 @@ static void ct_start(FAR struct contacts_s *c)
 
       case CONTACTS_CALLS:
         ct_calls(c, &job->req, &job->in.calls);
+        return;
+
+      case CONTACTS_MATCH_PART:
+
+        /* A number not the default read from its file, on a worker */
+
+        if (cstore_plan_part(&c->store, &job->in.part, &c->work.part) > 0)
+          {
+            ct_submit(c, CONTACTS_WORK_PART, ct_part_run, &c->work.part);
+            return;
+          }
+
+        pnut_contacts_match_part_reply(&c->server, &job->req,
+                                       PNUT_STATUS_OK, &c->work.part.page);
         return;
 
       case CONTACTS_GET:
@@ -943,7 +974,7 @@ static void ct_ask(FAR struct contacts_s *c,
 
 /****************************************************************************
  * Name: ct_list, ct_get, ct_put, ct_delete, ct_match, ct_calls_in,
- *       ct_forget
+ *       ct_forget, ct_match_part
  ****************************************************************************/
 
 static void ct_list(FAR struct pnut_contacts_server_s *server,
@@ -1000,6 +1031,14 @@ static void ct_forget(FAR struct pnut_contacts_server_s *server,
   ct_ask(arg, req, CONTACTS_FORGET, in, sizeof(*in));
 }
 
+static void ct_match_part(FAR struct pnut_contacts_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_contacts_match_part_request_t *in,
+                          FAR void *arg)
+{
+  ct_ask(arg, req, CONTACTS_MATCH_PART, in, sizeof(*in));
+}
+
 static const struct pnut_contacts_handlers_s g_ct_handlers =
 {
   .list        = ct_list,
@@ -1009,6 +1048,7 @@ static const struct pnut_contacts_handlers_s g_ct_handlers =
   .match       = ct_match,
   .calls       = ct_calls_in,
   .forget_call = ct_forget,
+  .match_part  = ct_match_part,
 };
 
 /****************************************************************************

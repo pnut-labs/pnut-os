@@ -53,7 +53,9 @@ service Contacts {
     option (pnut.method) = 7;
   }
 
-  // The call history of the last 90 days, newest first, a page at a time
+  // The call history of the last 90 days, newest first, a page at a
+  // time: every call, or one number's, or the hidden numbers' (a
+  // number's screen)
   rpc Calls (ContactsCallsRequest) returns (ContactsCalls) {
     option (pnut.method) = 8;
   }
@@ -61,6 +63,17 @@ service Contacts {
   // One call forgotten (Recent's X), or all of them
   rpc ForgetCall (ContactsForgetRequest) returns (ContactsReply) {
     option (pnut.method) = 9;
+  }
+
+  // Contacts whose numbers hold the digits typed so far, for Dial's
+  // rows: in the list's order, a page at a time, after the row before as
+  // List.  The digits are taken as Match takes a number, an international
+  // prefix and the home country's code dropped: 9 or more match as Match
+  // does, fewer anywhere in a number's last 9 digits.  No digit, or only
+  // a prefix and part of the home country's code: an empty page.  A
+  // row's number is the one that holds the digits, the default first.
+  rpc MatchPart (ContactsMatchPartRequest) returns (ContactsPage) {
+    option (pnut.method) = 10;
   }
 }
 
@@ -75,7 +88,8 @@ message ContactsError {
     STORE = 4;                    // The store failed: the flash
     DENIED = 5;                   // Not for this caller
     INVALID = 6;                  // Nothing to keep, a number with no
-                                  // digit, a default number not there
+                                  // digit, a default number not there;
+                                  // Calls: a number with hidden
   }
 }
 
@@ -169,7 +183,11 @@ message ContactsRow {
                                                  // the first email address
                                                  // or node
   string number = 3 [(nanopb).max_size = 33];    // The default number, as
-                                                 // typed; empty for none
+                                                 // typed; empty for none.
+                                                 // MatchPart's: the one
+                                                 // that holds the digits;
+                                                 // empty if its file
+                                                 // cannot be read
   bool favourite = 4;             // A favourite: among the first rows
 }
 
@@ -177,7 +195,8 @@ message ContactsPage {
   // In the list's order
   repeated ContactsRow rows = 1 [(nanopb).max_count = 16];
   bool more = 2;                  // Rows after these: ask from the last
-  uint32 count = 3;               // The contacts in all
+  uint32 count = 3;               // The contacts in all; MatchPart's:
+                                  // those that hold the digits
 }
 
 message ContactsGetRequest {
@@ -202,6 +221,16 @@ message ContactsMatch {
   string name = 2 [(nanopb).max_size = 65];      // As a row's
   bool more = 3;                  // Other contacts hold the number too:
                                   // the app offers to merge them
+}
+
+message ContactsMatchPartRequest {
+  string digits = 1 [(nanopb).max_size = 33];    // As typed so far
+
+  // The last row of the page before, as it came, as List's.  An id of 0
+  // for the first page.
+  uint32 after = 2;               // Its id; 0 for the first page
+  bool after_favourite = 3;       // Its favourite mark
+  string after_name = 4 [(nanopb).max_size = 65];  // Its name
 }
 
 // A call of the history
@@ -237,6 +266,13 @@ message ContactsCall {
 message ContactsCallsRequest {
   uint32 after = 1;               // The last id of the page before; 0 for
                                   // the newest
+  string number = 2 [(nanopb).max_size = 33];    // Only this number's
+                                                 // calls, by its last 9
+                                                 // digits as Match; empty
+                                                 // for every number; no
+                                                 // digit, refused
+  bool hidden = 3;                // Only the calls whose number was
+                                  // hidden; with a number, refused
 }
 
 message ContactsCalls {

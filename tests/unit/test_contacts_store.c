@@ -8,9 +8,10 @@
 
 /* The contacts' files (RFC 0038) without the service: numbers' keys,
  * contacts put, listed, matched, deleted, the same after a restart; ids
- * never given twice; a stale revision refused; the list's cursor; the
- * limit; an index missing, damaged or of another country made again.
- * Only made-up names and numbers.
+ * never given twice; a stale revision refused; the list's cursor;
+ * contacts by the digits typed, for Dial; the limit; an index missing,
+ * damaged or of another country made again.  Only made-up names and
+ * numbers.
  */
 
 /****************************************************************************
@@ -201,6 +202,34 @@ static uint32_t cst_list(FAR struct cstore_s *s, FAR uint32_t *ids,
       strlcpy(in.after_name, page.rows[page.rows_count - 1].name,
               sizeof(in.after_name));
     }
+}
+
+/* A page of MatchPart, as the service gives it: planned from memory,
+ * the numbers not the default read from their files
+ */
+
+static FAR const pnut_contacts_page_t *
+cst_part(FAR struct cstore_s *s, FAR const char *digits,
+         FAR const pnut_contacts_row_t *after)
+{
+  static struct cstore_part_s part;
+  pnut_contacts_match_part_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.digits, digits, sizeof(in.digits));
+  if (after != NULL)
+    {
+      in.after           = after->id;
+      in.after_favourite = after->favourite;
+      strlcpy(in.after_name, after->name, sizeof(in.after_name));
+    }
+
+  if (cstore_plan_part(s, &in, &part) > 0)
+    {
+      cstore_part_run(&part);
+    }
+
+  return &part.page;
 }
 
 /****************************************************************************
@@ -467,6 +496,152 @@ static void test_cstore_match_more(void **state)
 }
 
 /****************************************************************************
+ * Name: test_cstore_match_part
+ *
+ * Description:
+ *   Dial's rows: the contacts whose numbers hold the digits typed, in the
+ *   list's order, each with the number that holds them, the default
+ *   first, read from its file when it is another; + or 00 and the home
+ *   country's code dropped; anywhere in the last 9 digits, a leading 0
+ *   kept; 9 digits or more as Match; nothing yet for no digit, a prefix
+ *   or part of the home country's code.  The same after a restart.
+ *
+ ****************************************************************************/
+
+static void test_cstore_match_part(void **state)
+{
+  static FAR const char *const nothing[] =
+  {
+    "", "+", "+4", "+48", "00", "004", "0048", "abc"
+  };
+
+  FAR const pnut_contacts_page_t *p;
+  pnut_contacts_contact_t c;
+  struct cstore_s s;
+  uint32_t mama;
+  uint32_t ada;
+  uint32_t bolek;
+  uint32_t zenon;
+  uint32_t alarm;
+  size_t i;
+  int run;
+
+  cst_open(&s, "48", 1000);
+  mama = cst_add(&s, "Mama", "600 000 002", true);
+  ada  = cst_add(&s, "Ada", "+48 601 234 567", false);
+  cst_contact(&c, "Bolek", "22 100 00 01", false);
+  c.numbers_count = 2;
+  strlcpy(c.numbers[1].number, "+48 609 876 543",
+          sizeof(c.numbers[1].number));
+  assert_int_equal(cst_put(&s, &c, 1000), 0);
+  bolek = c.id;
+  zenon = cst_add(&s, "Zenon", "099 888 777", false);
+  alarm = cst_add(&s, "Alarm", "112", false);
+
+  for (run = 0; run < 2; run++)
+    {
+      p = cst_part(&s, "60", NULL);
+      assert_int_equal(p->count, 3);
+      assert_int_equal(p->rows_count, 3);
+      assert_false(p->more);
+      assert_int_equal(p->rows[0].id, mama);
+      assert_true(p->rows[0].favourite);
+      assert_string_equal(p->rows[0].name, "Mama");
+      assert_string_equal(p->rows[0].number, "600 000 002");
+      assert_int_equal(p->rows[1].id, ada);
+      assert_string_equal(p->rows[1].number, "+48 601 234 567");
+      assert_int_equal(p->rows[2].id, bolek);
+      assert_string_equal(p->rows[2].name, "Bolek");
+      assert_string_equal(p->rows[2].number, "+48 609 876 543");
+
+      assert_int_equal(cst_part(&s, "+48 60", NULL)->count, 3);
+      assert_int_equal(cst_part(&s, "0048 60", NULL)->count, 3);
+
+      p = cst_part(&s, "9876", NULL);
+      assert_int_equal(p->rows_count, 1);
+      assert_int_equal(p->rows[0].id, bolek);
+      assert_string_equal(p->rows[0].number, "+48 609 876 543");
+
+      p = cst_part(&s, "221", NULL);
+      assert_int_equal(p->rows_count, 1);
+      assert_string_equal(p->rows[0].number, "22 100 00 01");
+
+      p = cst_part(&s, "0998", NULL);
+      assert_int_equal(p->rows_count, 1);
+      assert_int_equal(p->rows[0].id, zenon);
+
+      p = cst_part(&s, "11", NULL);
+      assert_int_equal(p->rows_count, 1);
+      assert_int_equal(p->rows[0].id, alarm);
+      assert_string_equal(p->rows[0].number, "112");
+
+      p = cst_part(&s, "48601234567", NULL);
+      assert_int_equal(p->rows_count, 1);
+      assert_int_equal(p->rows[0].id, ada);
+      assert_int_equal(cst_part(&s, "601 234 567", NULL)->count, 1);
+      assert_int_equal(cst_part(&s, "601 234 568", NULL)->count, 0);
+
+      for (i = 0; i < sizeof(nothing) / sizeof(nothing[0]); i++)
+        {
+          p = cst_part(&s, nothing[i], NULL);
+          assert_int_equal(p->count, 0);
+          assert_int_equal(p->rows_count, 0);
+          assert_false(p->more);
+        }
+
+      cstore_free(&s);
+      cst_open(&s, "48", 1000);
+    }
+
+  cstore_free(&s);
+}
+
+/****************************************************************************
+ * Name: test_cstore_match_part_pages
+ *
+ * Description:
+ *   Twenty contacts of forty hold the digits: pages of 16 from the list's
+ *   cursor, none skipped or repeated.
+ *
+ ****************************************************************************/
+
+static void test_cstore_match_part_pages(void **state)
+{
+  FAR const pnut_contacts_page_t *p;
+  pnut_contacts_row_t last;
+  struct cstore_s s;
+  char name[16];
+  char number[16];
+  uint32_t i;
+
+  cst_open(&s, "", 1000);
+  for (i = 0; i < 40; i++)
+    {
+      snprintf(name, sizeof(name), "Person %02u", (unsigned)i);
+      snprintf(number, sizeof(number), "%c0000%04u", i % 2 ? '7' : '6',
+               (unsigned)i);
+      cst_add(&s, name, number, false);
+    }
+
+  p = cst_part(&s, "60000", NULL);
+  assert_int_equal(p->count, 20);
+  assert_int_equal(p->rows_count, 16);
+  assert_true(p->more);
+  assert_string_equal(p->rows[0].name, "Person 00");
+  assert_string_equal(p->rows[15].name, "Person 30");
+  assert_string_equal(p->rows[15].number, "600000030");
+
+  last = p->rows[15];
+  p = cst_part(&s, "60000", &last);
+  assert_int_equal(p->count, 20);
+  assert_int_equal(p->rows_count, 4);
+  assert_false(p->more);
+  assert_string_equal(p->rows[0].name, "Person 32");
+  assert_string_equal(p->rows[3].name, "Person 38");
+  cstore_free(&s);
+}
+
+/****************************************************************************
  * Name: test_cstore_full
  *
  * Description:
@@ -570,6 +745,10 @@ int main(void)
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_match_more, cst_setup,
                                     cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_match_part, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_match_part_pages,
+                                    cst_setup, cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_full, cst_setup,
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_rebuild, cst_setup,

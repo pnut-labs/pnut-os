@@ -433,6 +433,36 @@ static int ccalls_month_cmp(FAR const void *a, FAR const void *b)
 }
 
 /****************************************************************************
+ * Name: ccalls_wanted
+ *
+ * Description:
+ *   Whether a page gives a call: not older than the cutoff, and every
+ *   call, the hidden numbers', or the number's of a key.
+ *
+ ****************************************************************************/
+
+static bool ccalls_wanted(FAR const struct ccalls_entry_s *e,
+                          FAR const pnut_contacts_calls_request_t *in,
+                          FAR const char *country, uint32_t key,
+                          int64_t cutoff)
+{
+  uint32_t k;
+
+  if (e->began < cutoff)
+    {
+      return false;
+    }
+
+  if (in->hidden)
+    {
+      return e->number[0] == '\0';
+    }
+
+  return in->number[0] == '\0' ||
+         (cstore_key(e->number, country, &k) == OK && k == key);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -574,17 +604,26 @@ FAR const struct ccalls_entry_s *ccalls_find(FAR const struct ccalls_s *c,
   return i >= 0 ? &c->calls[i] : NULL;
 }
 
-void ccalls_page(FAR const struct ccalls_s *c, uint32_t after,
-                 int64_t cutoff, FAR pnut_contacts_calls_t *out)
+int ccalls_page(FAR const struct ccalls_s *c,
+                FAR const pnut_contacts_calls_request_t *in,
+                FAR const char *country, int64_t cutoff,
+                FAR pnut_contacts_calls_t *out)
 {
   FAR const struct ccalls_entry_s *e;
   FAR pnut_contacts_call_t *call;
   uint32_t i = c->count;
+  uint32_t key = 0;
 
   memset(out, 0, sizeof(*out));
-  if (after != 0)
+  if (in->number[0] != '\0' &&
+      (in->hidden || cstore_key(in->number, country, &key) < 0))
     {
-      while (i > 0 && c->calls[i - 1].id >= after)
+      return -EINVAL;
+    }
+
+  if (in->after != 0)
+    {
+      while (i > 0 && c->calls[i - 1].id >= in->after)
         {
           i--;
         }
@@ -593,7 +632,7 @@ void ccalls_page(FAR const struct ccalls_s *c, uint32_t after,
   for (; i > 0 && out->calls_count < CCALLS_PAGE(out); i--)
     {
       e = &c->calls[i - 1];
-      if (e->began < cutoff)
+      if (!ccalls_wanted(e, in, country, key, cutoff))
         {
           continue;
         }
@@ -610,8 +649,11 @@ void ccalls_page(FAR const struct ccalls_s *c, uint32_t after,
 
   for (; i > 0 && !out->more; i--)
     {
-      out->more = c->calls[i - 1].began >= cutoff;
+      out->more = ccalls_wanted(&c->calls[i - 1], in, country, key,
+                                cutoff);
     }
+
+  return OK;
 }
 
 int ccalls_plan_call(FAR struct ccalls_s *c,

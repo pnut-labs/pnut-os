@@ -114,6 +114,21 @@ struct cstore_get_s
   int ret;
 };
 
+/* A page of MatchPart: planned from memory on the loop; the rows held by
+ * a number not their default given it from their files on a worker
+ */
+
+struct cstore_part_s
+{
+  char dir[CSTORE_DIR_MAX];
+  char country[CSTORE_COUNTRY_MAX];
+  char part[CSTORE_NUMBER_MAX];   /* The digits that count */
+  size_t len;                     /* Of them */
+  uint32_t whole;                 /* Their key, of 9 digits or more */
+  uint32_t read;                  /* The rows read from files, a bit each */
+  pnut_contacts_page_t page;
+};
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
@@ -216,6 +231,29 @@ void cstore_list(FAR const struct cstore_s *store,
                  FAR pnut_contacts_page_t *out);
 void cstore_match(FAR const struct cstore_s *store, FAR const char *number,
                   FAR pnut_contacts_match_t *out);
+
+/****************************************************************************
+ * Name: cstore_plan_part, cstore_part_run
+ *
+ * Description:
+ *   A page of the contacts whose numbers hold the digits typed (RFC
+ *   0038's Match, for Dial): an international prefix and the home
+ *   country's code dropped, 9 digits or more as cstore_match(), fewer
+ *   anywhere in a key's digits; in the list's order, after the row a
+ *   request names.  Planned from memory, the default number given when
+ *   it holds them; another holding them read from its file on a worker,
+ *   its row's number left empty when the file cannot be read (or memory
+ *   for it runs out).
+ *
+ * Returned Value:
+ *   plan: the rows cstore_part_run() reads; zero, and the page is whole.
+ *
+ ****************************************************************************/
+
+int cstore_plan_part(FAR const struct cstore_s *store,
+                     FAR const pnut_contacts_match_part_request_t *in,
+                     FAR struct cstore_part_s *part);
+void cstore_part_run(FAR struct cstore_part_s *part);
 
 /****************************************************************************
  * Name: cstore_plan_put, cstore_put_run, cstore_put_commit

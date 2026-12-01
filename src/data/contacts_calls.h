@@ -148,13 +148,19 @@ FAR const struct ccalls_entry_s *ccalls_find(FAR const struct ccalls_s *c,
  *
  * Description:
  *   From memory, newest first: the calls before a call's id (0 for the
- *   newest), passing over those older than the cutoff.  Their names are
- *   the caller's to fill.
+ *   newest), passing over those older than the cutoff; every call, or a
+ *   number's, by its key for the home country's code, or the hidden
+ *   numbers'.  Their names are the caller's to fill.
+ *
+ * Returned Value:
+ *   Zero (OK); -EINVAL for a number of no digit, or with hidden.
  *
  ****************************************************************************/
 
-void ccalls_page(FAR const struct ccalls_s *calls, uint32_t after,
-                 int64_t cutoff, FAR pnut_contacts_calls_t *out);
+int ccalls_page(FAR const struct ccalls_s *calls,
+                FAR const pnut_contacts_calls_request_t *in,
+                FAR const char *country, int64_t cutoff,
+                FAR pnut_contacts_calls_t *out);
 
 /****************************************************************************
  * Name: ccalls_plan_call, ccalls_add_run, ccalls_call_commit

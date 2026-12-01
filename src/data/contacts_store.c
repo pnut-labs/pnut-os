@@ -950,29 +950,29 @@ static void cstore_uid(FAR char *uid, size_t size)
 }
 
 /****************************************************************************
- * Public Functions
+ * Name: cstore_digits
+ *
+ * Description:
+ *   A number's digits, and whether it begins with +.
+ *
+ * Returned Value:
+ *   The digits' count, at most CSTORE_NUMBER_MAX - 1.
+ *
  ****************************************************************************/
 
-int cstore_key(FAR const char *number, FAR const char *country,
-               FAR uint32_t *key)
+static size_t cstore_digits(FAR const char *number, FAR char *digits,
+                            FAR bool *plus)
 {
-  char digits[CSTORE_NUMBER_MAX];
   FAR const char *p = number;
-  uint32_t value = 0;
-  size_t start = 0;
-  size_t cc = strlen(country);
   size_t n = 0;
-  size_t len;
-  size_t i;
-  bool intl;
 
   while (*p == ' ')
     {
       p++;
     }
 
-  intl = *p == '+';
-  for (; *p != '\0' && n < sizeof(digits) - 1; p++)
+  *plus = *p == '+';
+  for (; *p != '\0' && n < CSTORE_NUMBER_MAX - 1; p++)
     {
       if (*p >= '0' && *p <= '9')
         {
@@ -980,6 +980,142 @@ int cstore_key(FAR const char *number, FAR const char *country,
         }
     }
 
+  digits[n] = '\0';
+  return n;
+}
+
+/****************************************************************************
+ * Name: cstore_part
+ *
+ * Description:
+ *   The digits typed so far that count for MatchPart: an international
+ *   prefix (+ or 00) and the home country's code after it dropped.
+ *
+ * Returned Value:
+ *   Their count: zero for no digit, or for a prefix with part or all of
+ *   the home country's code, still being typed.
+ *
+ ****************************************************************************/
+
+static size_t cstore_part(FAR const char *typed, FAR const char *country,
+                          FAR char *part)
+{
+  char digits[CSTORE_NUMBER_MAX];
+  size_t cc = strlen(country);
+  size_t start = 0;
+  size_t n;
+  bool intl;
+
+  n = cstore_digits(typed, digits, &intl);
+  if (!intl && n >= 2 && digits[0] == '0' && digits[1] == '0')
+    {
+      intl  = true;
+      start = 2;
+    }
+
+  if (intl && cc > 0)
+    {
+      if (n - start <= cc)
+        {
+          if (memcmp(digits + start, country, n - start) == 0)
+            {
+              start = n;
+            }
+        }
+      else if (memcmp(digits + start, country, cc) == 0)
+        {
+          start += cc;
+        }
+    }
+
+  memcpy(part, digits + start, n - start + 1);
+  return n - start;
+}
+
+/****************************************************************************
+ * Name: cstore_holds
+ *
+ * Description:
+ *   Whether a key holds the digits that count: the same key for 9 digits
+ *   or more; else them anywhere in its digits, a leading 0 kept.
+ *
+ ****************************************************************************/
+
+static bool cstore_holds(FAR const struct cstore_part_s *w, uint32_t key)
+{
+  char d[CSTORE_DIGITS + 1];
+  uint32_t len = CSTORE_DIGITS;
+  int i;
+
+  if (w->len >= CSTORE_DIGITS)
+    {
+      return key == w->whole;
+    }
+
+  if (key >= CSTORE_SHORT(0, 0))
+    {
+      key -= CSTORE_SHORT(0, 0);
+      len  = key / 100000000u;
+      key %= 100000000u;
+    }
+
+  d[len] = '\0';
+  for (i = (int)len - 1; i >= 0; i--)
+    {
+      d[i] = (char)('0' + key % 10);
+      key /= 10;
+    }
+
+  return strstr(d, w->part) != NULL;
+}
+
+/****************************************************************************
+ * Name: cstore_holder
+ *
+ * Description:
+ *   Whether a contact's numbers hold the digits that count, and whether
+ *   its default does.
+ *
+ ****************************************************************************/
+
+static bool cstore_holder(FAR const struct cstore_part_s *w,
+                          FAR const struct cstore_entry_s *e,
+                          FAR bool *def)
+{
+  uint32_t key;
+  uint8_t k;
+
+  *def = false;
+  for (k = 0; k < e->nkeys; k++)
+    {
+      if (cstore_holds(w, e->keys[k]))
+        {
+          *def = cstore_key(e->number, w->country, &key) == OK &&
+                 cstore_holds(w, key);
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int cstore_key(FAR const char *number, FAR const char *country,
+               FAR uint32_t *key)
+{
+  char digits[CSTORE_NUMBER_MAX];
+  uint32_t value = 0;
+  size_t start = 0;
+  size_t cc = strlen(country);
+  size_t n;
+  size_t len;
+  size_t i;
+  bool intl;
+
+  n = cstore_digits(number, digits, &intl);
   if (n == 0)
     {
       return -EINVAL;
@@ -1277,6 +1413,117 @@ void cstore_match(FAR const struct cstore_s *s, FAR const char *number,
       out->more = holders > 1;
       strlcpy(out->name, best->name, sizeof(out->name));
     }
+}
+
+int cstore_plan_part(FAR const struct cstore_s *s,
+                     FAR const pnut_contacts_match_part_request_t *in,
+                     FAR struct cstore_part_s *w)
+{
+  FAR const struct cstore_entry_s *e;
+  FAR pnut_contacts_row_t *row;
+  uint32_t first;
+  uint32_t i;
+  bool def;
+  int reads = 0;
+
+  memset(&w->page, 0, sizeof(w->page));
+  strlcpy(w->dir, s->dir, sizeof(w->dir));
+  strlcpy(w->country, s->country, sizeof(w->country));
+  w->read  = 0;
+  w->whole = 0;
+  w->len   = cstore_part(in->digits, s->country, w->part);
+  if (w->len == 0 || (w->len >= CSTORE_DIGITS &&
+                      cstore_key(in->digits, s->country, &w->whole) < 0))
+    {
+      return 0;
+    }
+
+  first = in->after == 0 ? 0 :
+          cstore_after(s, in->after_favourite, in->after_name, in->after);
+  for (i = 0; i < s->count; i++)
+    {
+      e = &s->entries[i];
+      if (!cstore_holder(w, e, &def))
+        {
+          continue;
+        }
+
+      w->page.count++;
+      if (i < first)
+        {
+          continue;
+        }
+
+      if (w->page.rows_count == CSTORE_ROWS(&w->page))
+        {
+          w->page.more = true;
+          continue;
+        }
+
+      row = &w->page.rows[w->page.rows_count];
+      row->id        = e->id;
+      row->favourite = e->favourite;
+      strlcpy(row->name, e->name, sizeof(row->name));
+      if (def)
+        {
+          strlcpy(row->number, e->number, sizeof(row->number));
+        }
+      else
+        {
+          w->read |= 1u << w->page.rows_count;
+          reads++;
+        }
+
+      w->page.rows_count++;
+    }
+
+  return reads;
+}
+
+void cstore_part_run(FAR struct cstore_part_s *w)
+{
+  char path[CSTORE_PATH_MAX];
+  FAR pnut_contacts_contact_t *c;
+  FAR pnut_contacts_row_t *row;
+  uint32_t key;
+  pb_size_t r;
+  pb_size_t i;
+
+  /* A contact is too big to keep beside the page, or for a stack */
+
+  c = malloc(sizeof(*c));
+  if (c == NULL)
+    {
+      return;
+    }
+
+  for (r = 0; r < w->page.rows_count; r++)
+    {
+      if ((w->read & (1u << r)) == 0)
+        {
+          continue;
+        }
+
+      row = &w->page.rows[r];
+      cstore_path(path, sizeof(path), w->dir, row->id, false);
+      if (cstore_decode(path, row->id, c) < 0)
+        {
+          continue;
+        }
+
+      for (i = 0; i < c->numbers_count; i++)
+        {
+          if (cstore_key(c->numbers[i].number, w->country, &key) == OK &&
+              cstore_holds(w, key))
+            {
+              strlcpy(row->number, c->numbers[i].number,
+                      sizeof(row->number));
+              break;
+            }
+        }
+    }
+
+  free(c);
 }
 
 int cstore_plan_put(FAR struct cstore_s *s,

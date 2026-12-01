@@ -8,8 +8,9 @@
 
 /* The call history (RFC 0038) without the service: calls recorded, paged
  * newest first, one forgotten, all forgotten, the same after a restart;
- * 90 days kept once the clock is set, every call while it is not; the
- * limit; a record cut short.  Only made-up numbers.
+ * one number's calls and the hidden ones; 90 days kept once the clock
+ * is set, every call while it is not; the limit; a record cut short.
+ * Only made-up numbers.
  */
 
 /****************************************************************************
@@ -104,6 +105,18 @@ static uint32_t cct_call(FAR struct ccalls_s *c, FAR const char *number,
   return add.rec.kind.call.id;
 }
 
+/* A page of every call */
+
+static void cct_page(FAR const struct ccalls_s *c, uint32_t after,
+                     int64_t cutoff, FAR pnut_contacts_calls_t *out)
+{
+  pnut_contacts_calls_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.after = after;
+  assert_int_equal(ccalls_page(c, &in, "", cutoff, out), 0);
+}
+
 static int cct_forget(FAR struct ccalls_s *c, uint32_t id)
 {
   static struct ccalls_add_s add;
@@ -168,7 +181,7 @@ static void test_ccalls_life(void **state)
                CCALLS_ALL);
   assert_true(a < b && b < d);
 
-  ccalls_page(&c, 0, CCALLS_ALL, &out);
+  cct_page(&c, 0, CCALLS_ALL, &out);
   assert_int_equal(out.calls_count, 3);
   assert_false(out.more);
   assert_int_equal(out.calls[0].id, d);
@@ -189,7 +202,7 @@ static void test_ccalls_life(void **state)
   ccalls_free(&c);
 
   cct_open(&c, CCALLS_MAX, CCALLS_ALL);
-  ccalls_page(&c, 0, CCALLS_ALL, &out);
+  cct_page(&c, 0, CCALLS_ALL, &out);
   assert_int_equal(out.calls_count, 1);
   assert_int_equal(out.calls[0].id, d);
   assert_int_equal(cct_call(&c, "600000003",
@@ -224,7 +237,7 @@ static void test_ccalls_pages(void **state)
 
   do
     {
-      ccalls_page(&c, after, CCALLS_ALL, &out);
+      cct_page(&c, after, CCALLS_ALL, &out);
       for (i = 0; i < out.calls_count; i++)
         {
           assert_int_equal(out.calls[i].id, expect--);
@@ -236,6 +249,74 @@ static void test_ccalls_pages(void **state)
   while (out.more);
 
   assert_int_equal(seen, 20);
+  ccalls_free(&c);
+}
+
+/****************************************************************************
+ * Name: test_ccalls_only
+ *
+ * Description:
+ *   A number's screen: one number's calls, however the number came, by
+ *   its last 9 digits, in pages of 8 and no more once only others' are
+ *   left; the hidden numbers' calls; the cutoff kept; a number of no
+ *   digit, or a number with the hidden ones, refused.
+ *
+ ****************************************************************************/
+
+static void test_ccalls_only(void **state)
+{
+  static pnut_contacts_calls_t out;
+  pnut_contacts_calls_request_t in;
+  struct ccalls_s c;
+  uint32_t i;
+
+  cct_open(&c, CCALLS_MAX, CCALLS_ALL);
+  for (i = 0; i < 30; i++)
+    {
+      cct_call(&c, i % 3 == 2 ? (i % 2 ? "+48 600 000 011" : "600000011") :
+               i % 3 == 1 ? "" : "600000022",
+               PNUT_CONTACTS_CALL_RESULT_MISSED, CCT_NOW + i, CCALLS_ALL);
+    }
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.number, "0048600000011", sizeof(in.number));
+  assert_int_equal(ccalls_page(&c, &in, "48", CCALLS_ALL, &out), 0);
+  assert_int_equal(out.calls_count, 8);
+  assert_true(out.more);
+  assert_int_equal(out.calls[0].id, 30);
+  assert_string_equal(out.calls[0].number, "+48 600 000 011");
+  assert_string_equal(out.calls[1].number, "600000011");
+  assert_int_equal(out.calls[7].id, 9);
+
+  in.after = out.calls[7].id;
+  assert_int_equal(ccalls_page(&c, &in, "48", CCALLS_ALL, &out), 0);
+  assert_int_equal(out.calls_count, 2);
+  assert_false(out.more);
+  assert_int_equal(out.calls[0].id, 6);
+  assert_int_equal(out.calls[1].id, 3);
+
+  memset(&in, 0, sizeof(in));
+  in.hidden = true;
+  assert_int_equal(ccalls_page(&c, &in, "48", CCALLS_ALL, &out), 0);
+  assert_int_equal(out.calls_count, 8);
+  assert_true(out.more);
+  assert_int_equal(out.calls[0].id, 29);
+  assert_string_equal(out.calls[0].number, "");
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.number, "600 000 022", sizeof(in.number));
+  assert_int_equal(ccalls_page(&c, &in, "48", CCT_NOW + 15, &out), 0);
+  assert_int_equal(out.calls_count, 5);
+  assert_false(out.more);
+  assert_int_equal(out.calls[4].id, 16);
+
+  strlcpy(in.number, "abc", sizeof(in.number));
+  assert_int_equal(ccalls_page(&c, &in, "48", CCALLS_ALL, &out),
+                   -EINVAL);
+  strlcpy(in.number, "600000011", sizeof(in.number));
+  in.hidden = true;
+  assert_int_equal(ccalls_page(&c, &in, "48", CCALLS_ALL, &out),
+                   -EINVAL);
   ccalls_free(&c);
 }
 
@@ -284,7 +365,7 @@ static void test_ccalls_days(void **state)
   assert_int_equal(c.count, 2);
   assert_false(cct_exists(202608));
   assert_true(cct_exists(202609));
-  ccalls_page(&c, 0, cutoff, &out);
+  cct_page(&c, 0, cutoff, &out);
   assert_int_equal(out.calls_count, 2);
   assert_int_equal(out.calls[0].id, newest);
 
@@ -297,7 +378,7 @@ static void test_ccalls_days(void **state)
            CCT_NOW + 60 * CCT_DAY, cutoff);
   assert_false(cct_exists(202609));
   assert_int_equal(c.count, 2);
-  ccalls_page(&c, 0, cutoff, &out);
+  cct_page(&c, 0, cutoff, &out);
   assert_int_equal(out.calls_count, 2);
   assert_int_equal(out.calls[1].id, newest);
 
@@ -336,7 +417,7 @@ static void test_ccalls_limit(void **state)
 
   cct_open(&c, 5, CCALLS_ALL);
   assert_int_equal(c.count, 5);
-  ccalls_page(&c, 0, CCALLS_ALL, &out);
+  cct_page(&c, 0, CCALLS_ALL, &out);
   assert_int_equal(out.calls[0].id, 7);
   assert_int_equal(out.calls[4].id, 3);
   ccalls_free(&c);
@@ -423,6 +504,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ccalls_life, cct_setup,
                                     cct_teardown),
     cmocka_unit_test_setup_teardown(test_ccalls_pages, cct_setup,
+                                    cct_teardown),
+    cmocka_unit_test_setup_teardown(test_ccalls_only, cct_setup,
                                     cct_teardown),
     cmocka_unit_test_setup_teardown(test_ccalls_days, cct_setup,
                                     cct_teardown),
