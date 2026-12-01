@@ -84,6 +84,7 @@ message ContactsReply {
 
 // A phone number, kept as typed
 message ContactsNumber {
+  // What the boards label it
   enum Kind {
     MOBILE = 0;
     HOME = 1;
@@ -91,32 +92,35 @@ message ContactsNumber {
     OTHER = 3;
   }
 
-  string number = 1 [(nanopb).max_size = 33];
-  Kind kind = 2;
+  string number = 1 [(nanopb).max_size = 33];   // As typed; a digit in it
+  Kind kind = 2;                  // Its label
 }
 
+// An email address
 message ContactsEmail {
+  // What the boards label it
   enum Kind {
     HOME = 0;
     WORK = 1;
     OTHER = 2;
   }
 
-  string address = 1 [(nanopb).max_size = 129];
-  Kind kind = 2;
+  string address = 1 [(nanopb).max_size = 129];  // As typed; not empty
+  Kind kind = 2;                  // Its label
 }
 
 // A LoRa node: its mesh, and its id there, in the form the mesh's stack
 // gives (RFC 0038 leaves it open: MeshCore's key or its prefix,
 // Meshtastic's node number)
 message ContactsNode {
+  // The mesh it is on
   enum Mesh {
     MESHCORE = 0;
     MESHTASTIC = 1;
   }
 
-  Mesh mesh = 1;
-  string id = 2 [(nanopb).max_size = 65];
+  Mesh mesh = 1;                  // The mesh it is on
+  string id = 2 [(nanopb).max_size = 65];        // Its id there; not empty
 }
 
 // A contact, as Get gives it and Put takes it, and as its file keeps it
@@ -126,13 +130,22 @@ message ContactsContact {
   string last = 3 [(nanopb).max_size = 65];      // Last name
   string show_as = 4 [(nanopb).max_size = 65];   // vCard's NICKNAME: what
                                                  // lists show
+
+  // Its phone numbers
   repeated ContactsNumber numbers = 5 [(nanopb).max_count = 8];
-  uint32 default_number = 6;      // Its index in numbers: the one called
+  uint32 default_number = 6;      // Its index in numbers: the one called;
+                                  // 0 with none
+
+  // Its email addresses
   repeated ContactsEmail emails = 7 [(nanopb).max_count = 4];
+
+  // Its LoRa nodes
   repeated ContactsNode nodes = 8 [(nanopb).max_count = 4];
-  bool favourite = 9;
-  string uid = 10 [(nanopb).max_size = 49];      // vCard's UID, made when
-                                                 // the contact is
+  bool favourite = 9;             // First in the list, and in Phone's
+                                  // shortcuts
+  string uid = 10 [(nanopb).max_size = 49];      // vCard's UID: Contacts
+                                                 // makes it with the
+                                                 // contact
   int64 revision = 11;            // vCard's REV: the last change, in ms
                                   // since 1970, UTC, by the device's
                                   // clock; each change's later than the
@@ -142,14 +155,14 @@ message ContactsContact {
 message ContactsListRequest {
   // The last row of the page before, as it came: its id, favourite mark
   // and name.  An id of 0 for the first page.
-  uint32 after = 1;
-  bool after_favourite = 2;
-  string after_name = 3 [(nanopb).max_size = 65];
+  uint32 after = 1;               // Its id; 0 for the first page
+  bool after_favourite = 2;       // Its favourite mark
+  string after_name = 3 [(nanopb).max_size = 65];  // Its name
 }
 
 // A row of the list
 message ContactsRow {
-  uint32 id = 1;
+  uint32 id = 1;                  // The contact's
   string name = 2 [(nanopb).max_size = 65];      // Show as; else the first
                                                  // and last names; else
                                                  // the default number, or
@@ -157,26 +170,27 @@ message ContactsRow {
                                                  // or node
   string number = 3 [(nanopb).max_size = 33];    // The default number, as
                                                  // typed; empty for none
-  bool favourite = 4;
+  bool favourite = 4;             // A favourite: among the first rows
 }
 
 message ContactsPage {
+  // In the list's order
   repeated ContactsRow rows = 1 [(nanopb).max_count = 16];
-  bool more = 2;
+  bool more = 2;                  // Rows after these: ask from the last
   uint32 count = 3;               // The contacts in all
 }
 
 message ContactsGetRequest {
-  uint32 id = 1;
+  uint32 id = 1;                  // The contact's
 }
 
 message ContactsPut {
-  uint32 id = 1;
+  uint32 id = 1;                  // The contact's: a new one's given now
   int64 revision = 2;             // Its revision now, for the next Put
 }
 
 message ContactsDeleteRequest {
-  uint32 id = 1;
+  uint32 id = 1;                  // The contact's
 }
 
 message ContactsMatchRequest {
@@ -192,11 +206,13 @@ message ContactsMatch {
 
 // A call of the history
 message ContactsCall {
+  // Who called
   enum Direction {
-    IN = 0;
-    OUT = 1;
+    IN = 0;                       // The other end
+    OUT = 1;                      // The owner
   }
 
+  // How it went
   enum Result {
     ANSWERED = 0;
     MISSED = 1;                   // In, not answered
@@ -211,8 +227,8 @@ message ContactsCall {
                                   // now when that one is gone; 0 none
   string name = 4 [(nanopb).max_size = 65];      // That contact's name now;
                                                  // never kept on flash
-  Direction direction = 5;
-  Result result = 6;
+  Direction direction = 5;        // Who called
+  Result result = 6;              // How it went
   int64 began = 7;                // Seconds since 1970, UTC, by the
                                   // device's clock
   uint32 seconds = 8;             // How long it lasted, once answered
@@ -224,8 +240,9 @@ message ContactsCallsRequest {
 }
 
 message ContactsCalls {
+  // Newest first
   repeated ContactsCall calls = 1 [(nanopb).max_count = 8];
-  bool more = 2;
+  bool more = 2;                  // Older ones: ask from the last
 }
 
 message ContactsForgetRequest {
@@ -257,20 +274,24 @@ message ContactsIndexHead {
                                                  // is made again
 }
 
+// A contact's entry in its folder's index: what List and Match need,
+// and its names, for Find
 message ContactsIndexEntry {
-  uint32 id = 1;
+  uint32 id = 1;                  // The contact's
   string name = 2 [(nanopb).max_size = 65];      // As a row's
-  string first = 3 [(nanopb).max_size = 65];
-  string last = 4 [(nanopb).max_size = 65];
+  string first = 3 [(nanopb).max_size = 65];     // Its first name
+  string last = 4 [(nanopb).max_size = 65];      // Its last name
   string number = 5 [(nanopb).max_size = 33];    // The default, as typed
-  repeated fixed32 keys = 6 [(nanopb).max_count = 8];  // Its numbers'
-  bool favourite = 7;
+  repeated fixed32 keys = 6 [(nanopb).max_count = 8];  // Its numbers' keys:
+                                                       // the last 9 digits
+                                                       // (RFC 0038)
+  bool favourite = 7;             // As the contact's
 }
 
 message ContactsIndexRecord {
   oneof kind {
-    ContactsIndexHead head = 1;
-    ContactsIndexEntry entry = 2;
+    ContactsIndexHead head = 1;   // The first record, alone
+    ContactsIndexEntry entry = 2; // Each one after
   }
 }
 
