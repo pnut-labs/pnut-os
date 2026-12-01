@@ -124,7 +124,8 @@ struct states_service_s
   /* Changed by Who, not yet published: NxInit's next line about the
    * service publishes it, though that line is the same.  A start held on
    * a whole watch waits for the line with its task: one with another
-   * task, or none, is older
+   * task, or none, is older, and is published unless it is the same as
+   * the last NxInit showed
    */
 
   bool held;
@@ -137,6 +138,13 @@ struct states_service_s
 
   bool early;
   pid_t pid;                      /* 0 when not running */
+
+  /* While held: the state and task NxInit showed last, as the table had
+   * them when Who changed it, then as each older line published has them
+   */
+
+  uint8_t shown;                  /* pnut_service_state_state_t */
+  pid_t shown_pid;
 };
 
 enum states_command_e

@@ -3099,6 +3099,178 @@ static void test_states_who_older(void **state)
 }
 
 /****************************************************************************
+ * Name: test_states_who_repeated
+ *
+ * Description:
+ *   NxInit says "restarting 0" again when a restart's spawn fails.  While
+ *   a start Who found is held on a whole watch, an older line the same as
+ *   the last NxInit showed about the service is not published again (the
+ *   owner's answer L48), as a line the same as the table is not when no
+ *   start is held; the table keeps the start (L39).  The last NxInit
+ *   showed is what the table had when Who found the start, then each
+ *   older line published.  Two starts found before any line is read, task
+ *   12 and then task 13: NxInit's lines about both are published once
+ *   each, in its order.
+ ****************************************************************************/
+
+/* The older lines read; then NxInit's own line about the start, and
+ * another service's change
+ */
+
+static void repeat_kept(FAR struct fixture_s *f)
+{
+  table_kept(f, 3, "late");
+  fake_set(&f->fake, "late", "starting", 12, true);
+  fake_set(&f->fake, "mark", "ready", 51, true);
+  f->until = mark_again;
+  f->then  = NULL;
+}
+
+/* "late"'s older lines sent, not read yet; its task 12 started, with no
+ * line yet, and found by Who; then another service's change, read after
+ * the older lines, and repeat_kept()
+ */
+
+static void who_repeated(FAR struct fixture_s *f)
+{
+  FAR const char *name;
+
+  watch_send(f, f->older);
+  fake_set(&f->fake, "late", "starting", 12, false);
+  f->rets[0] = states_who(&f->states, 12, &name);
+  table_kept(f, 1, "late");
+  fake_set(&f->fake, "mark", "ready", 50, true);
+  f->until = mark_published;
+  f->then  = repeat_kept;
+}
+
+/* Task 12 started, and found by Who; it crashed, and task 13 started, and
+ * was found too; none of NxInit's lines about them read yet.  Then
+ * another service's change.
+ */
+
+static void who_twice(FAR struct fixture_s *f)
+{
+  FAR const char *name;
+
+  fake_set(&f->fake, "late", "starting", 12, true);
+  f->rets[0] = states_who(&f->states, 12, &name);
+  fake_set(&f->fake, "late", "restarting", 0, true);
+  fake_set(&f->fake, "late", "starting", 13, true);
+  f->rets[5] = states_who(&f->states, 13, &name);
+  table_kept(f, 1, "late");
+  fake_set(&f->fake, "mark", "ready", 50, true);
+  f->until = mark_published;
+  f->then  = NULL;
+}
+
+/* "late" first as the list has it, then the step who, with f->older */
+
+static void repeat_run(FAR struct fixture_s *f, FAR const char *first,
+                       int first_pid, FAR const char *older,
+                       CODE void (*who)(FAR struct fixture_s *f))
+{
+  fixture_setup(f, "");
+  fake_set(&f->fake, "console", "ready", 7, false);
+  fake_set(&f->fake, "late", first, first_pid, false);
+  fixture_read(f);
+
+  f->older = older;
+  f->until = listed;
+  f->then  = who;
+  fixture_run(f);
+
+  assert_int_equal(f->rets[0], OK);
+}
+
+static void test_states_who_repeated(void **state)
+{
+  struct fixture_s f;
+
+  /* The review's probe: the list has "late" restarting, and NxInit says
+   * so twice more before its line about task 12.  Neither line changes
+   * what NxInit showed: the start alone, at its own line.
+   */
+
+  repeat_run(&f, "restarting", 0,
+             "event late restarting 0\nevent late restarting 0\n",
+             who_repeated);
+  seen_is(&f, 0, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 2);
+  seen_is(&f, 2, "mark", PNUT_SERVICE_STATE_STATE_READY, 51, 3);
+  assert_int_equal(f.nseen, 3);
+  assert_int_equal(f.rets[1], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[2], 12);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[4], 12);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Task 11, starting, crashed, and its restart's spawn failed: the first
+   * "restarting 0" is a change, published; the second repeats it
+   */
+
+  repeat_run(&f, "starting", 11,
+             "event late restarting 0\nevent late restarting 0\n",
+             who_repeated);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 51, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[4], 12);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Another state with the same task, none (stopped while restarting), is
+   * another line: published
+   */
+
+  repeat_run(&f, "restarting", 0, "event late stopped 0\n", who_repeated);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_STOPPED, 0, 1);
+  seen_is(&f, 1, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 51, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* The table had task 11 starting: that line again is not published;
+   * the same state with another task is another line, published
+   */
+
+  repeat_run(&f, "starting", 11,
+             "event late starting 11\nevent late starting 10\n",
+             who_repeated);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_STARTING, 10, 1);
+  seen_is(&f, 1, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 51, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[4], 12);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  /* Two starts found, the list having "late" restarting: starting 12,
+   * restarting 0 and starting 13, each once
+   */
+
+  repeat_run(&f, "restarting", 0, NULL, who_twice);
+  assert_int_equal(f.rets[5], OK);
+  assert_int_equal(f.rets[1], PNUT_SERVICE_STATE_STATE_STARTING);
+  assert_int_equal(f.rets[2], 13);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_STARTING, 13, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+}
+
+/****************************************************************************
  * Name: test_states_who_first_list
  *
  * Description:
@@ -3335,6 +3507,7 @@ int main(void)
     cmocka_unit_test(test_states_who_lost_later),
     cmocka_unit_test(test_states_who_unwatched),
     cmocka_unit_test(test_states_who_older),
+    cmocka_unit_test(test_states_who_repeated),
     cmocka_unit_test(test_states_who_first_list),
     cmocka_unit_test(test_states_ready_who),
   };

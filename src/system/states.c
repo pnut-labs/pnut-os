@@ -506,7 +506,8 @@ static void states_ready_check(FAR struct states_s *states)
  *   what Who found when that is early and the line has another task, or
  *   none.  Either way the service is held no more, but for a start held
  *   on a whole watch, which a line with another task, or none, leaves as
- *   it is: that line is older, and is published as it is.
+ *   it is: that line is older, and is published as it is, unless it is
+ *   the same as the last NxInit showed.
  *
  ****************************************************************************/
 
@@ -565,14 +566,24 @@ static void states_update(FAR struct states_s *states, FAR char *line)
    * for NxInit's line about it, or for the new list should the watch be
    * lost (states_close).  A list, which NxInit may have taken after the
    * start was found, and the lines after a lost watch may be newer: the
-   * start is not kept past those.
+   * start is not kept past those.  An older line the same as the last
+   * NxInit showed is not published again (L48), as a line the same as the
+   * table is not: NxInit says "restarting 0" again when a restart's spawn
+   * fails.
    */
 
   if (service->held && states->current &&
       service->state == PNUT_SERVICE_STATE_STATE_STARTING &&
       service->pid != (pid_t)pid)
     {
-      states_announce(states, service->name, (uint8_t)state, (pid_t)pid);
+      if (service->shown != state || service->shown_pid != (pid_t)pid)
+        {
+          service->shown     = (uint8_t)state;
+          service->shown_pid = (pid_t)pid;
+          states_announce(states, service->name, (uint8_t)state,
+                          (pid_t)pid);
+        }
+
       return;
     }
 
@@ -1713,10 +1724,11 @@ static int states_lookup(FAR struct states_s *states, pid_t pid,
    * line about it would; the change is held, and published with NxInit's
    * next line about the service, so that it does not go ahead of older
    * lines still unread.  On a whole watch a start waits past those for
-   * the line with its task (states_update).  It is not early: a list
-   * being read may be older (states_close).  A program not ready yet
-   * holds config.ready back.  A halt waits for no fewer programs: none
-   * has stopped.
+   * the line with its task (states_update); what the table had is kept as
+   * the last NxInit showed, and an older line the same is not published
+   * again.  It is not early: a list being read may be older
+   * (states_close).  A program not ready yet holds config.ready back.  A
+   * halt waits for no fewer programs: none has stopped.
    */
 
   state = service->state;
@@ -1728,6 +1740,12 @@ static int states_lookup(FAR struct states_s *states, pid_t pid,
 
   if (service->state != state || service->pid != pid)
     {
+      if (!service->held)
+        {
+          service->shown     = service->state;
+          service->shown_pid = service->pid;
+        }
+
       service->state = state;
       service->pid   = pid;
       service->held  = true;
