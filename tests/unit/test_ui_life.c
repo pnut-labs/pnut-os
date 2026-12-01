@@ -5708,6 +5708,69 @@ static void test_page_own_owed(void **state)
   assert_string_equal(g_busy, "Waiting for Notes\xe2\x80\xa6");
 }
 
+/****************************************************************************
+ * Name: test_failed_close
+ *
+ * Description:
+ *   "Couldn't open <app>" names Close on its right softkey; a tap takes
+ *   it off as any key does, on Close or anywhere else (the owner, L57).
+ ****************************************************************************/
+
+static char g_right_key[16];
+
+static void look_right_key(void)
+{
+  FAR lv_obj_t *keys = lv_obj_get_child(ui_top(&g_ui)->root, -1);
+  FAR lv_obj_t *label = lv_obj_get_child(block_softkey(keys, 2), 0);
+
+  look_failed();
+  strlcpy(g_right_key, label != NULL ? lv_label_get_text(label) : "",
+          sizeof(g_right_key));
+}
+
+static void tap_body(void)
+{
+  tap(120, 160);
+}
+
+static void tap_close(void)
+{
+  tap(220, 320 - BLOCK_FOOTER_H / 2);
+}
+
+static void test_failed_close(void **state)
+{
+  static const struct step_s body[] =
+  {
+    { 20, tile_notes },
+    { 350, look_right_key },
+    { 400, tap_body },
+    { 500, look_after },
+    { 600, NULL },
+  };
+
+  static const struct step_s close[] =
+  {
+    { 20, tile_notes },
+    { 350, look_failed },
+    { 400, tap_close },
+    { 500, look_after },
+    { 600, NULL },
+  };
+
+  g_start_fail_first = 250;
+  run(body, 5);
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_right_key, "Close");
+  assert_string_equal(g_after, "menu");
+
+  g_starts = 0;
+  g_after[0] = '\0';
+  run(close, 5);
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_after, "menu");
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5822,6 +5885,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_failed_close, setup, teardown),
     cmocka_unit_test_setup_teardown(test_page_own_owed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_start_unanswered, setup, teardown),
     cmocka_unit_test_setup_teardown(test_taken_off_kept, setup, teardown),

@@ -13,8 +13,8 @@
  * <app>…" when an answer is owed for 3 s, Cancel closing it; "<app> isn't
  * responding" at 10 s, Wait or Close.  For an app disabled after it
  * crashed three times in a row, "<app> stopped working", Try again or
- * Cancel.  And for a tile whose start failed, "Couldn't open <app>", until
- * the next key.
+ * Cancel.  And for a tile whose start failed, "Couldn't open <app>", with
+ * Close, until the next key or tap.
  */
 
 /****************************************************************************
@@ -172,8 +172,19 @@ static bool stopped_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   return action != UI_ACT_BACK && action != UI_ACT_SOFT_RIGHT;
 }
 
-/* A tile's start failed: "Couldn't open <app>", no softkey named, as any
- * key takes it off (the owner, L52)
+/* A tap anywhere on "Couldn't open <app>" but Close, which is a key: to
+ * the screen as a block's
+ */
+
+static void failed_tapped(FAR lv_event_t *e)
+{
+  FAR struct screen_s *s = lv_event_get_user_data(e);
+
+  lv_obj_send_event(s->root, g_ui_event_block, NULL);
+}
+
+/* A tile's start failed: "Couldn't open <app>" (the owner, L52), Close on
+ * the right softkey; any key or tap takes it off (L57)
  */
 
 static void failed_build(FAR struct screen_s *s)
@@ -184,7 +195,9 @@ static void failed_build(FAR struct screen_s *s)
   ui_header(s, f->icon, f->name);
   snprintf(heading, UI_TEXT_MAX, UI_T_OPEN_FAILED, f->name);
   opening_parts(s, s->state, heading, "");
-  block_softkeys(s->root, "", "", "");
+  block_softkeys(s->root, "", "", UI_T_CLOSE);
+  lv_obj_add_flag(s->root, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(s->root, failed_tapped, LV_EVENT_CLICKED, s);
   s->arg = NULL;                  /* Gone with the caller */
 }
 
@@ -192,6 +205,11 @@ static bool failed_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 {
   ui_remove(s->ui, s);
   return true;
+}
+
+static void failed_event(FAR struct screen_s *s, uint16_t id)
+{
+  ui_remove(s->ui, s);
 }
 
 /****************************************************************************
@@ -225,7 +243,7 @@ const struct screen_class_s g_scr_failed =
   "failed",
   failed_build,
   failed_key,
-  NULL,
+  failed_event,
   NULL,
   NULL,
   sizeof(struct tpl_busy_s)
