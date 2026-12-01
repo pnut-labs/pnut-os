@@ -852,6 +852,110 @@ static void test_call_hangup_again(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_unmute_owed
+ *
+ * Description:
+ *   The unmute after a muted call refused (outside a call, some firmware
+ *   refuses AT+CMUT): sent again once the next call is ACTIVE.  Refused
+ *   again: Mute(false) sends it.  A call muted before it is answered
+ *   keeps its mute: the unmute owed waits for that call's end.
+ *
+ ****************************************************************************/
+
+static void test_call_unmute_owed(void **state)
+{
+  struct call_test_s t;
+  uint32_t id;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_mute(&t.call, id, true), 0);
+  call_test_answer(&t, "AT+CMUT=1", 0, "");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  call_test_answer(&t, "AT+CMUT=0", -EIO,
+                   "+CME ERROR: operation not allowed\n");
+  assert_int_equal(t.ncmds, 0);
+
+  /* The next call: unmuted once ACTIVE, not before */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_int_equal(t.ncmds, 0);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_false(call_test_last(&t)->muted);
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CMUT=0", -EIO,
+                   "+CME ERROR: operation not allowed\n");
+
+  /* Refused again: Mute(false) sends it, and once taken, no more */
+
+  assert_int_equal(call_mute(&t.call, id, false), 0);
+  call_test_answer(&t, "AT+CMUT=0", 0, "");
+  assert_false(call_test_last(&t)->muted);
+  assert_int_equal(call_mute(&t.call, id, false), 0);
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(t.ncmds, 0);
+
+  /* Owed again; the next call muted while it rings there: its mute is
+   * kept when it is answered
+   */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_mute(&t.call, id, true), 0);
+  call_test_answer(&t, "AT+CMUT=1", 0, "");
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  call_test_answer(&t, "AT+CMUT=0", -EIO, "ERROR\n");
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_int_equal(call_mute(&t.call, id, true), 0);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CMUT=1", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_true(call_test_last(&t)->muted);
+  assert_int_equal(t.ncmds, 0);
+
+  /* A mute on its way as it is answered: no unmute behind it */
+
+  assert_int_equal(call_hangup(&t.call, id), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  call_test_answer(&t, "AT+CMUT=0", -EIO, "ERROR\n");
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  call_poll(&t.call);
+  assert_int_equal(call_mute(&t.call, id, true), 0);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.ncmds, 1);
+  call_test_answer(&t, "AT+CMUT=1", 0, "");
+  assert_true(call_test_last(&t)->muted);
+  assert_int_equal(t.ncmds, 0);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -866,6 +970,7 @@ int main(void)
     cmocka_unit_test(test_call_lost),
     cmocka_unit_test(test_call_waiting),
     cmocka_unit_test(test_call_hangup_again),
+    cmocka_unit_test(test_call_unmute_owed),
   };
 
   return cmocka_run_group_tests_name("call", tests, NULL, NULL);

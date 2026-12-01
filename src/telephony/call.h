@@ -105,7 +105,8 @@ struct call_s
   bool muting;                    /* AT+CMUT */
   bool mute;                      /* What it asks */
   uint32_t mute_for;              /* and for which call */
-  bool unmute;                    /* AT+CMUT=0 owed, the modem away */
+  bool unmute;                    /* AT+CMUT=0 owed: the modem away, or
+                                   * refused outside a call */
   bool toning;                    /* AT+VTS */
   char tones[CALL_TONES];         /* Waiting to go */
   bool clipping;                  /* AT+CLIP=1 */
@@ -190,7 +191,8 @@ bool call_busy(FAR const struct call_s *call);
  *   any: the modem decides.  Tones: 1 to 32 of 0-9, '*', '#', A-D.  A
  *   hang-up that did not end the call may be asked again: AT+CHUP again,
  *   or ATH after an AT+CHUP the modem took; while one is out, nothing
- *   more is sent.
+ *   more is sent.  Mute as it is answers OK with nothing sent, except
+ *   Mute(false) while an unmute is owed (the modem may still be muted).
  *
  * Returned Value:
  *   Zero (OK); -ENODEV: the modem is not on; -EBUSY: a call is under way;

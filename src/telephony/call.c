@@ -260,8 +260,8 @@ static uint32_t call_why(FAR const struct call_s *call)
  *
  * Description:
  *   The microphone unmuted after a call muted: the modem keeps AT+CMUT
- *   across calls.  Owed until done, and given again once the modem is
- *   back if it went.
+ *   across calls.  Owed until done: sent again once the modem is back if
+ *   it went, and once the next call is ACTIVE if refused outside a call.
  *
  ****************************************************************************/
 
@@ -393,6 +393,15 @@ static void call_follow(FAR struct call_s *call,
     {
       call->call.answered = call_now();
       call_route(call, true);
+
+      /* An unmute owed, refused outside a call: in one now, unless this
+       * call is muted, or a mute is on its way
+       */
+
+      if (call->unmute && !call->call.muted && !call->muting)
+        {
+          call_unmute(call);
+        }
     }
 
   call->call.state = state;
@@ -690,6 +699,11 @@ static void call_muted(FAR void *arg, int result, FAR const char *reply)
   FAR struct call_s *call = arg;
 
   call->muting = false;
+  if (result == OK && !call->mute)
+    {
+      call->unmute = false;           /* Unmuted: nothing owed */
+    }
+
   if (result == -ECANCELED || !call_busy(call) ||
       call->call.id != call->mute_for)
     {
@@ -1101,7 +1115,9 @@ int call_mute(FAR struct call_s *call, uint32_t id, bool muted)
       return -EAGAIN;
     }
 
-  if (call->call.muted == muted)
+  /* Unmuted already, unless an unmute is owed: the modem may be muted */
+
+  if (call->call.muted == muted && (muted || !call->unmute))
     {
       return OK;
     }
