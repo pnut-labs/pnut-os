@@ -974,6 +974,11 @@ static void host_resume_keep(FAR struct host_s *h, FAR const char *id,
         }
     }
 
+  if (len > sizeof(r->token))
+    {
+      len = sizeof(r->token);     /* Decoded to that size; kept so */
+    }
+
   strlcpy(r->id, id, sizeof(r->id));
   r->order = ++h->resume_orders;
   r->len = len;

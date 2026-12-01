@@ -724,6 +724,7 @@ static void app_resume(FAR struct app_s *app, FAR const char *token)
   pnut_ui_resume_request_t in;
 
   memset(&in, 0, sizeof(in));
+  assert_true(strlen(token) <= sizeof(in.token.bytes));
   in.token.size = strlen(token);
   memcpy(in.token.bytes, token, in.token.size);
   assert_int_equal(pnut_ui_resume(&app->client, &in, 3000, app_done, app),

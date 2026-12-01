@@ -127,7 +127,7 @@ struct ui_config_s
   FAR const char *apps;
   FAR const char *services;
 
-  /* The apps' timings; all 0: the defaults */
+  /* The apps' timings; who 0: all the defaults */
 
   struct ui_times_s times;
 };
