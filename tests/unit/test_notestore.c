@@ -66,6 +66,7 @@ static int teardown(void **state)
   FAR struct dirent *e;
   FAR DIR *d;
 
+  chmod(g_dir, 0700);             /* A test that failed read only */
   d = opendir(g_dir);
   if (d != NULL)
     {
@@ -448,6 +449,89 @@ static void test_notes_recover(void **state)
   assert_int_equal(n->count, 2);
 }
 
+/* The leftover is put in place before the first save or pin, which write
+ * a save's file of their own, even with no list before them
+ */
+
+static void test_notes_recover_first(void **state)
+{
+  FAR struct notes_s *n = *state;
+  char saved[NOTES_NAME_MAX + 1];
+
+  put(NOTES_TEMP, "Draft\nhalf", 0);
+  assert_int_equal(save(n, NULL, "Shopping\nmilk", saved), 0);
+  assert_string_equal(saved, "Shopping.md");
+  assert_string_equal(get("Draft.md"), "Draft\nhalf");
+  assert_null(get(NOTES_TEMP));
+  assert_int_equal(n->all, 2);
+
+  /* After a restart: a pin first */
+
+  put(NOTES_TEMP, "Later\nmore", 0);
+  assert_int_equal(notes_init(n, g_dir), 0);
+  assert_int_equal(notes_pin(n, "Shopping.md", true), 0);
+  assert_string_equal(get("Later.md"), "Later\nmore");
+  assert_string_equal(get("Shopping.md"),
+                      "---\npinned: true\n---\nShopping\nmilk");
+  assert_null(get(NOTES_TEMP));
+
+  /* One that can't be put in place (a folder it can't be renamed in,
+   * where a save's file could still be written over) stops a save, not
+   * the list; once it can be, it is counted
+   */
+
+  if (geteuid() == 0)
+    {
+      return;                     /* Root renames in any folder */
+    }
+
+  put(NOTES_TEMP, "Later\nagain", 0);
+  assert_int_equal(notes_init(n, g_dir), 0);
+  assert_int_equal(chmod(g_dir, 0500), 0);
+  assert_true(save(n, NULL, "Other\ntext", saved) < 0);
+  assert_int_equal(notes_list(n), 0);
+  assert_int_equal(n->all, 3);
+  assert_int_equal(chmod(g_dir, 0700), 0);
+  assert_string_equal(get(NOTES_TEMP), "Later\nagain");
+
+  assert_int_equal(save(n, NULL, "Other\ntext", saved), 0);
+  assert_string_equal(get("Later 2.md"), "Later\nagain");
+  assert_string_equal(get("Other.md"), "Other\ntext");
+  assert_null(get(NOTES_TEMP));
+  assert_int_equal(n->all, 5);
+}
+
+/* Only a list writes the list: the other calls leave it as it was, so
+ * that the loop may answer rows from it while they run
+ */
+
+static void test_notes_list_kept(void **state)
+{
+  FAR struct notes_s *n = *state;
+  FAR struct notes_s *copy;
+  char saved[NOTES_NAME_MAX + 1];
+  char text[64];
+  size_t len;
+
+  put("Shopping.md", "Shopping\nmilk", 1790000000);
+  put("Packing list.md", "Packing list\nsocks", 1790100000);
+  assert_int_equal(notes_list(n), 0);
+  copy = malloc(sizeof(*copy));
+  assert_non_null(copy);
+  memcpy(copy, n, sizeof(*n));
+
+  assert_int_equal(save(n, "Shopping.md", "Groceries\nmilk", saved), 0);
+  assert_int_equal(save(n, NULL, "Ideas", saved), 0);
+  assert_int_equal(notes_pin(n, "Packing list.md", true), 0);
+  assert_int_equal(notes_read(n, "Packing list.md", text, sizeof(text),
+                              &len), 0);
+  assert_int_equal(notes_delete(n, "Ideas.md"), 0);
+
+  assert_int_equal(n->count, copy->count);
+  assert_memory_equal(n->entries, copy->entries, sizeof(n->entries));
+  free(copy);
+}
+
 static void test_notes_limits(void **state)
 {
   FAR struct notes_s *n = *state;
@@ -681,6 +765,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_notes_pin, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_order, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_recover, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_notes_recover_first, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_notes_list_kept, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_notes_limits, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_many, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_read_delete, setup,

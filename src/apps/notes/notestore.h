@@ -115,6 +115,7 @@ struct notes_s
   uint16_t all;                   /* Notes in the folder */
   uint32_t bytes;                 /* Their files' bytes */
   bool counted;                   /* all and bytes known */
+  bool recovered;                 /* A save's leftover dealt with */
   bool busy;                      /* A job is running */
   struct notes_job_s job;
   char head[NOTES_HEAD];
@@ -138,7 +139,9 @@ int notes_init(FAR struct notes_s *n, FAR const char *dir);
  *   count them all.  No folder yet is no notes.  A save's file left by a
  *   restart may be a note's only copy (NuttX's rename removes the file it
  *   replaces first): it becomes a note named after its first line, beside
- *   the old one if that is still there, or goes when it has no text.
+ *   the old one if that is still there, or goes when it has no text.  A
+ *   save or a pin does this first too, as they write that file, and fail
+ *   while it can't be done.
  *
  * Returned Value:
  *   Zero (OK), or a negated errno value.
@@ -215,7 +218,10 @@ int notes_delete(FAR struct notes_s *n, FAR const char *name);
  *   The calls above, on one of the loop's workers: done is called on the
  *   loop with what the call returned; a read's length is in n->job.len,
  *   a saved note's name in n->job.name.  One job at a time: until done
- *   runs, the loop leaves the store, the text and the buffer alone.
+ *   runs, the loop leaves the store, the text and the buffer alone, but
+ *   for the list (entries, count), which only a list job writes: rows
+ *   can be answered from it during the others.  The loop needs a worker,
+ *   with a stack of 6 KB as Data's has, for littlefs under the calls.
  *
  * Returned Value:
  *   Zero (OK); -EBUSY while a job runs, or when the queue is full;

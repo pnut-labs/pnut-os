@@ -785,10 +785,11 @@ static int notes_put(FAR struct notes_s *n,
 /* A save's file left by a restart.  On NuttX a rename removes the file
  * it replaces first, so it may be a note's only copy: it is put in place
  * under a free name from its first line, beside the old note when that
- * is still there; with nothing in it, it goes.
+ * is still there; with nothing in it, it goes.  No save writes that file
+ * until this is done.
  */
 
-static void notes_recover(FAR struct notes_s *n)
+static int notes_recover(FAR struct notes_s *n)
 {
   struct notes_front_s fm;
   struct stat st;
@@ -798,13 +799,20 @@ static void notes_recover(FAR struct notes_s *n)
   char name[NOTES_NAME_MAX + 1];
   ssize_t got;
   ssize_t i;
+  int ret;
   int fd;
 
   notes_path(n, NOTES_TEMP, temp);
   fd = open(temp, O_RDONLY);
   if (fd < 0)
     {
-      return;
+      if (errno != ENOENT)
+        {
+          return -errno;
+        }
+
+      n->recovered = true;
+      return OK;
     }
 
   got = fstat(fd, &st) < 0 ? -errno :
@@ -812,7 +820,7 @@ static void notes_recover(FAR struct notes_s *n)
   close(fd);
   if (got < 0)
     {
-      return;                       /* Left as it is */
+      return got;                   /* Left as it is */
     }
 
   notes_front(n->head, got, (size_t)got < sizeof(n->head), &fm);
@@ -824,16 +832,32 @@ static void notes_recover(FAR struct notes_s *n)
 
   if (i == got && got >= st.st_size)
     {
-      unlink(temp);
-      return;
+      unlink(temp);                 /* No text: nothing to lose */
+      n->recovered = true;
+      return OK;
     }
 
   notes_base(n->head + fm.body, got - fm.body, base, NOTES_BASE_MAX);
-  if (notes_pick(n, base, NULL, name) == OK)
+  ret = notes_pick(n, base, NULL, name);
+  if (ret < 0)
     {
-      notes_path(n, name, path);
-      rename(temp, path);
+      return ret;
     }
+
+  notes_path(n, name, path);
+  if (rename(temp, path) < 0)
+    {
+      return -errno;
+    }
+
+  if (n->counted)
+    {
+      n->all++;
+      n->bytes += st.st_size;
+    }
+
+  n->recovered = true;
+  return OK;
 }
 
 static void notes_job_run(FAR void *arg)
@@ -936,7 +960,7 @@ int notes_init(FAR struct notes_s *n, FAR const char *dir)
 
 int notes_list(FAR struct notes_s *n)
 {
-  notes_recover(n);
+  notes_recover(n);                 /* Failed: listed all the same */
   return notes_scan(n, true);
 }
 
@@ -1004,6 +1028,11 @@ int notes_save(FAR struct notes_s *n, FAR const char *name,
   if (i == len)
     {
       return -ENODATA;
+    }
+
+  if (!n->recovered && (ret = notes_recover(n)) < 0)
+    {
+      return ret;
     }
 
   if (!n->counted && (ret = notes_scan(n, false)) < 0)
@@ -1074,6 +1103,11 @@ int notes_pin(FAR struct notes_s *n, FAR const char *name, bool pinned)
   size_t got;
   int ret;
   int fd;
+
+  if (!n->recovered && (ret = notes_recover(n)) < 0)
+    {
+      return ret;
+    }
 
   fd = notes_open(n, name, &got, &fm, &st);
   if (fd < 0)
