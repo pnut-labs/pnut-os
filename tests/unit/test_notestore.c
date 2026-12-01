@@ -37,11 +37,22 @@
 #include "notestore.h"
 
 /****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* How rename() fails, if it does: see rename() below */
+
+#define RENAME_OK     0
+#define RENAME_NUTTX  1           /* The name replaced goes, then ENOSPC */
+#define RENAME_FAIL   2           /* ENOSPC, nothing changed */
+
+/****************************************************************************
  * Private Data
  ****************************************************************************/
 
 static char g_dir[64];
 static char g_text[NOTES_TEXT_MAX + 2];
+static int g_rename;
 
 /****************************************************************************
  * Private Functions
@@ -51,6 +62,7 @@ static int setup(void **state)
 {
   FAR struct notes_s *n;
 
+  g_rename = RENAME_OK;
   strcpy(g_dir, "/tmp/pnut-notes-XXXXXX");
   assert_non_null(mkdtemp(g_dir));
   n = calloc(1, sizeof(*n));
@@ -501,6 +513,89 @@ static void test_notes_recover_first(void **state)
   assert_int_equal(n->all, 5);
 }
 
+/* A rename that fails: on NuttX the note it replaces is gone by then,
+ * as on a full flash, and the save's file is its only copy; it is kept,
+ * and nothing writes over it until it is put in place.  Where the note
+ * is still there, or the name was a new one, the save's file goes: the
+ * text is still the caller's, and a retry leaves one note.
+ */
+
+static void test_notes_rename_fails(void **state)
+{
+  FAR struct notes_s *n = *state;
+  char saved[NOTES_NAME_MAX + 1];
+
+  assert_int_equal(save(n, NULL, "Trip\nold text", saved), 0);
+  assert_int_equal(n->all, 1);
+
+  g_rename = RENAME_NUTTX;
+  assert_int_equal(save(n, "Trip.md", "Trip\nnew text", saved), -ENOSPC);
+  assert_null(get("Trip.md"));
+  assert_string_equal(get(NOTES_TEMP), "Trip\nnew text");
+
+  /* Still failing: the save's file is not written over */
+
+  assert_int_equal(save(n, "Trip.md", "Trip\nnewer", saved), -ENOSPC);
+  assert_string_equal(get(NOTES_TEMP), "Trip\nnew text");
+  assert_int_equal(notes_pin(n, "Trip.md", true), -ENOSPC);
+  assert_string_equal(get(NOTES_TEMP), "Trip\nnew text");
+
+  /* Room again: put in place, then saved, one note */
+
+  g_rename = RENAME_OK;
+  assert_int_equal(save(n, "Trip.md", "Trip\nnewer", saved), 0);
+  assert_string_equal(saved, "Trip.md");
+  assert_string_equal(get("Trip.md"), "Trip\nnewer");
+  assert_null(get(NOTES_TEMP));
+  assert_null(get("Trip 2.md"));
+  assert_int_equal(n->all, 1);
+  assert_int_equal(n->bytes, strlen("Trip\nnewer"));
+
+  /* The note still there: the save's file goes, no second note */
+
+  g_rename = RENAME_FAIL;
+  assert_int_equal(save(n, "Trip.md", "Trip\nlast", saved), -ENOSPC);
+  assert_string_equal(get("Trip.md"), "Trip\nnewer");
+  assert_null(get(NOTES_TEMP));
+
+  /* A new name: a new note, a changed first line; the old file stays */
+
+  g_rename = RENAME_NUTTX;
+  assert_int_equal(save(n, NULL, "Plan\nx", saved), -ENOSPC);
+  assert_null(get("Plan.md"));
+  assert_null(get(NOTES_TEMP));
+  assert_int_equal(save(n, "Trip.md", "Tour\ny", saved), -ENOSPC);
+  assert_string_equal(get("Trip.md"), "Trip\nnewer");
+  assert_null(get("Tour.md"));
+  assert_null(get(NOTES_TEMP));
+
+  g_rename = RENAME_OK;
+  assert_int_equal(save(n, NULL, "Plan\nx", saved), 0);
+  assert_int_equal(save(n, "Trip.md", "Tour\ny", saved), 0);
+  assert_string_equal(saved, "Tour.md");
+  assert_null(get("Trip.md"));
+  assert_int_equal(notes_list(n), 0);
+  assert_int_equal(n->count, 2);
+  assert_int_equal(n->all, 2);
+
+  /* A pin: the note, pinned, comes back with the next list */
+
+  g_rename = RENAME_NUTTX;
+  assert_int_equal(notes_pin(n, "Tour.md", true), -ENOSPC);
+  assert_null(get("Tour.md"));
+  assert_string_equal(get(NOTES_TEMP), "---\npinned: true\n---\nTour\ny");
+
+  g_rename = RENAME_OK;
+  assert_int_equal(notes_list(n), 0);
+  assert_null(get(NOTES_TEMP));
+  assert_int_equal(n->count, 2);
+  assert_int_equal(n->all, 2);
+  assert_true(n->entries[0].pinned);
+  assert_string_equal(n->entries[0].title, "Tour");
+  assert_string_equal(get(n->entries[0].name),
+                      "---\npinned: true\n---\nTour\ny");
+}
+
 /* Only a list writes the list: the other calls leave it as it was, so
  * that the loop may answer rows from it while they run
  */
@@ -751,6 +846,27 @@ static void test_notes_jobs(void **state)
  * Public Functions
  ****************************************************************************/
 
+/* rename() as the store calls it, which g_rename makes fail: on NuttX the
+ * name a rename replaces is removed first, then the file system renames
+ * (fs/vfs/fs_rename.c), which a full flash can fail
+ */
+
+int rename(FAR const char *from, FAR const char *to)
+{
+  if (g_rename == RENAME_NUTTX)
+    {
+      unlink(to);
+    }
+
+  if (g_rename != RENAME_OK)
+    {
+      errno = ENOSPC;
+      return -1;
+    }
+
+  return renameat(AT_FDCWD, from, AT_FDCWD, to);
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -766,6 +882,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_notes_order, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_recover, setup, teardown),
     cmocka_unit_test_setup_teardown(test_notes_recover_first, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_notes_rename_fails, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_notes_list_kept, setup,
                                     teardown),

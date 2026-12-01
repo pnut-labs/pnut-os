@@ -137,11 +137,12 @@ int notes_init(FAR struct notes_s *n, FAR const char *dir);
  * Description:
  *   List the notes: at most NOTES_MAX, pinned first, then the newest; and
  *   count them all.  No folder yet is no notes.  A save's file left by a
- *   restart may be a note's only copy (NuttX's rename removes the file it
- *   replaces first): it becomes a note named after its first line, beside
- *   the old one if that is still there, or goes when it has no text.  A
- *   save or a pin does this first too, as they write that file, and fail
- *   while it can't be done.
+ *   restart, or by a save or a pin whose rename failed, may be a note's
+ *   only copy (NuttX's rename removes the file it replaces first): it
+ *   becomes a note named after its first line, beside the old one if
+ *   that is still there, or goes when it has no text.  A save or a pin
+ *   does this first too, as they write that file, and fail while it
+ *   can't be done.
  *
  * Returned Value:
  *   Zero (OK), or a negated errno value.
@@ -184,7 +185,11 @@ int notes_read(FAR struct notes_s *n, FAR const char *name,
  *   32 KB"); -ENOSPC when NOTES_ALL_MAX, NOTES_MAX notes or the flash
  *   would be passed ("Not saved: no room"); -ENODATA for a text with
  *   nothing in it, which is not saved; -ENOENT when the note is gone; or
- *   another negated errno value.
+ *   another negated errno value.  A save that failed leaves the note as
+ *   it was, but for a rename that failed once NuttX had removed it: then
+ *   the new text waits in NOTES_TEMP for the next list, save or pin to
+ *   put in place, named after its first line, and saves and pins fail
+ *   until that can be done.
  *
  ****************************************************************************/
 
@@ -195,7 +200,8 @@ int notes_save(FAR struct notes_s *n, FAR const char *name,
  * Name: notes_pin
  *
  * Description:
- *   Pin or unpin a note.  Its text and its time stay as they are.
+ *   Pin or unpin a note.  Its text and its time stay as they are.  A
+ *   rename that fails leaves it as notes_save() says.
  *
  ****************************************************************************/
 

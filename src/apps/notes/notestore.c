@@ -714,8 +714,10 @@ static int notes_put(FAR struct notes_s *n,
   char temp[NOTES_PATH_MAX];
   char path[NOTES_PATH_MAX];
   struct timespec ts[2];
+  struct stat st;
   ssize_t front;
   ssize_t got;
+  bool replace;
   int ret = OK;
   int fd;
 
@@ -768,10 +770,25 @@ static int notes_put(FAR struct notes_s *n,
       ret = -errno;
     }
 
+  /* On NuttX a rename removes the file it replaces first: when it fails
+   * after that, the save's file is the note's only copy, kept for
+   * notes_recover(), and the folder counted again
+   */
+
   notes_path(n, name, path);
-  if (ret == OK && rename(temp, path) < 0)
+  if (ret == OK)
     {
-      ret = -errno;
+      replace = stat(path, &st) == 0;
+      if (rename(temp, path) < 0)
+        {
+          ret = -errno;
+          if (replace && stat(path, &st) < 0)
+            {
+              n->recovered = false;
+              n->counted   = false;
+              return ret;
+            }
+        }
     }
 
   if (ret < 0)
@@ -782,11 +799,11 @@ static int notes_put(FAR struct notes_s *n,
   return ret;
 }
 
-/* A save's file left by a restart.  On NuttX a rename removes the file
- * it replaces first, so it may be a note's only copy: it is put in place
- * under a free name from its first line, beside the old note when that
- * is still there; with nothing in it, it goes.  No save writes that file
- * until this is done.
+/* A save's file left by a restart, or by a rename that failed.  On NuttX
+ * a rename removes the file it replaces first, so it may be a note's
+ * only copy: it is put in place under a free name from its first line,
+ * beside the old note when that is still there; with nothing in it, it
+ * goes.  No save writes that file until this is done.
  */
 
 static int notes_recover(FAR struct notes_s *n)
