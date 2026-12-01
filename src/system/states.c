@@ -280,7 +280,8 @@ static void states_announce(FAR struct states_s *states,
  *
  * Description:
  *   Publish a state and task of a service's, kept as what the topic
- *   carried last about it.
+ *   carried last about it.  It is kept though the publish fails, as the
+ *   table keeps a line whose publish failed: the failure is logged.
  *
  ****************************************************************************/
 
@@ -522,13 +523,13 @@ static void states_ready_check(FAR struct states_s *states)
  *   A line "<service> <state> <pid>" of NxInit's, as a list's line or an
  *   event's: changes are published once a whole list has come.  A change
  *   Who's lookup made and held is published with the line, though the
- *   line is the same; one that differs is published as itself, unless the
- *   topic carried the same last, after what Who found when that is early
- *   and the line has another task, or none.  Either way the service is
- *   held no more, but for a start held on a whole watch, which a line
- *   with another task, or none, leaves as it is: that line is older, and
- *   is published as it is, unless it is the same as the last NxInit
- *   showed.
+ *   line is the same.  A line that differs is published as itself, after
+ *   what Who found when that is early and the line has another task, or
+ *   none; but not when the topic carried the same last.  Either way the
+ *   service is held no more, but for a start held on a whole watch, which
+ *   a line with another task, or none, leaves as it is: that line is
+ *   older, and is published as it is, unless it is the same as the last
+ *   NxInit showed.
  *
  ****************************************************************************/
 
@@ -1752,13 +1753,13 @@ static int states_lookup(FAR struct states_s *states, pid_t pid,
    * lines still unread.  On a whole watch a start waits past those for
    * the line with its task (states_update); what the table had is kept as
    * the last NxInit showed, and an older line the same is not published
-   * again.  It is not early: a list being read may be older
-   * (states_close).  A program not ready yet holds config.ready back.  A
-   * program's new task is a start, though the table keeps "ready" (L43):
-   * the wait for every program to stay ready begins again (L49), lest
-   * config.ready be told before NxInit's line that says the program
-   * crashed is read.  A halt waits for no fewer programs: none has
-   * stopped.
+   * again (read on a whole watch only).  It is not early: a list being
+   * read may be older (states_close).  A program not ready yet holds
+   * config.ready back.  A program's new task is a start, though the
+   * table keeps "ready" (L43): the wait for every program to stay ready
+   * begins again (L49), lest config.ready be told before NxInit's line
+   * that says the program crashed is read.  A halt waits for no fewer
+   * programs: none has stopped.
    */
 
   state = service->state;
