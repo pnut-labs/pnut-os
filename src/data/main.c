@@ -71,6 +71,13 @@ int main(int argc, FAR char *argv[])
   config.levels    = true;
   config.stacksize = CONFIG_PNUT_DATA_WORKER_STACKSIZE;
 
+  /* Contacts' own: its listener, its Service states client and the time
+   * topic, and its callers' connections (the system UI, Phone, Messages,
+   * the shell) beside Messages'
+   */
+
+  config.fds       = CONFIG_PNUT_LIB_FDS + 8;
+
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
     {
