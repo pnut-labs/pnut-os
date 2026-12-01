@@ -28,7 +28,8 @@
  *
  * A sum is UTF-8: * or U+00D7 times, / or U+00F7 divide, - or U+2212
  * (or U+2013) minus, and spaces.  Its only letter is the E of a number
- * written as a result is (1,23E+15).  2(3), times left out, is not a sum.
+ * in E notation, as calc_format() writes one (1,23E+15).  2(3), times
+ * left out, is not a sum.
  */
 
 #define CALC_SUM_MAX     64       /* A sum's characters, as typed */
