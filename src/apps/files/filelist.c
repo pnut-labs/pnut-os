@@ -105,13 +105,32 @@ static int files_path(FAR const char *dir, FAR const char *name,
   return ret < FILES_PATH_MAX ? OK : -ENAMETOOLONG;
 }
 
-/* A UTF-8 character's length from its first byte (1 for a stray one) */
+/* A UTF-8 character's length, or 0 for a byte that starts none (FAT
+ * without CONFIG_FAT_LFN_UTF8 gives each letter's low byte)
+ */
 
 static size_t files_char(FAR const char *s)
 {
   uint8_t c = (uint8_t)s[0];
+  size_t len;
+  size_t i;
 
-  return c < 0xc0 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+  if (c < 0x80)
+    {
+      return 1;
+    }
+
+  len = (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 :
+        (c & 0xf8) == 0xf0 ? 4 : 0;
+  for (i = 1; i < len; i++)
+    {
+      if (((uint8_t)s[i] & 0xc0) != 0x80)
+        {
+          return 0;
+        }
+    }
+
+  return len;
 }
 
 static void files_job_run(FAR void *arg)
@@ -161,6 +180,7 @@ int files_list(FAR struct files_s *f, FAR const char *path)
   char full[FILES_PATH_MAX];
   size_t len = strlen(path);
   uint8_t kind;
+  int ret = OK;
 
   if (len >= FILES_PATH_MAX)
     {
@@ -187,8 +207,16 @@ int files_list(FAR struct files_s *f, FAR const char *path)
       return -errno;
     }
 
-  while ((de = readdir(dir)) != NULL)
+  for (; ; )
     {
+      errno = 0;
+      de = readdir(dir);
+      if (de == NULL)
+        {
+          ret = -errno;
+          break;
+        }
+
       len = strlen(de->d_name);
       if (de->d_name[0] == '.' || len > FILES_NAME_MAX)
         {
@@ -224,6 +252,12 @@ int files_list(FAR struct files_s *f, FAR const char *path)
     }
 
   closedir(dir);
+  if (ret < 0)
+    {
+      f->count = 0;
+      return ret;
+    }
+
   files_sort(f);
   return OK;
 }
@@ -233,6 +267,7 @@ int files_details(FAR struct files_s *f, uint16_t first, uint8_t count)
   FAR struct files_detail_s *d;
   char full[FILES_PATH_MAX];
   struct stat st;
+  int ret = OK;
   uint8_t i;
 
   if (count > FILES_PAGE_MAX || (first >= f->count && first > 0))
@@ -251,16 +286,24 @@ int files_details(FAR struct files_s *f, uint16_t first, uint8_t count)
     {
       d = &f->page[i];
       memset(d, 0, sizeof(*d));
-      if (files_path(f->path, files_name(f, first + i), full) == OK &&
-          stat(full, &st) == 0)
+      if (files_path(f->path, files_name(f, first + i), full) != OK)
+        {
+          continue;
+        }
+
+      if (stat(full, &st) == 0)
         {
           d->size     = st.st_size;
           d->modified = (int64_t)st.st_mtime;
           d->ok       = true;
         }
+      else if (files_failed(-errno) == FILES_NOCARD && errno != ENOENT)
+        {
+          ret = -errno;             /* The card, not the name, is gone */
+        }
     }
 
-  return OK;
+  return ret;
 }
 
 int files_start_list(FAR struct pnut_loop_s *loop, FAR struct files_s *f,
@@ -321,17 +364,19 @@ void files_row_name(FAR const struct files_s *f, uint16_t i,
   while (name != NULL && name[len] != '\0')
     {
       c = files_char(name + len);
-      if (len + c > FILES_ROW_NAME)
+      if (len + (c == 0 ? 1 : c) > FILES_ROW_NAME)
         {
           break;
         }
 
-      len += c;
-    }
+      if (c == 0)
+        {
+          out[len++] = '?';         /* Not a character: shown as one */
+          continue;
+        }
 
-  if (len > 0)
-    {
-      memcpy(out, name, len);
+      memcpy(out + len, name + len, c);
+      len += c;
     }
 
   out[len] = '\0';

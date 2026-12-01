@@ -146,7 +146,9 @@ int files_list(FAR struct files_s *f, FAR const char *path);
  *   Read the size and the date of count names from first: a page.
  *
  * Returned Value:
- *   Zero (OK), or -EINVAL for a first past the names.
+ *   Zero (OK); -EINVAL for a first past the names; a negated errno value
+ *   when the card is gone (files_failed() says FILES_NOCARD), the page
+ *   read as far as it could be.
  *
  ****************************************************************************/
 

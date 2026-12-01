@@ -345,6 +345,24 @@ static void test_files_long_names(void **state)
   files_row_name(f, 1, row);
   assert_int_equal(strlen(row), 47);
 
+  /* Bytes that start no character, as FAT gives names without its
+   * UTF-8 option: each a '?', never a step past the end
+   */
+
+  clean(g_dir);
+  assert_int_equal(mkdir(g_dir, 0700), 0);
+  put("caf\xe9", 0, 0);
+  put("x\xf0", 0, 0);
+  put("\xc5\xbc", 0, 0);
+  assert_int_equal(files_list(f, g_dir), 0);
+  assert_int_equal(f->count, 3);
+  files_row_name(f, 0, row);
+  assert_string_equal(row, "caf?");
+  files_row_name(f, 1, row);
+  assert_string_equal(row, "x?");
+  files_row_name(f, 2, row);
+  assert_string_equal(row, "\xc5\xbc");
+
   /* Names fill the pool before 1,000 */
 
   for (i = 0; i < 600; i++)
