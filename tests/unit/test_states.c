@@ -625,11 +625,12 @@ static void topic_seen(FAR struct pnut_service_change_reader_s *reader,
 {
   FAR struct fixture_s *f = arg;
 
-  /* Before this test's Service states has published anything, a message
-   * is an earlier test's: NuttX's topic keeps its latest for a new reader
+  /* A message numbered after what this test's Service states has
+   * published, or before it has published anything, is an earlier
+   * test's: NuttX's topic keeps its latest for a new reader
    */
 
-  if (f->states.seq == 0)
+  if (f->states.seq == 0 || msg->seq > f->states.seq)
     {
       return;
     }
@@ -3513,6 +3514,133 @@ static void test_states_who_relisted_same(void **state)
 }
 
 /****************************************************************************
+ * Name: test_states_told
+ *
+ * Description:
+ *   What the services topic carried last about a service (L54) is kept at
+ *   each of its publishes, so that a line the topic did not carry last is
+ *   published.  "late" restarting is published, then: the start Who
+ *   found, published at NxInit's own line about it, and a crash; the stop
+ *   a list that does not name the service counts, and a crash; an older
+ *   line read while a start is held (L39), then, after a loss and a
+ *   second lookup with no watch open, the new list's line, restarting.
+ ****************************************************************************/
+
+/* Task 12 found by Who; NxInit's line about it, then its crash */
+
+static void told_crash(FAR struct fixture_s *f)
+{
+  same_who(f);
+  fake_set(&f->fake, "late", "starting", 12, true);
+  fake_set(&f->fake, "late", "restarting", 0, true);
+  fake_set(&f->fake, "mark", "ready", 50, true);
+  f->until = mark_published;
+  f->then  = NULL;
+}
+
+/* After the new list: "late" back, crashing again */
+
+static void told_back(FAR struct fixture_s *f)
+{
+  fake_set(&f->fake, "late", "restarting", 0, true);
+  fake_set(&f->fake, "mark", "ready", 50, true);
+  f->until = mark_published;
+  f->then  = NULL;
+}
+
+/* "late" gone from NxInit while the watch is lost; then told_back() */
+
+static void told_gone(FAR struct fixture_s *f)
+{
+  bool last;
+
+  f->rets[0] = OK;
+  pthread_mutex_lock(&f->fake.lock);
+  last = strcmp(f->fake.table[f->fake.ntable - 1].name, "late") == 0;
+  f->fake.ntable--;
+  pthread_mutex_unlock(&f->fake.lock);
+  assert_true(last);
+
+  accepts_kept(f);
+  assert_int_equal(write(f->fake.wake[1], "k", 1), 1);
+  f->until = relisted;
+  f->then  = told_back;
+}
+
+static bool two_seen(FAR struct fixture_s *f)
+{
+  return f->nseen >= 2;
+}
+
+/* With no watch open, task 13 found by Who; then the new list, held back,
+ * and the watch's line about task 13
+ */
+
+static void told_who13(FAR struct fixture_s *f)
+{
+  FAR const char *name;
+
+  fake_set(&f->fake, "late", "starting", 13, false);
+  f->rets[5] = states_who(&f->states, 13, &name);
+  f->next_pid = 13;
+  accepts_kept(f);
+  f->until = relisting_again;
+  f->then  = same_list;
+}
+
+/* Task 11's start, unread when Who finds task 12; once it is published,
+ * the watch lost, then told_who13()
+ */
+
+static void told_older(FAR struct fixture_s *f)
+{
+  FAR const char *name;
+
+  watch_send(f, "event late starting 11\n");
+  fake_set(&f->fake, "late", "starting", 12, false);
+  f->rets[0] = states_who(&f->states, 12, &name);
+  f->until = two_seen;
+  f->then  = watch_lost;
+}
+
+static void test_states_told(void **state)
+{
+  struct fixture_s f;
+
+  same_run(&f, "restarting", 0, told_crash, NULL, NULL, NULL);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 12, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  same_run(&f, "restarting", 0, told_gone, NULL, NULL, NULL);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STOPPED, 0, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 3);
+  seen_is(&f, 3, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 4);
+  assert_int_equal(f.nseen, 4);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+
+  same_run(&f, "restarting", 0, told_older, told_who13,
+           "ok 2\nconsole ready 7\nlate restarting 0\n", "starting");
+  assert_int_equal(f.rets[5], OK);
+  seen_is(&f, 0, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 1);
+  seen_is(&f, 1, "late", PNUT_SERVICE_STATE_STATE_STARTING, 11, 2);
+  seen_is(&f, 2, "late", PNUT_SERVICE_STATE_STATE_RESTARTING, 0, 3);
+  seen_is(&f, 3, "late", PNUT_SERVICE_STATE_STATE_STARTING, 13, 4);
+  seen_is(&f, 4, "mark", PNUT_SERVICE_STATE_STATE_READY, 50, 5);
+  assert_int_equal(f.nseen, 5);
+  assert_int_equal(f.rets[3], PNUT_SERVICE_STATE_STATE_RESTARTING);
+  assert_int_equal(f.rets[4], 0);
+  assert_false(f.fake.broken);
+  fixture_teardown(&f);
+}
+
+/****************************************************************************
  * Name: test_states_who_first_list
  *
  * Description:
@@ -3730,9 +3858,14 @@ static void test_states_ready_who(void **state)
  *   begins again, as at a start (the owner's answer L49).  The wait begun
  *   before would end before the line that says the program crashed is
  *   read, and config.ready, the firmware's confirm (RFC 0013), would be
- *   told.  A new task of a service that is no program (a shell) makes no
- *   wait begin again, as its start does not.
+ *   told.  With no line after, the wait begun at the lookup ends a hold
+ *   later, and config.ready is told.  A new task of a service that is no
+ *   program (a shell) makes no wait begin again, as its start does not.
+ *   The hold is longer than READY_HOLD_MS: the steps come late on a busy
+ *   machine, and the simulator.
  ****************************************************************************/
+
+#define TASK_HOLD_MS 600
 
 static int ready_timed(FAR void *arg)
 {
@@ -3757,7 +3890,7 @@ static bool readied(FAR struct fixture_s *f)
 
 static bool found_a_while(FAR struct fixture_s *f)
 {
-  return now_ms() - f->mark >= 2 * READY_HOLD_MS / 3;
+  return now_ms() - f->mark >= 2 * TASK_HOLD_MS / 3;
 }
 
 /* Told or not by then; then NxInit's lines about "late": its task 11
@@ -3797,6 +3930,15 @@ static void program_restarted(FAR struct fixture_s *f)
   f->then  = found_lines;
 }
 
+/* A program's new task, or a shell's, and no line after */
+
+static void program_alone(FAR struct fixture_s *f)
+{
+  found_task(f, "late", 12);
+  f->until = readied;
+  f->then  = NULL;
+}
+
 static void shell_restarted(FAR struct fixture_s *f)
 {
   found_task(f, "console", 9);
@@ -3804,12 +3946,17 @@ static void shell_restarted(FAR struct fixture_s *f)
   f->then  = NULL;
 }
 
+static bool task_half_hold(FAR struct fixture_s *f)
+{
+  return now_ms() - f->mark >= TASK_HOLD_MS / 2;
+}
+
 /* Half a hold after the list: f->after */
 
 static void half_held(FAR struct fixture_s *f)
 {
   f->mark  = now_ms();
-  f->until = half_hold;
+  f->until = task_half_hold;
   f->then  = f->after;
 }
 
@@ -3819,7 +3966,7 @@ static void ready_task_run(FAR struct fixture_s *f,
   fixture_setup(f, "system states\nlate late\n");
   f->states.config.ready      = ready_timed;
   f->states.config.ready_arg  = f;
-  f->states.config.ready_hold = READY_HOLD_MS;
+  f->states.config.ready_hold = TASK_HOLD_MS;
 
   fake_set(&f->fake, "system", "ready", 8, false);
   fake_set(&f->fake, "late", "ready", 11, false);
@@ -3843,19 +3990,29 @@ static void test_states_ready_task(void **state)
 {
   struct fixture_s f;
 
-  /* A program's: not told in the hold after the lookup */
+  /* A program's: not told in the hold after the lookup; told a hold
+   * after NxInit's line that has it ready, sent two thirds of a hold
+   * after the lookup
+   */
 
   ready_task_run(&f, program_restarted);
   assert_int_equal(f.rets[3], 12);
   assert_int_equal(f.rets[4], 0);
-  assert_true(f.told_at - f.mark >= READY_HOLD_MS);
+  assert_true(f.told_at - f.mark >= 2 * TASK_HOLD_MS / 3 + TASK_HOLD_MS);
+  fixture_teardown(&f);
+
+  /* A program's, and no line after: told a hold after the lookup */
+
+  ready_task_run(&f, program_alone);
+  assert_int_equal(f.rets[3], 12);
+  assert_true(f.told_at - f.mark >= TASK_HOLD_MS);
   fixture_teardown(&f);
 
   /* A shell's: told when the wait begun at the list ends */
 
   ready_task_run(&f, shell_restarted);
   assert_int_equal(f.rets[3], 9);
-  assert_true(f.told_at - f.mark < READY_HOLD_MS);
+  assert_true(f.told_at - f.mark < TASK_HOLD_MS);
   fixture_teardown(&f);
 }
 
@@ -3890,6 +4047,7 @@ int main(void)
     cmocka_unit_test(test_states_who_older),
     cmocka_unit_test(test_states_who_repeated),
     cmocka_unit_test(test_states_who_relisted_same),
+    cmocka_unit_test(test_states_told),
     cmocka_unit_test(test_states_who_first_list),
     cmocka_unit_test(test_states_ready_who),
     cmocka_unit_test(test_states_ready_task),
