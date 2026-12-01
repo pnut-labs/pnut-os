@@ -131,6 +131,15 @@ int main(int argc, FAR char *argv[])
 
   config.budget = 20;
 
+  /* Calls bring two more callers, each a connection the loop watches (the
+   * Phone app, and Contacts for CallInfo), and a timer of their own; with
+   * the clients, the sms transport and mobile data, the library's 16 of
+   * each are too close
+   */
+
+  config.fds    = CONFIG_PNUT_LIB_FDS + 4;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 4;
+
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
     {

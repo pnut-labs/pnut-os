@@ -103,6 +103,8 @@ struct call_s
   bool unmute;                    /* AT+CMUT=0 owed, the modem away */
   bool toning;                    /* AT+VTS */
   char tones[CALL_TONES];         /* Waiting to go */
+  bool clipping;                  /* AT+CLIP=1 */
+  bool clip;                      /* and taken, since the modem came */
 };
 
 /****************************************************************************
@@ -125,11 +127,12 @@ void call_stop(FAR struct call_s *call);
  * Name: call_ready, call_gone, call_off_air, call_sim
  *
  * Description:
- *   The modem is on: commands may go, and a call already there is read.
- *   It went: a call under way ends, LOST.  Airplane mode came on: a call
- *   under way, which the modem drops, ends LOST.  The SIM is ready, or
- *   its phone book read: the caller's number asked for (AT+CLIP=1), which
- *   the modem refuses before.
+ *   The modem is on: commands may go, and a call already there, ringing
+ *   or not, is taken up.  It went: a call under way ends, LOST.  Airplane
+ *   mode came on: a call under way, which the modem drops, ends LOST.  The
+ *   SIM is ready, or its phone book read: the caller's number asked for
+ *   (AT+CLIP=1), which the modem refuses before; once taken, not again
+ *   until the modem comes again.
  *
  ****************************************************************************/
 

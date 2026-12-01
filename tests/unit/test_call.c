@@ -557,8 +557,9 @@ static void test_call_refused(void **state)
  *   The modem goes while a call is under way: ENDED, LOST, at once, and
  *   nothing dialled until it is back; airplane mode comes on: LOST when
  *   the call goes.  A call already ringing as the modem comes on is
- *   found; the caller's number, and AT+CLIP, once the SIM is ready or its
- *   phone book read.
+ *   found, and one already answered (Telephony restarted, the modem left
+ *   on); the caller's number asked for (AT+CLIP=1) once the SIM is ready
+ *   or its phone book read, once each time the modem comes.
  *
  ****************************************************************************/
 
@@ -568,6 +569,7 @@ static void test_call_lost(void **state)
   struct call_test_s t;
   char number[TEL_NUMBER];
   uint32_t id;
+  int n;
 
   call_test_init(&t);
   call_test_ready(&t);
@@ -604,11 +606,39 @@ static void test_call_lost(void **state)
   assert_int_equal(call_test_last(&t)->reason,
                    PNUT_TELEPHONY_CALL_REASON_LOST);
 
-  /* The caller's number shown */
+  /* The caller's number shown: asked again until taken, then not */
 
   call_sim(&t.call);
+  call_sim(&t.call);
   call_test_answer(&t, "AT+CLIP=1", -EIO, "+CME ERROR: SIM busy\n");
+  assert_int_equal(t.ncmds, 0);
   assert_true(call_urc(&t.call, "PB DONE"));
+  call_test_answer(&t, "AT+CLIP=1", 0, "");
+  call_sim(&t.call);
+  assert_true(call_urc(&t.call, "PB DONE"));
+  assert_int_equal(t.ncmds, 0);
+
+  /* The modem gone and back, a call answered on it: taken up; AT+CLIP
+   * asked again
+   */
+
+  call_gone(&t.call);
+  n = t.nmsgs;
+  call_ready(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  m = call_test_last(&t);
+  assert_int_equal(t.nmsgs, n + 2);
+  assert_int_equal(m->id, 3);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_false(m->incoming);
+  assert_true(m->answered > 0);
+  assert_true(t.routed);
+  assert_int_equal(call_hangup(&t.call, 3), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+  call_sim(&t.call);
   call_test_answer(&t, "AT+CLIP=1", 0, "");
   assert_int_equal(t.ncmds, 0);
 

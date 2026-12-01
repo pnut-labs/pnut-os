@@ -2024,13 +2024,15 @@ static void tel_sim_state(FAR struct telephony_s *tel, int sim)
 {
   int was = tel->state.sim;
 
-  /* The SMS read once the SIM is ready, also after the modem started
-   * again, which leaves the SIM's state as it was
+  /* The SMS read once the SIM is ready, and the caller's number asked
+   * for, also after the modem started again, which leaves the SIM's state
+   * as it was
    */
 
   if (sim == PNUT_TELEPHONY_INFO_SIM_READY && tel->step == STEP_ON)
     {
       transport_ready(&tel->transport);
+      call_sim(&tel->call);
     }
 
   if (sim < 0 || (sim == was && sim != PNUT_TELEPHONY_INFO_SIM_NEEDS_PIN))
@@ -2053,7 +2055,6 @@ static void tel_sim_state(FAR struct telephony_s *tel, int sim)
           {
             pnut_log(&tel->module, PNUT_LOG_INFO, "The SIM is ready");
             tel_air_keep(tel, false);
-            call_sim(&tel->call);
             tel_refresh(tel);
           }
         break;

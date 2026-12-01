@@ -407,8 +407,9 @@ static void call_follow(FAR struct call_s *call,
  *
  * Description:
  *   AT+CLCC's answer: the call under way followed, or ended when it is no
- *   longer listed; a call ringing here begun when none is under way.  A
- *   second call waiting is left alone.
+ *   longer listed; with none under way, one listed is taken up: ringing
+ *   here, or one already there as the modem came (Telephony restarted, the
+ *   modem left on).  A second call waiting is left alone.
  *
  ****************************************************************************/
 
@@ -416,11 +417,11 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
 {
   FAR const char *p = reply;
   struct tel_clcc_s mine;
-  struct tel_clcc_s ring;
+  struct tel_clcc_s other;
   struct tel_clcc_s c;
   char line[128];
   bool found = false;
-  bool ringing = false;
+  bool another = false;
   bool waits = false;
   size_t n;
 
@@ -442,11 +443,10 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
                   mine  = c;
                   found = true;
                 }
-              else if (c.incoming && c.stat == TEL_CLCC_INCOMING &&
-                       !ringing)
+              else if (c.stat != TEL_CLCC_DISCONNECT && !another)
                 {
-                  ring    = c;
-                  ringing = true;
+                  other   = c;
+                  another = true;
                 }
             }
         }
@@ -480,11 +480,10 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
         }
     }
 
-  if (!call_busy(call) && ringing)
+  if (!call_busy(call) && another)
     {
-      call_begin(call, true, ring.number);
-      call->seen  = true;
-      call->index = ring.index;
+      call_begin(call, other.incoming, other.number);
+      call_follow(call, &other);
     }
 }
 
@@ -716,7 +715,12 @@ static void call_clip(FAR void *arg, int result, FAR const char *reply)
   FAR struct call_s *call = arg;
   char last[48];
 
-  if (result != OK && result != -ECANCELED)
+  call->clipping = false;
+  if (result == OK)
+    {
+      call->clip = true;
+    }
+  else if (result != -ECANCELED)
     {
       call_last(reply, last, sizeof(last));
       pnut_log(call->module, PNUT_LOG_INFO,
@@ -777,10 +781,12 @@ void call_gone(FAR struct call_s *call)
 {
   /* Nothing more goes to the modem; what is out is cancelled */
 
-  call->ready   = false;
-  call->polling = false;
-  call->again   = false;
-  call->toning  = false;
+  call->ready    = false;
+  call->polling  = false;
+  call->again    = false;
+  call->toning   = false;
+  call->clip     = false;
+  call->clipping = false;
   if (call_busy(call))
     {
       call->lost = true;
@@ -804,7 +810,11 @@ void call_off_air(FAR struct call_s *call)
 
 void call_sim(FAR struct call_s *call)
 {
-  call_send(call, "AT+CLIP=1", NULL, 0, call_clip);
+  if (!call->clip && !call->clipping &&
+      call_send(call, "AT+CLIP=1", NULL, 0, call_clip) >= 0)
+    {
+      call->clipping = true;
+    }
 }
 
 bool call_urc(FAR struct call_s *call, FAR const char *line)
