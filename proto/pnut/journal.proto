@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// An app's journal (src/apps/common/journal.h): a file of items, such as
+// Calendar's events or Reminders' reminders, each change appended as a
+// record.  The file is a run of frames, as in Messages' store: the
+// record's length (2 bytes, little-endian), the record, and a CRC-32 of
+// both (4 bytes, little-endian).  Its first record is a head; each other
+// record carries one item whole, or one item's removal.  At load, the
+// latest record of each id wins.  Once half the file is stale, it is
+// written anew, a head and the live items, and renamed over the old.
+//
+// Records only: no interface, so no number in interfaces.md.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+
+message JournalRecord {
+  uint32 version = 1;             // The head's: the records' format, 1
+  uint64 next = 2;                // The head's: the next item's id, as
+                                  // ids never go back
+  uint64 removed = 3;             // The item with this id is removed
+  bytes item = 4 [(nanopb).type = FT_CALLBACK];  // An item whole: the
+                                  // app's message (pnut.CalendarEvent,
+                                  // pnut.Reminder), its id its field 1
+}
