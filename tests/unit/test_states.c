@@ -120,6 +120,7 @@ struct fixture_s
   CODE void (*after)(FAR struct fixture_s *f);
   struct pnut_services_client_s client;
   int readies;                    /* config.ready told */
+  uint32_t told_at;               /* now_ms(), at its first tell */
   uint32_t mark;                  /* now_ms(), at a step */
   int mark2;
   int accepts;                    /* The fake's clients taken, at a step */
@@ -3479,6 +3480,145 @@ static void test_states_ready_who(void **state)
 }
 
 /****************************************************************************
+ * Name: test_states_ready_task
+ *
+ * Description:
+ *   A new task Who finds for a program the table shows ready, before
+ *   NxInit's lines about it are read, is held with "ready" (L43), but the
+ *   program has started again: the wait for every program to stay ready
+ *   begins again, as at a start (the owner's answer L49).  The wait begun
+ *   before would end before the line that says the program crashed is
+ *   read, and config.ready, the firmware's confirm (RFC 0013), would be
+ *   told.  A new task of a service that is no program (a shell) makes no
+ *   wait begin again, as its start does not.
+ ****************************************************************************/
+
+static int ready_timed(FAR void *arg)
+{
+  FAR struct fixture_s *f = arg;
+
+  if (f->readies++ == 0)
+    {
+      f->told_at = now_ms();
+    }
+
+  return 0;
+}
+
+static bool readied(FAR struct fixture_s *f)
+{
+  return f->readies > 0;
+}
+
+/* Two thirds of a hold since the lookup: the wait begun at the list, half
+ * a hold before the lookup, is over
+ */
+
+static bool found_a_while(FAR struct fixture_s *f)
+{
+  return now_ms() - f->mark >= 2 * READY_HOLD_MS / 3;
+}
+
+/* Told or not by then; then NxInit's lines about "late": its task 11
+ * crashed, task 12 started and ready
+ */
+
+static void found_lines(FAR struct fixture_s *f)
+{
+  f->rets[4] = f->readies;
+  fake_set(&f->fake, "late", "restarting", 0, true);
+  fake_set(&f->fake, "late", "starting", 12, true);
+  fake_set(&f->fake, "late", "ready", 12, true);
+  f->until = readied;
+  f->then  = NULL;
+}
+
+/* A new task of service name found by Who, NxInit's lines about it not
+ * sent yet; the table then, and when
+ */
+
+static void found_task(FAR struct fixture_s *f, FAR const char *name,
+                       int pid)
+{
+  FAR const char *found;
+
+  f->rets[0] = f->readies;
+  fake_set(&f->fake, name, "starting", pid, false);
+  f->mark    = now_ms();
+  f->rets[1] = states_who(&f->states, pid, &found);
+  table_kept(f, 2, name);
+}
+
+static void program_restarted(FAR struct fixture_s *f)
+{
+  found_task(f, "late", 12);
+  f->until = found_a_while;
+  f->then  = found_lines;
+}
+
+static void shell_restarted(FAR struct fixture_s *f)
+{
+  found_task(f, "console", 9);
+  f->until = readied;
+  f->then  = NULL;
+}
+
+/* Half a hold after the list: f->after */
+
+static void half_held(FAR struct fixture_s *f)
+{
+  f->mark  = now_ms();
+  f->until = half_hold;
+  f->then  = f->after;
+}
+
+static void ready_task_run(FAR struct fixture_s *f,
+                           CODE void (*after)(FAR struct fixture_s *f))
+{
+  fixture_setup(f, "system states\nlate late\n");
+  f->states.config.ready      = ready_timed;
+  f->states.config.ready_arg  = f;
+  f->states.config.ready_hold = READY_HOLD_MS;
+
+  fake_set(&f->fake, "system", "ready", 8, false);
+  fake_set(&f->fake, "late", "ready", 11, false);
+  fake_set(&f->fake, "console", "ready", 7, false);
+
+  f->after = after;
+  f->until = listed;
+  f->then  = half_held;
+  fixture_run(f);
+
+  /* Not told before the lookup; the new task held with "ready" */
+
+  assert_int_equal(f->rets[0], 0);
+  assert_int_equal(f->rets[1], OK);
+  assert_int_equal(f->rets[2], PNUT_SERVICE_STATE_STATE_READY);
+  assert_int_equal(f->readies, 1);
+  assert_false(f->fake.broken);
+}
+
+static void test_states_ready_task(void **state)
+{
+  struct fixture_s f;
+
+  /* A program's: not told in the hold after the lookup */
+
+  ready_task_run(&f, program_restarted);
+  assert_int_equal(f.rets[3], 12);
+  assert_int_equal(f.rets[4], 0);
+  assert_true(f.told_at - f.mark >= READY_HOLD_MS);
+  fixture_teardown(&f);
+
+  /* A shell's: told when the wait begun at the list ends */
+
+  ready_task_run(&f, shell_restarted);
+  assert_int_equal(f.rets[3], 9);
+  assert_true(f.told_at - f.mark < READY_HOLD_MS);
+  fixture_teardown(&f);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -3510,6 +3650,7 @@ int main(void)
     cmocka_unit_test(test_states_who_repeated),
     cmocka_unit_test(test_states_who_first_list),
     cmocka_unit_test(test_states_ready_who),
+    cmocka_unit_test(test_states_ready_task),
   };
 
   return cmocka_run_group_tests_name("states", tests, NULL, NULL);

@@ -460,7 +460,8 @@ static void states_ready_over(FAR struct pnut_loop_s *loop,
  * Description:
  *   Hold while every program is ready, and tell config.ready once they
  *   have been for config.ready_hold; a program that leaves ready meanwhile
- *   starts the wait again.
+ *   starts the wait again, as does a program's new task Who finds
+ *   (states_lookup).
  *
  ****************************************************************************/
 
@@ -1728,7 +1729,11 @@ static int states_lookup(FAR struct states_s *states, pid_t pid,
    * the last NxInit showed, and an older line the same is not published
    * again.  It is not early: a list being read may be older
    * (states_close).  A program not ready yet holds config.ready back.  A
-   * halt waits for no fewer programs: none has stopped.
+   * program's new task is a start, though the table keeps "ready" (L43):
+   * the wait for every program to stay ready begins again (L49), lest
+   * config.ready be told before NxInit's line that says the program
+   * crashed is read.  A halt waits for no fewer programs: none has
+   * stopped.
    */
 
   state = service->state;
@@ -1744,6 +1749,11 @@ static int states_lookup(FAR struct states_s *states, pid_t pid,
         {
           service->shown     = service->state;
           service->shown_pid = service->pid;
+        }
+
+      if (programs_has(&states->programs, service->name))
+        {
+          states_ready_cancel(states);
         }
 
       service->state = state;
