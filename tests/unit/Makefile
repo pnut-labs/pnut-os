@@ -22,6 +22,7 @@ NETWORK := $(ROOT)/src/network
 MEDIA  := $(ROOT)/src/media
 RADIOS := $(ROOT)/src/radios
 SENSORS := $(ROOT)/src/sensors
+APPS_SRC := $(ROOT)/src/apps
 BUILD  := $(ROOT)/build/unit
 
 # The interfaces' code and nanopb: the top-level Makefile names them
@@ -41,6 +42,11 @@ CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
 # Time's NTP, which the host's network can serve the tests
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
+
+# The native apps' headers, each app's folder
+
+CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
+
 # Settings' secrets: libsodium (libsodium-dev), as on the targets
 
 LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
@@ -74,9 +80,14 @@ SRCS    += $(RADIOS)/packetradio.c $(RADIOS)/rules.c
 # the tests give fakes
 
 SRCS    += $(SENSORS)/location.c $(SENSORS)/ubx.c $(SENSORS)/motion.c
+
+# The native apps' logic (RFC 0037), each app a program of its own
+
+SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
 HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
+HDRS    += $(wildcard $(APPS_SRC)/*/*.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
