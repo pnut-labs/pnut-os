@@ -574,9 +574,13 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
       pnut_log(&c->module, ret == -ESTALE || ret == -ENOENT ?
                PNUT_LOG_DEBUG : PNUT_LOG_WARNING,
                "A job of kind %d failed: %d", (int)job->kind, ret);
+
+      /* The flash's own errors, a full one's too, are the store's */
+
       if (job->answer)
         {
-          ct_status(c, &job->req, ret);
+          ct_status(c, &job->req, ret == -ESTALE || ret == -ENOENT ? ret :
+                    -EIO);
         }
     }
 
