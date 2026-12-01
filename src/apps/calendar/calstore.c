@@ -282,14 +282,16 @@ int calstore_change_following(FAR struct calstore_s *s, uint64_t id,
     }
 
   /* Both in one write: the new event first, so that a write cut short
-   * leaves the old one whole
+   * leaves the old one whole.  An old one with nothing left before it
+   * (all skipped) goes.
    */
 
   journal_cancel(&s->j);
   ret = journal_plan_put(&s->j, &tail);
   if (ret == OK)
     {
-      ret = journal_plan_put(&s->j, &ev);
+      ret = calrepeat_any(&ev, phone) ? journal_plan_put(&s->j, &ev) :
+            journal_plan_remove(&s->j, id);
     }
 
   if (ret < 0)

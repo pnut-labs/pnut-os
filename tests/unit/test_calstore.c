@@ -427,6 +427,23 @@ static void test_calstore_change_which(void **state)
   assert_int_equal(calstore_change_all(&t->s, 99, 20260908, &ev, &g_tz),
                    -ENOENT);
 
+  /* Nothing left of the old one before the change: it goes */
+
+  ct_event(&ev, "Skipped twice", C_WEEKLY);
+  ev.skipped[0]    = 20260901;
+  ev.skipped[1]    = 20260908;
+  ev.skipped_count = 2;
+  assert_int_equal(calstore_save(&t->s, &ev), 0);
+  a = ev.id;
+  ev.start = ct_at(20260915, 9, 0);
+  ev.end   = ev.start + 3600;
+  assert_int_equal(calstore_change_following(&t->s, a, 20260915, &ev,
+                                             &g_tz), 0);
+  assert_null(calstore_find(&t->s, a));
+  assert_int_equal(calstore_find(&t->s, ev.id)->start,
+                   ct_at(20260915, 9, 0));
+  assert_int_equal(calstore_find(&t->s, ev.id)->skipped_count, 0);
+
   ct_free(t);
 }
 

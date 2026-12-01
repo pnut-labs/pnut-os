@@ -144,7 +144,8 @@ int calstore_delete_following(FAR struct calstore_s *s, uint64_t id,
  * Description:
  *   Save the form, edited for the occurrence on date of the event with an
  *   id (C14): this and following, the event split in one write
- *   (calrepeat_split()), edited's id the new event's; all of them, the
+ *   (calrepeat_split()), edited's id the new event's, the old one deleted
+ *   when none of it is left; all of them, the
  *   event changed (calrepeat_shift()), edited's id the event's.  From the
  *   event's first occurrence, or for one that does not repeat, this and
  *   following changes all of them.
