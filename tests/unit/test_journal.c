@@ -9,8 +9,8 @@
 /* The apps' journal: items written, changed and removed, and read back
  * after a restart, the latest record winning; ids never going back; the
  * cap; a cut tail cut back; a file longer or shorter than the items have
- * it; a change of several records; compaction; and the dates the apps
- * share.
+ * it; a change of several records; compaction; nothing written unread; a
+ * rename cut short; and the dates the apps share.
  */
 
 /****************************************************************************
@@ -409,6 +409,7 @@ static void test_journal_change(void **state)
   pnut_reminder_t r;
   pnut_reminder_t n;
   off_t size;
+  int fd;
   int i;
 
   jt_add(t, "One");
@@ -471,19 +472,20 @@ static void test_journal_change(void **state)
   journal_cancel(&t->j);
   assert_int_equal(t->j.next, 4);
 
-  /* A write that fails: the file cannot be made in its folder */
+  /* A write that fails: the file's folder is a file now */
 
   journal_free(&t->j);
   jt_clean(t);
-  assert_int_equal(mkdir(t->dir, 0500), 0);
   jt_open(t);
+  fd = open(t->dir, O_WRONLY | O_CREAT, 0600);
+  assert_true(fd >= 0);
+  close(fd);
   memset(&r, 0, sizeof(r));
-  assert_true(journal_put(&t->j, &r) < 0);
+  assert_int_equal(journal_put(&t->j, &r), -ENOTDIR);
   assert_int_equal(t->j.n, 0);
   assert_int_equal(t->j.next, 1);
   assert_int_equal(t->j.bytes, 0);
-  assert_int_equal(jt_size(t->path), -1);
-  chmod(t->dir, 0700);
+  unlink(t->dir);
 
   jt_free(t);
 }
@@ -659,6 +661,83 @@ static void test_journal_skipped(void **state)
 }
 
 /****************************************************************************
+ * Name: test_journal_unread
+ *
+ * Description:
+ *   A journal not read, or whose file could not be read, writes nothing,
+ *   lest it write over the file.  A rename cut short by a reset, the old
+ *   file gone (NuttX removes it first), leaves the new one, which takes
+ *   its place; so does a rewrite cut short with no old file, read as far
+ *   as its whole records go.
+ *
+ ****************************************************************************/
+
+static void test_journal_unread(void **state)
+{
+  FAR struct jt_s *t = jt_new();
+  pnut_reminder_t r;
+  char temp[160];
+  struct stat st;
+  off_t size;
+
+  /* Given back, then made anew: not read either way */
+
+  memset(&r, 0, sizeof(r));
+  journal_free(&t->j);
+  assert_int_equal(journal_put(&t->j, &r), -EIO);
+  assert_int_equal(journal_init(&t->j, t->path, PNUT_REMINDER_FIELDS,
+                                sizeof(pnut_reminder_t),
+                                offsetof(pnut_reminder_t, id),
+                                PNUT_REMINDER_SIZE, J_MAX), 0);
+  assert_int_equal(journal_put(&t->j, &r), -EIO);
+  assert_int_equal(journal_rewrite(&t->j, NULL, NULL), -EIO);
+
+  /* A file that cannot be read: a folder in its place */
+
+  assert_int_equal(mkdir(t->dir, 0700), 0);
+  assert_int_equal(mkdir(t->path, 0700), 0);
+  assert_true(journal_load(&t->j) < 0);
+  assert_int_equal(journal_put(&t->j, &r), -EIO);
+  assert_int_equal(stat(t->path, &st), 0);
+  assert_true(S_ISDIR(st.st_mode));
+  rmdir(t->path);
+  journal_free(&t->j);
+  jt_open(t);
+
+  /* A rename cut short */
+
+  jt_add(t, "One");
+  jt_add(t, "Two");
+  assert_int_equal(journal_rewrite(&t->j, NULL, NULL), 0);
+  snprintf(temp, sizeof(temp), "%s%s", t->path, JOURNAL_TEMP);
+  assert_int_equal(rename(t->path, temp), 0);
+  jt_reload(t);
+  assert_int_equal(t->j.n, 2);
+  assert_int_equal(jt_size(temp), -1);
+  assert_int_equal(jt_size(t->path), t->j.bytes);
+  assert_int_equal(jt_add(t, "Three"), 3);
+
+  /* A rewrite of a file that was not there, cut short: the new one alone,
+   * its last record cut, read as far as it goes
+   */
+
+  assert_int_equal(journal_rewrite(&t->j, NULL, NULL), 0);
+  size = t->j.bytes;
+  assert_int_equal(rename(t->path, temp), 0);
+  assert_int_equal(truncate(temp, size - 3), 0);
+  jt_reload(t);
+  assert_int_equal(t->j.n, 2);
+  assert_non_null(jt_title(t, 1));
+  assert_null(jt_title(t, 3));
+  assert_true(t->j.cut > 0);
+  assert_int_equal(jt_size(temp), -1);
+  assert_int_equal(jt_size(t->path), t->j.bytes);
+  assert_int_equal(jt_add(t, "Four"), 4);
+
+  jt_free(t);
+}
+
+/****************************************************************************
  * Name: test_journal_dates
  *
  * Description:
@@ -716,6 +795,7 @@ int main(void)
     cmocka_unit_test(test_journal_batch),
     cmocka_unit_test(test_journal_compact),
     cmocka_unit_test(test_journal_skipped),
+    cmocka_unit_test(test_journal_unread),
     cmocka_unit_test(test_journal_dates),
   };
 

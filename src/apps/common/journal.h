@@ -109,6 +109,9 @@ struct journal_s
   uint32_t skipped;               /* Records that checked but did not
                                    * decode, or past max: stale */
   FAR uint8_t *scratch;           /* An item, decoded at load */
+  bool loaded;                    /* Read whole: until then, nothing is
+                                   * written, lest a file not read be
+                                   * written over */
   struct journal_change_s change;
 };
 
@@ -145,12 +148,13 @@ void journal_free(FAR struct journal_s *j);
  * Description:
  *   Read the file into the items, which touches nothing but the journal,
  *   so that it may run on a worker with a journal of its own.  No file is
- *   an empty journal.  A rewrite's file left by a reset is removed; a
- *   record cut short, or one that does not check, is cut back off, with
- *   all after it (j->cut says how much).
+ *   an empty journal.  A rewrite's file left by a reset is dealt with
+ *   (journal_recover()); a record cut short, or one that does not check,
+ *   is cut back off, with all after it (j->cut says how much).
  *
  * Returned Value:
- *   Zero (OK); a negated errno when the file cannot be read or cut back.
+ *   Zero (OK); a negated errno when the file cannot be read or cut back:
+ *   nothing is written then (-EIO) until a load succeeds.
  *
  ****************************************************************************/
 
@@ -192,7 +196,7 @@ uint64_t journal_id(FAR const struct journal_s *j, FAR const void *item);
  *   Zero (OK); -ENOSPC for a new item past max; -ENOENT for no item with
  *   that id; -E2BIG for more than JOURNAL_PUTS items whole, or a record
  *   that does not fit; -EINVAL for one that does not encode, or an item
- *   in the change already; -ENOMEM.
+ *   in the change already; -EIO when the journal is not loaded; -ENOMEM.
  *
  ****************************************************************************/
 
@@ -208,7 +212,8 @@ int journal_plan_remove(FAR struct journal_s *j, uint64_t id);
  *   removes.  The change planned so far is dropped.
  *
  * Returned Value:
- *   Zero (OK); -EINVAL for an item that does not encode; -ENOMEM.
+ *   Zero (OK); -EINVAL for an item that does not encode; -EIO when the
+ *   journal is not loaded; -ENOMEM.
  *
  ****************************************************************************/
 
@@ -300,5 +305,21 @@ int journal_write(FAR struct journal_s *j);
  ****************************************************************************/
 
 int journal_save(FAR const char *path, FAR const void *data, size_t len);
+
+/****************************************************************************
+ * Name: journal_recover
+ *
+ * Description:
+ *   A rewrite's file, <path>.new, left by a reset, before a file is read.
+ *   NuttX's rename() removes the old file before it renames the new one:
+ *   with the old one gone, the new one, synced before the rename, takes
+ *   its place; with both there, the new one goes.
+ *
+ * Returned Value:
+ *   Zero (OK) or a negated errno.
+ *
+ ****************************************************************************/
+
+int journal_recover(FAR const char *path);
 
 #endif /* __PNUT_OS_APPS_COMMON_JOURNAL_H */

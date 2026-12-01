@@ -135,6 +135,12 @@ int remlists_load(FAR pnut_reminders_lists_t *lists, FAR const char *path)
   int fd;
 
   remlists_init(lists);
+  n = journal_recover(path);
+  if (n < 0)
+    {
+      return (int)n;
+    }
+
   fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     {

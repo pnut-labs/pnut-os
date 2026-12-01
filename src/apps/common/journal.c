@@ -568,11 +568,11 @@ void journal_free(FAR struct journal_s *j)
   j->change.data    = NULL;
   j->change.cap     = 0;
   j->n              = 0;
+  j->loaded         = false;
 }
 
 int journal_load(FAR struct journal_s *j)
 {
-  char temp[JOURNAL_PATH_MAX];
   FAR uint8_t *buf;
   struct stat st;
   size_t bufsize;
@@ -591,18 +591,25 @@ int journal_load(FAR struct journal_s *j)
   j->live    = 0;
   j->cut     = 0;
   j->skipped = 0;
+  j->loaded  = false;
   journal_cancel(j);
 
-  /* A rewrite cut short by a reset: the file it was to replace holds */
-
-  strlcpy(temp, j->path, sizeof(temp));
-  strlcat(temp, JOURNAL_TEMP, sizeof(temp));
-  unlink(temp);
+  ret = journal_recover(j->path);
+  if (ret < 0)
+    {
+      return ret;
+    }
 
   fd = open(j->path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     {
-      return errno == ENOENT ? OK : -errno;
+      if (errno != ENOENT)
+        {
+          return -errno;
+        }
+
+      j->loaded = true;
+      return OK;
     }
 
   if (fstat(fd, &st) < 0)
@@ -703,7 +710,8 @@ int journal_load(FAR struct journal_s *j)
       j->cut = (uint32_t)st.st_size - good;
     }
 
-  j->bytes = good;
+  j->bytes  = good;
+  j->loaded = true;
   return OK;
 }
 
@@ -745,6 +753,11 @@ int journal_plan_put(FAR struct journal_s *j, FAR void *item)
   uint32_t i;
   bool fresh = id == 0;
   int ret;
+
+  if (!j->loaded)
+    {
+      return -EIO;
+    }
 
   if (!fresh && journal_planned(j, id))
     {
@@ -806,6 +819,11 @@ int journal_plan_remove(FAR struct journal_s *j, uint64_t id)
   FAR struct journal_change_s *c = &j->change;
   int ret;
 
+  if (!j->loaded)
+    {
+      return -EIO;
+    }
+
   if (journal_find(j, id) == NULL)
     {
       return -ENOENT;
@@ -841,6 +859,11 @@ int journal_plan_rewrite(FAR struct journal_s *j, journal_drop_t drop,
   int ret;
 
   journal_cancel(j);
+  if (!j->loaded)
+    {
+      return -EIO;
+    }
+
   strlcpy(c->path, j->path, sizeof(c->path));
   strlcpy(c->temp, j->path, sizeof(c->temp));
   strlcat(c->temp, JOURNAL_TEMP, sizeof(c->temp));
@@ -1025,8 +1048,14 @@ void journal_cancel(FAR struct journal_s *j)
 
 bool journal_stale(FAR const struct journal_s *j)
 {
-  uint32_t stale = j->bytes - j->live;
+  uint32_t stale;
 
+  if (j->bytes <= j->live)
+    {
+      return false;
+    }
+
+  stale = j->bytes - j->live;
   return stale >= JOURNAL_COMPACT_MIN && stale >= j->live;
 }
 
@@ -1123,4 +1152,40 @@ int journal_save(FAR const char *path, FAR const void *data, size_t len)
     }
 
   return ret;
+}
+
+int journal_recover(FAR const char *path)
+{
+  char temp[JOURNAL_PATH_MAX];
+  struct stat st;
+
+  if (strlen(path) + sizeof(JOURNAL_TEMP) > sizeof(temp))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  strlcpy(temp, path, sizeof(temp));
+  strlcat(temp, JOURNAL_TEMP, sizeof(temp));
+  if (stat(temp, &st) < 0)
+    {
+      return errno == ENOENT ? OK : -errno;
+    }
+
+  /* Both there: the rename never started, and the old file holds */
+
+  if (stat(path, &st) == 0)
+    {
+      return unlink(temp) < 0 ? -errno : OK;
+    }
+
+  if (errno != ENOENT)
+    {
+      return -errno;
+    }
+
+  /* The old file gone, removed by rename() before it renames: the new
+   * one was synced before, and takes its place
+   */
+
+  return rename(temp, path) < 0 ? -errno : OK;
 }

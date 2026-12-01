@@ -442,6 +442,13 @@ static void test_remstore_lists(void **state)
   assert_string_equal(remlists_find(&back, shop)->name, "Groceries");
   assert_int_equal(back.next, lists.next);
 
+  /* A rename cut short by a reset, the old file gone */
+
+  assert_int_equal(rename(t->lists, temp), 0);
+  assert_int_equal(remlists_load(&back, t->lists), 0);
+  assert_int_equal(back.lists_count, REMLISTS_MAX);
+  assert_int_equal(rt_size(temp), -1);
+
   /* A file without Inbox, and one that does not decode */
 
   memset(&back, 0, sizeof(back));
@@ -463,6 +470,17 @@ static void test_remstore_lists(void **state)
   close(fd);
   assert_int_equal(remlists_load(&lists, t->lists), -EINVAL);
   assert_int_equal(lists.lists_count, 1);
+
+  /* A first save cut short: its new file alone, part written */
+
+  assert_int_equal(rename(t->lists, temp), 0);
+  assert_int_equal(remlists_load(&lists, t->lists), -EINVAL);
+  assert_int_equal(lists.lists_count, 1);
+  assert_int_equal(lists.lists[0].id, REMLISTS_INBOX);
+  assert_int_equal(rt_size(temp), -1);
+  assert_int_equal(remlists_save(&lists, t->lists), 0);
+  assert_int_equal(remlists_load(&back, t->lists), 0);
+  assert_int_equal(back.lists_count, 1);
 
   rt_free(t);
 }
