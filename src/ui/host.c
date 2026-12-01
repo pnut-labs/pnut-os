@@ -1523,9 +1523,11 @@ static void host_failed(FAR struct host_s *h,
 }
 
 /* Service states answered a Start, which may be late (it answers when
- * NxInit does): a failure frees the slot of the app it started, found by
- * its Start's number, if still opening and not connected, and says it
- * could not be opened
+ * NxInit does): a failure of the app it started, found by its Start's
+ * number, if still opening and not connected, says it could not be opened.
+ * Refused, the app has no task: its slot is free.  Not answered by the
+ * Open's deadline, its task may run, never to open: it is stopped as at
+ * that deadline, its slot kept until the task is gone (the owner, L55).
  */
 
 static void host_started(FAR struct pnut_services_client_s *client,
@@ -1552,7 +1554,16 @@ static void host_started(FAR struct pnut_services_client_s *client,
           pnut_log(&h->ui->module, PNUT_LOG_WARNING,
                    "app %s not started: %d", app->id, status);
           host_failed(h, app, app->id, &app->manifest);
-          host_forget(app);
+          if (status == PNUT_STATUS_TIMEOUT)
+            {
+              host_stop_slot(app);
+              host_end(app);
+            }
+          else
+            {
+              host_forget(app);
+            }
+
           return;
         }
     }

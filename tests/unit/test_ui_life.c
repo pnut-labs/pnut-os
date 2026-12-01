@@ -5553,6 +5553,52 @@ static void test_launch_fails_stops(void **state)
   assert_int_equal(g_states[0], HOST_FREE);
 }
 
+/****************************************************************************
+ * Name: test_start_unanswered
+ *
+ * Description:
+ *   A Start Service states never answers, past the Open's deadline, acts
+ *   as that deadline does (the owner, L55): Service states is asked to
+ *   stop the app's task, its slot is kept until the task is gone, and
+ *   "Couldn't open Notes" is shown.
+ ****************************************************************************/
+
+static int g_state_later;
+
+static void keep_state_later(void)
+{
+  g_state_later = slot_state(NOTES);
+}
+
+static void test_start_unanswered(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 100 + T_OPEN, look_failed },
+    { 110 + T_OPEN, keep_states },        /* Its task not seen gone */
+    { 150 + T_OPEN, notes_stopped },      /* It is */
+    { 200 + T_OPEN, keep_state_later },
+    { 300 + T_OPEN, NULL },
+  };
+
+  FAR const char *out;
+
+  g_start_late = 60000;                   /* Never, in this run */
+  g_stop_stays = true;
+  g_state_later = -1;
+  catch_start();
+  run(steps, 6);
+  out = catch_end();
+  assert_non_null(strstr(out, "app " NOTES " not started: "));
+  assert_int_equal(g_stops, 1);
+  assert_string_equal(g_stopped, NOTES);
+  assert_int_equal(g_states[0], HOST_STOPPING);
+  assert_int_equal(g_state_later, HOST_FREE);
+  assert_string_equal(g_top, "failed");
+  assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -5667,6 +5713,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_steps_bunched, setup, teardown),
     cmocka_unit_test_setup_teardown(test_run_after_failure, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_start_unanswered, setup, teardown),
     cmocka_unit_test_setup_teardown(test_taken_off_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_stopped_clears, setup, teardown),
     cmocka_unit_test_setup_teardown(test_mark_on_gone, setup, teardown),
