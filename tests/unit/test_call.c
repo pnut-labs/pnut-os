@@ -498,6 +498,29 @@ static void test_call_failed(void **state)
                    PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
   assert_int_equal(t.ncmds, 0);
 
+  /* Never listed, but a call ringing here is: FAILED, and no AT+CHUP,
+   * which would turn the caller away
+   */
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  t.call.since -= CALL_UNSEEN_MS;
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550199\",129\n");
+  assert_int_equal(t.msgs[t.nmsgs - 2].id, id);
+  assert_int_equal(t.msgs[t.nmsgs - 2].reason,
+                   PNUT_TELEPHONY_CALL_REASON_FAILED);
+  assert_int_equal(call_test_last(&t)->id, id + 1);
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(call_hangup(&t.call, 0), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->reason,
+                   PNUT_TELEPHONY_CALL_REASON_DECLINED);
+
   /* Hung up before ATD's answer */
 
   assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
