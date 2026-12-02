@@ -2140,12 +2140,13 @@ static int tel_test_run(FAR struct tel_test_s *t)
   config.rundir = t->dir;
   config.finish = 10000;
 
-  /* The program's (main.c: 4 more of each), and the test's own on the
-   * same loop: Board, its services, its client and readers
+  /* The program's (main.c: 4 more of each).  The test's own share the
+   * loop (Board, its services, its client and readers), so a run with
+   * calls and data at once shows the program's are enough.
    */
 
-  config.fds    = CONFIG_PNUT_LIB_FDS + 8;
-  config.timers = CONFIG_PNUT_LIB_TIMERS + 8;
+  config.fds    = CONFIG_PNUT_LIB_FDS + 4;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 4;
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
   bconfig.path = t->path;
