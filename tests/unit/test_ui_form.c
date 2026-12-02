@@ -1044,6 +1044,50 @@ static void test_time(void **state)
                               PNUT_UI_INPUT_ACTION_CANCELLED, &in), 1);
 }
 
+/****************************************************************************
+ * Name: test_time_one_digit
+ *
+ * Description:
+ *   An hour no second digit can follow (3 to 9) is whole at once: the
+ *   minutes are typed next, so "930" sets 09:30.
+ ****************************************************************************/
+
+static void time_type_short(void)
+{
+  key('9', false);
+  key('3', false);
+  key('0', false);
+}
+
+static void time_look_short(void)
+{
+  g_seen[0] = shows("09") && shows("30");
+  enter();
+}
+
+static void test_time_one_digit(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_alarm },
+    { 250, show_alarm_time },
+    { 350, time_type_short },
+    { 450, time_look_short },
+    { 550, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  write_manifest(FAKE_NOTES, "clock", 5, g_all);
+  run(steps, 7);
+  assert_true(g_seen[0]);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_TIME_SET, &in), 1);
+  assert_int_equal(in->value.minutes, 9 * 60 + 30);
+}
+
 /* A time past the day's end: refused */
 
 static void show_bad_time(void)
@@ -1422,6 +1466,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_number_invalid, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_time, fake_setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_time_one_digit, fake_setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_time_invalid, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_date, fake_setup, fake_teardown),

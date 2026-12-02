@@ -155,7 +155,9 @@ bool tpl_time_key(FAR struct tpl_time_s *t, uint8_t action, uint32_t ch)
           }
 
         /* Two digits fill a part, the hours moving on to the minutes; a
-         * digit that would pass the part's end begins it again
+         * digit no second one can follow (an hour of 3 to 9, minutes of 6
+         * to 9) fills it alone; a digit that would pass the part's end
+         * begins it again
          */
 
         d = ch - '0';
@@ -165,9 +167,15 @@ bool tpl_time_key(FAR struct tpl_time_s *t, uint8_t action, uint32_t ch)
             t->typed = false;
             t->part  = 1;
           }
+        else if (d * 10 >= max)
+          {
+            *v = (uint8_t)d;
+            t->typed = false;
+            t->part  = 1;
+          }
         else
           {
-            *v = (uint8_t)(d < max ? d : 0);
+            *v = (uint8_t)d;
             t->typed = true;
           }
 
