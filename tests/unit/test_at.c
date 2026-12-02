@@ -475,6 +475,50 @@ static void test_at_queue(void **state)
 }
 
 /****************************************************************************
+ * Name: test_at_calls
+ *
+ * Description:
+ *   A call's end ends ATD or ATA with an error; while another command is
+ *   out, or none, it is a line sent unasked, never part of an answer.
+ *
+ ****************************************************************************/
+
+static void test_at_calls(void **state)
+{
+  struct at_test_s t;
+
+  at_test_init(&t);
+
+  assert_int_equal(at_command(&t.at, "ATD+15550100;", NULL, 0, 0,
+                              at_test_done, &t), 0);
+  at_test_feed(&t, "\r\nBUSY\r\n");
+  assert_int_equal(t.ndone, 1);
+  assert_int_equal(t.results[0], -EIO);
+  assert_string_equal(t.replies[0], "BUSY\n");
+  assert_string_equal(t.urcs, "");
+
+  /* While AT+CLCC is out: its lines kept, the call's end apart */
+
+  assert_int_equal(at_command(&t.at, "AT+CLCC", "+CLCC:", 0, 0,
+                              at_test_done, &t), 0);
+  at_test_feed(&t, "\r\nNO ANSWER\r\n\r\nBUSY\r\n\r\nNO DIALTONE\r\n"
+                   "\r\n+CLCC: 1,0,3,0,0,\"+15550100\",145\r\n"
+                   "\r\nNO CARRIER\r\n\r\nOK\r\n");
+  assert_int_equal(t.ndone, 2);
+  assert_int_equal(t.results[1], 0);
+  assert_string_equal(t.replies[1], "+CLCC: 1,0,3,0,0,\"+15550100\",145\n");
+  assert_string_equal(t.urcs, "NO ANSWER|BUSY|NO DIALTONE|NO CARRIER|");
+
+  /* With nothing out */
+
+  at_test_feed(&t, "\r\nVOICE CALL: END: 000042\r\n\r\nBUSY\r\n");
+  assert_string_equal(t.urcs, "NO ANSWER|BUSY|NO DIALTONE|NO CARRIER|"
+                              "VOICE CALL: END: 000042|BUSY|");
+
+  pnut_loop_destroy(t.loop);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -488,6 +532,7 @@ int main(void)
     cmocka_unit_test(test_at_text_esc),
     cmocka_unit_test(test_at_room_inside),
     cmocka_unit_test(test_at_queue),
+    cmocka_unit_test(test_at_calls),
   };
 
   return cmocka_run_group_tests_name("at", tests, NULL, NULL);

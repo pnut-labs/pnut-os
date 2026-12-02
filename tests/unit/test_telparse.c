@@ -8,7 +8,7 @@
 
 /* Telephony's reading of the modem's lines (RFC 0030): the network's time
  * in each form a modem reports it, the modem's clock, registration,
- * signal, operator and the SIM.
+ * signal, operator, the SIM, and calls.
  */
 
 /****************************************************************************
@@ -242,6 +242,89 @@ static void test_telparse_sms(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telparse_calls
+ *
+ * Description:
+ *   Calls: a number's characters; each call AT+CLCC lists, its number
+ *   given or not; the caller's number from +CLIP, none when withheld;
+ *   lines of other kinds, or broken, refused.
+ *
+ ****************************************************************************/
+
+static void test_telparse_calls(void **state)
+{
+  struct tel_clcc_s c;
+  char number[TEL_NUMBER];
+
+  assert_true(tel_number("+15550100"));
+  assert_true(tel_number("112"));
+  assert_true(tel_number("*31#5550100"));
+  assert_true(tel_number("12345678901234567890123456789012"));
+  assert_false(tel_number(""));
+  assert_false(tel_number("123456789012345678901234567890123"));
+  assert_false(tel_number("5550+100"));
+  assert_false(tel_number("555 0100"));
+  assert_false(tel_number("5550100;"));
+  assert_false(tel_number("555\r0100"));
+
+  assert_int_equal(tel_clcc("+CLCC: 1,0,2,0,0,\"+15550100\",145", &c), 0);
+  assert_int_equal(c.index, 1);
+  assert_false(c.incoming);
+  assert_int_equal(c.stat, TEL_CLCC_DIALING);
+  assert_true(c.voice);
+  assert_string_equal(c.number, "+15550100");
+
+  assert_int_equal(tel_clcc("+CLCC: 2,1,4,0,0,\"5550199\",129,\"\"", &c),
+                   0);
+  assert_int_equal(c.index, 2);
+  assert_true(c.incoming);
+  assert_int_equal(c.stat, TEL_CLCC_INCOMING);
+  assert_string_equal(c.number, "5550199");
+
+  /* No number: withheld, or a data call's; a number not of a phone's
+   * characters is left out
+   */
+
+  assert_int_equal(tel_clcc("+CLCC: 1,1,4,0,0", &c), 0);
+  assert_string_equal(c.number, "");
+  assert_int_equal(tel_clcc("+CLCC: 1,1,4,0,0,\"\",128", &c), 0);
+  assert_string_equal(c.number, "");
+  assert_int_equal(tel_clcc("+CLCC: 1,1,4,0,0,\"Bob\",129", &c), 0);
+  assert_string_equal(c.number, "");
+  assert_int_equal(tel_clcc("+CLCC: 1,1,4,0,0,"
+                            "\"123456789012345678901234567890123\",129",
+                            &c), 0);
+  assert_string_equal(c.number, "");
+  assert_int_equal(tel_clcc("+CLCC: 1,0,0,1,0", &c), 0);
+  assert_false(c.voice);
+  assert_int_equal(c.stat, TEL_CLCC_ACTIVE);
+  assert_int_equal(tel_clcc("+CLCC: 3,0,6,0,0,\"5550100\",129", &c), 0);
+  assert_int_equal(c.stat, TEL_CLCC_DISCONNECT);
+
+  assert_int_equal(tel_clcc("+CLCC: 1,0,7,0,0", &c), -EINVAL);
+  assert_int_equal(tel_clcc("+CLCC: 1,2,0,0,0", &c), -EINVAL);
+  assert_int_equal(tel_clcc("+CLCC: 0,0,0,0,0", &c), -EINVAL);
+  assert_int_equal(tel_clcc("+CLCC: 1,0,0", &c), -EINVAL);
+  assert_int_equal(tel_clcc("+CLIP: \"5550100\",129", &c), -EINVAL);
+
+  assert_int_equal(tel_clip("+CLIP: \"+15550100\",145,,,,0", number,
+                            sizeof(number)), 0);
+  assert_string_equal(number, "+15550100");
+  assert_int_equal(tel_clip("+CLIP: \"5550199\",129", number,
+                            sizeof(number)), 0);
+  assert_string_equal(number, "5550199");
+  assert_int_equal(tel_clip("+CLIP: \"\",128,,,,1", number,
+                            sizeof(number)), 0);
+  assert_string_equal(number, "");
+  assert_int_equal(tel_clip("+CLIP: \"5550199\",129,,,,2", number,
+                            sizeof(number)), 0);
+  assert_string_equal(number, "");
+  assert_int_equal(tel_clip("+CLCC: 1,1,4,0,0", number, sizeof(number)),
+                   -EINVAL);
+  assert_int_equal(tel_clip("+CLIP: ", number, sizeof(number)), -EINVAL);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -253,6 +336,7 @@ int main(void)
     cmocka_unit_test(test_telparse_time),
     cmocka_unit_test(test_telparse_state),
     cmocka_unit_test(test_telparse_sms),
+    cmocka_unit_test(test_telparse_calls),
   };
 
   return cmocka_run_group_tests_name("telparse", tests, NULL, NULL);

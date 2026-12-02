@@ -100,7 +100,7 @@ struct data_ops_s
 
   /* The AT channel held (nothing sent, nothing timed) while channel 2
    * dials, since the modem answers nothing on it meanwhile; and whether
-   * nothing is waiting there, to dial
+   * it may dial: nothing waiting there, and no call under way
    */
 
   CODE void (*hold)(FAR void *arg, bool hold);
@@ -304,6 +304,19 @@ void data_apn_done(FAR struct data_s *data, int result);
  ****************************************************************************/
 
 void data_reset(FAR struct data_s *data);
+
+/****************************************************************************
+ * Name: data_yield
+ *
+ * Description:
+ *   A call needs the AT channel: a dial holding it (from the probe to
+ *   CONNECT) is given up, channel 2 hung up if it dialled, and made again
+ *   once idle() allows, with no failure counted.  A link past CONNECT is
+ *   left alone: it holds nothing.
+ *
+ ****************************************************************************/
+
+void data_yield(FAR struct data_s *data);
 
 /****************************************************************************
  * Name: data_input, data_room

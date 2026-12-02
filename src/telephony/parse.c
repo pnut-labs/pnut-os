@@ -632,3 +632,85 @@ int tel_sms_length(FAR const char *line)
 
   return (int)length;
 }
+
+bool tel_number(FAR const char *number)
+{
+  size_t n = strlen(number);
+  size_t i;
+
+  if (n == 0 || n >= TEL_NUMBER)
+    {
+      return false;
+    }
+
+  for (i = 0; i < n; i++)
+    {
+      if (!isdigit((unsigned char)number[i]) && number[i] != '*' &&
+          number[i] != '#' && (number[i] != '+' || i > 0))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+int tel_clcc(FAR const char *line, FAR struct tel_clcc_s *c)
+{
+  FAR const char *args = tel_args(line);
+  char field[TEL_NUMBER + 8];
+  long index;
+  long dir;
+  long stat;
+  long mode;
+  long mpty;
+
+  memset(c, 0, sizeof(*c));
+  if (!parse_starts(line, "+CLCC:") || !parse_int(args, 0, &index) ||
+      !parse_int(args, 1, &dir) || !parse_int(args, 2, &stat) ||
+      !parse_int(args, 3, &mode) || !parse_int(args, 4, &mpty) ||
+      index < 1 || index > UINT8_MAX || dir < 0 || dir > 1 ||
+      stat < TEL_CLCC_ACTIVE || stat > TEL_CLCC_DISCONNECT)
+    {
+      return -EINVAL;
+    }
+
+  c->index    = (uint8_t)index;
+  c->stat     = (uint8_t)stat;
+  c->incoming = dir == 1;
+  c->voice    = mode == 0;
+
+  /* Read longer than kept: one too long is left out, not cut */
+
+  if (tel_field(args, 5, field, sizeof(field)) && tel_number(field))
+    {
+      strlcpy(c->number, field, sizeof(c->number));
+    }
+
+  return OK;
+}
+
+int tel_clip(FAR const char *line, FAR char *number, size_t size)
+{
+  FAR const char *args = tel_args(line);
+  char field[TEL_NUMBER + 8];
+  char type[8];
+  long validity;
+
+  if (!parse_starts(line, "+CLIP:") || !tel_field(args, 1, type,
+                                                  sizeof(type)))
+    {
+      return -EINVAL;
+    }
+
+  /* A validity of 1: withheld; 2: not known */
+
+  number[0] = '\0';
+  if (tel_field(args, 0, field, sizeof(field)) && tel_number(field) &&
+      !(parse_int(args, 5, &validity) && validity != 0))
+    {
+      strlcpy(number, field, size);
+    }
+
+  return OK;
+}
