@@ -170,10 +170,12 @@ catalogue in it read whole, since its translations are printf formats
 and NuttX's gettext trusts the sizes inside. A catalogue malformed
 (shorter than its header, no strings, a table or a string past its
 end, its originals out of order) or a translation taking other printf
-arguments than its English (a plural must have the header's number of
-forms) refuses the whole pack: the program runs in English and logs
-"The language chosen is refused", and Settings does not offer that
-pack. A format is read as the device's printf reads it
+arguments than its English (each form of a plural, as many as the
+header gives, those of its first original, the key gettext finds it
+by: the code's `NG_()` gives the same to both its strings, which
+`tools/i18n.py` makes sure of) refuses the whole pack: the program
+runs in English and logs "The language chosen is refused", and
+Settings does not offer that pack. A format is read as the device's printf reads it
 (`src/lib/language.c`, and `tools/i18n.py` at build time): each
 argument's class (an int, a long, a long long, a size, a double, a
 pointer, a string, a `*` width's int) must be the English's, in order;

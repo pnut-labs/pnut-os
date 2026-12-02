@@ -317,23 +317,17 @@ static bool language_args(FAR const char *s,
   return true;
 }
 
-/* Whether a translation takes its English's arguments; a plural's form
- * may leave the last ones out ("one message"), as tools/i18n.py allows
+/* Whether a translation takes its English's arguments, all of them, in
+ * their order
  */
 
-static bool language_same(FAR const char *english, FAR const char *trans,
-                          bool prefix)
+static bool language_same(FAR const char *english, FAR const char *trans)
 {
   struct language_args_s a;
   struct language_args_s b;
 
-  if (!language_args(english, &a) || !language_args(trans, &b) ||
-      b.n > a.n || (!prefix && b.n != a.n))
-    {
-      return false;
-    }
-
-  return memcmp(a.kind, b.kind, b.n) == 0;
+  return language_args(english, &a) && language_args(trans, &b) &&
+         a.n == b.n && memcmp(a.kind, b.kind, a.n) == 0;
 }
 
 static uint32_t language_word(FAR const uint8_t *mo, size_t at, bool swap)
@@ -407,7 +401,6 @@ static unsigned long language_nplurals(FAR const char *header)
 static int language_mo(FAR const uint8_t *mo, size_t size)
 {
   FAR const char *english;
-  FAR const char *plural;
   FAR const char *trans;
   FAR const char *orig;
   FAR const char *prev;
@@ -469,9 +462,12 @@ static int language_mo(FAR const uint8_t *mo, size_t size)
         }
     }
 
-  /* Every translation's arguments, as its English's (a context's text
-   * after its context); a plural's forms as many as the header gives,
-   * for gettext takes the next string in the file for a form past them
+  /* Every translation's arguments, each form's, as its English's: the
+   * original up to its first NUL (a context's text after its context),
+   * the key gettext finds it by and the code's msgid.  A plural's second
+   * original is the pack's own, not trusted.  A plural's forms as many
+   * as the header gives, for gettext takes the next string in the file
+   * for a form past them.
    */
 
   for (i = 0; i < n; i++)
@@ -485,21 +481,10 @@ static int language_mo(FAR const uint8_t *mo, size_t size)
 
       english = strchr(orig, '\004');
       english = english != NULL ? english + 1 : orig;
-      plural  = strlen(orig) < olen ? orig + strlen(orig) + 1 : NULL;
-      if (plural == NULL)
-        {
-          if (!language_same(english, trans, false))
-            {
-              return -EBADMSG;
-            }
-
-          continue;
-        }
-
       forms = 0;
       for (form = trans; form <= trans + tlen; form += strlen(form) + 1)
         {
-          if (!language_same(plural, form, true))
+          if (!language_same(english, form))
             {
               return -EBADMSG;
             }
@@ -507,7 +492,7 @@ static int language_mo(FAR const uint8_t *mo, size_t size)
           forms++;
         }
 
-      if (forms != (nplurals > 0 ? nplurals : 1))
+      if (strlen(orig) < olen && forms != (nplurals > 0 ? nplurals : 1))
         {
           return -EBADMSG;
         }

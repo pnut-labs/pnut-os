@@ -67,8 +67,7 @@ struct entry_s
 static char g_dir[] = "/tmp/pnut-language-XXXXXX";
 
 /* A catalogue the device takes: formats as their English's, a plural's
- * forms as many as the header says, the last arguments left out of a
- * form that names its number ("one message")
+ * forms as many as the header says
  */
 
 static const struct entry_s g_good[] =
@@ -76,7 +75,7 @@ static const struct entry_s g_good[] =
   PL_HEADER,
   E("%02d:%02d", "%02d.%02d"),
   E("%lu message\0%lu messages",
-    "jedna wiadomo\xc5\x9b\xc4\x87\0%lu wiadomo\xc5\x9b\x63i\0"
+    "%lu wiadomo\xc5\x9b\xc4\x87\0%lu wiadomo\xc5\x9b\x63i\0"
     "%lu wiadomo\xc5\x9b\x63i"),
   E("%u app\0%u apps", "%u aplikacja\0%u aplikacje\0%u aplikacji"),
   E("100%% of %s", "%s w 100%%"),
@@ -120,6 +119,23 @@ static const struct entry_s g_misread[] =
   E("%d", "%256d"),
   E("%*d", "%*5d"),
   E("%d", "%.999999999d"),
+};
+
+/* Plurals whose forms take other arguments than the key gettext finds
+ * them by, their first original (the code's English, ngettext()'s msgid,
+ * the same arguments as its plural): the pack's second original is its
+ * own to choose.  A text the code translates as a singular, keyed as a
+ * plural; a plural's second original made to fit its forms; a form that
+ * leaves its number out ("one message")
+ */
+
+static const struct entry_s g_misplural[] =
+{
+  E("Opening %s\xe2\x80\xa6\0%d", "%d\0x\0y"),
+  E("%u new\0%s%s%s", "%s%s%s\0%s%s%s\0%s%s%s"),
+  E("%lu message\0%lu messages",
+    "jedna wiadomo\xc5\x9b\xc4\x87\0%lu wiadomo\xc5\x9b\x63i\0"
+    "%lu wiadomo\xc5\x9b\x63i"),
 };
 
 /* Translations the device's printf reads alike their English, written
@@ -519,6 +535,23 @@ static void test_language_misread(void **state)
 }
 
 /****************************************************************************
+ * Name: test_language_plurals
+ *
+ * Description:
+ *   Each form of a plural takes the arguments of the key gettext finds it
+ *   by, whatever second original the pack gives it.
+ ****************************************************************************/
+
+static void test_language_plurals(void **state)
+{
+  pack("pl", "Polski\n");
+  put("language", "pl\n");
+  assert_int_equal(verdicts(g_misplural, sizeof(g_misplural) /
+                                         sizeof(g_misplural[0]),
+                            -EBADMSG), 0);
+}
+
+/****************************************************************************
  * Name: test_language_malformed
  *
  * Description:
@@ -629,6 +662,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_language_list, setup, teardown),
     cmocka_unit_test_setup_teardown(test_language_check, setup, teardown),
     cmocka_unit_test_setup_teardown(test_language_misread, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_language_plurals, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_language_malformed, setup,
                                     teardown),

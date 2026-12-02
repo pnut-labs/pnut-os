@@ -15,7 +15,8 @@ date with them, and compiled for gettext.
     i18n.py compile <lang.po> <out.mo>
 
 The marks: _("text"), N_("text") (marked, translated where it is used),
-NG_("one", "many", n) (a plural), C_("context", "text") (a text in a
+NG_("one", "many", n) (a plural: both take the same printf arguments,
+as gettext finds either by the first), C_("context", "text") (a text in a
 context, as a date's pattern), NC_("context", "text") (one kept in a
 table, as month and weekday names).  A string's literals next to each
 other join, and C's escapes (\\xNN for UTF-8 among them) are read as C
@@ -166,6 +167,12 @@ def extract_text(text, name):
                 if first is not None and MARKS[word] == 2 and second is None:
                     raise ValueError(f"{name}:{line}: {word}() without "
                                      "its second string")
+                if (word == "NG_" and first is not None and
+                        not same_format(first, second)):
+                    raise ValueError(f"{name}:{line}: NG_()'s plural "
+                                     "takes other printf arguments than "
+                                     "its singular (gettext finds both "
+                                     "by the singular)")
                 if first is not None:
                     if word in ("C_", "NC_") and second is not None:
                         found.append(Entry(first, second, None,
@@ -454,22 +461,19 @@ def conversions(text):
     return out
 
 
-def same_format(english, translated, prefix=False):
-    """A translation takes the arguments its English takes, in order (a
-    plural's form may leave out the last ones: "one message")"""
+def same_format(english, translated):
+    """A translation takes the arguments its English takes, all of them,
+    in order"""
     a, b = conversions(english), conversions(translated)
-    if a is None or b is None:
-        return False
-    return a[:len(b)] == b if prefix else a == b
+    return a is not None and a == b
 
 
 def entry_formats(e):
-    """An entry's translations whose arguments differ from its English's"""
-    if e.plural is None:
-        return [s for s in e.strs[:1] if s and
-                not same_format(e.msgid, s)]
-    return [s for s in e.strs if s and
-            not same_format(e.plural, s, prefix=True)]
+    """An entry's translations whose arguments differ from its English's:
+    each form of a plural compared with its msgid, the key gettext finds
+    it by (its msgid_plural, a catalogue's own, is not trusted)"""
+    strs = e.strs if e.plural is not None else e.strs[:1]
+    return [s for s in strs if s and not same_format(e.msgid, s)]
 
 
 def bad_formats(path):

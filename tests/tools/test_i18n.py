@@ -192,6 +192,38 @@ class Formats(unittest.TestCase):
                 self.assertIsNone(c(refused))
 
 
+class Plurals(unittest.TestCase):
+    """gettext finds a plural by its first original alone, the code's
+    singular: each form takes that one's arguments, whatever the second
+    original says, and the code's plural takes the same"""
+
+    def test_forms_as_the_key(self):
+        bad = [
+            # A singular in the code, keyed as a plural
+            i18n.PoEntry(None, "Opening %s…", "%d", ["%d", "x", "y"]),
+            # A plural's second original made to fit its forms
+            i18n.PoEntry(None, "%u new", "%s%s%s", ["%s%s%s"] * 3),
+            # A form leaving its number out
+            i18n.PoEntry(None, "%lu message", "%lu messages",
+                         ["jedna wiadomość", "%lu wiadomości",
+                          "%lu wiadomości"]),
+        ]
+        for e in bad:
+            with self.subTest(msgid=e.msgid):
+                self.assertTrue(i18n.entry_formats(e))
+        good = i18n.PoEntry(None, "%u app", "%u apps",
+                            ["%u aplikacja", "%u aplikacje", "%u aplikacji"])
+        self.assertEqual(i18n.entry_formats(good), [])
+
+    def test_english_pair(self):
+        for src in ('n = NG_("One app", "%u apps", n);',
+                    'n = NG_("%u app", "%lu apps", n);',
+                    'n = NG_("%u app", "%u apps %s", n, s);'):
+            with self.subTest(src=src):
+                with self.assertRaises(ValueError):
+                    i18n.extract_text(src, "x.c")
+
+
 class Check(unittest.TestCase):
     def test_missing_and_stale(self):
         with tempfile.TemporaryDirectory() as d:
