@@ -209,11 +209,16 @@ struct tpl_date_s
 #define TPL_DATE_TAKEN   1
 #define TPL_DATE_CHOSEN  2        /* A day chosen */
 
-/* A Number sheet's (Cat-Form-Number): the digits typed, the range */
+/* A Number sheet's (Cat-Form-Number): the digits typed, the range; the
+ * value as its box shows it when cut at its start
+ */
+
+#define TPL_NUMBER_MAX  20        /* Characters typed: a minus, 19 digits */
 
 struct tpl_number_s
 {
   struct block_field_s field;
+  char cut[TPL_NUMBER_MAX + 4];   /* The minus, an ellipsis, the end */
   int64_t min;
   int64_t max;
 };

@@ -14,7 +14,8 @@
  * is not set.  app.c opens it, gives it the keys, and sends value set.
  * The value sits at the box's right, as the board's; the box grows with
  * it as far as the unit lets it, and past that shows its end, the digits
- * typed.
+ * typed, after an ellipsis that says it is cut (and after the minus of a
+ * negative value, which is kept), as the sheet opens and while typing.
  */
 
 /****************************************************************************
@@ -42,6 +43,7 @@
 #define NUMBER_BOX_H  36
 #define NUMBER_BORDER 2
 #define NUMBER_PAD    8
+#define NUMBER_CUT    "\xe2\x80\xa6"   /* An ellipsis: the start cut */
 
 /****************************************************************************
  * Private Functions
@@ -56,14 +58,23 @@ static FAR const char *number_layout(FAR struct screen_s *s)
 }
 
 /* The value's box as wide as the value, from the board's width to what
- * the row leaves beside the unit; past that, the value's end that the box
- * holds
+ * the row leaves beside the unit.  Past that the value is cut at its
+ * start, and says so: the minus if any, an ellipsis, then as much of its
+ * end as the box holds (the digits typed), one digit at least.
  */
 
 static void number_fit(FAR struct tpl_number_s *n)
 {
-  FAR lv_obj_t *frame = lv_obj_get_parent(n->field.label);
+  FAR lv_obj_t *label = n->field.label;
+  FAR lv_obj_t *frame = lv_obj_get_parent(label);
   FAR lv_obj_t *row = lv_obj_get_parent(frame);
+  FAR const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+  int32_t space = lv_obj_get_style_text_letter_space(label, 0);
+  FAR const char *p = n->field.shown;
+  FAR const char *shown = p;
+  size_t len = strlen(p);
+  size_t sign = p[0] == '-' ? 1 : 0;
+  size_t i;
   int32_t room;
   int32_t w;
 
@@ -71,8 +82,7 @@ static void number_fit(FAR struct tpl_number_s *n)
   room = lv_obj_get_content_width(row) -
          lv_obj_get_style_pad_column(row, 0) -
          lv_obj_get_width(lv_obj_get_child(row, 1));
-  w = lv_text_get_width(n->field.shown, strlen(n->field.shown),
-                        lv_obj_get_style_text_font(n->field.label, 0), 0) +
+  w = lv_text_get_width(p, len, font, space) +
       2 * (NUMBER_BORDER + NUMBER_PAD);
   if (w > room)
     {
@@ -85,7 +95,27 @@ static void number_fit(FAR struct tpl_number_s *n)
     }
 
   lv_obj_set_width(frame, w);
-  lv_label_set_text_static(n->field.label, block_field_end(&n->field));
+  lv_obj_update_layout(frame);
+  room = lv_obj_get_content_width(label);
+
+  if (lv_text_get_width(p, len, font, space) > room && len > sign + 1)
+    {
+      for (i = sign + 1; ; i++)
+        {
+          snprintf(n->cut, sizeof(n->cut), "%.*s%s%s", (int)sign, p,
+                   NUMBER_CUT, p + i);
+          if (i + 1 >= len ||
+              lv_text_get_width(n->cut, strlen(n->cut), font, space) <=
+              room)
+            {
+              break;
+            }
+        }
+
+      shown = n->cut;
+    }
+
+  lv_label_set_text_static(label, shown);
 }
 
 /****************************************************************************
@@ -115,7 +145,7 @@ void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
   memset(n, 0, sizeof(*n));
   n->min = c->min;
   n->max = c->max;
-  n->field.max = 20;                    /* No cursor: the board has none */
+  n->field.max = TPL_NUMBER_MAX;        /* No cursor: the board has none */
   n->field.len = snprintf(n->field.text, sizeof(n->field.text), "%lld",
                           (long long)c->value);
 

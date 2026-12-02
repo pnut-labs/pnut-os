@@ -103,8 +103,33 @@ static bool shows(FAR const char *text)
   return shown_in(ui_top(&g_ui)->root, text);
 }
 
-/* Whether a one-line label's character i (an ASCII one) is drawn inside
- * the label, not cut off at either side (a label draws a little past its
+/* The character (UTF-8, of three bytes at most, as the UI's fonts hold)
+ * at p, and its bytes
+ */
+
+static uint32_t utf8_char(FAR const char *p, FAR size_t *n)
+{
+  uint8_t c = (uint8_t)p[0];
+
+  if (c < 0x80)
+    {
+      *n = 1;
+      return c;
+    }
+
+  if ((c & 0xe0) == 0xc0)
+    {
+      *n = 2;
+      return (uint32_t)(c & 0x1f) << 6 | (p[1] & 0x3f);
+    }
+
+  *n = 3;
+  return (uint32_t)(c & 0x0f) << 12 | (uint32_t)(p[1] & 0x3f) << 6 |
+         (p[2] & 0x3f);
+}
+
+/* Whether a one-line label's character i (UTF-8) is drawn inside the
+ * label, not cut off at either side (a label draws a little past its
  * box, over its frame's padding and border)
  */
 
@@ -112,13 +137,29 @@ static bool char_in(FAR lv_obj_t *label, uint32_t i)
 {
   FAR const char *text = lv_label_get_text(label);
   FAR const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+  uint32_t ch = 0;
+  uint32_t k;
+  size_t n;
   lv_point_t p;
+
+  for (k = 0; *text != '\0'; k++, text += n)
+    {
+      ch = utf8_char(text, &n);
+      if (k == i)
+        {
+          break;
+        }
+    }
+
+  if (*text == '\0')
+    {
+      return false;
+    }
 
   lv_obj_update_layout(label);
   lv_label_get_letter_pos(label, i, &p);
-  return i < strlen(text) && p.x >= 0 &&
-         p.x + lv_font_get_glyph_width(font, text[i], 0) <=
-         lv_obj_get_content_width(label);
+  return p.x >= 0 && p.x + lv_font_get_glyph_width(font, ch, 0) <=
+                     lv_obj_get_content_width(label);
 }
 
 /* Whether its text is drawn whole: every character in its font, the
@@ -130,11 +171,13 @@ static bool whole_in(FAR lv_obj_t *label)
   FAR const char *text = lv_label_get_text(label);
   FAR const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
   lv_font_glyph_dsc_t dsc;
-  size_t i;
+  uint32_t i;
+  size_t n;
 
-  for (i = 0; text[i] != '\0'; i++)
+  for (i = 0; *text != '\0'; i++, text += n)
     {
-      if (!lv_font_get_glyph_dsc(font, &dsc, text[i], 0) || dsc.adv_w == 0)
+      if (!lv_font_get_glyph_dsc(font, &dsc, utf8_char(text, &n), 0) ||
+          dsc.adv_w == 0)
         {
           return false;
         }
@@ -1077,11 +1120,14 @@ static void test_number_invalid(void **state)
  *   A value of five characters and more, and a negative one, whole in its
  *   box, at its right as the board draws it: the box grows with the
  *   value, as far as the unit lets it; past that it shows the value's
- *   end, the digits typed, each whole.  The minus is drawn, typed and
+ *   end, the digits typed, each whole, after an ellipsis that says it is
+ *   cut, and after the minus of a negative one: as the sheet opens, and
+ *   while digits are typed and deleted.  The minus is drawn, typed and
  *   set.
  ****************************************************************************/
 
 #define OFFSET    16
+#define ELLIPSIS  "\xe2\x80\xa6"
 
 static int64_t g_value;
 static int64_t g_min;
@@ -1115,27 +1161,29 @@ static FAR lv_obj_t *number_label(void)
   return number_field()->label;
 }
 
-/* The value typed, its end in the box, each character whole */
-
-static bool number_end(FAR const char *value)
-{
-  return strcmp(number_field()->text, value) == 0 &&
-         tail_of(number_label(), value) && whole_in(number_label());
-}
-
-/* Its last character at the box's right, as the board draws the value */
+/* Its last character (a digit) at the box's right, as the board draws
+ * the value
+ */
 
 static bool number_at_right(void)
 {
   FAR lv_obj_t *label = number_label();
   FAR const char *text = lv_label_get_text(label);
-  size_t i = strlen(text) - 1;
+  size_t len = strlen(text);
+  uint32_t i = 0;
+  size_t k;
   lv_point_t p;
+
+  for (k = 1; k < len; k++)
+    {
+      i += ((uint8_t)text[k] & 0xc0) != 0x80;
+    }
 
   lv_obj_update_layout(label);
   lv_label_get_letter_pos(label, i, &p);
-  return p.x + lv_font_get_glyph_width(lv_obj_get_style_text_font(label, 0),
-                                       text[i], 0) ==
+  return len > 0 &&
+         p.x + lv_font_get_glyph_width(lv_obj_get_style_text_font(label, 0),
+                                       text[len - 1], 0) ==
          lv_obj_get_content_width(label);
 }
 
@@ -1154,6 +1202,33 @@ static bool number_inside(void)
   lv_obj_get_coords(unit, &a);
   return lv_obj_get_x(frame) >= 0 && a.x2 <= box.x2 &&
          lv_obj_get_width(frame) >= 90;
+}
+
+/* The value typed, shown as this in the box (cut at its start: the minus,
+ * if any, an ellipsis, then the end the box holds), each character whole
+ * and in the font, at the box's right
+ */
+
+static bool number_shows(FAR const char *value, FAR const char *shown)
+{
+  return strcmp(number_field()->text, value) == 0 &&
+         strcmp(lv_label_get_text(number_label()), shown) == 0 &&
+         whole_in(number_label()) && number_at_right() && number_inside();
+}
+
+/* The value emptied, then this typed */
+
+static void number_type(FAR const char *text)
+{
+  while (number_field()->len > 0)
+    {
+      key(KEYMAP_BACKSPACE, true);
+    }
+
+  while (*text != '\0')
+    {
+      key((uint8_t)*text++, false);
+    }
 }
 
 static void offset_show(void)
@@ -1206,13 +1281,46 @@ static void offset_whole(void)
   show_offset();
 }
 
+/* Mono bold 26 advances 16 px a character: beside the unit "m" the box
+ * holds ten
+ */
+
 static void offset_end(void)
 {
-  g_seen[3] = number_end("-9223372036854775808") && number_inside();
+  g_seen[3] = number_shows("-9223372036854775808",
+                           "-" ELLIPSIS "54775808");
   save("app-number-long");
   key(KEYMAP_BACKSPACE, true);
   key('7', false);                        /* Typed: still in sight */
-  g_seen[4] = number_end("-9223372036854775807");
+  g_seen[4] = number_shows("-9223372036854775807",
+                           "-" ELLIPSIS "54775807");
+
+  /* Typed past the box's end and back: cut only while it does not fit */
+
+  number_type("1234567890");
+  g_seen[5] = number_shows("1234567890", "1234567890");
+  key('1', false);
+  g_seen[5] = g_seen[5] &&
+              number_shows("12345678901", ELLIPSIS "345678901");
+  key(KEYMAP_BACKSPACE, true);
+  g_seen[5] = g_seen[5] && number_shows("1234567890", "1234567890");
+  number_type("-123456789");
+  g_seen[6] = number_shows("-123456789", "-123456789");
+  key('0', false);
+  g_seen[6] = g_seen[6] &&
+              number_shows("-1234567890", "-" ELLIPSIS "34567890");
+  key(KEYMAP_F3, true);
+}
+
+static void offset_ms(void)
+{
+  g_value = 1733140800000;                /* A time in ms: 13 digits */
+  show_offset();
+}
+
+static void offset_ms_look(void)
+{
+  g_seen[7] = number_shows("1733140800000", ELLIPSIS "140800000");
   key(KEYMAP_F3, true);
 }
 
@@ -1229,19 +1337,24 @@ static void test_number_long(void **state)
     { 550, offset_wide },
     { 600, offset_whole },
     { 700, offset_end },
-    { 800, NULL },
+    { 750, offset_ms },
+    { 850, offset_ms_look },
+    { 900, NULL },
   };
 
   FAR const pnut_ui_input_t *in;
 
   memset(g_seen, 0, sizeof(g_seen));
   write_manifest(FAKE_NOTES, "settings", 5, g_all);
-  run(steps, 10);
+  run(steps, 12);
   assert_true(g_seen[0]);                 /* -1000 */
   assert_true(g_seen[1]);                 /* -42 typed */
   assert_true(g_seen[2]);                 /* 10000 */
-  assert_true(g_seen[3]);                 /* Twenty characters */
-  assert_true(g_seen[4]);
+  assert_true(g_seen[3]);                 /* Twenty characters, cut */
+  assert_true(g_seen[4]);                 /* A digit typed, cut */
+  assert_true(g_seen[5]);                 /* Ten digits and eleven */
+  assert_true(g_seen[6]);                 /* The same, with a minus */
+  assert_true(g_seen[7]);                 /* Thirteen digits, cut */
   assert_int_equal(app_inputs(&g_app, g_from,
                               PNUT_UI_INPUT_ACTION_VALUE_SET, &in), 1);
   assert_int_equal(in->screen, OFFSET);
@@ -1256,19 +1369,6 @@ static void test_number_long(void **state)
  *   9s, a minus and nineteen 9s) is refused as any value out of the range
  *   is, no Set and Enter setting nothing; the ends themselves are set.
  ****************************************************************************/
-
-static void number_type(FAR const char *text)
-{
-  while (number_field()->len > 0)
-    {
-      key(KEYMAP_BACKSPACE, true);
-    }
-
-  while (*text != '\0')
-    {
-      key((uint8_t)*text++, false);
-    }
-}
 
 static void whole_show(void)
 {
