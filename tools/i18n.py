@@ -355,34 +355,104 @@ def check_po(path, found):
 
 # Formats ##################################################################
 
-FORMAT = re.compile(r"%(?:(\d+)\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?"
-                    r"(hh|h|ll|l|j|z|t|L)?([diouxXeEfgGcspn%])")
-KINDS = {"i": "d", "u": "d", "o": "d", "x": "d", "X": "d", "E": "e",
-         "f": "e", "g": "e", "G": "e"}
-
-
 def conversions(text):
-    """A format's arguments: (length, kind) in order, or by position"""
-    out = {}
-    order = 0
-    for m in FORMAT.finditer(text):
-        if m.group(3) == "%":
+    """A printf format's arguments, each one's class as the device's
+    printf (NuttX's lib_libvsprintf.c) reads it: "int" (d i u o x X c, of
+    a short or a char's too), "long", "long long", "size" (z t),
+    "double", "pointer", "string", "*" (a width or precision's int).
+    None for a format it would read other arguments for than a format's
+    grammar says, or none to be trusted; src/lib/language.c reads packs
+    on the device the same way.
+
+    After a "%" ("%%" alone is text): flags while no width, precision or
+    modifier came; digits, "*" and "." while no modifier came, a second
+    "." where printf stops; modifiers in any number, l and L, z and t
+    the same, h, and j a long long's, the same twice making it a long
+    long's or a char's.  Then any other character is the conversion, and
+    printf takes an argument for it: one it does not know, the format's
+    end there, a size's modifier with another, a "%p" followed by B, V, S
+    or s (CONFIG_LIBC_PRINT_EXTENSION), and "%1$s" (numbered arguments
+    are off) are refused."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        i += 1
+        if c != "%":
             continue
-        order += 1
-        at = int(m.group(1)) if m.group(1) else order
-        kind = m.group(3)
-        if kind in "uoxX":
-            kind = "u" + (m.group(2) or "")      # Unsigned, as given
+        if i < n and text[i] == "%":
+            i += 1
+            continue
+        width = prec = long_ = short = twice = size = False
+        mods = 0
+        conv = None
+        while i < n:
+            c = text[i]
+            i += 1
+            length = long_ or short or twice
+            if not (width or prec or length) and c in "0+ -#":
+                continue
+            if not length:
+                if c in "0123456789*":
+                    if not prec:
+                        width = True
+                    if c == "*":
+                        out.append("*")
+                    continue
+                if c == ".":
+                    if prec:
+                        return None
+                    prec = True
+                    continue
+            if c in "zt":
+                size = True
+                c = "l"
+            if c == "j":
+                long_, twice, short = True, True, False
+            elif c in "lL":
+                if long_:
+                    twice = True
+                long_, short = True, False
+            elif c == "h":
+                if short:
+                    twice = True
+                short, long_ = True, False
+            else:
+                conv = c
+                break
+            mods += 1
+        c = conv
+        if c is None:
+            return None
+        if c == "p":
+            if i < n and text[i] in "BVSs":
+                return None
+            out.append("pointer")
+        elif c in "efgEFG":
+            out.append("double")
+        elif c in "sS":
+            out.append("string")
+        elif c == "c":
+            out.append("int")
+        elif c not in "diouxX":
+            return None
+        elif size:
+            if mods != 1:
+                return None
+            out.append("size")
         else:
-            kind = KINDS.get(kind, kind) + (m.group(2) or "")
-        out[at] = kind
-    return [out[k] for k in sorted(out)]
+            out.append("int" if not long_ else
+                       "long long" if twice else "long")
+    return out
 
 
 def same_format(english, translated, prefix=False):
     """A translation takes the arguments its English takes, in order (a
     plural's form may leave out the last ones: "one message")"""
     a, b = conversions(english), conversions(translated)
+    if a is None or b is None:
+        return False
     return a[:len(b)] == b if prefix else a == b
 
 
@@ -468,7 +538,10 @@ def main(argv):
     missing, stale = check_po(po, found)
     bad = bad_formats(po)
     for context, msgid in bad:
-        print(f"{po}: arguments differ from the English's: {msgid!r}"
+        why = ("arguments differ from the English's"
+               if conversions(msgid) is not None else
+               "the English is no format the device's printf reads")
+        print(f"{po}: {why}: {msgid!r}"
               + (f" ({context})" if context else ""))
     for context, msgid in missing:
         print(f"{po}: not translated: {msgid!r}"

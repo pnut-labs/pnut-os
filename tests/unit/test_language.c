@@ -86,6 +86,51 @@ static const struct entry_s g_good[] =
   E("network\004Open", "Otwarta"),
 };
 
+/* Translations the device's printf (NuttX's lib_libvsprintf.c) reads
+ * otherwise than their English, a check reading a format by a grammar of
+ * its own would take: after a "%", flags, widths, stars, precisions and
+ * modifiers in any order printf takes them, and any other character
+ * after them a conversion that takes an argument; "%%" the only "%"
+ * written.  tests/tools/test_i18n.py has the same.
+ */
+
+static const struct entry_s g_misread[] =
+{
+  E("%s", "%y%s"),                /* An unknown conversion: an int */
+  E("%s", "%5%%s"),               /* "%5%" too: "%%" alone is text */
+  E("%s", "%-%%s"),
+  E("%d %s", "%S%d %s"),          /* %S is %s: a string */
+  E("%d", "%F%d"),                /* %F a double */
+  E("%s", "%lhd%s"),              /* Modifiers in another order */
+  E("%s", "%l5d%s"),              /* A width after them: a conversion */
+  E("%d", "%5-d%d"),              /* A flag after the width: too */
+  E("%s", "%**d%s"),              /* Two stars, two ints */
+  E("%lld %s", "%'lld %s"),       /* "'" a conversion, of an int */
+  E("%d", "%.5.d%d"),             /* A second ".": printf stops there */
+  E("%s", "%s%"),                 /* A format ending in a conversion: */
+  E("%s", "%s%l"),                /* printf reads past its end */
+  E("%p", "%pV"),                 /* The argument read as a va_format */
+  E("%n", "%n"),                  /* Unknown to printf, though both */
+};
+
+/* Translations the device's printf reads alike their English, written
+ * otherwise: a size's modifier z or t; flags, widths and precisions; an
+ * int's conversions; a long long's modifiers; a modifier after the same
+ * (a long long's) or the other (it alone counts)
+ */
+
+static const struct entry_s g_alike[] =
+{
+  E("%zu", "%tx"),
+  E("%-+ #08.3ld", "%ld"),
+  E("%*.*f", "%-*.*G"),
+  E("%c%u", "%d%x"),
+  E("%jd", "%lld"),
+  E("%lld", "%hhld"),
+  E("%d", "%llhd"),
+  E("%p %S", "%p %s"),
+};
+
 /* Catalogues out of order: a header last, one form as it says; two */
 
 static const struct entry_s g_late[] =
@@ -226,6 +271,37 @@ static void refused_one(struct entry_s e)
   two[1] = e;
   mo_write("pl", "pnut-ui.mo", two, 2);
   refused();
+}
+
+/* Each entry alone in the pack of pl after the header, the pack loaded:
+ * how many were not as wanted (0, or -EBADMSG for refused), each named
+ */
+
+static int verdicts(FAR const struct entry_s *e, size_t n, int want)
+{
+  char lang[PNUT_LANGUAGE_MAX];
+  int wrong = 0;
+  size_t i;
+
+  for (i = 0; i < n; i++)
+    {
+      struct entry_s two[2] =
+      {
+        PL_HEADER
+      };
+
+      two[1] = e[i];
+      mo_write("pl", "pnut-ui.mo", two, 2);
+      if (pnut_language_load(g_dir, lang, sizeof(lang)) != want)
+        {
+          print_message("%s: \"%s\" for \"%s\"\n",
+                        want == 0 ? "refused" : "taken", e[i].value,
+                        e[i].key);
+          wrong++;
+        }
+    }
+
+  return wrong;
 }
 
 static int setup(void **state)
@@ -388,6 +464,9 @@ static void test_language_check(void **state)
   refused_one((struct entry_s)E("Cancel", "Anuluj %s"));
   refused_one((struct entry_s)E("%s and %s", "%s i"));
   refused_one((struct entry_s)E("%u apps", "%lu aplikacji"));
+  refused_one((struct entry_s)E("%lu B", "%zu B"));     /* A size */
+  refused_one((struct entry_s)E("%u", "%Lu"));          /* A long, here */
+  refused_one((struct entry_s)E("%zu", "%zlu"));        /* Size and long */
 
   /* What the device's printf would read otherwise: a numbered argument,
    * a "*" width
@@ -408,6 +487,26 @@ static void test_language_check(void **state)
   /* A context's text checked as the text */
 
   refused_one((struct entry_s)E("network\004Open", "Otwarta %s"));
+}
+
+/****************************************************************************
+ * Name: test_language_misread
+ *
+ * Description:
+ *   A format is read as the device's printf reads it: a translation it
+ *   would read other arguments of than its English's, or a conversion it
+ *   does not know, refuses the pack; one it reads alike is taken, however
+ *   written.
+ ****************************************************************************/
+
+static void test_language_misread(void **state)
+{
+  pack("pl", "Polski\n");
+  put("language", "pl\n");
+  assert_int_equal(verdicts(g_misread, sizeof(g_misread) /
+                                      sizeof(g_misread[0]), -EBADMSG), 0);
+  assert_int_equal(verdicts(g_alike, sizeof(g_alike) / sizeof(g_alike[0]),
+                            0), 0);
 }
 
 /****************************************************************************
@@ -520,6 +619,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_language_pack, setup, teardown),
     cmocka_unit_test_setup_teardown(test_language_list, setup, teardown),
     cmocka_unit_test_setup_teardown(test_language_check, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_language_misread, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_language_malformed, setup,
                                     teardown),
   };

@@ -137,6 +137,55 @@ msgstr "%d %s, %02d:%02d"
         self.assertTrue(i18n.same_format("%02d:%02d", "%02d.%02d"))
 
 
+# Translations the device's printf (NuttX's lib_libvsprintf.c) reads
+# otherwise than their English, a check reading a format by a grammar of
+# its own would take; tests/unit/test_language.c has the same
+MISREAD = [
+    ("%s", "%y%s"),                 # An unknown conversion: an int
+    ("%s", "%5%%s"),                # "%5%" too: "%%" alone is text
+    ("%s", "%-%%s"),
+    ("%d %s", "%S%d %s"),           # %S is %s: a string
+    ("%d", "%F%d"),                 # %F a double
+    ("%s", "%lhd%s"),               # Modifiers in another order
+    ("%s", "%l5d%s"),               # A width after them: a conversion
+    ("%d", "%5-d%d"),               # A flag after the width: too
+    ("%s", "%**d%s"),               # Two stars, two ints
+    ("%lld %s", "%'lld %s"),        # "'" a conversion, of an int
+    ("%d", "%.5.d%d"),              # A second ".": printf stops there
+    ("%s", "%s%"),                  # A format ending in a conversion:
+    ("%s", "%s%l"),                 # printf reads past its end
+    ("%p", "%pV"),                  # The argument read as a va_format
+    ("%n", "%n"),                   # Unknown to printf, though both
+]
+
+
+class Formats(unittest.TestCase):
+    def test_misread(self):
+        for english, translated in MISREAD:
+            with self.subTest(english=english, translated=translated):
+                self.assertFalse(i18n.same_format(english, translated))
+
+    def test_as_printf_reads(self):
+        """Each argument's class, as the device's printf reads it: the
+        modifiers as it combines them (a second h or l after the other
+        makes it a char's or a long long's), a size's alone"""
+        c = i18n.conversions
+        self.assertEqual(c("%d%%, %s"), ["int", "string"])
+        self.assertEqual(c("%-+ #08.3ld %lu"), ["long", "long"])
+        self.assertEqual(c("%*.*f %E"), ["*", "*", "double", "double"])
+        self.assertEqual(c("%zu %td"), ["size", "size"])
+        self.assertEqual(c("%hhu %hd %c %x %o"), ["int"] * 5)
+        self.assertEqual(c("%jd %lld %hhld"), ["long long"] * 3)
+        self.assertEqual(c("%Lu"), ["long"])
+        self.assertEqual(c("%llhd"), ["int"])
+        self.assertEqual(c("%p %S"), ["pointer", "string"])
+        self.assertEqual(c("100%%"), [])
+        for refused in ("%", "%l", "%5%", "%y", "%n", "%1$s", "%zld",
+                        "%pB", "%ps", "%..d", "%-5-d", "%hh5d"):
+            with self.subTest(refused=refused):
+                self.assertIsNone(c(refused))
+
+
 class Check(unittest.TestCase):
     def test_missing_and_stale(self):
         with tempfile.TemporaryDirectory() as d:

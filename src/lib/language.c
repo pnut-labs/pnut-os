@@ -46,19 +46,46 @@
 #define LANGUAGE_MO_MAX    (1024 * 1024)
 #define LANGUAGE_ARGS      16           /* A format's arguments at most */
 
+/* An argument's class, as the device's printf reads it: an int (any
+ * conversion of an int's size: d, u, x, c, and of a short or a char's),
+ * a long, a long long, a size_t or ptrdiff_t, a double, a pointer, a
+ * string, a "*" width or precision's int
+ */
+
+#define LANGUAGE_INT       'i'
+#define LANGUAGE_LONG      'l'
+#define LANGUAGE_LLONG     'L'
+#define LANGUAGE_SIZE      'z'
+#define LANGUAGE_DOUBLE    'e'
+#define LANGUAGE_POINTER   'p'
+#define LANGUAGE_STRING    's'
+#define LANGUAGE_STAR      '*'
+
+/* A conversion's state as printf reads it, its FL_* flags: a width (or a
+ * "*") or a precision begun; a long's, a short's modifier, either twice;
+ * and, the check's own, a size's
+ */
+
+#define LANGUAGE_WIDTH     0x01
+#define LANGUAGE_PREC      0x02
+#define LANGUAGE_L         0x04
+#define LANGUAGE_H         0x08
+#define LANGUAGE_TWICE     0x10
+#define LANGUAGE_Z         0x20
+#define LANGUAGE_LENGTH    (LANGUAGE_L | LANGUAGE_H | LANGUAGE_TWICE)
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
 
-/* The arguments a format takes: each one's kind, as tools/i18n.py's
- * conversions() gives it ("d" an int, "u" an unsigned, "e" a double, else
- * the conversion; then its length: "ul")
+/* The arguments a format takes, each one's class as the device's printf
+ * reads it (LANGUAGE_INT...)
  */
 
 struct language_args_s
 {
   int n;
-  char kind[LANGUAGE_ARGS][4];
+  char kind[LANGUAGE_ARGS];
 };
 
 /****************************************************************************
@@ -105,119 +132,161 @@ static bool language_pack(FAR const char *dir, FAR const char *lang)
 
 /* One more argument of a format; false past the most */
 
-static bool language_arg(FAR struct language_args_s *args, char conv,
-                         FAR const char *len, size_t nlen)
+static bool language_arg(FAR struct language_args_s *args, char kind)
 {
-  FAR char *kind;
-
   if (args->n >= LANGUAGE_ARGS)
     {
       return false;
     }
 
-  kind = args->kind[args->n++];
-  kind[0] = conv;
-  memcpy(kind + 1, len, nlen);
-  kind[1 + nlen] = '\0';
+  args->kind[args->n++] = kind;
   return true;
 }
 
-/* The arguments a printf format takes, read as tools/i18n.py reads them,
- * but for two it lets by that the device's printf would read otherwise:
- * a "*" width or precision takes an int, and a numbered argument ("%1$s")
- * is refused (false), as CONFIG_LIBC_NUMBERED_ARGS is off.  A "%" that
- * starts no conversion is text.
+/* The arguments a printf format takes, read as the device's printf reads
+ * it (NuttX's lib_libvsprintf.c): false for a format it would read other
+ * arguments for than a format's grammar says, or none to be trusted.
+ *
+ * After a "%" ("%%" alone is text): flags while no width, precision or
+ * modifier came; digits, "*" (each an int) and "." while no modifier
+ * came, a second "." where printf stops; modifiers in any number, l and
+ * L, z and t (a size, as long here) the same, h, and j a long long's,
+ * the same twice making it a long long's or a char's.  Then any other
+ * character is the conversion, and printf takes an argument for it: one
+ * it does not know (any but d i u o x X c s S e E f F g G p) is refused,
+ * as is the format's end there (printf would read past it).  A size's
+ * modifier with another, a "%p" followed by B, V, S or s (the device's
+ * CONFIG_LIBC_PRINT_EXTENSION reads its argument as another format, a
+ * symbol's), are refused too.  Numbered arguments ("%1$s") are not taken
+ * (CONFIG_LIBC_NUMBERED_ARGS is off): "$" is an unknown conversion.
  */
 
 static bool language_args(FAR const char *s,
                           FAR struct language_args_s *args)
 {
-  FAR const char *len;
-  FAR const char *p;
-  int stars;
-  char conv;
+  uint8_t st;
+  char kind;
+  char c;
+  int mods;
 
   args->n = 0;
-  for (; *s != '\0'; s++)
+  while ((c = *s++) != '\0')
     {
-      if (*s != '%')
+      if (c != '%' || (c = *s++) == '%')
         {
           continue;
         }
 
-      p = s + 1;
-      while (isdigit((unsigned char)*p))
+      for (st = 0, mods = 0; c != '\0'; c = *s++)
         {
-          p++;
+          if ((st & (LANGUAGE_WIDTH | LANGUAGE_PREC | LANGUAGE_LENGTH)) ==
+              0 && strchr("0+ -#", c) != NULL)
+            {
+              continue;
+            }
+
+          if ((st & LANGUAGE_LENGTH) == 0)
+            {
+              if (isdigit((unsigned char)c) || c == '*')
+                {
+                  if ((st & LANGUAGE_PREC) == 0)
+                    {
+                      st |= LANGUAGE_WIDTH;
+                    }
+
+                  if (c == '*' && !language_arg(args, LANGUAGE_STAR))
+                    {
+                      return false;
+                    }
+
+                  continue;
+                }
+
+              if (c == '.')
+                {
+                  if ((st & LANGUAGE_PREC) != 0)
+                    {
+                      return false;
+                    }
+
+                  st |= LANGUAGE_PREC;
+                  continue;
+                }
+            }
+
+          if (c == 'z' || c == 't')
+            {
+              st |= LANGUAGE_Z;
+              c = 'l';
+            }
+
+          if (c == 'j')
+            {
+              st = (st | LANGUAGE_L | LANGUAGE_TWICE) & ~LANGUAGE_H;
+            }
+          else if (c == 'l' || c == 'L')
+            {
+              st |= (st & LANGUAGE_L) != 0 ? LANGUAGE_TWICE : LANGUAGE_L;
+              st &= ~LANGUAGE_H;
+            }
+          else if (c == 'h')
+            {
+              st |= (st & LANGUAGE_H) != 0 ? LANGUAGE_TWICE : LANGUAGE_H;
+              st &= ~LANGUAGE_L;
+            }
+          else
+            {
+              break;
+            }
+
+          mods++;
         }
 
-      if (p > s + 1 && *p == '$')
+      if (c == '\0')
         {
           return false;
         }
-
-      p = s + 1 + strspn(s + 1, "-+ #0'");
-      stars = 0;
-      if (*p == '*')
+      else if (c == 'p')
         {
-          stars++;
-          p++;
-        }
-
-      while (isdigit((unsigned char)*p))
-        {
-          p++;
-        }
-
-      if (*p == '.')
-        {
-          p++;
-          if (*p == '*')
-            {
-              stars++;
-              p++;
-            }
-
-          while (isdigit((unsigned char)*p))
-            {
-              p++;
-            }
-        }
-
-      len = p;
-      if ((p[0] == 'h' && p[1] == 'h') || (p[0] == 'l' && p[1] == 'l'))
-        {
-          p += 2;
-        }
-      else if (*p != '\0' && strchr("hljztL", *p) != NULL)
-        {
-          p++;
-        }
-
-      conv = *p;
-      if (conv == '\0' || strchr("diouxXeEfgGcspn%", conv) == NULL)
-        {
-          continue;
-        }
-
-      s = p;
-      if (conv == '%')
-        {
-          continue;
-        }
-
-      for (; stars > 0; stars--)
-        {
-          if (!language_arg(args, 'd', "", 0))
+          if (*s != '\0' && strchr("BVSs", *s) != NULL)
             {
               return false;
             }
+
+          kind = LANGUAGE_POINTER;
+        }
+      else if ((c >= 'e' && c <= 'g') || (c >= 'E' && c <= 'G'))
+        {
+          kind = LANGUAGE_DOUBLE;
+        }
+      else if (c == 's' || c == 'S')
+        {
+          kind = LANGUAGE_STRING;
+        }
+      else if (c == 'c')
+        {
+          kind = LANGUAGE_INT;
+        }
+      else if (strchr("diouxX", c) == NULL)
+        {
+          return false;
+        }
+      else if ((st & LANGUAGE_Z) != 0)
+        {
+          if (mods != 1)
+            {
+              return false;
+            }
+
+          kind = LANGUAGE_SIZE;
+        }
+      else
+        {
+          kind = (st & LANGUAGE_L) == 0 ? LANGUAGE_INT :
+                 (st & LANGUAGE_TWICE) != 0 ? LANGUAGE_LLONG : LANGUAGE_LONG;
         }
 
-      conv = strchr("di", conv) != NULL ? 'd' :
-             strchr("uoxX", conv) != NULL ? 'u' :
-             strchr("eEfgG", conv) != NULL ? 'e' : conv;
-      if (!language_arg(args, conv, len, p - len))
+      if (!language_arg(args, kind))
         {
           return false;
         }
@@ -235,7 +304,6 @@ static bool language_same(FAR const char *english, FAR const char *trans,
 {
   struct language_args_s a;
   struct language_args_s b;
-  int i;
 
   if (!language_args(english, &a) || !language_args(trans, &b) ||
       b.n > a.n || (!prefix && b.n != a.n))
@@ -243,15 +311,7 @@ static bool language_same(FAR const char *english, FAR const char *trans,
       return false;
     }
 
-  for (i = 0; i < b.n; i++)
-    {
-      if (strcmp(a.kind[i], b.kind[i]) != 0)
-        {
-          return false;
-        }
-    }
-
-  return true;
+  return memcmp(a.kind, b.kind, b.n) == 0;
 }
 
 static uint32_t language_word(FAR const uint8_t *mo, size_t at, bool swap)

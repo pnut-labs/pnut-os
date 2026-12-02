@@ -170,10 +170,17 @@ catalogue in it read whole, since its translations are printf formats
 and NuttX's gettext trusts the sizes inside. A catalogue malformed
 (shorter than its header, no strings, a table or a string past its
 end, its originals out of order) or a translation taking other printf
-arguments than its English (a `*` width and a numbered argument count;
-a plural must have the header's number of forms) refuses the whole
-pack: the program runs in English and logs "The language chosen is
-refused", and Settings does not offer that pack.
+arguments than its English (a plural must have the header's number of
+forms) refuses the whole pack: the program runs in English and logs
+"The language chosen is refused", and Settings does not offer that
+pack. A format is read as the device's printf reads it
+(`src/lib/language.c`, and `tools/i18n.py` at build time): each
+argument's class (an int, a long, a long long, a size, a double, a
+pointer, a string, a `*` width's int) must be the English's, in order;
+and a conversion that printf does not know (`%n`, `%y`, a `%` after a
+flag or a width: only `%%` is text), a format ending inside a
+conversion, `%pB` and `%pV`, or a numbered argument (`%1$s`) refuses
+the pack even where the English has it.
 
 NSH cuts a line at 64 characters: when copying on the device's shell,
 `cd` into the folder first so that each command fits.
