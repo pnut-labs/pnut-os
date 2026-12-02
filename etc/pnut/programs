@@ -15,3 +15,8 @@ media         audio camera haptics
 security      security
 ui            ui input
 runtime       runtime
+
+# The apps (RFC 0037): a native app's program is its service, named by
+# the app's id; it owns no settings of the system's
+
+org.pnut.messages   org.pnut.messages

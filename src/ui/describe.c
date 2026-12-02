@@ -324,6 +324,24 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
+size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
+                     FAR char *buf, size_t size)
+{
+  char month[16];
+  int n;
+
+  if (at->tm_year == now->tm_year && at->tm_yday == now->tm_yday)
+    {
+      return describe_clock(at, buf, size);
+    }
+
+  describe_word(UI_T_MONTHS, at->tm_mon, month, sizeof(month));
+  n = at->tm_year == now->tm_year ?
+      snprintf(buf, size, "%d %s", at->tm_mday, month) :
+      snprintf(buf, size, "%d", at->tm_year + 1900);
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
 size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size)
 {
   int n = snprintf(buf, size, "%02d:%02d", tm->tm_hour, tm->tm_min);

@@ -7,11 +7,11 @@
  ****************************************************************************/
 
 /* Messages (RFC 0029): the device's one store of text messages, served to
- * the system UI and the developer's shell, and filled by the transports
- * (sms, Telephony's).  The store's files are read at start on a worker;
- * every change after that goes to the workers one at a time, and is
- * answered once it is on flash.  Message texts and peers are never logged
- * (RFC 0026).
+ * the system UI, the Messages app and the developer's shell, and filled
+ * by the transports (sms, Telephony's).  The store's files are read at
+ * start on a worker; every change after that goes to the workers one at a
+ * time, and is answered once it is on flash.  Message texts and peers
+ * are never logged (RFC 0026).
  */
 
 /****************************************************************************
@@ -1716,8 +1716,10 @@ msg_transport(FAR struct messages_s *m, FAR const struct pnut_request_s *req)
  *
  * Description:
  *   A caller allowed, now that Service states said who it is: here, the
- *   system UI and the developer's shell (RFC 0029), and the telephony
- *   program registering sms; apps come with the runtime.  A registration
+ *   system UI, the Messages app (org.pnut.messages, a program of its own,
+ *   RFC 0037) and the developer's shell (RFC 0029), and the telephony
+ *   program registering sms; other apps come with the runtime.  A
+ *   registration
  *   is done at once; another request waits for the store's files to be
  *   read, and for the jobs before it.
  *
@@ -1789,14 +1791,14 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
       return;
     }
 
-  /* A transport is its program's; the rest the system UI's and the
-   * developer's shell's (RFC 0029)
+  /* A transport is its program's; the rest the system UI's, the
+   * Messages app's and the developer's shell's (RFC 0029)
    */
 
   if (status != PNUT_STATUS_OK || out == NULL ||
       (ask->job.kind == MESSAGES_REGISTER ?
        strcmp(out->name, MESSAGES_SMS_OWNER) != 0 :
-       strcmp(out->name, MESSAGES_UI) != 0 && !out->shell))
+       !messages_caller(out->name, out->shell)))
     {
       bool unknown = status == PNUT_STATUS_UNAVAILABLE ||
                      status == PNUT_STATUS_TIMEOUT;
@@ -1806,7 +1808,7 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
                unknown ? "who calls cannot be told now" :
                ask->job.kind == MESSAGES_REGISTER ?
                "sms is the telephony program's" :
-               "for the system UI and the developer's shell");
+               "for the system UI, Messages and the developer's shell");
     }
   else
     {
@@ -2266,6 +2268,12 @@ void messages_init(FAR struct messages_s *messages,
   messages->module.name  = "messages";
   messages->module.start = msg_start;
   messages->module.stop  = msg_stop;
+}
+
+bool messages_caller(FAR const char *name, bool shell)
+{
+  return shell || strcmp(name, MESSAGES_UI) == 0 ||
+         strcmp(name, MESSAGES_APP) == 0;
 }
 
 void messages_deinit(FAR struct messages_s *messages)

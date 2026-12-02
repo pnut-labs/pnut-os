@@ -1,0 +1,13 @@
+# The Messages app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.messages.manifest
+
+id = "org.pnut.messages"
+icon = "messages"
+name = "Messages"
+templates = [
+  "ui_template_list",
+  "ui_template_conversation",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_busy",
+]
