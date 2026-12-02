@@ -2095,6 +2095,10 @@ static void slow_times(void)
   g_times.hung = T_HUNG;
 }
 
+/* The answer is owed from the Enter: Waiting at 500 + T_BUSY, not
+ * responding at 500 + T_HUNG.  Waiting is looked at halfway between.
+ */
+
 static void test_centre_open_waiting_cancelled(void **state)
 {
   static const struct step_s steps[] =
@@ -2106,9 +2110,9 @@ static void test_centre_open_waiting_cancelled(void **state)
     { 300, warm_home },
     { 400, alt_n },
     { 500, enter },
-    { 700 + T_BUSY, slow_waiting },
-    { 800 + T_BUSY, slow_stopped },
-    { 900 + T_BUSY, NULL },
+    { 600 + T_BUSY, slow_waiting },
+    { 700 + T_BUSY, slow_stopped },
+    { 800 + T_BUSY, NULL },
   };
 
   slow_times();
