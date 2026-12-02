@@ -70,6 +70,7 @@
 #define BLOCK_ROW_FLAG   LV_OBJ_FLAG_USER_1
 #define BLOCK_FIELD_FLAG LV_OBJ_FLAG_USER_2
 #define BLOCK_ITEM_FLAG  LV_OBJ_FLAG_USER_3
+#define BLOCK_TEXTROW_FLAG LV_OBJ_FLAG_USER_4   /* A Form's text row */
 #define BLOCK_BOX_PAD    6
 
 /* The field's dot: U+2022 */
@@ -437,6 +438,14 @@ void block_header_title(FAR lv_obj_t *header, FAR const char *title)
   block_set_text(block_header_of(header)->title, title);
 }
 
+void block_header_icon(FAR lv_obj_t *header, FAR const char *icon)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  block_set_text(h->icon, icon != NULL ? icon : "");
+  block_header_place(h);
+}
+
 void block_header_page(FAR lv_obj_t *header, uint16_t page,
                        uint16_t npages)
 {
@@ -457,7 +466,8 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
 
   return lv_label_get_text(part == BLOCK_HEADER_TIME ? h->time :
                            part == BLOCK_HEADER_BATTERY ? h->level :
-                           part == BLOCK_HEADER_TITLE ? h->title : h->page);
+                           part == BLOCK_HEADER_TITLE ? h->title :
+                           part == BLOCK_HEADER_ICON ? h->icon : h->page);
 }
 
 uint8_t block_header_lit(FAR lv_obj_t *header, bool battery)
@@ -921,13 +931,18 @@ void block_info_set(FAR lv_obj_t *info, FAR const char *value)
   block_set_text(lv_obj_get_child(lv_obj_get_child(info, 0), 1), value);
 }
 
-FAR lv_obj_t *block_field(FAR lv_obj_t *parent, uint16_t id,
-                          FAR const char *title, FAR struct block_field_s *f)
+/* A field's row: the title, the box, its label (f's, when given) */
+
+static FAR lv_obj_t *block_field_row(FAR lv_obj_t *parent, uint16_t id,
+                                     FAR const char *title,
+                                     FAR struct block_field_s *f,
+                                     lv_obj_flag_t flag)
 {
   FAR lv_obj_t *row = block_row_frame(parent, id, BLOCK_ROW_H);
   FAR lv_obj_t *box;
+  FAR lv_obj_t *label;
 
-  lv_obj_add_flag(row, BLOCK_FIELD_FLAG);
+  lv_obj_add_flag(row, flag);
   block_label(row, &g_ui_sans_14, title);
   box = lv_obj_create(row);
   theme_box(box);
@@ -937,15 +952,68 @@ FAR lv_obj_t *block_field(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_style_border_color(box, lv_color_black(), 0);
   lv_obj_set_style_pad_hor(box, BLOCK_BOX_PAD, 0);
 
-  f->label = lv_label_create(box);
-  theme_label(f->label, &g_ui_sans_12);
-  lv_label_set_long_mode(f->label, LV_LABEL_LONG_CLIP);
-  lv_obj_set_width(f->label, lv_pct(100));
-  lv_obj_align(f->label, LV_ALIGN_LEFT_MID, 0, 0);
-  block_field_show(f);
+  label = lv_label_create(box);
+  theme_label(label, &g_ui_sans_12);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+  if (f != NULL)
+    {
+      f->label = label;
+      block_field_show(f);
+    }
+
   block_row_rule(row);
   block_row_tapped(row, id);
   return row;
+}
+
+FAR lv_obj_t *block_field(FAR lv_obj_t *parent, uint16_t id,
+                          FAR const char *title, FAR struct block_field_s *f)
+{
+  return block_field_row(parent, id, title, f, BLOCK_FIELD_FLAG);
+}
+
+FAR lv_obj_t *block_form_text(FAR lv_obj_t *parent, uint16_t id,
+                              FAR const char *title, FAR const char *text)
+{
+  FAR lv_obj_t *row = block_field_row(parent, id, title, NULL,
+                                      BLOCK_TEXTROW_FLAG);
+
+  lv_label_set_text(block_form_text_label(row), text);
+  return row;
+}
+
+FAR lv_obj_t *block_form_text_label(FAR lv_obj_t *row)
+{
+  return lv_obj_get_child(lv_obj_get_child(row, 1), 0);
+}
+
+void block_tappable(FAR lv_obj_t *obj, uint16_t id)
+{
+  lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(obj, block_tapped, LV_EVENT_CLICKED,
+                      (FAR void *)(uintptr_t)id);
+}
+
+void block_row_height(FAR lv_obj_t *row, int32_t h)
+{
+  lv_obj_set_height(row, h);
+  lv_obj_set_y(lv_obj_get_child(row, -1), h - 1);   /* Its rule, last */
+}
+
+void block_keep_weights(FAR lv_obj_t *row)
+{
+  lv_obj_add_flag(row, BLOCK_ITEM_FLAG);
+}
+
+void block_row_more(FAR lv_obj_t *row, FAR const char *value)
+{
+  FAR lv_obj_t *arrow;
+
+  block_row_set_value(row, value);
+  arrow = block_label(row, &g_ui_icons_14, UI_ICON_CHEVRON_RIGHT);
+  lv_obj_move_to_index(arrow, 3);         /* Before the rule, the last */
 }
 
 bool block_field_key(FAR struct block_field_s *f, uint8_t action,
@@ -969,12 +1037,16 @@ bool block_field_key(FAR struct block_field_s *f, uint8_t action,
         return true;
 
       case UI_ACT_DELETE:
-        if (f->len > 0)
+
+        /* A whole character, as the text may hold UTF-8 the app gave */
+
+        while (f->len > 0 &&
+               ((uint8_t)f->text[--f->len] & 0xc0) == 0x80)
           {
-            f->text[--f->len] = '\0';
-            block_field_show(f);
           }
 
+        f->text[f->len] = '\0';
+        block_field_show(f);
         return true;
 
       default:
@@ -1225,6 +1297,16 @@ void block_focus(FAR lv_obj_t *item, bool focused)
     }
 
   theme_inverted(item, focused);
+  if (lv_obj_has_flag(item, BLOCK_TEXTROW_FLAG))
+    {
+      /* Its box shows on the inverted row */
+
+      lv_obj_set_style_border_color(lv_obj_get_child(item, 1),
+                                    focused ? lv_color_white() :
+                                    lv_color_black(), 0);
+      return;
+    }
+
   if (lv_obj_has_flag(item, BLOCK_ITEM_FLAG))
     {
       return;                     /* Its texts keep their weights */

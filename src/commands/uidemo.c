@@ -63,6 +63,16 @@
 #define UIDEMO_BUSY     4
 #define UIDEMO_SHEET    5
 #define UIDEMO_CONV     6
+#define UIDEMO_FORM     7         /* Its rows, and the pickers they open */
+#define UIDEMO_PICK     8
+#define UIDEMO_CHOICE   9
+
+#define UIDEMO_ROW_NAME    1
+#define UIDEMO_ROW_REGION  2
+#define UIDEMO_ROW_POWER   3
+#define UIDEMO_ROW_RELAY   4
+#define UIDEMO_ROW_DAY     5
+#define UIDEMO_ROW_TIME    6
 
 /****************************************************************************
  * Private Types
@@ -91,6 +101,15 @@ struct uidemo_s
   pnut_ui_update_request_t update;
   pnut_ui_bubbles_request_t bubbles;
   uint32_t sent;                  /* Bubbles sent from the composer */
+
+  /* The Form's values, as the owner sets them */
+
+  uint8_t region;
+  int64_t power;
+  bool relay;
+  pnut_ui_day_t day;
+  uint32_t minutes;
+  char name[65];
 };
 
 /****************************************************************************
@@ -98,10 +117,18 @@ struct uidemo_s
  ****************************************************************************/
 
 static void uidemo_confirm(FAR struct uidemo_s *d);
+static void uidemo_form(FAR struct uidemo_s *d);
+static void uidemo_choice(FAR struct uidemo_s *d);
+static void uidemo_change(FAR struct uidemo_s *d);
 
 /****************************************************************************
  * Private Data
  ****************************************************************************/
+
+static FAR const char * const g_uidemo_regions[3] =
+{
+  "EU 868", "US 915", "AU 915"
+};
 
 static FAR const char * const g_uidemo_names[] =
 {
@@ -456,6 +483,14 @@ static void uidemo_first(FAR struct uidemo_s *d)
     {
       uidemo_conversation(d);
     }
+  else if (strcmp(d->what, "form") == 0)
+    {
+      uidemo_form(d);
+    }
+  else if (strcmp(d->what, "choice") == 0)
+    {
+      uidemo_choice(d);
+    }
   else if (strcmp(d->what, "detail") == 0)
     {
       uidemo_detail(d);
@@ -478,6 +513,176 @@ static void uidemo_first(FAR struct uidemo_s *d)
       d->confirm = strcmp(d->what, "confirm") == 0;
       uidemo_list(d);
     }
+}
+
+/* The Form (Cat-Form): a row of each kind */
+
+static void uidemo_form_row(FAR struct uidemo_s *d,
+                            FAR pnut_ui_form_row_t *r, uint32_t id)
+{
+  memset(r, 0, sizeof(*r));
+  r->id = id;
+  switch (id)
+    {
+      case UIDEMO_ROW_NAME:
+        r->kind = PNUT_UI_FORM_ROW_KIND_TEXT;
+        strcpy(r->label, "Node name");
+        r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
+        strlcpy(r->value.text, d->name, sizeof(r->value.text));
+        break;
+
+      case UIDEMO_ROW_REGION:
+        r->kind = PNUT_UI_FORM_ROW_KIND_CHOICE;
+        strcpy(r->label, "Region");
+        r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
+        strcpy(r->value.text, g_uidemo_regions[d->region]);
+        break;
+
+      case UIDEMO_ROW_POWER:
+        r->kind = PNUT_UI_FORM_ROW_KIND_VALUE;
+        strcpy(r->label, "Transmit power");
+        r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
+        snprintf(r->value.text, sizeof(r->value.text), "%d dBm",
+                 (int)d->power);
+        break;
+
+      case UIDEMO_ROW_RELAY:
+        r->kind = PNUT_UI_FORM_ROW_KIND_SWITCH;
+        strcpy(r->label, "Relay messages");
+        r->which_value = PNUT_UI_FORM_ROW_ON_TAG;
+        r->value.on = d->relay;
+        break;
+
+      case UIDEMO_ROW_DAY:
+        r->kind = PNUT_UI_FORM_ROW_KIND_DATE;
+        strcpy(r->label, "Day");
+        r->which_value = PNUT_UI_FORM_ROW_DAY_TAG;
+        r->value.day = d->day;
+        break;
+
+      default:
+        r->kind = PNUT_UI_FORM_ROW_KIND_TIME;
+        strcpy(r->label, "Time");
+        r->which_value = PNUT_UI_FORM_ROW_MINUTES_TAG;
+        r->value.minutes = d->minutes;
+        break;
+    }
+}
+
+static void uidemo_form(FAR struct uidemo_s *d)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+  int i;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_FORM;
+  strcpy(in->title, "LoRa");
+  in->which_content = PNUT_UI_SHOW_REQUEST_FORM_TAG;
+  in->content.form.rows_count = 6;
+  for (i = 0; i < 6; i++)
+    {
+      uidemo_form_row(d, &in->content.form.rows[i], i + 1);
+    }
+
+  uidemo_send(d);
+}
+
+/* A row's picker, as a sheet over the Form */
+
+static void uidemo_pick(FAR struct uidemo_s *d, uint32_t row)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+  int i;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_PICK;
+  in->sheet  = true;
+  switch (row)
+    {
+      case UIDEMO_ROW_REGION:
+        strcpy(in->title, "Region");
+        in->which_content = PNUT_UI_SHOW_REQUEST_CHOICE_TAG;
+        in->content.choice.items_count = 3;
+        for (i = 0; i < 3; i++)
+          {
+            in->content.choice.items[i].id = i + 1;
+            strcpy(in->content.choice.items[i].title,
+                   g_uidemo_regions[i]);
+          }
+
+        in->content.choice.chosen = d->region + 1;
+        break;
+
+      case UIDEMO_ROW_POWER:
+        strcpy(in->title, "Transmit power");
+        in->which_content = PNUT_UI_SHOW_REQUEST_NUMBER_TAG;
+        in->content.number.value = d->power;
+        in->content.number.min   = 1;
+        in->content.number.max   = 22;
+        strcpy(in->content.number.unit, "dBm");
+        break;
+
+      case UIDEMO_ROW_DAY:
+        strcpy(in->title, "Day");
+        in->which_content = PNUT_UI_SHOW_REQUEST_DATE_TAG;
+        in->content.date.has_day = true;
+        in->content.date.day = d->day;
+        break;
+
+      case UIDEMO_ROW_TIME:
+        strcpy(in->title, "Time");
+        in->which_content = PNUT_UI_SHOW_REQUEST_TIME_TAG;
+        in->content.time.minutes = d->minutes;
+        break;
+
+      default:
+        return;
+    }
+
+  uidemo_send(d);
+}
+
+/* A picker's answer: the row it was for, replaced */
+
+static void uidemo_picked(FAR struct uidemo_s *d, uint32_t row)
+{
+  memset(&d->update, 0, sizeof(d->update));
+  d->update.screen = UIDEMO_FORM;
+  d->update.which_change = PNUT_UI_UPDATE_REQUEST_FORM_ROW_TAG;
+  uidemo_form_row(d, &d->update.change.form_row, row);
+  uidemo_change(d);
+}
+
+/* Cat-Choice, on its screen */
+
+static void uidemo_choice(FAR struct uidemo_s *d)
+{
+  static FAR const char * const items[3][2] =
+  {
+    { "Quality", "4 greys \xc2\xb7 slowest, cleanest" },
+    { "Balanced", "Greys to read, fast to type" },
+    { "Fast", "Black and white \xc2\xb7 most ghosting" }
+  };
+
+  FAR pnut_ui_show_request_t *in = &d->show;
+  int i;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_CHOICE;
+  strcpy(in->title, "Refresh mode");
+  in->which_content = PNUT_UI_SHOW_REQUEST_CHOICE_TAG;
+  in->content.choice.items_count = 3;
+  for (i = 0; i < 3; i++)
+    {
+      in->content.choice.items[i].id = i + 1;
+      strcpy(in->content.choice.items[i].title, items[i][0]);
+      strcpy(in->content.choice.items[i].detail, items[i][1]);
+    }
+
+  in->content.choice.chosen = 2;
+  strcpy(in->content.choice.note,
+         "A full refresh still cleans up after every 5 page turns.");
+  uidemo_send(d);
 }
 
 static void uidemo_leave(FAR struct uidemo_s *d)
@@ -523,16 +728,51 @@ static void uidemo_input(FAR struct uidemo_s *d,
   static FAR const char * const actions[] =
     {
       "none", "row opened", "option chosen", "middle", "back", "confirmed",
-      "cancelled"
+      "cancelled", "value changed", "choice made", "date chosen",
+      "time set", "value set"
     };
 
   printf("uidemo: screen %u: %s, row %u, option %u\n",
          (unsigned)in->screen,
-         in->action < 7 ? actions[in->action] : "?",
+         in->action < 12 ? actions[in->action] : "?",
          (unsigned)in->row, (unsigned)in->option);
 
   switch (in->action)
     {
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+        if (in->screen == UIDEMO_FORM)
+          {
+            uidemo_pick(d, in->row);
+          }
+        break;
+
+      case PNUT_UI_INPUT_ACTION_VALUE_CHANGED:
+        d->relay = in->value.on;
+        break;
+
+      case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
+        if (in->screen == UIDEMO_PICK && in->row >= 1 && in->row <= 3)
+          {
+            d->region = in->row - 1;
+            uidemo_picked(d, UIDEMO_ROW_REGION);
+          }
+        break;
+
+      case PNUT_UI_INPUT_ACTION_VALUE_SET:
+        d->power = in->value.number;
+        uidemo_picked(d, UIDEMO_ROW_POWER);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
+        d->day = in->value.day;
+        uidemo_picked(d, UIDEMO_ROW_DAY);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_TIME_SET:
+        d->minutes = in->value.minutes;
+        uidemo_picked(d, UIDEMO_ROW_TIME);
+        break;
+
       case PNUT_UI_INPUT_ACTION_BACK:
         uidemo_leave(d);
         break;
@@ -598,7 +838,11 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
         printf("uidemo: text %s, %zu bytes\n",
                item->kind.text.live ? "echoed" : "submitted",
                strlen(item->kind.text.text));
-        if (item->kind.text.live)
+        if (item->kind.text.row != 0)
+          {
+            strlcpy(d->name, item->kind.text.text, sizeof(d->name));
+          }
+        else if (item->kind.text.live)
           {
             uidemo_count(d, item->kind.text.text);
           }
@@ -713,10 +957,12 @@ int main(int argc, FAR char *argv[])
                     strcmp(argv[1], "empty") != 0 &&
                     strcmp(argv[1], "confirm") != 0 &&
                     strcmp(argv[1], "busy") != 0 &&
-                    strcmp(argv[1], "conversation") != 0))
+                    strcmp(argv[1], "conversation") != 0 &&
+                    strcmp(argv[1], "form") != 0 &&
+                    strcmp(argv[1], "choice") != 0))
     {
       fprintf(stderr, "usage: uidemo list|detail|empty|confirm|busy|"
-              "conversation\n");
+              "conversation|form|choice\n");
       return EXIT_FAILURE;
     }
 
@@ -728,6 +974,13 @@ int main(int argc, FAR char *argv[])
     }
 
   d->what         = argv[1];
+  d->power        = 14;
+  d->relay        = true;
+  d->day.year     = 2026;
+  d->day.month    = 9;
+  d->day.day      = 25;
+  d->minutes      = 6 * 60 + 30;
+  strcpy(d->name, "M-7F3A");
   d->module.name  = "uidemo";
   d->module.start = uidemo_start;
   d->module.stop  = uidemo_stopped;

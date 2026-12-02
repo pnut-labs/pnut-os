@@ -91,6 +91,7 @@
 #define UI_T_STAMP_TIME       C_("stamp-time", "%d %s %02d:%02d")
 #define UI_T_STAMP_YEAR       C_("stamp-year", "%d %s %d")
 #define UI_T_DAY              C_("day", "%d %s")
+#define UI_T_DAY_YEAR         C_("day-year", "%s, %d %s %d")
 
 /* A folder's line: FOLDER · 4 APPS */
 
@@ -124,6 +125,33 @@
 
 #define UI_T_OPTIONS_HEAD     _("OPTIONS")
 #define UI_T_CONFIRM_HEAD     _("CONFIRM")
+#define UI_T_CHOICE_HEAD      _("CHOICE")
+
+/* The Number sheet (Cat-Form-Number): its heading, its answer, the range
+ * as its hint when the app gives none, and the keyboard's digits
+ */
+
+#define UI_T_NUMBER_HEAD      _("NUMBER")
+#define UI_T_SET              _("Set")
+#define UI_T_NUMBER_RANGE     _("Whole number, %lld to %lld")
+#define UI_T_LETTERS_TYPE     _("letter keys type digits")
+
+/* The Time sheet's hint (Cat-Time): the keys of the key map's steering */
+
+#define UI_T_TIME_HINT        _("W / S change \xc2\xb7 A / D switch\n" \
+                                "or type the digits")
+
+/* The Date sheet's lines (Cat-Date, -Month, -Year), and its heading's
+ * patterns: a month and its year; the twelve years shown
+ */
+
+#define UI_T_DATE_TAP         _("tap the month to jump")
+#define UI_T_DATE_MONTHS      _("A / D, W / S move \xc2\xb7 " \
+                                "Enter opens the month")
+#define UI_T_DATE_YEARS       _("Or type the year \xc2\xb7 " \
+                                "Enter opens its months")
+#define UI_T_MONTH_YEAR       C_("month-year", "%s %u")
+#define UI_T_YEARS            C_("years", "%u \xe2\x80\x93 %u")
 
 /* Settings (Proto-Settings) */
 
@@ -137,6 +165,10 @@
 
 #define UI_T_LANGUAGE         _("Language")
 #define UI_T_SELECT           _("Select")
+
+/* A Form's own primary action (Cat-Form) */
+
+#define UI_T_CHANGE           _("Change")
 #define UI_T_ENGLISH          "English"
 #define UI_T_LANG_RESTART     _("Restart in %s")
 #define UI_T_LANG_NONE        _("No other language installed")

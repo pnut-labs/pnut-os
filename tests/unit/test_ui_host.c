@@ -68,6 +68,16 @@ static void show_template(FAR struct app_s *app, uint32_t screen, int tmpl)
         strcpy(in.content.list.rows[0].title, "Shopping");
         break;
 
+      case PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM:
+        in.which_content = PNUT_UI_SHOW_REQUEST_FORM_TAG;
+        in.content.form.rows_count = 1;
+        in.content.form.rows[0].id = 1;
+        in.content.form.rows[0].kind = PNUT_UI_FORM_ROW_KIND_SWITCH;
+        strcpy(in.content.form.rows[0].label, "Relay messages");
+        in.content.form.rows[0].which_value = PNUT_UI_FORM_ROW_ON_TAG;
+        in.content.form.rows[0].value.on = true;
+        break;
+
       case PNUT_UI_TEMPLATE_UI_TEMPLATE_DETAIL:
         in.which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
         in.content.detail.items_count = 1;
@@ -189,6 +199,7 @@ static void test_open_named(void **state)
   assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
   w = &g_app.events[0].kind.welcome;
   assert_int_equal(w->level, HOST_LEVEL);
+  assert_int_equal(HOST_LEVEL, 3);        /* Form and the pickers (#139) */
   assert_int_equal(w->display, PNUT_UI_WELCOME_DISPLAY_EPAPER);
   assert_int_equal(w->rows_per_page, 20);
   assert_int_equal(w->rows_kept, 200);
@@ -479,6 +490,11 @@ static void show_none(void)
   show_template(&g_app, 3, PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE);
 }
 
+static void show_form(void)
+{
+  show_template(&g_app, 5, PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM);
+}
+
 static void show_list_app2(void)
 {
   show_template(&g_app2, 4, PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST);
@@ -507,6 +523,15 @@ static void test_show_denied(void **state)
     { 450, NULL },
   };
 
+  static const struct step_s form[] =
+  {
+    { 20, connect_app },
+    { 30, connect_app2 },
+    { 60, open_app },
+    { 200, show_form },
+    { 350, NULL },
+  };
+
   write_manifest(NOTES, "notes", 1, g_list);
   run(steps, 7);
   assert_int_equal(g_app.opened, PNUT_STATUS_OK);
@@ -521,6 +546,12 @@ static void test_show_denied(void **state)
   assert_int_equal(g_app2.replies, 1);
   assert_int_equal(g_app2.status, PNUT_STATUS_DENIED);
   assert_int_equal(g_app2.code, PNUT_UI_ERROR_CODE_NOT_OPEN);
+
+  /* A level 3 template (Form) the manifest does not list */
+
+  run(form, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_DENIED);
+  assert_int_equal(g_app.code, PNUT_UI_ERROR_CODE_NOT_LISTED);
 }
 
 /****************************************************************************

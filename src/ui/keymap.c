@@ -195,6 +195,20 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
     {
       keymap_set(out, s->shift ? UI_ACT_PAGE_PREV : UI_ACT_PAGE_NEXT, true);
     }
+  else if (code >= '0' && code <= '9')
+    {
+      /* A digit, for a picker's (Cat-Time, Cat-Date-Year) */
+
+      out->action = UI_ACT_CHAR;
+      out->ch     = code;
+    }
+  else if (s->alt && keymap_digit(s->layout, lower) != 0)
+    {
+      /* Alt and a letter key: the digit printed on it */
+
+      out->action = UI_ACT_CHAR;
+      out->ch     = keymap_digit(s->layout, lower);
+    }
   else
     {
       keymap_steer(s, lower, out);

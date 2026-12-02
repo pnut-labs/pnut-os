@@ -150,6 +150,101 @@ msgid "Sat"
 msgstr "sam."
 
 #: src/ui/describe.c
+msgctxt "month-long"
+msgid "January"
+msgstr "Janvier"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "February"
+msgstr "Février"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "March"
+msgstr "Mars"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "April"
+msgstr "Avril"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "May"
+msgstr "Mai"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "June"
+msgstr "Juin"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "July"
+msgstr "Juillet"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "August"
+msgstr "Août"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "September"
+msgstr "Septembre"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "October"
+msgstr "Octobre"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "November"
+msgstr "Novembre"
+
+#: src/ui/describe.c
+msgctxt "month-long"
+msgid "December"
+msgstr "Décembre"
+
+#: src/ui/describe.c
+msgctxt "initial-monday"
+msgid "M"
+msgstr "L"
+
+#: src/ui/describe.c
+msgctxt "initial-tuesday"
+msgid "T"
+msgstr "M"
+
+#: src/ui/describe.c
+msgctxt "initial-wednesday"
+msgid "W"
+msgstr "M"
+
+#: src/ui/describe.c
+msgctxt "initial-thursday"
+msgid "T"
+msgstr "J"
+
+#: src/ui/describe.c
+msgctxt "initial-friday"
+msgid "F"
+msgstr "V"
+
+#: src/ui/describe.c
+msgctxt "initial-saturday"
+msgid "S"
+msgstr "S"
+
+#: src/ui/describe.c
+msgctxt "initial-sunday"
+msgid "S"
+msgstr "D"
+
+#: src/ui/describe.c
 msgctxt "month-short"
 msgid "Jan"
 msgstr "janv."
@@ -342,6 +437,11 @@ msgid "%d %s"
 msgstr "%d %s"
 
 #: src/ui/text.h
+msgctxt "day-year"
+msgid "%s, %d %s %d"
+msgstr "%s %d %s %d"
+
+#: src/ui/text.h
 msgid "FOLDER · %u APP"
 msgid_plural "FOLDER · %u APPS"
 msgstr[0] "DOSSIER · %u APPLI"
@@ -423,6 +523,52 @@ msgid "CONFIRM"
 msgstr "CONFIRMER"
 
 #: src/ui/text.h
+msgid "CHOICE"
+msgstr "CHOIX"
+
+#: src/ui/text.h
+msgid "NUMBER"
+msgstr "NOMBRE"
+
+#: src/ui/text.h
+msgid "Set"
+msgstr "Régler"
+
+#: src/ui/text.h
+msgid "Whole number, %lld to %lld"
+msgstr "Nombre entier, de %lld à %lld"
+
+#: src/ui/text.h
+msgid "letter keys type digits"
+msgstr "les touches lettres tapent des chiffres"
+
+#: src/ui/text.h
+msgid "W / S change · A / D switch\nor type the digits"
+msgstr "W / S modifie · A / D passe\nou tapez les chiffres"
+
+#: src/ui/text.h
+msgid "tap the month to jump"
+msgstr "touchez le mois pour sauter"
+
+#: src/ui/text.h
+msgid "A / D, W / S move · Enter opens the month"
+msgstr "A / D, W / S déplace · Entrée ouvre le mois"
+
+#: src/ui/text.h
+msgid "Or type the year · Enter opens its months"
+msgstr "Ou tapez l’année · Entrée ouvre ses mois"
+
+#: src/ui/text.h
+msgctxt "month-year"
+msgid "%s %u"
+msgstr "%s %u"
+
+#: src/ui/text.h
+msgctxt "years"
+msgid "%u – %u"
+msgstr "%u – %u"
+
+#: src/ui/text.h
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
@@ -435,8 +581,14 @@ msgid "Language"
 msgstr "Langue"
 
 #: src/ui/text.h
+#: src/ui/tpl_choice.c
 msgid "Select"
 msgstr "Choisir"
+
+#: src/ui/text.h
+#: src/ui/tpl_form.c
+msgid "Change"
+msgstr "Modifier"
 
 #: src/ui/text.h
 msgid "Restart in %s"

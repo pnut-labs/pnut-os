@@ -88,6 +88,7 @@ struct keymap_state_s
   bool alt;
   bool find;
   bool typing;
+  FAR const char *layout;         /* The keyboard's (Board's), or NULL */
 };
 
 struct keymap_result_s

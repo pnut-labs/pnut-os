@@ -396,6 +396,7 @@ FAR lv_group_t *input_group(FAR struct input_s *in)
 void input_set_layout(FAR struct input_s *in, FAR const char *layout)
 {
   strlcpy(in->layout, layout != NULL ? layout : "", sizeof(in->layout));
+  in->state.layout = in->layout[0] != '\0' ? in->layout : NULL;
 }
 
 FAR const char *input_layout(FAR struct input_s *in)

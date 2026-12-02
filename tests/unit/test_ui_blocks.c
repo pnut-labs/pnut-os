@@ -222,6 +222,21 @@ static void test_blocks_tile_fits(void **state)
                    lv_font_get_line_height(&g_ui_sans_11));
 }
 
+/* A taller row's rule at its foot (Cat-Choice's 52 px rows), not across
+ * its detail
+ */
+
+static void test_blocks_row_height(void **state)
+{
+  lv_obj_t *scr = start();
+  lv_obj_t *row;
+
+  row = block_row(scr, 1, NULL, "Quality", "4 greys");
+  block_row_height(row, 52);
+  assert_int_equal(lv_obj_get_style_height(row, 0), 52);
+  assert_int_equal(lv_obj_get_style_y(lv_obj_get_child(row, -1), 0), 51);
+}
+
 static void test_blocks_softkeys_tapped(void **state)
 {
   lv_obj_t *scr = start();
@@ -321,6 +336,18 @@ static void test_blocks_field(void **state)
 
   assert_true(block_field_key(&f, UI_ACT_DELETE, 0));
   assert_int_equal(f.len, 0);
+
+  /* A text the app gave in UTF-8 (a Form's, #139): Delete takes a whole
+   * character, never half of one
+   */
+
+  strcpy(f.text, "Zo\xc5\xbc");          /* "Zoż" */
+  f.len = strlen(f.text);
+  assert_true(block_field_key(&f, UI_ACT_DELETE, 0));
+  assert_string_equal(f.text, "Zo");
+  assert_int_equal(f.len, 2);
+  f.text[0] = '\0';
+  f.len = 0;
 
   /* Steering is not the field's */
 
@@ -577,6 +604,7 @@ int main(void)
     cmocka_unit_test(test_blocks_list),
     cmocka_unit_test(test_blocks_softkeys_tapped),
     cmocka_unit_test(test_blocks_tile_fits),
+    cmocka_unit_test(test_blocks_row_height),
   };
 
   return cmocka_run_group_tests_name("ui_blocks", tests, NULL, NULL);

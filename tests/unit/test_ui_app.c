@@ -1614,7 +1614,8 @@ static void look_replaced(void)
 {
   FAR struct app_scr_s *st = ui_top(&g_ui)->state;
 
-  g_replaced = st->sheet.screen == SHEET + 1 && st->sheet.busy;
+  g_replaced = st->sheet.screen == SHEET + 1 &&
+               st->sheet.kind == APP_SHEET_BUSY;
 }
 
 static void update_screen_middle(void)

@@ -89,6 +89,24 @@ size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
 size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size);
 size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size);
 
+/* A day of the calendar, its weekday worked out: "Fri, 25 Sep 2026" */
+
+size_t describe_day(unsigned int year, unsigned int month, unsigned int day,
+                    FAR char *buf, size_t size);
+
+/* A month's name (0 January), short or full; a weekday's initial, 0
+ * Monday to 6 Sunday; the days a month has
+ */
+
+FAR const char *describe_month_name(int mon, bool full);
+FAR const char *describe_initial(int i);
+unsigned int describe_days_in(unsigned int year, unsigned int month);
+
+/* A day's weekday, 0 Sunday to 6 Saturday (the Gregorian calendar) */
+
+int describe_weekday_of(unsigned int year, unsigned int month,
+                        unsigned int day);
+
 /* When something was, against now: its clock today ("13:55"), its day
  * and clock this year ("14 Nov 18:20"), its date before ("3 Mar 2025")
  */
