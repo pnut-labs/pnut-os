@@ -45,12 +45,12 @@ struct call_ops_s
 {
   /* A command on the AT channel, done called with its result as for
    * at_command(): zero (OK), or a negated errno value when it cannot be
-   * queued
+   * queued.  flags: AT_SECRET for one never logged, or zero.
    */
 
   CODE int (*command)(FAR void *arg, FAR const char *command,
                       FAR const char *prefix, uint32_t timeout,
-                      at_done_t done, FAR void *done_arg);
+                      uint8_t flags, at_done_t done, FAR void *done_arg);
 
   /* The call changed: msg is what the call topic is to say */
 

@@ -278,8 +278,8 @@ message TelephonyMuteRequest {
 
 message TelephonyTonesRequest {
   uint32 id = 1;                  // As TelephonyCallRequest's
-  string tones = 2 [(nanopb).max_size = 33];  // 0-9, '*', '#', A-D; up
-                                              // to 32
+  string tones = 2 [(nanopb).max_size = 33,   // 0-9, '*', '#', A-D; up
+                    (pnut.sensitive) = true];  // to 32.  May be a PIN
 }
 
 message TelephonyCallInfoRequest {

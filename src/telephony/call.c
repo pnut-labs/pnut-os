@@ -60,9 +60,9 @@ static uint64_t call_now(void)
  * Name: call_send
  ****************************************************************************/
 
-static int call_send(FAR struct call_s *call, FAR const char *command,
-                     FAR const char *prefix, uint32_t timeout,
-                     at_done_t done)
+static int call_sendf(FAR struct call_s *call, FAR const char *command,
+                      FAR const char *prefix, uint32_t timeout,
+                      uint8_t flags, at_done_t done)
 {
   if (!call->ready)
     {
@@ -70,7 +70,15 @@ static int call_send(FAR struct call_s *call, FAR const char *command,
     }
 
   return call->ops->command(call->arg, command, prefix,
-                            timeout > 0 ? timeout : AT_TIMEOUT, done, call);
+                            timeout > 0 ? timeout : AT_TIMEOUT, flags, done,
+                            call);
+}
+
+static int call_send(FAR struct call_s *call, FAR const char *command,
+                     FAR const char *prefix, uint32_t timeout,
+                     at_done_t done)
+{
+  return call_sendf(call, command, prefix, timeout, 0, done);
 }
 
 /****************************************************************************
@@ -733,7 +741,7 @@ static void call_muted(FAR void *arg, int result, FAR const char *reply)
  *
  * Description:
  *   The next tone waiting, one command each (3GPP 27.007's AT+VTS takes
- *   one).  Tones are never logged above debug: they may be a PIN.
+ *   one).  Tones are never logged: they may be a PIN.
  *
  ****************************************************************************/
 
@@ -750,7 +758,7 @@ static void call_tone_next(FAR struct call_s *call)
 
   snprintf(cmd, sizeof(cmd), "AT+VTS=%c", call->tones[0]);
   memmove(call->tones, call->tones + 1, strlen(call->tones));
-  if (call_send(call, cmd, NULL, 0, call_toned) < 0)
+  if (call_sendf(call, cmd, NULL, 0, AT_SECRET, call_toned) < 0)
     {
       pnut_log(call->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": tones dropped, the modem busy", call->call.id);

@@ -3886,7 +3886,8 @@ static const struct at_ops_s g_tel_at_ops =
 
 static int tel_call_command(FAR void *arg, FAR const char *command,
                             FAR const char *prefix, uint32_t timeout,
-                            at_done_t done, FAR void *done_arg)
+                            uint8_t flags, at_done_t done,
+                            FAR void *done_arg)
 {
   FAR struct telephony_s *tel = arg;
   int ret;
@@ -3901,7 +3902,8 @@ static int tel_call_command(FAR void *arg, FAR const char *command,
    * book is read: no call waits for it.
    */
 
-  ret = at_command(&tel->at, command, prefix, timeout, 0, done, done_arg);
+  ret = at_command(&tel->at, command, prefix, timeout, flags, done,
+                   done_arg);
   if (strncmp(command, "AT+CLIP", 7) != 0)
     {
       data_yield(&tel->data);

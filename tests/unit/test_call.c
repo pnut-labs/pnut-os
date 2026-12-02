@@ -53,6 +53,7 @@ struct call_test_s
   char cmds[T_CMDS][64];
   at_done_t dones[T_CMDS];
   FAR void *args[T_CMDS];
+  uint8_t flags[T_CMDS];
   int ncmds;
   bool full;                      /* The AT queue takes nothing */
 
@@ -70,7 +71,8 @@ struct call_test_s
 
 static int call_test_command(FAR void *arg, FAR const char *command,
                              FAR const char *prefix, uint32_t timeout,
-                             at_done_t done, FAR void *done_arg)
+                             uint8_t flags, at_done_t done,
+                             FAR void *done_arg)
 {
   FAR struct call_test_s *t = arg;
 
@@ -84,6 +86,7 @@ static int call_test_command(FAR void *arg, FAR const char *command,
   strlcpy(t->cmds[t->ncmds], command, sizeof(t->cmds[0]));
   t->dones[t->ncmds] = done;
   t->args[t->ncmds]  = done_arg;
+  t->flags[t->ncmds] = flags;
   t->ncmds++;
   return 0;
 }
@@ -140,12 +143,18 @@ static void call_test_answer(FAR struct call_test_s *t, FAR const char *cmd,
 
   assert_true(t->ncmds > 0);
   assert_string_equal(t->cmds[0], cmd);
+
+  /* Tones may be a PIN: never logged.  Nothing else is secret */
+
+  assert_int_equal(t->flags[0],
+                   strncmp(cmd, "AT+VTS", 6) == 0 ? AT_SECRET : 0);
   done = t->dones[0];
   arg  = t->args[0];
   t->ncmds--;
   memmove(t->cmds[0], t->cmds[1], t->ncmds * sizeof(t->cmds[0]));
   memmove(&t->dones[0], &t->dones[1], t->ncmds * sizeof(t->dones[0]));
   memmove(&t->args[0], &t->args[1], t->ncmds * sizeof(t->args[0]));
+  memmove(&t->flags[0], &t->flags[1], t->ncmds * sizeof(t->flags[0]));
   done(arg, result, reply);
 }
 
