@@ -10,6 +10,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <dirent.h>
 #include <errno.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -565,6 +566,65 @@ static void restart_timeout(FAR struct pnut_loop_s *loop,
   pnut_loop_stop(loop, 0);
 }
 
+/* A directory the test made, and all it holds, gone: one entry at a time,
+ * the directory read again after each, as the simulator (where this test
+ * also runs) has no shell for "rm -rf" and need not keep a directory's
+ * reading steady while it changes
+ */
+
+static int tree_gone(FAR const char *dir)
+{
+  FAR struct dirent *d;
+  FAR DIR *dp;
+  struct stat st;
+  char path[384];
+  bool found;
+
+  do
+    {
+      dp = opendir(dir);
+      if (dp == NULL)
+        {
+          return -1;
+        }
+
+      found = false;
+      while ((d = readdir(dp)) != NULL)
+        {
+          if (strcmp(d->d_name, ".") != 0 && strcmp(d->d_name, "..") != 0)
+            {
+              found = snprintf(path, sizeof(path), "%s/%s", dir,
+                               d->d_name) < (int)sizeof(path);
+              break;
+            }
+        }
+
+      closedir(dp);
+      if (d != NULL && !found)
+        {
+          return -1;                      /* A name too long for path */
+        }
+
+      if (found)
+        {
+          if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+            {
+              if (tree_gone(path) < 0)
+                {
+                  return -1;
+                }
+            }
+          else if (unlink(path) < 0)
+            {
+              return -1;
+            }
+        }
+    }
+  while (found);
+
+  return rmdir(dir);
+}
+
 /* Run Power, which may restart, with a program asking it to: how long the
  * loop ran, in ms; the loop given up after stop ms
  */
@@ -577,7 +637,6 @@ static uint64_t run_restart(FAR struct restart_s *r, bool can,
   struct power_config_s config;
   FAR struct pnut_loop_s *loop;
   char dir[64];
-  char cmd[96];
   uint64_t start;
 
   assert_non_null(power);
@@ -616,8 +675,7 @@ static uint64_t run_restart(FAR struct restart_s *r, bool can,
   pnut_loop_destroy(loop);
   free(power);
   r->power = NULL;
-  snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
-  assert_int_equal(system(cmd), 0);
+  assert_int_equal(tree_gone(dir), 0);
   return start;
 }
 
