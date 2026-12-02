@@ -189,7 +189,7 @@ static void app_softkeys(FAR struct screen_s *s)
 {
   FAR struct app_scr_s *st = app_state(s);
   FAR const char *middle = st->middle[0] != '\0' ? st->middle :
-                           st->tpl != NULL ? st->tpl->middle : "";
+                           st->tpl != NULL ? _(st->tpl->middle) : "";
 
   if (st->keys != NULL)
     {

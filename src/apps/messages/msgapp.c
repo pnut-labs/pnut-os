@@ -245,17 +245,18 @@ static void msgapp_show_inbox(FAR struct msgapp_s *d)
 
   memset(in, 0, sizeof(*in));
   in->screen = MSGAPP_INBOX;
-  strlcpy(in->title, "Messages", sizeof(in->title));
+  strlcpy(in->title, _("Messages"), sizeof(in->title));
   d->screen = MSGAPP_INBOX;
 
   if (d->nconvs == 0)
     {
       in->middle_off = true;
       in->which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
-      strlcpy(in->content.empty.heading, "No messages",
+      strlcpy(in->content.empty.heading, _("No messages"),
               sizeof(in->content.empty.heading));
-      strlcpy(in->content.empty.text, "Messages that come by SMS show "
-              "here.", sizeof(in->content.empty.text));
+      strlcpy(in->content.empty.text,
+              _("Messages that come by SMS show here."),
+              sizeof(in->content.empty.text));
       strlcpy(in->content.empty.icon, "messages",
               sizeof(in->content.empty.icon));
       msgapp_show(d);
@@ -265,10 +266,11 @@ static void msgapp_show_inbox(FAR struct msgapp_s *d)
 
   in->options_count = 2;
   in->options[0].id = MSGAPP_OPT_READ;
-  strlcpy(in->options[0].label, "Mark read", sizeof(in->options[0].label));
+  strlcpy(in->options[0].label, _("Mark read"),
+          sizeof(in->options[0].label));
   strlcpy(in->options[0].letter, "r", sizeof(in->options[0].letter));
   in->options[1].id = MSGAPP_OPT_DELETE;
-  strlcpy(in->options[1].label, "Delete conversation",
+  strlcpy(in->options[1].label, _("Delete conversation"),
           sizeof(in->options[1].label));
   strlcpy(in->options[1].letter, "x", sizeof(in->options[1].letter));
 
@@ -467,10 +469,10 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
   memset(in, 0, sizeof(*in));
   in->screen = MSGAPP_THREAD;
   strlcpy(in->title, d->thread.peer, sizeof(in->title));
-  strlcpy(in->middle, "Send", sizeof(in->middle));
+  strlcpy(in->middle, _("Send"), sizeof(in->middle));
   in->options_count = 1;
   in->options[0].id = MSGAPP_OPT_REMOVE;
-  strlcpy(in->options[0].label, "Delete message",
+  strlcpy(in->options[0].label, _("Delete message"),
           sizeof(in->options[0].label));
   strlcpy(in->options[0].letter, "x", sizeof(in->options[0].letter));
   in->which_content = PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG;
@@ -485,8 +487,9 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
   c->bubbles_count = d->ngot;
   c->more = d->more;
   c->has_field = true;
-  strlcpy(c->field.placeholder, "Message", sizeof(c->field.placeholder));
-  strlcpy(c->field.via, "SMS", sizeof(c->field.via));
+  strlcpy(c->field.placeholder, _("Message"),
+          sizeof(c->field.placeholder));
+  strlcpy(c->field.via, _("SMS"), sizeof(c->field.via));
   strlcpy(c->field.via_icon, "messages", sizeof(c->field.via_icon));
   c->field.live = true;
   msgapp_sms_count("", c->field.hint, sizeof(c->field.hint));
@@ -679,7 +682,7 @@ static void msgapp_confirm(FAR struct msgapp_s *d, uint32_t option,
           sizeof(in->content.confirm.question));
   strlcpy(in->content.confirm.detail, detail,
           sizeof(in->content.confirm.detail));
-  strlcpy(in->content.confirm.confirm, "Delete",
+  strlcpy(in->content.confirm.confirm, _("Delete"),
           sizeof(in->content.confirm.confirm));
   msgapp_show(d);
 }
@@ -748,7 +751,7 @@ static void msgapp_sent(FAR struct pnut_messages_client_s *client,
     {
       msgapp_log(d, PNUT_LOG_WARNING, "send", status);
       d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
-      strlcpy(d->update.change.hint, "Not sent",
+      strlcpy(d->update.change.hint, _("Not sent"),
               sizeof(d->update.change.hint));
       msgapp_change(d);
       return;
@@ -848,10 +851,13 @@ static void msgapp_input(FAR struct msgapp_s *d,
             c = &d->convs[in->row - 1];
             if (in->option == MSGAPP_OPT_DELETE)
               {
-                snprintf(line, sizeof(line), "All %lu messages are removed"
-                         " from this phone.", (unsigned long)c->count);
+                snprintf(line, sizeof(line),
+                         NG_("%lu message is removed from this phone.",
+                             "All %lu messages are removed from this "
+                             "phone.", c->count),
+                         (unsigned long)c->count);
                 msgapp_confirm(d, MSGAPP_OPT_DELETE, c->id,
-                               "Delete this conversation?", line);
+                               _("Delete this conversation?"), line);
               }
             else if (in->option == MSGAPP_OPT_READ)
               {
@@ -864,8 +870,8 @@ static void msgapp_input(FAR struct msgapp_s *d,
                  in->option == MSGAPP_OPT_REMOVE && in->row != 0)
           {
             msgapp_confirm(d, MSGAPP_OPT_REMOVE, in->row,
-                           "Delete this message?",
-                           "It is removed from this phone.");
+                           _("Delete this message?"),
+                           _("It is removed from this phone."));
           }
 
         break;

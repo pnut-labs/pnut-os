@@ -18,6 +18,7 @@
 
 #include <nuttx/config.h>
 
+#include <libintl.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -45,6 +46,10 @@ int main(int argc, FAR char *argv[])
     }
 
   msgapp_init(d);
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  textdomain(MSGAPP_ID);          /* An app's own domain (RFC 0037) */
+#endif
+
   pnut_loop_defaults(&config);
   config.name    = MSGAPP_ID;
   config.workers = 0;

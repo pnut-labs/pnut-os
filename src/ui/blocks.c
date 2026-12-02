@@ -603,10 +603,50 @@ FAR lv_obj_t *block_pages(FAR lv_obj_t *scr, uint16_t page,
   return row;
 }
 
+/* A tile's name in the largest font it fits in, bold when focused if it
+ * fits so: a translation may be longer than the English (#88:
+ * "Przypomnienia").  Both fonts are chosen once, from the text as given
+ * (LVGL's ellipsis rewrites a label's text), and kept in the label's user
+ * data: the focused one's index, then the other's.  One too long even in
+ * the smallest is cut with an ellipsis, on one line.
+ */
+
+static FAR const lv_font_t * const g_block_tile_fonts[3] =
+{
+  &g_ui_sans_bold_12, &g_ui_sans_12, &g_ui_sans_11
+};
+
+static uintptr_t block_tile_fit(FAR const char *text, int first)
+{
+  int i;
+
+  for (i = first; i < 2; i++)
+    {
+      if (lv_text_get_width(text, strlen(text), g_block_tile_fonts[i],
+                            0) <= BLOCK_TILE_TEXT_W)
+        {
+          break;
+        }
+    }
+
+  return (uintptr_t)i;
+}
+
+static void block_tile_name(FAR lv_obj_t *name, bool focused)
+{
+  uintptr_t fits = (uintptr_t)lv_obj_get_user_data(name);
+  FAR const lv_font_t *font;
+
+  font = g_block_tile_fonts[focused ? fits >> 4 : fits & 15];
+  lv_obj_set_style_text_font(name, font, 0);
+  lv_obj_set_height(name, lv_font_get_line_height(font));
+}
+
 FAR lv_obj_t *block_tile(FAR lv_obj_t *parent, uint16_t id,
                          FAR const char *icon, FAR const char *name)
 {
   FAR lv_obj_t *tile = lv_obj_create(parent);
+  FAR lv_obj_t *label;
 
   theme_box(tile);
   lv_obj_set_user_data(tile, (FAR void *)(uintptr_t)id);
@@ -615,7 +655,13 @@ FAR lv_obj_t *block_tile(FAR lv_obj_t *parent, uint16_t id,
                         LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(tile, 4, 0);
   block_label(tile, &g_ui_icons_20, icon);
-  block_label(tile, &g_ui_sans_12, name);
+  label = block_label(tile, &g_ui_sans_12, name);
+  lv_obj_set_user_data(label, (FAR void *)(block_tile_fit(name, 0) << 4 |
+                                           block_tile_fit(name, 1)));
+  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+  lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(label, BLOCK_TILE_TEXT_W);
+  block_tile_name(label, false);
   lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(tile, block_tapped, LV_EVENT_CLICKED,
                       (FAR void *)(uintptr_t)id);
@@ -1198,8 +1244,7 @@ void block_focus(FAR lv_obj_t *item, bool focused)
   name = lv_obj_get_child(item, 1);
   if (name != NULL)
     {
-      lv_obj_set_style_text_font(name, focused ? &g_ui_sans_bold_12 :
-                                                 &g_ui_sans_12, 0);
+      block_tile_name(name, focused);
     }
 }
 

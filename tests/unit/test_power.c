@@ -33,6 +33,7 @@
 #include "board.h"
 #include "pnut_internal.h"
 #include "power.h"
+#include "pnut/power.pnut.h"
 #include "pnut/power.topics.h"
 
 /****************************************************************************
@@ -459,6 +460,227 @@ static void test_power_halt(void **state)
   took = run_halt(&battery, &h);
   assert_int_equal(h.calls, 1);
   assert_true(took < TEST_INTERVAL * TEST_READS + 100);
+}
+
+/* Restart (RFC 0037): asked by the program the caller's identity names */
+
+struct restart_s
+{
+  struct pnut_module_s module;    /* First: the asking program */
+  FAR const char *program;        /* Who asks; NULL: who cannot tell */
+  int halt_ret;                   /* What halt returns */
+  struct pnut_power_client_s client;
+  bool asked;
+  int status;                     /* The answer's, -1 before it */
+  int halts;                      /* halt's calls */
+  bool restarts;                  /* The program stopped to restart */
+  FAR struct power_s *power;
+};
+
+static int restart_who(FAR void *arg, pid_t pid, FAR const char **programp)
+{
+  FAR struct restart_s *r = arg;
+
+  if (r->program == NULL)
+    {
+      return -EAGAIN;
+    }
+
+  *programp = r->program;
+  return 0;
+}
+
+static void restart_halted(FAR struct pnut_loop_s *loop,
+                           FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+
+  /* Not until this program stops for it */
+
+  assert_false(power_wants_restart(r->power));
+  power_halted(r->power, 0);
+}
+
+static int restart_halt(FAR void *arg, uint32_t wait,
+                        FAR struct power_s *power)
+{
+  FAR struct restart_s *r = arg;
+
+  r->halts++;
+  if (r->halt_ret < 0)
+    {
+      return r->halt_ret;
+    }
+
+  assert_int_equal(pnut_timer_start(power->module.loop, 100, 0,
+                                    restart_halted, r, NULL), 0);
+  return 0;
+}
+
+static void restart_done(FAR struct pnut_power_client_s *client,
+                         int status, FAR const pnut_power_reply_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+
+  r->status = status;
+}
+
+static void restart_connected(FAR struct pnut_power_client_s *client,
+                              bool connected, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+  pnut_power_restart_request_t req;
+
+  if (connected && !r->asked)
+    {
+      memset(&req, 0, sizeof(req));
+      r->asked = true;
+      assert_int_equal(pnut_power_restart(&r->client, &req, 1000,
+                                          restart_done, r), 0);
+    }
+}
+
+static int restart_start(FAR struct pnut_module_s *module,
+                         FAR struct pnut_loop_s *loop)
+{
+  FAR struct restart_s *r = (FAR struct restart_s *)module;
+
+  pnut_module_ready(module);
+  return pnut_power_connect(loop, POWER_SERVICE, restart_connected, r,
+                            &r->client);
+}
+
+static void restart_stop(FAR struct pnut_module_s *module,
+                         FAR struct pnut_loop_s *loop)
+{
+  FAR struct restart_s *r = (FAR struct restart_s *)module;
+
+  pnut_power_disconnect(&r->client);
+}
+
+static void restart_timeout(FAR struct pnut_loop_s *loop,
+                            FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  pnut_loop_stop(loop, 0);
+}
+
+/* Run Power, which may restart, with a program asking it to: how long the
+ * loop ran, in ms; the loop given up after stop ms
+ */
+
+static uint64_t run_restart(FAR struct restart_s *r, bool can,
+                            uint32_t stop)
+{
+  FAR struct power_s *power = calloc(1, sizeof(*power));
+  struct pnut_loop_config_s lconfig;
+  struct power_config_s config;
+  FAR struct pnut_loop_s *loop;
+  char dir[64];
+  char cmd[96];
+  uint64_t start;
+
+  assert_non_null(power);
+  snprintf(dir, sizeof(dir), "/tmp/pnut-power-%d", (int)getpid());
+  assert_int_equal(mkdir(dir, 0700), 0);
+
+  memset(&config, 0, sizeof(config));
+  config.restart   = can;
+  config.who       = restart_who;
+  config.identity  = r;
+  config.halt      = restart_halt;
+  config.halt_arg  = r;
+  config.halt_wait = 1234;
+  power_init(power, &config);
+  r->power  = power;
+  r->status = -1;
+
+  memset(&r->module, 0, sizeof(r->module));
+  r->module.name  = "asker";
+  r->module.start = restart_start;
+  r->module.stop  = restart_stop;
+
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+  assert_int_equal(pnut_module_add(loop, &power->module), 0);
+  assert_int_equal(pnut_module_add(loop, &r->module), 0);
+  assert_int_equal(pnut_timer_start(loop, stop, 0, restart_timeout, NULL,
+                                    NULL), 0);
+  start = pnut_now();
+  assert_int_equal(pnut_loop_run(loop), 0);
+  start = pnut_now() - start;
+
+  assert_false(power_wants_off(power));
+  r->restarts = power_wants_restart(power);
+  pnut_loop_destroy(loop);
+  free(power);
+  r->power = NULL;
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+  assert_int_equal(system(cmd), 0);
+  return start;
+}
+
+static void test_power_restart(void **state)
+{
+  struct restart_s r;
+  uint64_t took;
+
+  /* The system UI asks: answered, then the others stop, then this
+   * program, to restart
+   */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "ui";
+  took = run_restart(&r, true, 2000);
+  assert_int_equal(r.status, PNUT_STATUS_OK);
+  assert_int_equal(r.halts, 1);
+  assert_true(r.restarts);
+  assert_true(took >= 100);
+  assert_true(took < 1500);
+
+  /* The others cannot be asked to stop: at once */
+
+  memset(&r, 0, sizeof(r));
+  r.program  = "ui";
+  r.halt_ret = -ENOTCONN;
+  took = run_restart(&r, true, 2000);
+  assert_int_equal(r.halts, 1);
+  assert_true(r.restarts);
+  assert_true(took < 1500);
+}
+
+static void test_power_restart_refused(void **state)
+{
+  struct restart_s r;
+  uint64_t took;
+
+  /* Another program: refused, and nothing stops */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "telephony";
+  took = run_restart(&r, true, 300);
+  assert_int_equal(r.status, PNUT_STATUS_DENIED);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
+  assert_true(took >= 300);
+
+  /* Who asked not known yet: try again later */
+
+  memset(&r, 0, sizeof(r));
+  run_restart(&r, true, 300);
+  assert_int_equal(r.status, PNUT_STATUS_UNAVAILABLE);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
+
+  /* A device that cannot restart serves no Restart */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "ui";
+  run_restart(&r, false, 300);
+  assert_int_not_equal(r.status, PNUT_STATUS_OK);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
 }
 
 /* A reading over the cutoff starts the count again */
@@ -890,6 +1112,8 @@ int main(void)
   {
     cmocka_unit_test(test_power_cutoff),
     cmocka_unit_test(test_power_halt),
+    cmocka_unit_test(test_power_restart),
+    cmocka_unit_test(test_power_restart_refused),
     cmocka_unit_test(test_power_dip),
     cmocka_unit_test(test_power_external),
     cmocka_unit_test(test_power_external_arrives),

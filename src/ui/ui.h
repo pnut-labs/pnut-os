@@ -20,11 +20,13 @@
 #include <lvgl/lvgl.h>
 
 #include <pnut/compiler.h>
+#include <pnut/language.h>
 #include <pnut/loop.h>
 #include <pnut/module.h>
 #include <pnut/timer.h>
 
 #include "pnut/board.pnut.h"
+#include "pnut/power.pnut.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/wifi.pnut.h"
 
@@ -46,6 +48,12 @@
  * short texts (titles, lines, labels, values, up to 64 bytes), four at
  * once; the long one (a line of up to 192 bytes)
  */
+
+/* The system UI's catalogues' domain (RFC 0017): pnut-ui.mo in a
+ * language pack
+ */
+
+#define UI_DOMAIN      "pnut-ui"
 
 /* The apps' timings (RFC 0037), in milliseconds, the defaults of
  * struct ui_times_s
@@ -130,6 +138,10 @@ struct ui_config_s
   /* The apps' timings; who 0: all the defaults */
 
   struct ui_times_s times;
+
+  /* The language packs' slot (#88); NULL: PNUT_LANGUAGE_DIR */
+
+  FAR const char *locale;
 };
 
 /* The system UI (RFC 0019): its screens, on LVGL, on the program's loop.
@@ -169,6 +181,16 @@ struct ui_s
   bool wifi_open;
   struct pnut_telephony_client_s tel;   /* The SIM PIN screen's */
   bool tel_open;
+  struct pnut_power_client_s power;     /* Settings › Language's */
+  bool power_open;
+
+  /* A language chosen, Power asked to restart: the choice to put back if
+   * it cannot, whichever screen is shown then (RFC 0037: the device never
+   * runs with a change saved but not in effect)
+   */
+
+  bool restarting;
+  char lang_back[PNUT_LANGUAGE_MAX];
   bool pin_skipped;               /* Skipped until the SIM asks anew */
   struct host_s host;             /* Apps' connections */
   bool host_open;
@@ -231,6 +253,7 @@ extern const struct screen_class_s g_scr_settings;
 extern const struct screen_class_s g_scr_wifi;
 extern const struct screen_class_s g_scr_join;
 extern const struct screen_class_s g_scr_cell;
+extern const struct screen_class_s g_scr_language; /* scr_language.c */
 extern const struct screen_class_s g_scr_pin;
 extern const struct screen_class_s g_scr_app;     /* An app's (app.c) */
 extern const struct screen_class_s g_scr_opening; /* scr_opening.c */
@@ -323,6 +346,17 @@ FAR struct screen_s *ui_find(FAR struct ui_s *ui, uint32_t serial);
 
 FAR struct pnut_wifi_client_s *ui_wifi(FAR struct ui_s *ui);
 FAR struct pnut_telephony_client_s *ui_telephony(FAR struct ui_s *ui);
+FAR struct pnut_power_client_s *ui_power(FAR struct ui_s *ui);
+
+/* The language packs' slot */
+
+FAR const char *ui_locale(FAR struct ui_s *ui);
+
+/* The name of the language in use, in itself: English, or the pack's
+ * (scr_language.c)
+ */
+
+void ui_language_name(FAR struct ui_s *ui, FAR char *name, size_t size);
 
 /* Whether a text field of the screen has the keys (letters type): kept
  * with the screen, and given back to it when it is on top again

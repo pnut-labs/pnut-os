@@ -166,11 +166,12 @@ static int system_ready(FAR void *arg)
   return firmware_confirm(&states->module);
 }
 
-/* Power stops the other programs before it powers the device off: through
- * Service states, which asks NxInit, and tells it once they have stopped
+/* Power stops the other programs before it powers the device off or
+ * restarts it: through Service states, which asks NxInit, and tells it once
+ * they have stopped
  */
 
-#ifdef CONFIG_BOARDCTL_POWEROFF
+#if defined(CONFIG_BOARDCTL_POWEROFF) || defined(CONFIG_BOARDCTL_RESET)
 static void system_halted(FAR void *arg, int running)
 {
   power_halted(arg, running);
@@ -201,6 +202,21 @@ static void system_power_off(void)
 }
 #endif
 
+/* The same, to restart the device (RFC 0037: a change of language) */
+
+#ifdef CONFIG_BOARDCTL_RESET
+static void system_restart(void)
+{
+  int ret;
+
+  sync();
+
+  ret = boardctl(BOARDIOC_RESET, 0);
+  syslog(LOG_ERR, "cannot restart: %d\n",
+         ret < 0 ? -errno : ret);
+}
+#endif
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -224,6 +240,7 @@ int main(int argc, FAR char *argv[])
   FAR struct logs_s *logs;
   FAR struct pnut_loop_s *loop;
   bool alarms_ok;
+  bool restart;
   bool off;
   int ret;
 
@@ -396,9 +413,16 @@ int main(int argc, FAR char *argv[])
   pconfig.interval  = CONFIG_PNUT_POWER_INTERVAL;
   pconfig.reads     = CONFIG_PNUT_POWER_READS;
   pconfig.board     = BOARD_SERVICE;
+#endif
+#if defined(CONFIG_BOARDCTL_POWEROFF) || defined(CONFIG_BOARDCTL_RESET)
   pconfig.halt      = system_halt;
   pconfig.halt_arg  = states;
   pconfig.halt_wait = CONFIG_PNUT_POWER_HALT_WAIT;
+#endif
+#ifdef CONFIG_BOARDCTL_RESET
+  pconfig.restart   = true;
+  pconfig.who       = system_who;
+  pconfig.identity  = states;
 #endif
   pconfig.measure  = system_measure;
 #ifdef CONFIG_BOARDCTL_SLEEP_RATE
@@ -447,7 +471,8 @@ int main(int argc, FAR char *argv[])
   /* A write may run on a worker until the loop is destroyed */
 
   pnut_loop_destroy(loop);
-  off = power_wants_off(power);
+  off     = power_wants_off(power);
+  restart = power_wants_restart(power);
   settings_deinit(settings);
   states_deinit(states);
   logs_deinit(logs);
@@ -468,6 +493,16 @@ int main(int argc, FAR char *argv[])
     }
 #else
   (void)off;
+#endif
+
+#ifdef CONFIG_BOARDCTL_RESET
+  if (restart)
+    {
+      system_restart();
+      return EXIT_FAILURE;
+    }
+#else
+  (void)restart;
 #endif
 
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -15,27 +15,36 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <pnut/compiler.h>
 #include <pnut/module.h>
 #include <pnut/timer.h>
 
 #include "pnut/board.pnut.h"
+#include "pnut/power.pnut.h"
 #include "pnut/power.topics.h"
 #include "pnut/time.topics.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define POWER_SERVICE  "power"
 
 /****************************************************************************
  * Public Types
  ****************************************************************************/
 
-/* Power (RFC 0007), so far its guard of the battery and the sleep clock's
- * rate: a module of the system program that reads the battery's voltage
- * every interval and, on battery power, once reads in a row have been at
- * or under the cutoff, stops the program to power the device off.  The
- * settings are written as the program stops; the program's main powers
- * off after.  It hands the kernel the sleep clock's rate that Time
- * announces (RFC 0028).  It opens the battery's gauge and its charger
- * itself, and holds them while it reads.
+/* Power (RFC 0007), so far its guard of the battery, the sleep clock's
+ * rate and the device's restart: a module of the system program that
+ * reads the battery's voltage every interval and, on battery power, once
+ * reads in a row have been at or under the cutoff, stops the program to
+ * power the device off; and stops it to restart the device when the
+ * system UI asks.  The settings are written as the program stops; the
+ * program's main powers off, or restarts, after.  It hands the kernel the
+ * sleep clock's rate that Time announces (RFC 0028).  It opens the
+ * battery's gauge and its charger itself, and holds them while it reads.
  */
 
 struct power_s;
@@ -91,6 +100,17 @@ struct power_config_s
   CODE int (*halt)(FAR void *arg, uint32_t wait, FAR struct power_s *power);
   FAR void *halt_arg;
   uint32_t halt_wait;
+
+  /* The device can restart: Power serves Restart (RFC 0037), to the
+   * system UI alone, as who names the asking process's program (-EAGAIN:
+   * not known yet).  The others are stopped as for a power-off (halt);
+   * the program's main restarts the device after.
+   */
+
+  bool restart;
+  CODE int (*who)(FAR void *identity, pid_t pid,
+                  FAR const char **programp);
+  FAR void *identity;
 };
 
 struct power_s
@@ -114,9 +134,13 @@ struct power_s
   pnut_battery_info_t shown;
   bool published;
 
+  struct pnut_power_server_s server;
+  bool serving;
+
   uint8_t low;                    /* Readings in a row under the cutoff */
   bool failing;                   /* The last reading failed, logged */
-  bool off;                       /* The program stopped to power off */
+  bool off;                       /* The program stopped to end the run */
+  bool restart;                   /* To restart, not to power off */
   bool halting;                   /* The other programs stopping first */
 };
 
@@ -146,11 +170,22 @@ void power_init(FAR struct power_s *power,
 bool power_wants_off(FAR const struct power_s *power);
 
 /****************************************************************************
+ * Name: power_wants_restart
+ *
+ * Description:
+ *   Whether the module stopped the program to restart the device.
+ *
+ ****************************************************************************/
+
+bool power_wants_restart(FAR const struct power_s *power);
+
+/****************************************************************************
  * Name: power_halted
  *
  * Description:
  *   The other programs have stopped, or the wait for them is over, with
- *   running still running: the program stops, to power the device off.
+ *   running still running: the program stops, to power the device off or
+ *   restart it.
  *
  ****************************************************************************/
 

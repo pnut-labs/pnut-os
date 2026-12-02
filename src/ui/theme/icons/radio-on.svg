@@ -1,0 +1,6 @@
+<!-- The "E-ink Softkey Phone" canvas's radio, chosen (Cat-Choice: the box
+     with a 6 px square in it) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter">
+  <rect x="1.5" y="1.5" width="21" height="21"/>
+  <rect x="7.5" y="7.5" width="9" height="9" fill="currentColor" stroke="none"/>
+</svg>

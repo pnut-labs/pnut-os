@@ -34,6 +34,30 @@
 #define DESCRIBE_FAIR    (-75)
 
 /****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The short names, translated where they are used (RFC 0017) */
+
+static FAR const char * const g_weekdays[7] =
+{
+  NC_("weekday-short", "Sun"), NC_("weekday-short", "Mon"),
+  NC_("weekday-short", "Tue"), NC_("weekday-short", "Wed"),
+  NC_("weekday-short", "Thu"), NC_("weekday-short", "Fri"),
+  NC_("weekday-short", "Sat")
+};
+
+static FAR const char * const g_months[12] =
+{
+  NC_("month-short", "Jan"), NC_("month-short", "Feb"),
+  NC_("month-short", "Mar"), NC_("month-short", "Apr"),
+  NC_("month-short", "May"), NC_("month-short", "Jun"),
+  NC_("month-short", "Jul"), NC_("month-short", "Aug"),
+  NC_("month-short", "Sep"), NC_("month-short", "Oct"),
+  NC_("month-short", "Nov"), NC_("month-short", "Dec")
+};
+
+/****************************************************************************
  * Private Functions
  ****************************************************************************/
 
@@ -46,28 +70,16 @@ static size_t describe_put(FAR char *buf, size_t size, FAR const char *a,
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
-/* The nth of a text's space-separated words (a translation's may be of
- * any length, in any script)
- */
+/* A weekday's (0, Sunday) and a month's (0, January) short name */
 
-static void describe_word(FAR const char *words, int n, FAR char *out,
-                          size_t size)
+static FAR const char *describe_weekday(int wday)
 {
-  size_t len;
+  return ui_trk(g_weekdays[wday >= 0 && wday < 7 ? wday : 0]);
+}
 
-  while (n-- > 0 && (words = strchr(words, ' ')) != NULL)
-    {
-      words++;
-    }
-
-  out[0] = '\0';
-  if (words != NULL)
-    {
-      len = strcspn(words, " ");
-      len = len < size - 1 ? len : size - 1;
-      memcpy(out, words, len);
-      out[len] = '\0';
-    }
+static FAR const char *describe_month(int mon)
+{
+  return ui_trk(g_months[mon >= 0 && mon < 12 ? mon : 0]);
 }
 
 static FAR const char *describe_data(pnut_telephony_info_data_t data)
@@ -174,7 +186,7 @@ static bool describe_drawn(uint32_t cp)
   static const uint16_t more[] =
   {
     0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026,
-    0x2190, 0x2192
+    0x20ac, 0x2190, 0x2192
   };
 
   size_t i;
@@ -294,20 +306,17 @@ uint8_t describe_battery_steps(uint32_t level)
 
 size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size)
 {
-  char day[16];
-  char month[16];
   int n;
 
-  describe_word(UI_T_WEEKDAYS, tm->tm_wday, day, sizeof(day));
-  describe_word(UI_T_MONTHS, tm->tm_mon, month, sizeof(month));
-  n = snprintf(buf, size, "%s, %d %s", day, tm->tm_mday, month);
+  n = snprintf(buf, size, UI_T_DATE, describe_weekday(tm->tm_wday),
+               tm->tm_mday, describe_month(tm->tm_mon));
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
 size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
                       FAR char *buf, size_t size)
 {
-  char month[16];
+  FAR const char *month = describe_month(at->tm_mon);
   int n;
 
   if (at->tm_year == now->tm_year && at->tm_yday == now->tm_yday)
@@ -315,11 +324,10 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
       return describe_clock(at, buf, size);
     }
 
-  describe_word(UI_T_MONTHS, at->tm_mon, month, sizeof(month));
   n = at->tm_year == now->tm_year ?
-      snprintf(buf, size, "%d %s %02d:%02d", at->tm_mday, month,
+      snprintf(buf, size, UI_T_STAMP_TIME, at->tm_mday, month,
                at->tm_hour, at->tm_min) :
-      snprintf(buf, size, "%d %s %d", at->tm_mday, month,
+      snprintf(buf, size, UI_T_STAMP_YEAR, at->tm_mday, month,
                at->tm_year + 1900);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
@@ -327,7 +335,6 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
                      FAR char *buf, size_t size)
 {
-  char month[16];
   int n;
 
   if (at->tm_year == now->tm_year && at->tm_yday == now->tm_yday)
@@ -335,9 +342,9 @@ size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
       return describe_clock(at, buf, size);
     }
 
-  describe_word(UI_T_MONTHS, at->tm_mon, month, sizeof(month));
   n = at->tm_year == now->tm_year ?
-      snprintf(buf, size, "%d %s", at->tm_mday, month) :
+      snprintf(buf, size, UI_T_DAY, at->tm_mday,
+               describe_month(at->tm_mon)) :
       snprintf(buf, size, "%d", at->tm_year + 1900);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
@@ -457,8 +464,9 @@ size_t describe_signal(FAR const pnut_telephony_info_t *t, FAR char *buf,
                  (unsigned int)(t->bars > 4 ? 4 : t->bars));
   if (t->dbm != 0 && len < size)
     {
-      len += snprintf(buf + len, size - len, "%s" UI_T_DBM, UI_DOT,
-                      (int)t->dbm);
+      len += snprintf(buf + len, size - len, "%s", UI_DOT);
+      len += len < size ? snprintf(buf + len, size - len, UI_T_DBM,
+                                   (int)t->dbm) : 0;
     }
 
   return len < size ? len : size - 1;

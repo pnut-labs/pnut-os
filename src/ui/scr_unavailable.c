@@ -30,7 +30,7 @@ static void unavailable_build(FAR struct screen_s *s)
   FAR const struct ui_app_s *app = s->arg;
   FAR lv_obj_t *label;
 
-  ui_header(s, app->icon, app->name);
+  ui_header(s, app->icon, _(app->name));
   label = lv_label_create(s->root);
   theme_label(label, &g_ui_sans_14);
   lv_label_set_text(label, UI_T_NOT_AVAILABLE);

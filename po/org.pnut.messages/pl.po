@@ -1,0 +1,68 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/messages/msgapp.c
+msgid "Messages"
+msgstr "Wiadomości"
+
+#: src/apps/messages/msgapp.c
+msgid "No messages"
+msgstr "Brak wiadomości"
+
+#: src/apps/messages/msgapp.c
+msgid "Messages that come by SMS show here."
+msgstr "Tu pojawiają się wiadomości SMS."
+
+#: src/apps/messages/msgapp.c
+msgid "Mark read"
+msgstr "Oznacz jako przeczytane"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete conversation"
+msgstr "Usuń rozmowę"
+
+#: src/apps/messages/msgapp.c
+msgid "Send"
+msgstr "Wyślij"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete message"
+msgstr "Usuń wiadomość"
+
+#: src/apps/messages/msgapp.c
+msgid "Message"
+msgstr "Wiadomość"
+
+#: src/apps/messages/msgapp.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete"
+msgstr "Usuń"
+
+#: src/apps/messages/msgapp.c
+msgid "Not sent"
+msgstr "Nie wysłano"
+
+#: src/apps/messages/msgapp.c
+msgid "%lu message is removed from this phone."
+msgid_plural "All %lu messages are removed from this phone."
+msgstr[0] "%lu wiadomość zostanie usunięta z tego telefonu."
+msgstr[1] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
+msgstr[2] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
+
+#: src/apps/messages/msgapp.c
+msgid "Delete this conversation?"
+msgstr "Usunąć tę rozmowę?"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete this message?"
+msgstr "Usunąć tę wiadomość?"
+
+#: src/apps/messages/msgapp.c
+msgid "It is removed from this phone."
+msgstr "Zostanie usunięta z tego telefonu."

@@ -209,6 +209,18 @@ static void test_describe_name(void **state)
   assert_string_equal(buf, "a\\xe2\\x80\\xaeb");
   describe_name("Home\xc2\xa0", buf, sizeof(buf));
   assert_string_equal(buf, "Home\\xc2\\xa0");
+
+  /* The fonts have the translations' marks (#88), but in a name a narrow
+   * no-break space looks like a space, and the low quotes like commas;
+   * the euro sign is like no other
+   */
+
+  describe_name("a\xe2\x80\xaf" "b", buf, sizeof(buf));
+  assert_string_equal(buf, "a\\xe2\\x80\\xafb");
+  describe_name("a\xe2\x80\x9a" "b\xe2\x80\x9e", buf, sizeof(buf));
+  assert_string_equal(buf, "a\\xe2\\x80\\x9ab\\xe2\\x80\\x9e");
+  describe_name("5\xe2\x82\xac", buf, sizeof(buf));
+  assert_string_equal(buf, "5\xe2\x82\xac");
   describe_name("Ho\xc2\xad" "me", buf, sizeof(buf));
   assert_string_equal(buf, "Ho\\xc2\\xadme");
   describe_name("x\xc2\x85", buf, sizeof(buf));

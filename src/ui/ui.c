@@ -48,6 +48,7 @@
 #define UI_RETRY_MS  1000
 #define UI_WIFI      "wifi"
 #define UI_TELEPHONY "telephony"
+#define UI_POWER     "power"
 
 /* The options' frame, over the screen above its softkeys; their rows' ids,
  * and the id of a tap outside them
@@ -754,6 +755,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
       ui->tel_open = false;
     }
 
+  if (ui->power_open)
+    {
+      pnut_power_disconnect(&ui->power);
+      ui->power_open = false;
+    }
+
   if (ui->status_open)
     {
       status_stop(&ui->status);
@@ -1171,6 +1178,33 @@ void ui_typing(FAR struct screen_s *s, bool typing)
     {
       input_typing(s->ui->config.input, typing);
     }
+}
+
+FAR struct pnut_power_client_s *ui_power(FAR struct ui_s *ui)
+{
+  int ret;
+
+  if (!ui->power_open)
+    {
+      ret = pnut_power_connect(ui->module.loop, UI_POWER, NULL, NULL,
+                               &ui->power);
+      if (ret < 0)
+        {
+          pnut_log(&ui->module, PNUT_LOG_ERROR, "No Power client: %d",
+                   ret);
+          return NULL;
+        }
+
+      ui->power_open = true;
+    }
+
+  return &ui->power;
+}
+
+FAR const char *ui_locale(FAR struct ui_s *ui)
+{
+  return ui->config.locale != NULL ? ui->config.locale :
+                                     PNUT_LANGUAGE_DIR;
 }
 
 FAR struct pnut_telephony_client_s *ui_telephony(FAR struct ui_s *ui)

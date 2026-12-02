@@ -104,8 +104,8 @@ static void home_build(FAR struct screen_s *s)
     }
 
   block_rule(s->root, 0, y + 1 + HOME_CELL_H, 240, false);
-  block_softkeys(s->root, g_ui_menu.apps[UI_APP_CALENDAR].name,
-                 UI_ICON_MENU, g_ui_menu.apps[UI_APP_CONTACTS].name);
+  block_softkeys(s->root, _(g_ui_menu.apps[UI_APP_CALENDAR].name),
+                 UI_ICON_MENU, _(g_ui_menu.apps[UI_APP_CONTACTS].name));
   page_grid(&h->page, HOME_SHORTCUTS, HOME_SHORTCUTS, 1);
   home_time(s);
 }

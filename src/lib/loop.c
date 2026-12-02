@@ -20,6 +20,8 @@
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 
+#include <pnut/language.h>
+
 #include "pnut_internal.h"
 
 /****************************************************************************
@@ -306,6 +308,12 @@ int pnut_loop_create(FAR const struct pnut_loop_config_s *config,
     {
       return -ENOMEM;
     }
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  /* The program's language, before anything is drawn or asked (#88) */
+
+  pnut_language_apply(PNUT_LANGUAGE_DIR);
+#endif
 
   if (config != NULL)
     {

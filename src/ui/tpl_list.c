@@ -306,5 +306,5 @@ const struct app_tpl_s g_tpl_list =
   tpl_list_update,
   tpl_list_rows,
   tpl_list_leave,
-  UI_T_OPEN
+  N_("Open")                      /* Translated where drawn */
 };

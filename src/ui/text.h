@@ -10,179 +10,234 @@
 #define __PNUT_OS_UI_TEXT_H
 
 /* The system UI's text, English, all in one place, each marked for gettext
- * (RFC 0017): N_() marks a string for translation and leaves it as it is.
- * "·" is U+00B7.
+ * (RFC 0017), the English its id (tools/i18n.py finds the marks): _()
+ * translates, N_() marks a string kept in a table, translated with _()
+ * where it is drawn; NG_() a plural, C_() a text in a context (a month's
+ * or a weekday's name, a date's pattern).  "·" is U+00B7.
  */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <stdint.h>
+
+#include <pnut/compiler.h>
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
 
 #ifndef N_
 #  define N_(s) s
 #endif
 
+#define _(s)          ui_tr(s)
+#define NG_(s, p, n)  ui_trn(s, p, n)
+#define C_(c, s)      ui_trc(c "\004" s, s)
+#define NC_(c, s)     c "\004" s          /* Kept in a table: ui_trk() */
+
 /* The middle dot between parts of a line */
 
-#define UI_DOT                N_(" \xc2\xb7 ")
+#define UI_DOT                _(" \xc2\xb7 ")
 
 /* Where a state is not known yet */
 
-#define UI_T_UNKNOWN          N_("\xe2\x80\x94")
+#define UI_T_UNKNOWN          _("\xe2\x80\x94")
 
 /* Wi-Fi's line */
 
-#define UI_T_OFF              N_("Off")
-#define UI_T_ON               N_("On")
-#define UI_T_JOINING          N_("Joining")
+#define UI_T_OFF              _("Off")
+#define UI_T_ON               _("On")
+#define UI_T_JOINING          _("Joining")
 
 /* The mobile network's line */
 
-#define UI_T_MODEM_OFF        N_("Modem off")
-#define UI_T_MODEM_FAILED     N_("Modem failed")
-#define UI_T_NO_MODEM         N_("No modem")
-#define UI_T_STARTING         N_("Starting")
-#define UI_T_NO_SIM           N_("No SIM")
-#define UI_T_SIM_LOCKED       N_("SIM locked")
-#define UI_T_SIM_PUK          N_("SIM needs its PUK")
-#define UI_T_SIM_BLOCKED      N_("SIM blocked")
-#define UI_T_SIM_FAILED       N_("SIM failed")
-#define UI_T_SEARCHING        N_("Searching")
-#define UI_T_NO_NETWORK       N_("No network")
-#define UI_T_REFUSED          N_("Network refused")
-#define UI_T_LTE              N_("LTE")
-#define UI_T_GSM              N_("GSM")
-#define UI_T_NETWORK          N_("Network")
-#define UI_T_DATA_ON          N_("data on")
-#define UI_T_DATA_OFF         N_("data off")
-#define UI_T_DATA_CONNECTING  N_("data connecting")
-#define UI_T_DATA_FAILED      N_("data failed")
-#define UI_T_DATA_STANDBY     N_("data on standby")
+#define UI_T_MODEM_OFF        _("Modem off")
+#define UI_T_MODEM_FAILED     _("Modem failed")
+#define UI_T_NO_MODEM         _("No modem")
+#define UI_T_STARTING         _("Starting")
+#define UI_T_NO_SIM           _("No SIM")
+#define UI_T_SIM_LOCKED       _("SIM locked")
+#define UI_T_SIM_PUK          _("SIM needs its PUK")
+#define UI_T_SIM_BLOCKED      _("SIM blocked")
+#define UI_T_SIM_FAILED       _("SIM failed")
+#define UI_T_SEARCHING        _("Searching")
+#define UI_T_NO_NETWORK       _("No network")
+#define UI_T_REFUSED          _("Network refused")
+#define UI_T_LTE              _("LTE")
+#define UI_T_GSM              _("GSM")
+#define UI_T_NETWORK          _("Network")
+#define UI_T_DATA_ON          _("data on")
+#define UI_T_DATA_OFF         _("data off")
+#define UI_T_DATA_CONNECTING  _("data connecting")
+#define UI_T_DATA_FAILED      _("data failed")
+#define UI_T_DATA_STANDBY     _("data on standby")
 
 /* A network's strength */
 
-#define UI_T_STRONG           N_("strong")
-#define UI_T_FAIR             N_("fair")
-#define UI_T_WEAK             N_("weak")
+#define UI_T_STRONG           _("strong")
+#define UI_T_FAIR             _("fair")
+#define UI_T_WEAK             _("weak")
 
-/* The date: Tue, 22 Sep */
+/* The date (Tue, 22 Sep), a time stamp (22 Sep 14:05, 22 Sep 2025) and
+ * a day (22 Sep): patterns given the weekday's and the month's short
+ * names (describe.c's tables) and the numbers in this order, weekday, day,
+ * month, then the rest; a language putting the month first needs
+ * CONFIG_LIBC_NUMBERED_ARGS for "%3$s"
+ */
 
-#define UI_T_WEEKDAYS         N_("Sun Mon Tue Wed Thu Fri Sat")
-#define UI_T_MONTHS           N_("Jan Feb Mar Apr May Jun Jul Aug Sep Oct " \
-                                 "Nov Dec")
+#define UI_T_DATE             C_("date", "%s, %d %s")
+#define UI_T_STAMP_TIME       C_("stamp-time", "%d %s %02d:%02d")
+#define UI_T_STAMP_YEAR       C_("stamp-year", "%d %s %d")
+#define UI_T_DAY              C_("day", "%d %s")
 
 /* A folder's line: FOLDER · 4 APPS */
 
-#define UI_T_FOLDER_APPS      N_("FOLDER \xc2\xb7 %u APPS")
+#define UI_T_FOLDER_APPS(n)   NG_("FOLDER \xc2\xb7 %u APP", \
+                              "FOLDER \xc2\xb7 %u APPS", n)
 
 /* Placeholders */
 
-#define UI_T_NOT_AVAILABLE    N_("Not available yet")
+#define UI_T_NOT_AVAILABLE    _("Not available yet")
 
 /* Softkeys */
 
-#define UI_T_OPEN             N_("Open")
-#define UI_T_SEND             N_("Send")
-#define UI_T_BACK             N_("Back")
-#define UI_T_OPTIONS          N_("Options")
-#define UI_T_MENU             N_("Menu")
-#define UI_T_CANCEL           N_("Cancel")
-#define UI_T_OPENING          N_("Opening %s\xe2\x80\xa6")
-#define UI_T_WAITING          N_("Waiting for %s\xe2\x80\xa6")
-#define UI_T_HUNG             N_("%s isn\xe2\x80\x99t responding")
-#define UI_T_HUNG_TEXT        N_("Wait for it, or close it.")
-#define UI_T_WAIT             N_("Wait")
-#define UI_T_CLOSE            N_("Close")
-#define UI_T_STOPPED          N_("%s stopped working")
-#define UI_T_TRY_AGAIN_Q      N_("Try again?")
-#define UI_T_TRY_AGAIN        N_("Try again")
-#define UI_T_OPEN_FAILED      N_("Couldn\xe2\x80\x99t open %s")
+#define UI_T_OPEN             _("Open")
+#define UI_T_SEND             _("Send")
+#define UI_T_BACK             _("Back")
+#define UI_T_OPTIONS          _("Options")
+#define UI_T_MENU             _("Menu")
+#define UI_T_CANCEL           _("Cancel")
+#define UI_T_OPENING          _("Opening %s\xe2\x80\xa6")
+#define UI_T_WAITING          _("Waiting for %s\xe2\x80\xa6")
+#define UI_T_HUNG             _("%s isn\xe2\x80\x99t responding")
+#define UI_T_HUNG_TEXT        _("Wait for it, or close it.")
+#define UI_T_WAIT             _("Wait")
+#define UI_T_CLOSE            _("Close")
+#define UI_T_STOPPED          _("%s stopped working")
+#define UI_T_TRY_AGAIN_Q      _("Try again?")
+#define UI_T_TRY_AGAIN        _("Try again")
+#define UI_T_OPEN_FAILED      _("Couldn\xe2\x80\x99t open %s")
 
 /* The options' heading; an app's Confirm's (Cat-Confirm) */
 
-#define UI_T_OPTIONS_HEAD     N_("OPTIONS")
-#define UI_T_CONFIRM_HEAD     N_("CONFIRM")
+#define UI_T_OPTIONS_HEAD     _("OPTIONS")
+#define UI_T_CONFIRM_HEAD     _("CONFIRM")
 
 /* Settings (Proto-Settings) */
 
-#define UI_T_SETTINGS         N_("Settings")
-#define UI_T_WIFI             N_("Wi-Fi")
-#define UI_T_CELLULAR         N_("Cellular")
+#define UI_T_SETTINGS         _("Settings")
+#define UI_T_WIFI             _("Wi-Fi")
+#define UI_T_CELLULAR         _("Cellular")
+
+/* Settings › Language (RFC 0037, #88).  A language's own name is never
+ * translated: English's is here, a pack's comes with the pack.
+ */
+
+#define UI_T_LANGUAGE         _("Language")
+#define UI_T_SELECT           _("Select")
+#define UI_T_ENGLISH          "English"
+#define UI_T_LANG_RESTART     _("Restart in %s")
+#define UI_T_LANG_NONE        _("No other language installed")
+#define UI_T_RESTARTING       _("Restarting\xe2\x80\xa6")
+#define UI_T_RESTART_FAILED   _("Could not restart: the language stays")
 
 /* Wi-Fi (Set-WiFi, Set-WiFi-Join) */
 
-#define UI_T_CONNECTED        N_("Connected")
-#define UI_T_NEARBY           N_("Nearby")
-#define UI_T_SCANNING         N_("Nearby \xc2\xb7 scanning")
-#define UI_T_SCANNED          N_("Nearby \xc2\xb7 scanned %02d:%02d")
-#define UI_T_SCAN_FAILED      N_("Nearby \xc2\xb7 scan failed")
-#define UI_T_NONE_NEARBY      N_("Nearby \xc2\xb7 none in reach")
-#define UI_T_SECURED          N_("Secured")
-#define UI_T_OPEN_NETWORK     N_("Open")
-#define UI_T_SAVED            N_("saved")
-#define UI_T_JOINING_DOTS     N_("Joining\xe2\x80\xa6")
-#define UI_T_SCAN_AGAIN       N_("Scan again")
-#define UI_T_LEAVE            N_("Leave")
-#define UI_T_FORGET           N_("Forget")
-#define UI_T_FORGET_YES       N_("Yes, forget it")
-#define UI_T_KEEP             N_("No, keep it")
-#define UI_T_SECURITY         N_("Security")
-#define UI_T_WPA              N_("WPA2/WPA3-Personal")
-#define UI_T_PASSWORD         N_("Password")
-#define UI_T_SHOW_PASSWORD    N_("Show password")
-#define UI_T_JOIN             N_("Join")
-#define UI_T_PASSWORD_LENGTH  N_("The password: 8 to 63 characters")
+#define UI_T_CONNECTED        _("Connected")
+#define UI_T_NEARBY           _("Nearby")
+#define UI_T_SCANNING         _("Nearby \xc2\xb7 scanning")
+#define UI_T_SCANNED          _("Nearby \xc2\xb7 scanned %02d:%02d")
+#define UI_T_SCAN_FAILED      _("Nearby \xc2\xb7 scan failed")
+#define UI_T_NONE_NEARBY      _("Nearby \xc2\xb7 none in reach")
+#define UI_T_SECURED          _("Secured")
+#define UI_T_OPEN_NETWORK     _("Open")
+#define UI_T_SAVED            _("saved")
+#define UI_T_JOINING_DOTS     _("Joining\xe2\x80\xa6")
+#define UI_T_SCAN_AGAIN       _("Scan again")
+#define UI_T_LEAVE            _("Leave")
+#define UI_T_FORGET           _("Forget")
+#define UI_T_FORGET_YES       _("Yes, forget it")
+#define UI_T_KEEP             _("No, keep it")
+#define UI_T_SECURITY         _("Security")
+#define UI_T_WPA              _("WPA2/WPA3-Personal")
+#define UI_T_PASSWORD         _("Password")
+#define UI_T_SHOW_PASSWORD    _("Show password")
+#define UI_T_JOIN             _("Join")
+#define UI_T_PASSWORD_LENGTH  _("The password: 8 to 63 characters")
 
 /* Why Wi-Fi did not do what was asked (WifiError's codes) */
 
-#define UI_T_WIFI_OFF         N_("Wi-Fi is off")
-#define UI_T_WIFI_NO_RADIO    N_("The radio would not start")
-#define UI_T_WIFI_NOT_FOUND   N_("Not in reach")
-#define UI_T_WIFI_REFUSED     N_("Wrong password, or out of reach")
-#define UI_T_WIFI_NO_ADDRESS  N_("Joined, but no address given")
-#define UI_T_WIFI_CANCELLED   N_("Cancelled")
-#define UI_T_WIFI_NO_ANSWER   N_("Wi-Fi did not answer")
-#define UI_T_WIFI_FAILED      N_("Wi-Fi failed")
+#define UI_T_WIFI_OFF         _("Wi-Fi is off")
+#define UI_T_WIFI_NO_RADIO    _("The radio would not start")
+#define UI_T_WIFI_NOT_FOUND   _("Not in reach")
+#define UI_T_WIFI_REFUSED     _("Wrong password, or out of reach")
+#define UI_T_WIFI_NO_ADDRESS  _("Joined, but no address given")
+#define UI_T_WIFI_CANCELLED   _("Cancelled")
+#define UI_T_WIFI_NO_ANSWER   _("Wi-Fi did not answer")
+#define UI_T_WIFI_FAILED      _("Wi-Fi failed")
 
 /* Cellular (Set-Cell) */
 
-#define UI_T_MOBILE_DATA      N_("Mobile data")
-#define UI_T_ACCESS_POINT     N_("Access point")
-#define UI_T_MODEM            N_("Modem")
-#define UI_T_NETWORK_ROW      N_("Network")
-#define UI_T_SIGNAL           N_("Signal")
-#define UI_T_SIM              N_("SIM")
-#define UI_T_SIM_READY        N_("Ready")
-#define UI_T_HOME_NETWORK     N_("home network")
-#define UI_T_ROAMING          N_("roaming")
-#define UI_T_BARS             N_("%u of 4")
-#define UI_T_DBM              N_("%d dBm")
-#define UI_T_APN_BAD          N_("Letters, digits, dots, hyphens and " \
+#define UI_T_MOBILE_DATA      _("Mobile data")
+#define UI_T_ACCESS_POINT     _("Access point")
+#define UI_T_MODEM            _("Modem")
+#define UI_T_NETWORK_ROW      _("Network")
+#define UI_T_SIGNAL           _("Signal")
+#define UI_T_SIM              _("SIM")
+#define UI_T_SIM_READY        _("Ready")
+#define UI_T_HOME_NETWORK     _("home network")
+#define UI_T_ROAMING          _("roaming")
+#define UI_T_BARS             _("%u of 4")
+#define UI_T_DBM              _("%d dBm")
+#define UI_T_APN_BAD          _("Letters, digits, dots, hyphens and " \
                                  "underscores only")
-#define UI_T_NOT_SAVED        N_("Not saved: Settings did not take it")
+#define UI_T_NOT_SAVED        _("Not saved: Settings did not take it")
 
 /* The SIM PIN (Proto-SIM-PIN); the heads in capitals, as drawn */
 
-#define UI_T_SIM_PIN_TITLE    N_("SIM PIN")
-#define UI_T_SIM_PIN_HEAD     N_("SIM \xc2\xb7 ENTER PIN")
-#define UI_T_SIM_PUK_HEAD     N_("SIM \xc2\xb7 ENTER PUK")
-#define UI_T_SIM_NEW_PIN_HEAD N_("SIM \xc2\xb7 NEW PIN")
-#define UI_T_TRIES_LEFT       N_("Tries left")
-#define UI_T_TRIES_PIN        N_("%u of 3")
-#define UI_T_TRIES_PUK        N_("%u of 10")
-#define UI_T_LETTER_DIGITS    N_("Letter keys type digits")
-#define UI_T_LETTER_DIGITS_Q20 N_("W E R \xe2\x86\x92 1 2 3")
-#define UI_T_PIN_LENGTH       N_("The PIN: 4 to 8 digits")
-#define UI_T_PUK_LENGTH       N_("The PUK: 8 digits")
-#define UI_T_WRONG_PIN        N_("Wrong PIN")
-#define UI_T_WRONG_PUK        N_("Wrong PUK")
-#define UI_T_PIN_NOTE         N_("Skip goes on without the SIM: no mobile " \
+#define UI_T_SIM_PIN_TITLE    _("SIM PIN")
+#define UI_T_SIM_PIN_HEAD     _("SIM \xc2\xb7 ENTER PIN")
+#define UI_T_SIM_PUK_HEAD     _("SIM \xc2\xb7 ENTER PUK")
+#define UI_T_SIM_NEW_PIN_HEAD _("SIM \xc2\xb7 NEW PIN")
+#define UI_T_TRIES_LEFT       _("Tries left")
+#define UI_T_TRIES_PIN        _("%u of 3")
+#define UI_T_TRIES_PUK        _("%u of 10")
+#define UI_T_LETTER_DIGITS    _("Letter keys type digits")
+#define UI_T_LETTER_DIGITS_Q20 _("W E R \xe2\x86\x92 1 2 3")
+#define UI_T_PIN_LENGTH       _("The PIN: 4 to 8 digits")
+#define UI_T_PUK_LENGTH       _("The PUK: 8 digits")
+#define UI_T_WRONG_PIN        _("Wrong PIN")
+#define UI_T_WRONG_PUK        _("Wrong PUK")
+#define UI_T_PIN_NOTE         _("Skip goes on without the SIM: no mobile " \
                                  "network or data. Turning the modem off " \
                                  "and on in Cellular asks again.")
-#define UI_T_OK               N_("OK")
-#define UI_T_SKIP             N_("Skip")
+#define UI_T_OK               _("OK")
+#define UI_T_SKIP             _("Skip")
 
 /* Why Telephony did not take a code (TelephonyError's codes) */
 
-#define UI_T_TEL_NO_MODEM     N_("The modem is not on")
-#define UI_T_TEL_BUSY         N_("Telephony is busy: try again")
-#define UI_T_TEL_NO_ANSWER    N_("Telephony did not answer")
-#define UI_T_TEL_FAILED       N_("Telephony failed")
+#define UI_T_TEL_NO_MODEM     _("The modem is not on")
+#define UI_T_TEL_BUSY         _("Telephony is busy: try again")
+#define UI_T_TEL_NO_ANSWER    _("Telephony did not answer")
+#define UI_T_TEL_FAILED       _("Telephony failed")
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/* gettext's, in the system UI's domain (UI_DOMAIN), or the English where
+ * there is no translation (or no gettext, as in the tests).  The compiler
+ * checks a format's arguments against the English; tools/i18n.py checks a
+ * translation's against the English.
+ */
+
+FAR const char *ui_tr(FAR const char *s) format_like(1);
+FAR const char *ui_trn(FAR const char *s, FAR const char *p, uint32_t n)
+  format_like(1) format_like(2);
+FAR const char *ui_trc(FAR const char *key, FAR const char *s)
+  format_like(2);
+FAR const char *ui_trk(FAR const char *key);
 
 #endif /* __PNUT_OS_UI_TEXT_H */
