@@ -27,6 +27,8 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/param.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <pnut/log.h>
@@ -62,6 +64,10 @@
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 
+/* A question's options take no input before: not yet drawn */
+
+#define UI_ARMED_UNDRAWN    UINT64_MAX
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -89,6 +95,41 @@ static void ui_header_update(FAR struct ui_s *ui, FAR struct screen_s *s)
     {
       ui_local(ui, &tm);
       block_header_status(s->header, &ui->status, &tm);
+      block_header_notes(s->header, &ui->notif.view);
+    }
+}
+
+/* A text field has the keys, or no longer: Input, and Notifications (no
+ * banner, no vibration while the owner types)
+ */
+
+static void ui_input_typing(FAR struct ui_s *ui, bool typing)
+{
+  if (ui->config.input != NULL)
+    {
+      input_typing(ui->config.input, typing);
+    }
+
+  if (ui->notif_open)
+    {
+      notif_typing(&ui->notif, typing);
+    }
+}
+
+void ui_notes_changed(FAR struct ui_s *ui, bool full)
+{
+  FAR struct screen_s *s = ui_top(ui);
+
+  if (s == NULL || s->header == NULL)
+    {
+      return;
+    }
+
+  block_header_notes(s->header, &ui->notif.view);
+  ui_place(ui);
+  if (full && ui->shown)
+    {
+      display_flash(&ui->display);  /* The screen the same: no switch */
     }
 }
 
@@ -151,12 +192,14 @@ static void ui_status_changed(FAR void *arg, uint8_t what)
   ui_place(ui);
 }
 
+void ui_notifs_changed(FAR struct ui_s *ui)
+{
+  ui_status_changed(ui, UI_NOTIFS);
+}
+
 static void ui_typing_off(FAR struct ui_s *ui)
 {
-  if (ui->config.input != NULL)
-    {
-      input_typing(ui->config.input, false);
-    }
+  ui_input_typing(ui, false);
 }
 
 /* Wi-Fi's service came (back): the top screen reads its state again */
@@ -182,6 +225,21 @@ static void ui_options_tapped(FAR lv_event_t *e)
                     lv_event_get_user_data(e));
 }
 
+static uint64_t ui_ms(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* A question still new: its input not taken */
+
+static bool ui_options_arming(FAR struct ui_s *ui)
+{
+  return ui->options.armed != 0 && ui_ms() < ui->options.armed;
+}
+
 /* The options off: after LVGL is done with the key or tap that may be
  * going through them, or at once (now) for an app's request, so that what
  * they leave is drawn as the request asks
@@ -190,7 +248,9 @@ static void ui_options_tapped(FAR lv_event_t *e)
 static void ui_options_end(FAR struct ui_s *ui, bool now)
 {
   FAR struct ui_options_s *o = &ui->options;
+  CODE void (*closed)(FAR struct screen_s *s, bool back) = o->closed;
 
+  o->closed = NULL;
   if (o->box != NULL)
     {
       if (now)
@@ -209,12 +269,39 @@ static void ui_options_end(FAR struct ui_s *ui, bool now)
       o->box     = NULL;
       o->shadow  = NULL;
       o->catcher = NULL;
+      if (closed != NULL)
+        {
+          closed(o->screen, false);
+        }
+
+      /* A question that waited for them is asked now */
+
+      if (ui->notif_open)
+        {
+          notif_options_closed(&ui->notif);
+        }
     }
 }
 
 static void ui_options_close(FAR struct ui_s *ui)
 {
   ui_options_end(ui, false);
+}
+
+/* The owner closed them, nothing chosen */
+
+static void ui_options_dismiss(FAR struct ui_s *ui)
+{
+  FAR struct ui_options_s *o = &ui->options;
+  CODE void (*closed)(FAR struct screen_s *s, bool back) = o->closed;
+  bool open = o->box != NULL;
+
+  o->closed = NULL;
+  ui_options_close(ui);
+  if (open && closed != NULL)
+    {
+      closed(o->screen, true);
+    }
 }
 
 static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
@@ -237,6 +324,7 @@ static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
   FAR struct ui_options_s *o = &ui->options;
   FAR struct screen_s *s = o->screen;
 
+  o->closed = NULL;
   ui_options_close(ui);
   if (o->chosen != NULL && index < o->count)
     {
@@ -251,6 +339,11 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
 {
   FAR struct ui_options_s *o = &ui->options;
   int i;
+
+  if (ui_options_arming(ui))
+    {
+      return;                     /* Meant for the screen beneath */
+    }
 
   switch (action)
     {
@@ -285,7 +378,7 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
       case UI_ACT_SOFT_RIGHT:
       case UI_ACT_SOFT_LEFT:
       case UI_ACT_OPTIONS:
-        ui_options_close(ui);
+        ui_options_dismiss(ui);
         break;
 
       default:
@@ -308,6 +401,29 @@ static void ui_key_event(FAR lv_event_t *e)
     {
       ui_home(s->ui);             /* Never the screen's, nor the app's */
       ui_place(s->ui);
+      return;
+    }
+
+  /* Alt+N, or a tap on the header: the notification centre, over what
+   * is open (Cat-Notify); once: from the history, the centre under it.
+   * Never over the SIM PIN screen, which only its own keys leave.
+   */
+
+  if (action == UI_ACT_NOTIFS)
+    {
+      if (s->cls == &g_scr_history && s->ui->depth >= 2 &&
+          s->ui->stack[s->ui->depth - 2]->cls == &g_scr_notifs)
+        {
+          ui_pop(s->ui);
+          ui_place(s->ui);
+        }
+      else if (s->cls != &g_scr_notifs && s->cls != &g_scr_pin)
+        {
+          ui_options_close(s->ui);
+          ui_push(s->ui, &g_scr_notifs, NULL);
+          ui_place(s->ui);
+        }
+
       return;
     }
 
@@ -337,13 +453,18 @@ static void ui_block_event(FAR lv_event_t *e)
 
   if (s == ui_top(s->ui) && ui_options_open(s->ui))
     {
+      if (ui_options_arming(s->ui))
+        {
+          return;                 /* Meant for the screen beneath */
+        }
+
       if (id >= UI_OPTIONS_ID && id < UI_OPTIONS_ID + UI_OPTIONS)
         {
           ui_options_choose(s->ui, id - UI_OPTIONS_ID);
         }
       else
         {
-          ui_options_close(s->ui);
+          ui_options_dismiss(s->ui);
         }
 
       ui_place(s->ui);
@@ -387,11 +508,75 @@ static void ui_close_screen(FAR struct ui_s *ui)
     }
 }
 
+/* A draw went to the screen: the glass shows it a refresh later, after
+ * the refresh running if there is one (with the others sent meanwhile),
+ * or once the refreshes under way end if nothing was sent.  A question
+ * drawn takes input UI_ARMED_MS after that; a banner drawn (in the top
+ * screen's header) goes at a key or a tap after that.
+ */
+
+static void ui_drawn(FAR void *arg, bool full, bool sent)
+{
+  FAR struct ui_s *ui = arg;
+  FAR struct screen_s *s = ui_top(ui);
+  uint64_t now = ui_ms();
+  uint32_t refresh = full ? (ui->config.glass_full != 0 ?
+                             ui->config.glass_full : UI_GLASS_FULL_MS) :
+                            (ui->config.glass != 0 ?
+                             ui->config.glass : UI_GLASS_MS);
+  uint64_t glass;
+
+  if (ui->panel_next != 0 && now >= ui->panel_end)
+    {
+      ui->panel_end  = ui->panel_next;      /* The one waiting began */
+      ui->panel_next = 0;
+    }
+
+  if (!sent)
+    {
+      glass = MAX(now, MAX(ui->panel_end, ui->panel_next));
+    }
+  else if (now >= ui->panel_end)
+    {
+      ui->panel_end = now + refresh;
+      glass = ui->panel_end;
+    }
+  else
+    {
+      ui->panel_next = MAX(ui->panel_next, ui->panel_end + refresh);
+      glass = ui->panel_next;
+    }
+
+  if (ui->options.box != NULL && ui->options.armed == UI_ARMED_UNDRAWN)
+    {
+      ui->options.armed = glass + (ui->config.armed != 0 ?
+                                   ui->config.armed : UI_ARMED_MS);
+    }
+
+  if (ui->notif_open && s != NULL && s->header != NULL)
+    {
+      notif_drawn(&ui->notif, glass);
+    }
+}
+
+/* The owner's key or tap, anywhere: the banner goes, if shown */
+
+static void ui_input_came(FAR void *arg)
+{
+  FAR struct ui_s *ui = arg;
+
+  if (ui->notif_open)
+    {
+      notif_key(&ui->notif);
+    }
+}
+
 /* The screen is open: Input's devices, then the screens */
 
 static int ui_show(FAR struct ui_s *ui,
                    FAR const struct display_config_s *screen)
 {
+  struct display_hooks_s hooks;
   int ret;
 
   ret = display_open(&ui->display, ui->module.loop, screen);
@@ -400,6 +585,12 @@ static int ui_show(FAR struct ui_s *ui,
       pnut_log(&ui->module, PNUT_LOG_ERROR, "No display: %d", ret);
       return ret;
     }
+
+  memset(&hooks, 0, sizeof(hooks));
+  hooks.drawn = ui_drawn;
+  hooks.input = ui_input_came;
+  hooks.arg   = ui;
+  display_hooks(&ui->display, &hooks);
 
   /* The screen shows without input rather than not at all */
 
@@ -696,6 +887,19 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (ui->config.notifications != NULL)
+    {
+      ret = notif_start(&ui->notif, ui, ui->config.notifications);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING, "No Notifications: %d", ret);
+        }
+      else
+        {
+          ui->notif_open = true;
+        }
+    }
+
   pnut_module_ready(module);
   if (ui->config.board == NULL)
     {
@@ -724,6 +928,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
     {
       host_close(&ui->host);
       ui->host_open = false;
+    }
+
+  if (ui->notif_open)
+    {
+      notif_stop(&ui->notif);
+      ui->notif_open = false;
     }
 
   if (ui->retry != NULL)
@@ -840,6 +1050,7 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
       ui_load(ui, s);
     }
 
+  host_top(&ui->host);            /* The open app covered (R36) */
   return 0;
 }
 
@@ -892,15 +1103,14 @@ void ui_pop(FAR struct ui_s *ui)
   below = ui->stack[ui->depth - 2];
   ui_load(ui, below);
   ui_drop(ui, true);
-  if (ui->config.input != NULL)
-    {
-      input_typing(ui->config.input, below->typing);
-    }
+  ui_input_typing(ui, below->typing);
 
   if (below->cls->status != NULL)
     {
       below->cls->status(below, UI_STATUS_ALL);
     }
+
+  host_top(&ui->host);            /* The open app on top again (R36) */
 }
 
 FAR struct screen_s *ui_top(FAR struct ui_s *ui)
@@ -952,6 +1162,7 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
     }
 
   ui_drop_screen(ui, old, true);
+  host_top(&ui->host);
   return 0;
 }
 
@@ -981,6 +1192,7 @@ int ui_insert(FAR struct ui_s *ui, int index,
   ui->stack[index] = s;
   ui->depth++;
   cls->build(s);
+  host_top(&ui->host);            /* An app's screen beneath the PIN */
   return 0;
 }
 
@@ -1008,12 +1220,27 @@ void ui_remove(FAR struct ui_s *ui, FAR struct screen_s *s)
           (ui->depth - i - 1) * sizeof(ui->stack[0]));
   ui->depth--;
   ui_drop_screen(ui, s, true);
+  host_top(&ui->host);
+}
+
+/* A tap on the header (its status row, its banner): the centre, as
+ * Alt+N
+ */
+
+static void ui_header_tapped(FAR lv_event_t *e)
+{
+  FAR lv_obj_t *obj = lv_event_get_current_target(e);
+  uint32_t key = UI_KEY(UI_ACT_NOTIFS);
+
+  lv_obj_send_event(lv_obj_get_screen(obj), LV_EVENT_KEY, &key);
 }
 
 FAR lv_obj_t *ui_header(FAR struct screen_s *s, FAR const char *icon,
                         FAR const char *title)
 {
   s->header = block_header(s->root, icon, title);
+  lv_obj_add_flag(s->header, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(s->header, ui_header_tapped, LV_EVENT_CLICKED, NULL);
   ui_header_update(s->ui, s);
   return s->header;
 }
@@ -1038,18 +1265,26 @@ void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s)
     }
 }
 
-int ui_options_lettered(FAR struct screen_s *s,
-                        FAR const char * const *items,
-                        FAR const char *letters, uint8_t count,
-                        CODE void (*chosen)(FAR struct screen_s *s,
-                                            int index))
+/* The options' box, under the options' head, or under a heading, a
+ * title and a text
+ */
+
+static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
+                           FAR const char *title, FAR const char *text,
+                           FAR const char * const *items,
+                           FAR const char *letters, uint8_t count,
+                           CODE void (*chosen)(FAR struct screen_s *s,
+                                               int index),
+                           CODE void (*closed)(FAR struct screen_s *s,
+                                               bool back))
 {
   FAR struct ui_options_s *o = &s->ui->options;
   char caps[2];
   FAR lv_obj_t *head;
   FAR lv_obj_t *label;
-  int32_t h = 2 + UI_OPTIONS_HEAD + count * UI_OPTIONS_ROW + 2;
-  int32_t y = 320 - UI_OPTIONS_FOOT - h;
+  int32_t top = UI_OPTIONS_HEAD;
+  int32_t h;
+  int32_t y;
   int i;
 
   if (count == 0 || count > UI_OPTIONS)
@@ -1076,31 +1311,67 @@ int ui_options_lettered(FAR struct screen_s *s,
 
   o->shadow = lv_obj_create(s->root);
   theme_box(o->shadow);
-  lv_obj_set_pos(o->shadow, UI_OPTIONS_X + 4, y + 4);
-  lv_obj_set_size(o->shadow, UI_OPTIONS_W, h);
   lv_obj_set_style_bg_color(o->shadow, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(o->shadow, LV_OPA_COVER, 0);
 
   o->box = lv_obj_create(s->root);
   theme_box(o->box);
-  lv_obj_set_pos(o->box, UI_OPTIONS_X, y);
-  lv_obj_set_size(o->box, UI_OPTIONS_W, h);
   lv_obj_set_style_bg_color(o->box, lv_color_white(), 0);
   lv_obj_set_style_bg_opa(o->box, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(o->box, 2, 0);
   lv_obj_set_style_border_color(o->box, lv_color_black(), 0);
   lv_obj_add_flag(o->box, LV_OBJ_FLAG_CLICKABLE);
 
-  head = lv_label_create(o->box);
-  theme_label(head, &g_ui_mono_bold_10);
-  lv_label_set_text(head, UI_T_OPTIONS_HEAD);
-  lv_obj_set_pos(head, 6, (UI_OPTIONS_HEAD - 14) / 2);
+  if (title == NULL)
+    {
+      head = lv_label_create(o->box);
+      theme_label(head, &g_ui_mono_bold_10);
+      lv_label_set_text(head, UI_T_OPTIONS_HEAD);
+      lv_obj_set_pos(head, 6, (UI_OPTIONS_HEAD - 14) / 2);
+    }
+  else
+    {
+      /* The question: its heading, its title, its text, as tall as they
+       * need
+       */
+
+      head = lv_obj_create(o->box);
+      theme_box(head);
+      lv_obj_set_pos(head, 0, 0);
+      lv_obj_set_size(head, UI_OPTIONS_W - 4, LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_style_pad_hor(head, 8, 0);
+      lv_obj_set_style_pad_ver(head, 8, 0);
+      lv_obj_set_style_pad_row(head, 3, 0);
+      label = lv_label_create(head);
+      theme_label(label, &g_ui_mono_bold_10);
+      lv_label_set_text(label, heading);
+      label = lv_label_create(head);
+      theme_label(label, &g_ui_sans_bold_14);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(label, lv_pct(100));
+      lv_label_set_text(label, title);
+      label = lv_label_create(head);
+      theme_label(label, &g_ui_sans_12);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(label, lv_pct(100));
+      lv_label_set_text(label, text);
+      lv_obj_update_layout(head);
+      top = lv_obj_get_height(head);
+    }
+
+  h = 2 + top + count * UI_OPTIONS_ROW + 2;
+  y = 320 - UI_OPTIONS_FOOT - h;
+  lv_obj_set_pos(o->shadow, UI_OPTIONS_X + 4, y + 4);
+  lv_obj_set_size(o->shadow, UI_OPTIONS_W, h);
+  lv_obj_set_pos(o->box, UI_OPTIONS_X, y);
+  lv_obj_set_size(o->box, UI_OPTIONS_W, h);
 
   for (i = 0; i < count; i++)
     {
       o->rows[i] = lv_obj_create(o->box);
       theme_box(o->rows[i]);
-      lv_obj_set_pos(o->rows[i], 0, UI_OPTIONS_HEAD + i * UI_OPTIONS_ROW);
+      lv_obj_set_pos(o->rows[i], 0, top + i * UI_OPTIONS_ROW);
       lv_obj_set_size(o->rows[i], UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
       label = lv_label_create(o->rows[i]);
       theme_label(label, &g_ui_sans_13);
@@ -1125,9 +1396,37 @@ int ui_options_lettered(FAR struct screen_s *s,
                           (FAR void *)(uintptr_t)(UI_OPTIONS_ID + i));
     }
 
+  /* A question: no input until it was drawn, and a while after the glass
+   * shows it (ui_drawn)
+   */
+
+  o->closed = closed;
+  o->armed  = title != NULL ? UI_ARMED_UNDRAWN : 0;
+
   ui_options_focus(o, 0);
   ui_place(s->ui);
   return 0;
+}
+
+int ui_options_lettered(FAR struct screen_s *s,
+                        FAR const char * const *items,
+                        FAR const char *letters, uint8_t count,
+                        CODE void (*chosen)(FAR struct screen_s *s,
+                                            int index))
+{
+  return ui_options_make(s, NULL, NULL, NULL, items, letters, count, chosen,
+                         NULL);
+}
+
+int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
+                     FAR const char *title, FAR const char *text,
+                     FAR const char * const *items,
+                     FAR const char *letters, uint8_t count,
+                     CODE void (*chosen)(FAR struct screen_s *s, int index),
+                     CODE void (*closed)(FAR struct screen_s *s, bool back))
+{
+  return ui_options_make(s, heading, title, text, items, letters, count,
+                         chosen, closed);
 }
 
 bool ui_options_open(FAR struct ui_s *ui)
@@ -1174,9 +1473,9 @@ FAR struct pnut_wifi_client_s *ui_wifi(FAR struct ui_s *ui)
 void ui_typing(FAR struct screen_s *s, bool typing)
 {
   s->typing = typing;
-  if (s == ui_top(s->ui) && s->ui->config.input != NULL)
+  if (s == ui_top(s->ui))
     {
-      input_typing(s->ui->config.input, typing);
+      ui_input_typing(s->ui, typing);
     }
 }
 

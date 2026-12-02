@@ -33,6 +33,7 @@
 #include "display.h"
 #include "host.h"
 #include "input.h"
+#include "notif.h"
 #include "status.h"
 
 /****************************************************************************
@@ -69,6 +70,17 @@
 #define UI_TIME_GATHER    1000    /* Updates nobody's key caused */
 #define UI_TIME_SPACING   2000    /* ... drawn at most this often */
 
+/* A question over the screen takes no input while it is new: a key
+ * pressed for the screen beneath as it comes never answers it.  New from
+ * when the glass shows it: so long after the draw with it went to the
+ * screen, a partial refresh or a full one (the e-paper's, about 0.7 s and
+ * 1.0 s, after its driver's 20 ms wait for the rest of a burst)
+ */
+
+#define UI_ARMED_MS       500
+#define UI_GLASS_MS       720
+#define UI_GLASS_FULL_MS  1020
+
 #define UI_TEXTS       4
 #define UI_TEXT_MAX    (64 * 4 + 1)
 #define UI_TEXT_LONG   (192 * 4 + 1)
@@ -79,8 +91,17 @@
  */
 
 #define UI_WIFI_SERVICE  0x10
+#define UI_NOTIFS        0x20     /* Notifications' changed (notif.c) */
 #define UI_STATUS_ALL    (STATUS_TEL | STATUS_WIFI | STATUS_TIME | \
-                          STATUS_BATTERY | UI_WIFI_SERVICE)
+                          STATUS_BATTERY | UI_WIFI_SERVICE | UI_NOTIFS)
+
+/* What became of a notification opened in its app (scr_notif_opened) */
+
+#define UI_OPENED_FAILED   0      /* It could not be: the centre says so */
+#define UI_OPENED_SHOWN    1      /* Its screen on top */
+#define UI_OPENED_STOPPED  2      /* The owner stopped it (the Busy's
+                                   * keys, Home, another app's tap):
+                                   * nothing said */
 
 /****************************************************************************
  * Public Types
@@ -142,6 +163,26 @@ struct ui_config_s
   /* The language packs' slot (#88); NULL: PNUT_LANGUAGE_DIR */
 
   FAR const char *locale;
+
+  /* Notifications' service (RFC 0020), or NULL: none shown; arrivals
+   * gathered for so long (0: NOTIF_GATHER_MS)
+   */
+
+  FAR const char *notifications;
+  uint32_t notif_gather;
+
+  /* A question over the screen (an app asked before it notifies) takes no
+   * key or tap so long after it appears (0: UI_ARMED_MS)
+   */
+
+  uint32_t armed;
+
+  /* The glass shows a draw so long after it went to the screen: a partial
+   * one, a full one (0: UI_GLASS_MS, UI_GLASS_FULL_MS)
+   */
+
+  uint32_t glass;
+  uint32_t glass_full;
 };
 
 /* The system UI (RFC 0019): its screens, on LVGL, on the program's loop.
@@ -164,6 +205,13 @@ struct ui_options_s
   char letters[UI_OPTIONS];       /* An option's command letter, or 0 */
   uint8_t count;
   uint8_t focus;
+
+  /* Told when they close with nothing chosen: the owner's Back (or a
+   * softkey, or a tap outside), or not (a change of screen, other options)
+   */
+
+  CODE void (*closed)(FAR struct screen_s *s, bool back);
+  uint64_t armed;                 /* A question's: no input before (ms) */
 };
 
 struct ui_s
@@ -176,6 +224,14 @@ struct ui_s
   FAR struct screen_s *stack[UI_DEPTH];
   uint8_t depth;
   struct ui_options_s options;    /* Open when box is not NULL */
+
+  /* The screen refreshes one update at a time; one sent meanwhile waits,
+   * and all those go in the next together: when the refresh running ends,
+   * and the one waiting (0: none), ms
+   */
+
+  uint64_t panel_end;
+  uint64_t panel_next;
   uint32_t serials;               /* The last screen's serial */
   struct pnut_wifi_client_s wifi; /* Shared by Wi-Fi's screens */
   bool wifi_open;
@@ -193,6 +249,8 @@ struct ui_s
   char lang_back[PNUT_LANGUAGE_MAX];
   bool pin_skipped;               /* Skipped until the SIM asks anew */
   struct host_s host;             /* Apps' connections */
+  struct notif_s notif;           /* Notifications' banner, indicator */
+  bool notif_open;
   bool host_open;
 
   /* An app's text as drawn: a template draws from these, one screen at a
@@ -259,6 +317,17 @@ extern const struct screen_class_s g_scr_app;     /* An app's (app.c) */
 extern const struct screen_class_s g_scr_opening; /* scr_opening.c */
 extern const struct screen_class_s g_scr_stopped; /* scr_opening.c */
 extern const struct screen_class_s g_scr_failed;  /* scr_opening.c */
+extern const struct screen_class_s g_scr_notifs;  /* scr_notif.c */
+extern const struct screen_class_s g_scr_history; /* scr_notif.c */
+
+/* scr_notif_set.c's: Settings › Notifications, an app, a channel; Focus
+ * modes
+ */
+
+extern const struct screen_class_s g_scr_notif_apps;
+extern const struct screen_class_s g_scr_notif_app;
+extern const struct screen_class_s g_scr_notif_chan;
+extern const struct screen_class_s g_scr_focus;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -323,6 +392,18 @@ int ui_options_lettered(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
 
+/* A question over the screen (Proto-Perm-Notif): the options, lettered,
+ * under a heading in capitals, a title and a text; closed is told when
+ * they close with nothing chosen
+ */
+
+int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
+                     FAR const char *title, FAR const char *text,
+                     FAR const char * const *items,
+                     FAR const char *letters, uint8_t count,
+                     CODE void (*chosen)(FAR struct screen_s *s, int index),
+                     CODE void (*closed)(FAR struct screen_s *s, bool back));
+
 /* A screen's options closed, nothing chosen (a sheet comes over them):
  * from an app's request, never a key's or tap's handler, since they are
  * deleted at once
@@ -335,6 +416,33 @@ void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s);
  */
 
 void ui_place(FAR struct ui_s *ui);
+
+/* The notifications' view changed (notif.c): the top screen's header
+ * shows it, redrawn whole if full (an Urgent one)
+ */
+
+void ui_notes_changed(FAR struct ui_s *ui, bool full);
+
+/* The notifications changed (notif.c): the top screen told, UI_NOTIFS */
+
+void ui_notifs_changed(FAR struct ui_s *ui);
+
+/* The centre's or the history's rows as text, a line each: a heading as
+ * "# HEADING", a row as "lead|title|detail|time"; empty, its line (tests)
+ */
+
+void scr_notif_rows(FAR struct screen_s *s, FAR char *buf, size_t size);
+
+/* An app started or brought back for a notification (host_start_notified()
+ * gave HOST_LATER), how it went (UI_OPENED_): its first screen shown, the
+ * notification dismissed and the centre it was opened from gone; or it
+ * could not be, logged and the centre (if still there) saying so; or the
+ * owner stopped it, on the UI's Busy (R37), with Home or another app's tap
+ * (R55), and the notification simply stays
+ */
+
+void scr_notif_opened(FAR struct ui_s *ui, FAR const char *app,
+                      uint32_t id, uint8_t how);
 
 /* The screen of that serial, still on the stack; or NULL */
 

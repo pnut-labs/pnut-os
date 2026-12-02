@@ -103,6 +103,57 @@ static bool shows(FAR const char *text)
   return shown_in(ui_top(&g_ui)->root, text);
 }
 
+/* Whether a one-line label's character i (an ASCII one) is drawn inside
+ * the label, not cut off at either side (a label draws a little past its
+ * box, over its frame's padding and border)
+ */
+
+static bool char_in(FAR lv_obj_t *label, uint32_t i)
+{
+  FAR const char *text = lv_label_get_text(label);
+  FAR const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+  lv_point_t p;
+
+  lv_obj_update_layout(label);
+  lv_label_get_letter_pos(label, i, &p);
+  return i < strlen(text) && p.x >= 0 &&
+         p.x + lv_font_get_glyph_width(font, text[i], 0) <=
+         lv_obj_get_content_width(label);
+}
+
+/* Whether its text is drawn whole: every character in its font, the
+ * first and the last inside it
+ */
+
+static bool whole_in(FAR lv_obj_t *label)
+{
+  FAR const char *text = lv_label_get_text(label);
+  FAR const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+  lv_font_glyph_dsc_t dsc;
+  size_t i;
+
+  for (i = 0; text[i] != '\0'; i++)
+    {
+      if (!lv_font_get_glyph_dsc(font, &dsc, text[i], 0) || dsc.adv_w == 0)
+        {
+          return false;
+        }
+    }
+
+  return i > 0 && char_in(label, 0) && char_in(label, i - 1);
+}
+
+/* Whether it shows the end of text: the whole, or its last characters */
+
+static bool tail_of(FAR lv_obj_t *label, FAR const char *text)
+{
+  FAR const char *shown = lv_label_get_text(label);
+  size_t n = strlen(shown);
+  size_t m = strlen(text);
+
+  return n > 0 && n <= m && strcmp(text + m - n, shown) == 0;
+}
+
 static void form_row(FAR pnut_ui_form_row_t *row, uint32_t id, int kind,
                      FAR const char *label)
 {
@@ -438,6 +489,80 @@ static void test_form_text(void **state)
   assert_string_equal(t->text, "M-7F3Axz");
   assert_int_equal(app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_BACK,
                               &in), 0);
+}
+
+/****************************************************************************
+ * Name: test_form_long_text
+ *
+ * Description:
+ *   A text row typed past its box keeps the end being typed, and the
+ *   cursor, in sight, as a text field scrolls, each character whole;
+ *   committed, the row shows its text from the start again.
+ ****************************************************************************/
+
+#define LONG_TYPED  30            /* Far past the box's 20-odd */
+
+static FAR lv_obj_t *name_label(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+
+  return block_form_text_label(st->t.form.list.focus);
+}
+
+static void long_type(void)
+{
+  int i;
+
+  enter();
+  for (i = 0; i < LONG_TYPED; i++)
+    {
+      key('a' + i % 26, false);
+    }
+}
+
+static void long_look(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  FAR lv_obj_t *label = name_label();
+
+  look();
+  g_seen[0] = g_typing && whole_in(label) &&
+              tail_of(label, block_field_shown(&st->t.form.field)) &&
+              strlen(lv_label_get_text(label)) < 6 + LONG_TYPED + 1;
+  save("app-form-long");
+  mark();
+  enter();
+}
+
+static void long_after(void)
+{
+  look();
+  g_seen[1] = !g_typing && char_in(name_label(), 0) &&
+              shows("M-7F3Aabcdefghijklmnopqrstuvwxyzabcd");
+}
+
+static void test_form_long_text(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_lora },
+    { 300, long_type },
+    { 400, long_look },
+    { 500, long_after },
+    { 600, NULL },
+  };
+
+  FAR const pnut_ui_text_t *t;
+
+  memset(g_seen, 0, sizeof(g_seen));
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 7);
+  assert_true(g_seen[0]);                 /* Typing: the end in sight */
+  assert_true(g_seen[1]);                 /* Committed: the start */
+  assert_int_equal(app_texts(&g_app, g_from, false, &t), 1);
+  assert_string_equal(t->text, "M-7F3Aabcdefghijklmnopqrstuvwxyzabcd");
 }
 
 /****************************************************************************
@@ -946,6 +1071,184 @@ static void test_number_invalid(void **state)
 }
 
 /****************************************************************************
+ * Name: test_number_long
+ *
+ * Description:
+ *   A value of five characters and more, and a negative one, whole in its
+ *   box, at its right as the board draws it: the box grows with the
+ *   value, as far as the unit lets it; past that it shows the value's
+ *   end, the digits typed, each whole.  The minus is drawn, typed and
+ *   set.
+ ****************************************************************************/
+
+#define OFFSET    16
+
+static int64_t g_value;
+static int64_t g_min;
+static int64_t g_max;
+
+static void show_offset(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = OFFSET;
+  in.sheet  = true;
+  strcpy(in.title, "Offset");
+  in.which_content = PNUT_UI_SHOW_REQUEST_NUMBER_TAG;
+  in.content.number.value = g_value;
+  in.content.number.min   = g_min;
+  in.content.number.max   = g_max;
+  strcpy(in.content.number.unit, "m");
+  app_send_show(&g_app, &in);
+}
+
+static FAR struct block_field_s *number_field(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+
+  return &st->sheet.number.field;
+}
+
+static FAR lv_obj_t *number_label(void)
+{
+  return number_field()->label;
+}
+
+/* The value typed, its end in the box, each character whole */
+
+static bool number_end(FAR const char *value)
+{
+  return strcmp(number_field()->text, value) == 0 &&
+         tail_of(number_label(), value) && whole_in(number_label());
+}
+
+/* Its last character at the box's right, as the board draws the value */
+
+static bool number_at_right(void)
+{
+  FAR lv_obj_t *label = number_label();
+  FAR const char *text = lv_label_get_text(label);
+  size_t i = strlen(text) - 1;
+  lv_point_t p;
+
+  lv_obj_update_layout(label);
+  lv_label_get_letter_pos(label, i, &p);
+  return p.x + lv_font_get_glyph_width(lv_obj_get_style_text_font(label, 0),
+                                       text[i], 0) ==
+         lv_obj_get_content_width(label);
+}
+
+/* The box and the unit beside it inside the sheet's frame */
+
+static bool number_inside(void)
+{
+  FAR lv_obj_t *frame = lv_obj_get_parent(number_label());
+  FAR lv_obj_t *row = lv_obj_get_parent(frame);
+  FAR lv_obj_t *unit = lv_obj_get_child(row, 1);
+  lv_area_t box;
+  lv_area_t a;
+
+  lv_obj_update_layout(row);
+  lv_obj_get_content_coords(lv_obj_get_parent(row), &box);
+  lv_obj_get_coords(unit, &a);
+  return lv_obj_get_x(frame) >= 0 && a.x2 <= box.x2 &&
+         lv_obj_get_width(frame) >= 90;
+}
+
+static void offset_show(void)
+{
+  g_value = -1000;
+  g_min   = -99999;
+  g_max   = 99999;
+  show_offset();
+}
+
+static void offset_look(void)
+{
+  int i;
+
+  g_seen[0] = shows("-1000") && whole_in(number_label()) &&
+              number_inside();
+  save("app-number-negative");
+  mark();
+  for (i = 0; i < 5; i++)
+    {
+      key(KEYMAP_BACKSPACE, true);
+    }
+
+  key('-', false);
+  key('4', false);
+  key('2', false);
+  g_seen[1] = shows("-42") && whole_in(number_label()) &&
+              number_at_right();
+  enter();                                /* -42 */
+}
+
+static void offset_again(void)
+{
+  g_value = 10000;
+  show_offset();
+}
+
+static void offset_wide(void)
+{
+  g_seen[2] = shows("10000") && whole_in(number_label()) &&
+              number_inside();
+  key(KEYMAP_F3, true);
+}
+
+static void offset_whole(void)
+{
+  g_value = INT64_MIN;
+  g_min   = INT64_MIN;
+  g_max   = INT64_MAX;
+  show_offset();
+}
+
+static void offset_end(void)
+{
+  g_seen[3] = number_end("-9223372036854775808") && number_inside();
+  save("app-number-long");
+  key(KEYMAP_BACKSPACE, true);
+  key('7', false);                        /* Typed: still in sight */
+  g_seen[4] = number_end("-9223372036854775807");
+  key(KEYMAP_F3, true);
+}
+
+static void test_number_long(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_lora },
+    { 250, offset_show },
+    { 350, offset_look },
+    { 450, offset_again },
+    { 550, offset_wide },
+    { 600, offset_whole },
+    { 700, offset_end },
+    { 800, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  memset(g_seen, 0, sizeof(g_seen));
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 10);
+  assert_true(g_seen[0]);                 /* -1000 */
+  assert_true(g_seen[1]);                 /* -42 typed */
+  assert_true(g_seen[2]);                 /* 10000 */
+  assert_true(g_seen[3]);                 /* Twenty characters */
+  assert_true(g_seen[4]);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_VALUE_SET, &in), 1);
+  assert_int_equal(in->screen, OFFSET);
+  assert_int_equal(in->value.number, -42);
+}
+
+/****************************************************************************
  * Name: test_time
  *
  * Description:
@@ -1451,6 +1754,8 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_text, fake_setup,
                                     fake_teardown),
+    cmocka_unit_test_setup_teardown(test_form_long_text, fake_setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_values, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_invalid, fake_setup,
@@ -1464,6 +1769,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_number, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_number_invalid, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_number_long, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_time, fake_setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_time_one_digit, fake_setup,

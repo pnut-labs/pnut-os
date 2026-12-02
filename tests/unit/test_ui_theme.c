@@ -29,8 +29,8 @@
  * Private Data
  ****************************************************************************/
 
-/* The fonts of text, which carry Latin, and the clock's and the PIN's,
- * which carry digits
+/* The fonts of text, which carry Latin, and the clock's, the PIN's and a
+ * Number's, which carry digits (and a minus)
  */
 
 static const lv_font_t * const g_text[] =
@@ -94,6 +94,7 @@ static void test_theme_digit_glyphs(void **state)
         }
 
       assert_true(has(g_digits[i], ':'));
+      assert_true(has(g_digits[i], '-'));      /* A Number's minus */
       assert_true(has(g_digits[i], 0x2022));   /* • */
     }
 }
@@ -115,7 +116,7 @@ static void test_theme_icons(void **state)
    */
 
   assert_string_equal(UI_ICON_AI_CHAT, "\xee\x80\x80");
-  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xa2");
+  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xa5");
 }
 
 /* Every glyph of a font, decoded by LVGL as it draws it: the tools trim a

@@ -61,6 +61,9 @@ static char g_mark[8];            /* The newest bubble's mark's glyph */
 static bool g_in_view;            /* The bubble focused is on screen */
 static int32_t g_frame_x[2];      /* The first two bubbles' frames, */
 static int32_t g_frame_x2[2];     /* ... left and right on screen */
+static char g_given[481];         /* The composer's text a Show gives */
+static int g_painted;             /* Bubbles drawn focused (inverted) */
+static int g_painted_at;          /* ... the last of them, or -1 */
 
 /****************************************************************************
  * Private Functions
@@ -112,6 +115,7 @@ static void show_thread(bool more)
   strcpy(c->field.via, "SMS");
   strcpy(c->field.via_icon, "messages");
   c->field.live = true;
+  strlcpy(c->field.text, g_given, sizeof(c->field.text));
   app_send_show(&g_app, &in);
 }
 
@@ -160,6 +164,21 @@ static void look(void)
         }
 
       strlcpy(g_draft, st->t.conv.field.text, sizeof(g_draft));
+      g_painted = 0;
+      g_painted_at = -1;
+      for (i = 0; i < g_count; i++)
+        {
+          lv_obj_t *frame = lv_obj_get_child(st->t.conv.items[i],
+                                             st->t.conv.froms & (1u << i) ?
+                                             1 : 0);
+
+          if (lv_obj_get_style_bg_opa(frame, 0) == LV_OPA_COVER)
+            {
+              g_painted++;
+              g_painted_at = i;
+            }
+        }
+
       if (g_focus >= 0)
         {
           lv_area_t f;
@@ -223,6 +242,7 @@ static int setup(void **state)
   g_count = 0;
   g_focus = -2;
   g_draft[0] = '\0';
+  g_given[0] = '\0';
   write_manifest(FAKE_NOTES, "messages", 2, g_conv);
   return 0;
 }
@@ -600,6 +620,362 @@ static void test_conv_updates(void **state)
 }
 
 /****************************************************************************
+ * Name: test_conv_focus_replaced
+ *
+ * Description:
+ *   The bubble focused, replaced by an Update (its mark changed, or the
+ *   app sending its newest again), keeps the focus, drawn focused, and
+ *   Options still name it: never its neighbour.  For a bubble in the
+ *   middle, the newest, and with all four sent again in order.
+ ****************************************************************************/
+
+static void replace_third(void)
+{
+  update_bubble(3, PNUT_UI_BUBBLE_MARK_DELIVERED);
+}
+
+static void replace_newest(void)
+{
+  update_bubble(4, PNUT_UI_BUBBLE_MARK_DELIVERED);
+}
+
+static void replace_all(void)
+{
+  update_bubble(1, PNUT_UI_BUBBLE_MARK_NONE);
+  update_bubble(2, PNUT_UI_BUBBLE_MARK_DELIVERED);
+  update_bubble(3, PNUT_UI_BUBBLE_MARK_NONE);
+  update_bubble(4, PNUT_UI_BUBBLE_MARK_DELIVERED);
+}
+
+static void delete_focused(void)
+{
+  mark();
+  options();
+  option_delete();
+}
+
+static void focus_check(uint32_t id)
+{
+  FAR const pnut_ui_input_t *in;
+
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_count, 4);
+  assert_true(g_focus >= 0);
+  assert_int_equal(g_ids[g_focus], id);
+  assert_int_equal(g_painted, 1);
+  assert_int_equal(g_painted_at, g_focus);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, &in), 1);
+  assert_int_equal(in->row, id);
+}
+
+static void test_conv_focus_replaced(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, steer_up },                    /* The newest, id 4 */
+    { 310, up },                          /* Id 3 */
+    { 400, replace_third },
+    { 500, look },
+    { 510, delete_focused },
+    { 600, NULL },
+  };
+
+  run(steps, 9);
+  focus_check(3);
+}
+
+static void test_conv_focus_replaced_newest(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, steer_up },                    /* The newest, id 4 */
+    { 400, replace_newest },
+    { 500, look },
+    { 510, delete_focused },
+    { 600, NULL },
+  };
+
+  run(steps, 8);
+  focus_check(4);
+}
+
+static void up2(void)
+{
+  key('w', false);
+  key('w', false);
+}
+
+static void test_conv_focus_replaced_all(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, steer_up },                    /* The newest, id 4 */
+    { 310, up2 },                         /* Id 2 */
+    { 400, replace_all },
+    { 500, look },
+    { 510, delete_focused },
+    { 600, NULL },
+  };
+
+  run(steps, 9);
+  focus_check(2);
+}
+
+/****************************************************************************
+ * Name: test_conv_window
+ *
+ * Description:
+ *   The thread holds 30 bubbles and scrolls on (the owner's decision):
+ *   older pages keep coming, and the newest are dropped for them, not the
+ *   page; the focus stays on the bubble the owner was on.  While the
+ *   newest are gone a new bubble is not added, and S past the newest held
+ *   asks the app for them once (Page, newer), staying there: the composer
+ *   comes with the thread shown again, which holds its newest anew.
+ ****************************************************************************/
+
+static int g_pages;
+
+/* W from where the focus is to the oldest, and past it: the page asked */
+
+static void climb(void)
+{
+  int i;
+
+  look();
+  for (i = 0; i < g_count; i++)
+    {
+      key('w', false);
+    }
+}
+
+/* The page asked: six older bubbles, from the bubbles held */
+
+static void answer_page(void)
+{
+  static pnut_ui_bubbles_request_t in;
+  int j;
+
+  look();
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD;
+  in.first = g_count;
+  in.bubbles_count = 6;
+  for (j = 0; j < 6; j++)
+    {
+      bubble(&in.bubbles[j], 100 * (g_pages + 1) + j, j % 2 == 1, "Older",
+             60 * (g_pages + 2) - j, 0);
+    }
+
+  in.more = true;
+  app_send_bubbles(&g_app, &in);
+  g_pages++;
+}
+
+static void down_all(void)
+{
+  int i;
+
+  for (i = 0; i < 32; i++)
+    {
+      key('s', false);
+    }
+}
+
+/* The window as it was before the thread is shown again */
+
+static uint32_t g_win_ids[4];
+static int g_win_count;
+static int g_win_focus;
+static bool g_win_typing;
+static int g_win_painted;
+static int g_win_painted_at;
+
+static void keep_window(void)
+{
+  look();
+  g_win_count = g_count;
+  g_win_ids[0] = g_ids[0];
+  g_win_ids[1] = g_ids[5];
+  g_win_ids[2] = g_ids[6];
+  g_win_ids[3] = g_ids[29];
+  g_win_focus = g_focus;
+  g_win_typing = g_typing;
+  g_win_painted = g_painted;
+  g_win_painted_at = g_painted_at;
+}
+
+static void test_conv_window(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_more },
+    { 300, mark },
+    { 310, steer_up },
+    { 400, climb },
+    { 460, answer_page },                 /* 10 held */
+    { 520, climb },
+    { 580, answer_page },                 /* 16 */
+    { 640, climb },
+    { 700, answer_page },                 /* 22 */
+    { 760, climb },
+    { 820, answer_page },                 /* 28 */
+    { 880, climb },
+    { 940, answer_page },                 /* 30: ids 1 to 4 dropped */
+    { 1000, climb },
+    { 1060, answer_page },                /* Ids 100 to 105 dropped */
+    { 1120, new_bubble },                 /* Newer: not added */
+    { 1180, down_all },
+    { 1240, keep_window },
+    { 1300, show },                       /* The app's answer */
+    { 1400, look },
+    { 1500, NULL },
+  };
+
+  int asked = 0;
+  int newer = 0;
+  int i;
+
+  g_pages = 0;
+  run(steps, 23);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_PAGE_TAG)
+        {
+          if (g_app.events[i].kind.page.newer)
+            {
+              newer++;
+            }
+          else
+            {
+              assert_int_equal(g_app.events[i].kind.page.first,
+                               asked < 5 ? 4 + 6 * asked : 30);
+              asked++;
+            }
+        }
+    }
+
+  assert_int_equal(asked, 6);             /* Each page asked, once */
+  assert_int_equal(g_win_count, 30);
+  assert_int_equal(g_win_ids[0], 600);    /* The last page's oldest */
+  assert_int_equal(g_win_ids[1], 605);
+  assert_int_equal(g_win_ids[2], 500);
+  assert_int_equal(g_win_ids[3], 205);    /* The newest held */
+  assert_int_equal(newer, 1);             /* Asked once */
+  assert_int_equal(g_win_focus, 29);      /* Not the composer */
+  assert_false(g_win_typing);
+  assert_int_equal(g_win_painted, 1);
+  assert_int_equal(g_win_painted_at, 29);
+
+  /* Shown again: its newest, the composer focused for typing */
+
+  assert_int_equal(g_count, 4);
+  assert_int_equal(g_ids[3], 4);
+  assert_int_equal(g_focus, -1);
+  assert_true(g_typing);
+}
+
+/* A page that comes from elsewhere (a bubble came meanwhile) is dropped,
+ * and W asks again from the bubbles held now
+ */
+
+static void test_conv_page_dropped(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_more },
+    { 300, mark },
+    { 310, steer_up },
+    { 320, up4 },                         /* To the oldest, and past it */
+    { 400, new_bubble },                  /* 5 held */
+    { 500, older },                       /* From 4: dropped */
+    { 600, up },                          /* Asked again */
+    { 700, look },
+    { 800, NULL },
+  };
+
+  int first[2];
+  int n = 0;
+  int i;
+
+  run(steps, 11);
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_PAGE_TAG)
+        {
+          assert_true(n < 2);
+          first[n++] = g_app.events[i].kind.page.first;
+        }
+    }
+
+  assert_int_equal(n, 2);
+  assert_int_equal(first[0], 4);
+  assert_int_equal(first[1], 5);
+  assert_int_equal(g_count, 5);
+  assert_int_equal(g_ids[0], 1);
+}
+
+/****************************************************************************
+ * Name: test_conv_draft_given
+ *
+ * Description:
+ *   The thread shown again with the reply the app kept (R54): the
+ *   composer holds it, and what is typed next goes on after it.
+ ****************************************************************************/
+
+static void show_given(void)
+{
+  look();
+  assert_string_equal(g_draft, "");
+  strcpy(g_given, "See you th");
+  show();
+}
+
+static void type_rest(void)
+{
+  look();
+  assert_string_equal(g_draft, "See you th");
+  mark();
+  type("ere");
+}
+
+static void test_conv_draft_given(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, show_given },
+    { 400, type_rest },
+    { 1000, look },
+    { 1100, NULL },
+  };
+
+  FAR const pnut_ui_text_t *t;
+
+  run(steps, 7);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_draft, "See you there");
+  assert_true(app_texts(&g_app, g_from, true, &t) >= 1);
+  assert_string_equal(t->text, "See you there");
+}
+
+/****************************************************************************
  * Name: test_conv_invalid
  *
  * Description:
@@ -685,6 +1061,17 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_conv_live, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_older, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_updates, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_focus_replaced, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_conv_focus_replaced_newest, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_conv_focus_replaced_all, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_conv_window, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_page_dropped, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_conv_draft_given, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_conv_invalid, setup, teardown),
   };
 

@@ -115,6 +115,49 @@ static void test_manifest_load(void **state)
 }
 
 /****************************************************************************
+ * Name: test_manifest_channel
+ *
+ * Description:
+ *   A channel's name and description, for Notifications' sheet and
+ *   settings; -ENOENT for one the manifest does not declare, or no
+ *   manifest.
+ ****************************************************************************/
+
+static void test_manifest_channel(void **state)
+{
+  static pnut_app_manifest_t m;
+  char name[49];
+  char desc[65];
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.icon, "messages");
+  strcpy(m.name, "Messages");
+  m.channels_count = 2;
+  strcpy(m.channels[0].id, "new");
+  strcpy(m.channels[0].name, "New messages");
+  strcpy(m.channels[0].description, "All conversations");
+  strcpy(m.channels[1].id, "failed");
+  strcpy(m.channels[1].name, "Couldn't send");
+  write_manifest("org.example.chat", &m);
+
+  assert_int_equal(manifest_channel(g_dir, "org.example.chat", "new", name,
+                                    sizeof(name), desc, sizeof(desc)), 0);
+  assert_string_equal(name, "New messages");
+  assert_string_equal(desc, "All conversations");
+  assert_int_equal(manifest_channel(g_dir, "org.example.chat", "failed",
+                                    name, sizeof(name), desc, sizeof(desc)),
+                   0);
+  assert_string_equal(name, "Couldn't send");
+  assert_string_equal(desc, "");
+  assert_int_equal(manifest_channel(g_dir, "org.example.chat", "other",
+                                    name, sizeof(name), desc, sizeof(desc)),
+                   -ENOENT);
+  assert_int_equal(manifest_channel(g_dir, "org.example.none", "new", name,
+                                    sizeof(name), desc, sizeof(desc)),
+                   -ENOENT);
+}
+
+/****************************************************************************
  * Name: test_manifest_bad
  *
  * Description:
@@ -208,6 +251,8 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_manifest_load, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest_bad, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_manifest_channel, setup,
+                                    teardown),
     cmocka_unit_test(test_manifest_good_id),
   };
 

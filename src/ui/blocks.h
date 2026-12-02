@@ -60,12 +60,17 @@ enum block_header_part_e
   BLOCK_HEADER_BATTERY,
   BLOCK_HEADER_TITLE,
   BLOCK_HEADER_PAGE,
-  BLOCK_HEADER_ICON
+  BLOCK_HEADER_ICON,
+  BLOCK_HEADER_NOTES,             /* The indicator: apps' icons, moon */
+  BLOCK_HEADER_BANNER             /* "Sender: text", or "" when none */
 };
+
+struct notif_view_s;
 
 /* A one-line text field: its text in a fixed buffer, shown as a label of
  * that buffer (LVGL keeps no copy), wiped when done.  max: the most
- * characters; masked: shown as dots; digits: only digits taken.
+ * characters; masked: shown as dots; digits: only digits taken; focused:
+ * the end typed kept in sight.
  */
 
 struct block_field_s
@@ -128,6 +133,13 @@ void block_header_page(FAR lv_obj_t *header, uint16_t page,
  */
 
 FAR const char *block_header_text(FAR lv_obj_t *header, int part);
+
+/* The notifications in the header (Cat-Notify): the indicator after
+ * Wi-Fi's icon, and the banner over the title row while there is one
+ */
+
+void block_header_notes(FAR lv_obj_t *header,
+                        FAR const struct notif_view_s *view);
 uint8_t block_header_lit(FAR lv_obj_t *header, bool battery);
 bool block_header_wifi(FAR lv_obj_t *header);
 
@@ -266,6 +278,14 @@ bool block_field_key(FAR struct block_field_s *f, uint8_t action,
 void block_field_show(FAR struct block_field_s *f);
 FAR const char *block_field_shown(FAR struct block_field_s *f);
 void block_field_wipe(FAR struct block_field_s *f);
+
+/* The end of what the field shows that its label's width holds, as a text
+ * field scrolls: from the first whole character after which the rest
+ * fits; all of it when it fits, or before the label has its width.  A
+ * focused field shows it.
+ */
+
+FAR const char *block_field_end(FAR struct block_field_s *f);
 
 /* A composer's field in parent, over buf (size bytes, emptied), taking
  * max bytes; its frame

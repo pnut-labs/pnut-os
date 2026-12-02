@@ -114,7 +114,8 @@ static void opening_build(FAR struct screen_s *s)
 
 /* Opening: Back or Cancel stops the app.  Waiting: they close it.  Not
  * responding: Wait (or Enter) waits, Close (or Back) closes.  Nothing
- * else does anything.
+ * else does anything.  The owner stopped it: a notification it was opened
+ * for simply stays (R37).
  */
 
 static bool opening_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -129,10 +130,12 @@ static bool opening_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
     }
   else if (close && o->app->wait == HOST_WAIT_OPENING)
     {
+      host_given_up(o->app);
       host_cancel(o->app);        /* Takes this screen off */
     }
   else if (close)
     {
+      host_given_up(o->app);
       host_close_app(o->app);
     }
 

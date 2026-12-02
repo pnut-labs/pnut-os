@@ -200,11 +200,18 @@ static void display_due(FAR struct pnut_loop_s *loop,
           redraw_done(&d->redraw, d->full);
         }
 
-      /* Still refused: again in half a second, gathering what comes */
+      /* Still refused: again in half a second, gathering what comes.
+       * Taken (or nothing to send), the owner is told: the glass shows
+       * this draw a refresh later.
+       */
 
       if (d->stale)
         {
           redraw_input(&d->redraw, glue_now());
+        }
+      else if (d->hooks.drawn != NULL)
+        {
+          d->hooks.drawn(d->hooks.arg, d->full, d->sent);
         }
     }
 
@@ -298,10 +305,20 @@ void display_close(FAR struct display_s *d)
   d->buf = NULL;
 }
 
+void display_hooks(FAR struct display_s *d,
+                   FAR const struct display_hooks_s *hooks)
+{
+  d->hooks = *hooks;
+}
+
 void display_input(FAR struct display_s *d)
 {
   redraw_input(&d->redraw, glue_now());
   display_schedule(d);
+  if (d->hooks.input != NULL)
+    {
+      d->hooks.input(d->hooks.arg);
+    }
 }
 
 void display_screen(FAR struct display_s *d)
@@ -341,6 +358,11 @@ void display_switch(FAR struct display_s *d)
 void display_unswitch(FAR struct display_s *d)
 {
   redraw_unswitch(&d->redraw);
+}
+
+void display_flash(FAR struct display_s *d)
+{
+  redraw_flash(&d->redraw);
 }
 
 bool display_switching(FAR const struct display_s *d)

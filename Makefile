@@ -325,18 +325,21 @@ test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
 	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
 	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
 	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
-	  $(PYTHON) tools/i18n.py check po/$${d%%:*}/$$l.po $${d#*:} || \
+	  $(PYTHON) tools/i18n.py check po/$${d%%:*}/$$l.po \
+	    $$(echo $${d#*:} | tr , ' ') || \
 	    exit 1; \
 	done; done
 endif
 
 # Languages (RFC 0017, #88): English is the strings' own; each other
 # language's catalogues are po/<domain>/<language>.po, a domain's from its
-# sources.  `make po` writes in the strings marked since; `make packs`
-# builds the packs, build/packs/<language>/ (its name, and
+# sources (the paths after the colon, comma-separated: Messages' service
+# shares its app's).  `make po` writes in the strings marked since;
+# `make packs` builds the packs, build/packs/<language>/ (its name, and
 # LC_MESSAGES/<domain>.mo), copied into the device's slot from outside.
 
-I18N_DOMAINS := pnut-ui:src/ui org.pnut.messages:src/apps/messages
+I18N_DOMAINS := pnut-ui:src/ui \
+                org.pnut.messages:src/apps/messages,src/data/messages.c
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs
 
@@ -344,7 +347,8 @@ PACKS        := $(BUILD)/packs
 po:
 	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
 	  mkdir -p po/$${d%%:*}; \
-	  $(PYTHON) tools/i18n.py update po/$${d%%:*}/$$l.po $${d#*:} || \
+	  $(PYTHON) tools/i18n.py update po/$${d%%:*}/$$l.po \
+	    $$(echo $${d#*:} | tr , ' ') || \
 	    exit 1; \
 	done; done
 

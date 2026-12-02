@@ -52,6 +52,18 @@ struct display_config_s
   FAR void *arg;
 };
 
+/* What the display tells its owner: a draw went out and the screen took
+ * it (full or not; sent: false when nothing changed, nothing sent), or
+ * the owner's key or tap came.  Either may be NULL.
+ */
+
+struct display_hooks_s
+{
+  CODE void (*drawn)(FAR void *arg, bool full, bool sent);
+  CODE void (*input)(FAR void *arg);
+  FAR void *arg;
+};
+
 /* LVGL's display over the frame.  LVGL draws what changed into the frame
  * when the redraw rule says (redraw.h); the screen is updated with the
  * area whose pixels differ, and not at all when none do.
@@ -80,6 +92,7 @@ struct display_s
   uint8_t how;                    /* A redraw_app_e */
   uint32_t gather;                /* ... gathered this long */
   uint32_t spacing;               /* ... the app's screen spaced so */
+  struct display_hooks_s hooks;
 };
 
 /****************************************************************************
@@ -92,7 +105,14 @@ int display_open(FAR struct display_s *d, FAR struct pnut_loop_s *loop,
                  FAR const struct display_config_s *config);
 void display_close(FAR struct display_s *d);
 
-/* A key arrived: changes are gathered for REDRAW_GATHER_MS */
+/* Its owner told of draws and input, from now on */
+
+void display_hooks(FAR struct display_s *d,
+                   FAR const struct display_hooks_s *hooks);
+
+/* A key or a tap arrived: changes are gathered for REDRAW_GATHER_MS, and
+ * the owner told
+ */
 
 void display_input(FAR struct display_s *d);
 
@@ -121,6 +141,12 @@ void display_app_end(FAR struct display_s *d);
 void display_switch(FAR struct display_s *d);
 void display_unswitch(FAR struct display_s *d);
 bool display_switching(FAR const struct display_s *d);
+
+/* An Urgent banner: the next redraw is a full one, the screen changed or
+ * not (redraw_flash())
+ */
+
+void display_flash(FAR struct display_s *d);
 
 /* Draw what is pending now, not when the rule says: before the frame is
  * read back (the screen command, tests)

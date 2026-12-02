@@ -52,6 +52,14 @@ int app_bubbles(FAR struct ui_s *ui,
 
 void app_gone(FAR struct ui_s *ui, bool back);
 
+/* Whether the app's screen is covered (R36): 1 when a screen other than
+ * its own Busy is over it, 0 when it is on top (or only its Busy is over
+ * it), -1 with no screen of it on the stack.  Its sheets and options are
+ * in its screen, and a banner is in the header: none covers it.
+ */
+
+int app_covered(FAR struct ui_s *ui, FAR const struct host_app_s *app);
+
 /* The UI's Busy over an app (scr_opening.c), saying what its wait is:
  * drawn, drawn again as the wait changes (or drawn), taken off, and found
  * (any app's for NULL)

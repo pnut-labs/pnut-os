@@ -84,9 +84,7 @@ struct service_s
 static const struct settings_limits_s g_limits =
 {
   .owners   = 4,
-  .settings = 32,
-  .texts    = 8,
-  .choices  = 16,
+  .per_owner = 32,
   .secrets  = 2,
 };
 
@@ -810,9 +808,9 @@ static void test_settings_reregister(void **state)
   assert_int_equal(get(f, "c", 0), PNUT_STATUS_OK);
   assert_string_equal(f->value.value.text, "drei");
 
-  /* The texts are back in the pool: 8, two each for a and c */
+  /* The texts went back to the heap: two each for a and c are left */
 
-  assert_int_equal(f->store.texts.avail, g_limits.texts - 4);
+  assert_int_equal(f->store.texts.used, 4);
 }
 
 /* An owner names its file: the longest one whose file's name, while it is
@@ -905,12 +903,21 @@ static void test_settings_bad_schemas(void **state)
                    PNUT_STATUS_INVALID);
 }
 
-/* A page the pools have no room for is refused whole */
+/* A page past its owner's limit is refused whole */
 
 static void test_settings_full(void **state)
 {
+  static const struct settings_limits_s three =
+  {
+    .owners    = 1,
+    .per_owner = 3,
+    .secrets   = 1,
+  };
+
   FAR struct fixture_s *f = *state;
 
+  settings_store_deinit(&f->store);
+  assert_int_equal(settings_store_init(&f->store, &three), 0);
   page(&f->reg, true, true);
   declare_string(&f->reg, "a", 8, "");
   declare_string(&f->reg, "b", 8, "");
@@ -928,6 +935,100 @@ static void test_settings_full(void **state)
   assert_int_equal(get(f, "d", PNUT_SETTINGS_ERROR_CODE_UNKNOWN_KEY),
                    PNUT_STATUS_NOTFOUND);
   assert_int_equal(get(f, "a", 0), PNUT_STATUS_OK);
+}
+
+/* Up to 256 settings in each owner, and no limit for all of them together
+ * (the owner, 2026-11-18): an owner's n booleans, registered in pages
+ */
+
+static int fill(FAR struct settings_store_s *store, FAR const char *owner,
+                int n)
+{
+  pnut_settings_register_request_t r;
+  FAR pnut_setting_t *s;
+  FAR const char *key;
+  uint32_t code;
+  bool load;
+  int ret;
+  int i = 0;
+
+  do
+    {
+      memset(&r, 0, sizeof(r));
+      strcpy(r.owner, owner);
+      r.first = i == 0;
+      while (r.settings_count < 3 && i < n)
+        {
+          s = &r.settings[r.settings_count++];
+          memset(s, 0, sizeof(*s));
+          snprintf(s->key, sizeof(s->key), "k%d", i++);
+          s->type = PNUT_SETTING_TYPE_BOOLEAN;
+        }
+
+      r.last = i == n;
+      code   = 0;
+      ret    = settings_store_register(store, &r, &load, &key, &code);
+      if (ret == PNUT_STATUS_OK && load)
+        {
+          settings_store_loaded(store, owner);
+        }
+    }
+  while (ret == PNUT_STATUS_OK && i < n);
+
+  return ret;
+}
+
+static const struct settings_limits_s g_wide =
+{
+  .owners    = 4,
+  .per_owner = 256,
+  .secrets   = 2,
+};
+
+static void test_settings_owner_256(void **state)
+{
+  struct settings_store_s store;
+  pnut_setting_value_t v;
+  uint32_t code = 0;
+
+  assert_int_equal(settings_store_init(&store, &g_wide), 0);
+  assert_int_equal(fill(&store, "wide", 256), PNUT_STATUS_OK);
+  assert_int_equal(settings_store_get(&store, "wide", "k255", true, &v,
+                                      &code), PNUT_STATUS_OK);
+
+  /* One more: refused, the 256 kept */
+
+  assert_int_equal(fill(&store, "wide", 257), PNUT_STATUS_BUSY);
+  assert_int_equal(settings_store_get(&store, "wide", "k0", true, &v,
+                                      &code), PNUT_STATUS_OK);
+  settings_store_deinit(&store);
+}
+
+static void test_settings_owners_together(void **state)
+{
+  struct settings_store_s store;
+
+  assert_int_equal(settings_store_init(&store, &g_wide), 0);
+  assert_int_equal(fill(&store, "one", 200), PNUT_STATUS_OK);
+  assert_int_equal(fill(&store, "two", 200), PNUT_STATUS_OK);
+  assert_int_equal(store.entries.used, 400);
+  settings_store_deinit(&store);
+}
+
+static void test_settings_owner_freed(void **state)
+{
+  struct settings_store_s store;
+
+  assert_int_equal(settings_store_init(&store, &g_wide), 0);
+  assert_int_equal(fill(&store, "one", 200), PNUT_STATUS_OK);
+
+  /* Registered again smaller: what it no longer declares is given back */
+
+  assert_int_equal(fill(&store, "one", 10), PNUT_STATUS_OK);
+  assert_int_equal(store.entries.used, 10);
+  assert_int_equal(fill(&store, "two", 250), PNUT_STATUS_OK);
+  assert_int_equal(store.entries.used, 260);
+  settings_store_deinit(&store);
 }
 
 /* Values and schemas in pages, by key */
@@ -2420,6 +2521,9 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_settings_full, setup, teardown),
     cmocka_unit_test_setup_teardown(test_settings_pages, setup, teardown),
+    cmocka_unit_test(test_settings_owner_256),
+    cmocka_unit_test(test_settings_owners_together),
+    cmocka_unit_test(test_settings_owner_freed),
     cmocka_unit_test_setup_teardown(test_settings_public, setup, teardown),
     cmocka_unit_test_setup_teardown(test_settings_reset, setup, teardown),
     cmocka_unit_test_setup_teardown(test_settings_file, setup, teardown),

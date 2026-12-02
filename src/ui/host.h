@@ -56,6 +56,10 @@
 #define HOST_EVENTS     16
 #define HOST_RETRY_MS   50
 
+/* host_start_notified(): started or brought back, its outcome told later */
+
+#define HOST_LATER      1
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -85,6 +89,18 @@ enum host_wait_e
   HOST_WAIT_HUNG                  /* ... for 10 s: Wait or Close */
 };
 
+/* A notification's action an app is started or brought back with (RFC
+ * 0020): Welcome's reason NOTIFIED, or Shown, carry it
+ */
+
+struct host_notified_s
+{
+  uint32_t notification;          /* 0: none */
+  char action[sizeof(((FAR pnut_ui_welcome_t *)0)->action)];
+  uint8_t data[sizeof(((FAR pnut_ui_welcome_t *)0)->action_data.bytes)];
+  uint8_t len;
+};
+
 struct host_app_s
 {
   FAR struct host_s *host;
@@ -92,6 +108,11 @@ struct host_app_s
   bool shell;                     /* Typed in a developer's shell */
   bool connected;                 /* Its Open accepted: its stream open */
   bool drawn;                     /* A screen drawn since its start */
+  bool shown;                     /* Its screen up: shown since it was
+                                   * last behind */
+  bool hidden;                    /* Told Hidden, not Shown since: kept
+                                   * warm behind, or its screen under one
+                                   * of the system UI's own (R36) */
   bool switching;                 /* Brought to the top: its next screen
                                    * takes the full refresh */
   uint32_t order;                 /* When it was last open */
@@ -114,6 +135,13 @@ struct host_app_s
   bool told;                      /* Sent Stop */
   char id[MANIFEST_ID_MAX + 1];
   struct manifest_s manifest;
+
+  /* A notification's action, for its Welcome; the notification opened,
+   * until its first screen is on top or the app cannot be (0: none)
+   */
+
+  struct host_notified_s notified;
+  uint32_t opening;
   struct pnut_stream_s stream;    /* Open's: the events */
   FAR pnut_ui_event_t *queue;     /* HOST_EVENTS of them, its slot's */
   uint8_t head;
@@ -230,10 +258,26 @@ void host_close(FAR struct host_s *h);
  * -ENOENT with no manifest; -EACCES for an app disabled after
  * HOST_CRASHED crashes in a row, and never otherwise (a manifest not
  * read for want of permission is -EIO); -ENODEV when apps are not
- * served; another error when it fails.
+ * served; another error when it fails.  Another app opening for a
+ * notification is given up for it, not failed (R55).
  */
 
 int host_start(FAR struct host_s *h, FAR const char *id);
+
+/* The same for one of its notifications opened: started with Welcome's
+ * reason NOTIFIED, or brought back (warm, or open) with Shown, either with
+ * the notification's action and its data.  0 when the open app was told,
+ * its screen up already; HOST_LATER when it is started, waits to start
+ * (as host_start() says, the action kept for it), or is brought back:
+ * scr_notif_opened() is told once its first screen is shown, or that it
+ * cannot be (its start refused, no Open in time, cancelled, stopped, or
+ * sent behind before it showed), or that the owner stopped it
+ * (host_given_up()).  A later call for the same app takes the place of
+ * one still waiting.
+ */
+
+int host_start_notified(FAR struct host_s *h, FAR const char *id,
+                        FAR const struct host_notified_s *notified);
 
 /* Cancel an app being opened: told to stop if it has opened, stopped by
  * Service states if not, forgotten if it was waiting to start; the UI's
@@ -248,6 +292,16 @@ void host_cancel(FAR struct host_app_s *app);
 
 void host_wait(FAR struct host_app_s *app);
 
+/* The owner stops the app on the UI's Busy (Back or Cancel on "Opening",
+ * Cancel on "Waiting", Close on "isn't responding"): a notification it is
+ * opened for is told stopped, not failed, so the centre says nothing of
+ * it (R37).  Before host_cancel() or host_close_app().  Home
+ * (host_home()) and another app's tap (host_start()) give it up the same
+ * way (R55).
+ */
+
+void host_given_up(FAR struct host_app_s *app);
+
 /* The owner turns a disabled app on again: its crashes forgotten */
 
 void host_enable(FAR struct host_s *h, FAR const char *id);
@@ -258,11 +312,21 @@ void host_close_app(FAR struct host_app_s *app);
 FAR const struct host_resume_s *host_token(FAR struct host_s *h,
                                            FAR const char *id);
 
-/* Home: the open app kept warm (one warm at most: the one open longest
- * ago is stopped), an app being opened, or waiting to start, cancelled
+/* Home: the open app kept warm and sent Hidden (one warm at most: the one
+ * open longest ago is stopped), an app being opened, or waiting to start,
+ * cancelled; one opening for a notification given up, not failed (R55)
  */
 
 void host_home(FAR struct host_s *h);
+
+/* The screens changed (ui.c, after each change of the stack): the open
+ * app told Hidden when a screen of the system UI's own comes over its
+ * screen (the centre, the SIM PIN, any other), Shown when its screen is
+ * on top again, which it answers with its screen (R36).  Its own Busy
+ * over it covers nothing; an app with no screen yet is told neither.
+ */
+
+void host_top(FAR struct host_s *h);
 
 /* An event for the open app, or for an app, sent as its credit allows.
  * -ENOTCONN when there is none, or it is not connected; -ENOSPC when

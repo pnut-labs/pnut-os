@@ -82,20 +82,18 @@ bool manifest_good_id(FAR const char *id)
   return dots > 0 && label > 0;
 }
 
-int manifest_load(FAR const char *dir, FAR const char *id,
-                  FAR struct manifest_s *m)
+int manifest_decode(FAR const char *dir, FAR const char *id,
+                    FAR pnut_app_manifest_t *in)
 {
   FAR uint8_t *buf;
-  pnut_app_manifest_t in;
   pb_istream_t stream;
   char path[128];
   ssize_t n;
   size_t len = 0;
   int ret = 0;
   int fd;
-  pb_size_t i;
 
-  memset(m, 0, sizeof(*m));
+  memset(in, 0, sizeof(*in));
   if (!manifest_good_id(id))
     {
       return -EINVAL;
@@ -154,33 +152,85 @@ int manifest_load(FAR const char *dir, FAR const char *id,
 
   if (ret == 0)
     {
-      memset(&in, 0, sizeof(in));
       stream = pb_istream_from_buffer(buf, len);
-      if (!pb_decode(&stream, PNUT_APP_MANIFEST_FIELDS, &in))
+      if (!pb_decode(&stream, PNUT_APP_MANIFEST_FIELDS, in))
         {
           ret = -EINVAL;
         }
     }
 
   free(buf);
-  if (ret < 0)
+  return ret;
+}
+
+int manifest_load(FAR const char *dir, FAR const char *id,
+                  FAR struct manifest_s *m)
+{
+  FAR pnut_app_manifest_t *in;
+  pb_size_t i;
+  int ret;
+
+  memset(m, 0, sizeof(*m));
+  in = malloc(sizeof(*in));
+  if (in == NULL)
     {
-      return ret;
+      return -ENOMEM;
     }
 
-  strlcpy(m->icon, in.icon, sizeof(m->icon));
-  strlcpy(m->name, in.name, sizeof(m->name));
-  for (i = 0; i < in.templates_count; i++)
+  ret = manifest_decode(dir, id, in);
+  if (ret == 0)
     {
-      int t = (int)in.templates[i];
-
-      if (t >= 0 && t < 32)
+      strlcpy(m->icon, in->icon, sizeof(m->icon));
+      strlcpy(m->name, in->name, sizeof(m->name));
+      for (i = 0; i < in->templates_count; i++)
         {
-          m->templates |= (1u << t) & MANIFEST_CATALOGUE;
+          int t = (int)in->templates[i];
+
+          if (t >= 0 && t < 32)
+            {
+              m->templates |= (1u << t) & MANIFEST_CATALOGUE;
+            }
         }
     }
 
-  return 0;
+  free(in);
+  return ret;
+}
+
+int manifest_channel(FAR const char *dir, FAR const char *id,
+                     FAR const char *channel, FAR char *name, size_t nsize,
+                     FAR char *desc, size_t dsize)
+{
+  FAR pnut_app_manifest_t *in;
+  pb_size_t i;
+  int ret;
+
+  name[0] = '\0';
+  desc[0] = '\0';
+  in = malloc(sizeof(*in));
+  if (in == NULL)
+    {
+      return -ENOMEM;
+    }
+
+  ret = manifest_decode(dir, id, in);
+  for (i = 0; ret == 0 && i < in->channels_count; i++)
+    {
+      if (strcmp(in->channels[i].id, channel) == 0)
+        {
+          strlcpy(name, in->channels[i].name, nsize);
+          strlcpy(desc, in->channels[i].description, dsize);
+          break;
+        }
+    }
+
+  if (ret == 0 && i == in->channels_count)
+    {
+      ret = -ENOENT;
+    }
+
+  free(in);
+  return ret;
 }
 
 bool manifest_allows(FAR const struct manifest_s *m, int tmpl)

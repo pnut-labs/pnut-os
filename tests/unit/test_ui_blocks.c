@@ -381,6 +381,70 @@ static void test_blocks_field(void **state)
   lv_deinit();
 }
 
+/* A focused field typed past its box shows the end of its text, the
+ * cursor last, as a text field scrolls: the characters that fit, each
+ * whole, a password's dots (three bytes each) and an app's UTF-8 text cut
+ * on a character's start.  Not focused, it shows its start.
+ */
+
+static bool field_fits(lv_obj_t *label)
+{
+  const char *text = lv_label_get_text(label);
+
+  lv_obj_update_layout(label);
+  return lv_text_get_width(text, strlen(text),
+                           lv_obj_get_style_text_font(label, 0), 0) <=
+         lv_obj_get_content_width(label);
+}
+
+static bool field_tail(struct block_field_s *f)
+{
+  const char *shown = lv_label_get_text(f->label);
+  size_t n = strlen(shown);
+  size_t m = strlen(f->shown);
+
+  return n > 0 && n < m && strcmp(f->shown + m - n, shown) == 0 &&
+         ((uint8_t)shown[0] & 0xc0) != 0x80 && field_fits(f->label);
+}
+
+static void test_blocks_field_end(void **state)
+{
+  struct block_field_s f;
+  lv_obj_t *scr = start();
+  int i;
+
+  memset(&f, 0, sizeof(f));
+  f.max     = 63;
+  f.masked  = true;
+  f.focused = true;
+  block_field(scr, 3, "Password", &f);
+  for (i = 0; i < 40; i++)
+    {
+      block_field_key(&f, UI_ACT_CHAR, 'a' + i % 26);
+    }
+
+  assert_true(field_tail(&f));
+  assert_int_equal((strlen(lv_label_get_text(f.label)) - 1) % 3, 0);
+
+  /* An app's text, of two-byte letters */
+
+  f.masked = false;
+  strcpy(f.text, "Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 "
+                 "g\xc4\x99\xc5\x9bl\xc4\x85 ja\xc5\xba\xc5\x84, "
+                 "za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 "
+                 "g\xc4\x99\xc5\x9bl\xc4\x85");
+  f.len = strlen(f.text);
+  block_field_show(&f);
+  assert_true(field_tail(&f));
+
+  /* Not focused: from its start */
+
+  f.focused = false;
+  block_field_show(&f);
+  assert_string_equal(lv_label_get_text(f.label), f.shown);
+  lv_deinit();
+}
+
 /* A composer's field (Cat-Conversation): UTF-8 text in the caller's
  * buffer, up to max bytes, never a character cut; Delete takes the last
  * character, whole; the placeholder when empty and not focused; the caret
@@ -598,6 +662,7 @@ int main(void)
     cmocka_unit_test(test_blocks_same_text),
     cmocka_unit_test(test_blocks_header_same),
     cmocka_unit_test(test_blocks_field),
+    cmocka_unit_test(test_blocks_field_end),
     cmocka_unit_test(test_blocks_text),
     cmocka_unit_test(test_blocks_rows),
     cmocka_unit_test(test_blocks_app_row),

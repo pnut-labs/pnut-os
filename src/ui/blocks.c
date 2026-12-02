@@ -22,6 +22,7 @@
 #include "blocks.h"
 #include "describe.h"
 #include "icons.h"
+#include "notif.h"
 #include "keymap.h"
 #include "text.h"
 #include "theme.h"
@@ -91,6 +92,18 @@ struct block_header_s
   FAR lv_obj_t *icon;
   FAR lv_obj_t *title;
   FAR lv_obj_t *page;
+
+  /* The notifications: the indicator, and the banner over the title row
+   * (its icon, sender, a lock for a private one, its text)
+   */
+
+  FAR lv_obj_t *notes;
+  FAR lv_obj_t *banner;
+  FAR lv_obj_t *b_icon;
+  FAR lv_obj_t *b_sender;
+  FAR lv_obj_t *b_lock;
+  FAR lv_obj_t *b_text;
+  char banner_text[300];          /* As block_header_text() gives it */
 };
 
 /****************************************************************************
@@ -358,6 +371,8 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   h->wifi = block_label(row, &g_ui_icons_11, UI_ICON_WIFI);
   lv_obj_align(h->wifi, LV_ALIGN_LEFT_MID, 0, 0);
   lv_obj_add_flag(h->wifi, LV_OBJ_FLAG_HIDDEN);
+  h->notes = block_label(row, &g_ui_icons_11, "");
+  lv_obj_align(h->notes, LV_ALIGN_LEFT_MID, 0, 0);
   h->level = block_label(row, &g_ui_mono_bold_10, UI_T_UNKNOWN);
   lv_obj_align(h->level, LV_ALIGN_RIGHT_MID, 0, 0);
   h->time = block_label(row, &g_ui_mono_bold_10, UI_T_UNKNOWN);
@@ -371,7 +386,122 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   lv_obj_align(h->page, LV_ALIGN_TOP_RIGHT, -BLOCK_MID_X,
                BLOCK_TOP + BLOCK_ROW1_H + (BLOCK_ROW2_H - 14) / 2);
   block_header_place(h);
+
+  /* The banner: 24 high, a 2 px outline, paper inside; hidden until a
+   * notification comes
+   */
+
+  h->banner = block_box(header, BLOCK_MID_X, BLOCK_TOP + BLOCK_ROW1_H + 1,
+                        BLOCK_MID_W, 24);
+  lv_obj_set_style_border_width(h->banner, 2, 0);
+  lv_obj_set_style_border_color(h->banner, lv_color_black(), 0);
+  lv_obj_set_style_pad_hor(h->banner, 4, 0);
+  lv_obj_set_style_pad_column(h->banner, 4, 0);
+  lv_obj_set_flex_flow(h->banner, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(h->banner, LV_FLEX_ALIGN_START,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  h->b_icon   = block_label(h->banner, &g_ui_icons_14, "");
+  h->b_sender = block_label(h->banner, &g_ui_sans_bold_13, "");
+  lv_label_set_long_mode(h->b_sender, LV_LABEL_LONG_DOT);
+  lv_obj_set_height(h->b_sender,
+                    lv_font_get_line_height(&g_ui_sans_bold_13));
+  h->b_lock = block_label(h->banner, &g_ui_icons_11, UI_ICON_LOCK);
+  h->b_text = block_label(h->banner, &g_ui_sans_13, "");
+  lv_label_set_long_mode(h->b_text, LV_LABEL_LONG_DOT);
+  lv_obj_set_flex_grow(h->b_text, 1);
+  lv_obj_set_height(h->b_text, lv_font_get_line_height(&g_ui_sans_13));
+  lv_obj_add_flag(h->banner, LV_OBJ_FLAG_HIDDEN);
   return header;
+}
+
+/* The indicator follows Wi-Fi's icon, or stands in its place */
+
+static void block_header_notes_place(FAR struct block_header_s *h)
+{
+  if (lv_obj_has_flag(h->wifi, LV_OBJ_FLAG_HIDDEN))
+    {
+      lv_obj_align(h->notes, LV_ALIGN_LEFT_MID, 0, 0);
+    }
+  else
+    {
+      lv_obj_align_to(h->notes, h->wifi, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
+    }
+}
+
+void block_header_notes(FAR lv_obj_t *header,
+                        FAR const struct notif_view_s *view)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+  FAR lv_obj_t *title[3];
+  char sender[sizeof(view->sender) + 4];
+  lv_point_t size;
+  int i;
+
+  if (block_set_text(h->notes, view->notes))
+    {
+      block_header_notes_place(h);
+    }
+
+  title[0] = h->icon;
+  title[1] = h->title;
+  title[2] = h->page;
+  h->banner_text[0] = '\0';
+  if (!view->banner)
+    {
+      if (!lv_obj_has_flag(h->banner, LV_OBJ_FLAG_HIDDEN))
+        {
+          lv_obj_add_flag(h->banner, LV_OBJ_FLAG_HIDDEN);
+          for (i = 0; i < 3; i++)
+            {
+              lv_obj_remove_flag(title[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+
+      return;
+    }
+
+  /* "Sender:", then the text (a private one's public text, after a
+   * lock); a count alone has no sender
+   */
+
+  snprintf(sender, sizeof(sender), "%s:", view->sender);
+  block_set_text(h->b_icon, view->icon);
+  block_set_text(h->b_sender, sender);
+
+  /* As wide as the sender, 96 px at most, cut with dots past it (a dot
+   * label sized by its content would shrink to the dots)
+   */
+
+  lv_text_get_size(&size, sender, &g_ui_sans_bold_13, 0, 0, LV_COORD_MAX,
+                   LV_TEXT_FLAG_NONE);
+  lv_obj_set_width(h->b_sender, size.x < 96 ? size.x : 96);
+  block_set_text(h->b_text, view->text);
+  if (view->sender[0] == '\0')
+    {
+      lv_obj_add_flag(h->b_sender, LV_OBJ_FLAG_HIDDEN);
+    }
+  else
+    {
+      lv_obj_remove_flag(h->b_sender, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  if (view->private)
+    {
+      lv_obj_remove_flag(h->b_lock, LV_OBJ_FLAG_HIDDEN);
+    }
+  else
+    {
+      lv_obj_add_flag(h->b_lock, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  snprintf(h->banner_text, sizeof(h->banner_text), "%s%s%s%s",
+           view->sender, view->sender[0] != '\0' ? ": " : "",
+           view->private ? UI_ICON_LOCK : "", view->text);
+  lv_obj_remove_flag(h->banner, LV_OBJ_FLAG_HIDDEN);
+  for (i = 0; i < 3; i++)
+    {
+      lv_obj_add_flag(title[i], LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void block_header_status(FAR lv_obj_t *header,
@@ -402,6 +532,8 @@ void block_header_status(FAR lv_obj_t *header,
         {
           lv_obj_add_flag(h->wifi, LV_OBJ_FLAG_HIDDEN);
         }
+
+      block_header_notes_place(h);
     }
 
   if (st->has_battery)
@@ -464,7 +596,13 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
 {
   FAR struct block_header_s *h = block_header_of(header);
 
-  return lv_label_get_text(part == BLOCK_HEADER_TIME ? h->time :
+  if (part == BLOCK_HEADER_BANNER)
+    {
+      return h->banner_text;
+    }
+
+  return lv_label_get_text(part == BLOCK_HEADER_NOTES ? h->notes :
+                           part == BLOCK_HEADER_TIME ? h->time :
                            part == BLOCK_HEADER_BATTERY ? h->level :
                            part == BLOCK_HEADER_TITLE ? h->title :
                            part == BLOCK_HEADER_ICON ? h->icon : h->page);
@@ -1080,8 +1218,44 @@ void block_field_show(FAR struct block_field_s *f)
   f->shown[o] = '\0';
   if (f->label != NULL)
     {
-      lv_label_set_text_static(f->label, f->shown);
+      lv_label_set_text_static(f->label, f->focused ?
+                                         block_field_end(f) : f->shown);
     }
+}
+
+FAR const char *block_field_end(FAR struct block_field_s *f)
+{
+  FAR const lv_font_t *font = lv_obj_get_style_text_font(f->label, 0);
+  int32_t space = lv_obj_get_style_text_letter_space(f->label, 0);
+  FAR const char *p = f->shown;
+  int32_t room;
+  int32_t w;
+  size_t n;
+
+  lv_obj_update_layout(f->label);
+  room = lv_obj_get_content_width(f->label);
+  w = lv_text_get_width(p, strlen(p), font, space);
+
+  /* The first character off while the rest is too wide, never the last;
+   * its width as LVGL counts it in the whole, with the next one's kerning
+   */
+
+  while (room > 0 && w > room)
+    {
+      for (n = 1; ((uint8_t)p[n] & 0xc0) == 0x80; n++)
+        {
+        }
+
+      if (p[n] == '\0')
+        {
+          break;
+        }
+
+      w -= lv_text_get_width(p, n, font, 0) + space;
+      p += n;
+    }
+
+  return p;
 }
 
 FAR const char *block_field_shown(FAR struct block_field_s *f)

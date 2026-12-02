@@ -120,7 +120,9 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_app $(BUILD)/test_ui_life \
                 $(BUILD)/test_ui_conv $(BUILD)/test_ui_lang \
                 $(BUILD)/test_ui_langs $(BUILD)/test_ui_form \
-                $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin
+                $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin \
+                $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
+                $(BUILD)/test_ui_notif_set
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

@@ -260,6 +260,37 @@ static void test_redraw_switch(void **state)
   redraw_done(&r, false);
 }
 
+/* An Urgent banner (RFC 0020): the next draw a full refresh, though the
+ * screen stays the same; a switch taken back leaves it; never while
+ * typing (no banner shows then), the next draw after typing full
+ */
+
+static void test_redraw_flash(void **state)
+{
+  struct redraw_s r;
+
+  redraw_init(&r);
+  redraw_flash(&r);
+  redraw_unswitch(&r);
+  redraw_changed(&r, 50);
+  assert_int_equal(redraw_take(&r, 50), REDRAW_FULL);
+  redraw_done(&r, true);
+  redraw_changed(&r, 100);
+  assert_int_equal(redraw_take(&r, 100), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  redraw_typing(&r, true);
+  redraw_flash(&r);
+  redraw_input(&r, 200);
+  assert_int_equal(redraw_take(&r, 200 + REDRAW_GATHER_MS),
+                   REDRAW_PARTIAL);
+  redraw_done(&r, false);
+  redraw_typing(&r, false);
+  redraw_changed(&r, 1000);
+  assert_int_equal(redraw_take(&r, 1000), REDRAW_FULL);
+  redraw_done(&r, true);
+}
+
 static void test_redraw_typing_count(void **state)
 {
   struct redraw_s r;
@@ -306,6 +337,7 @@ int main(void)
     cmocka_unit_test(test_redraw_app_joins_key),
     cmocka_unit_test(test_redraw_app_now_quiet),
     cmocka_unit_test(test_redraw_switch),
+    cmocka_unit_test(test_redraw_flash),
     cmocka_unit_test(test_redraw_typing_count),
   };
 

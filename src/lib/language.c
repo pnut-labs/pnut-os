@@ -11,16 +11,24 @@
  * loop is made, before anything is drawn or asked, so no Settings call is
  * waited for; a change takes effect at the next start (RFC 0037: changing
  * the language restarts the device).
+ *
+ * A pack comes from outside, and its translations are printf formats (a
+ * date, "Opening %s..."): it is checked as it is loaded, every catalogue
+ * read whole.  One malformed (NuttX's gettext trusts the sizes inside, and
+ * searches a catalogue of no strings forever) or a translation taking
+ * other arguments than its English refuses the pack: English is used.
  */
 
 /****************************************************************************
  * Included Files
  ****************************************************************************/
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +36,30 @@
 #include <unistd.h>
 
 #include <pnut/language.h>
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define LANGUAGE_MO_MAGIC  0x950412de
+#define LANGUAGE_MO_HEAD   28           /* Its header's bytes */
+#define LANGUAGE_MO_MAX    (1024 * 1024)
+#define LANGUAGE_ARGS      16           /* A format's arguments at most */
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* The arguments a format takes: each one's kind, as tools/i18n.py's
+ * conversions() gives it ("d" an int, "u" an unsigned, "e" a double, else
+ * the conversion; then its length: "ul")
+ */
+
+struct language_args_s
+{
+  int n;
+  char kind[LANGUAGE_ARGS][4];
+};
 
 /****************************************************************************
  * Private Functions
@@ -71,6 +103,422 @@ static bool language_pack(FAR const char *dir, FAR const char *lang)
   return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+/* One more argument of a format; false past the most */
+
+static bool language_arg(FAR struct language_args_s *args, char conv,
+                         FAR const char *len, size_t nlen)
+{
+  FAR char *kind;
+
+  if (args->n >= LANGUAGE_ARGS)
+    {
+      return false;
+    }
+
+  kind = args->kind[args->n++];
+  kind[0] = conv;
+  memcpy(kind + 1, len, nlen);
+  kind[1 + nlen] = '\0';
+  return true;
+}
+
+/* The arguments a printf format takes, read as tools/i18n.py reads them,
+ * but for two it lets by that the device's printf would read otherwise:
+ * a "*" width or precision takes an int, and a numbered argument ("%1$s")
+ * is refused (false), as CONFIG_LIBC_NUMBERED_ARGS is off.  A "%" that
+ * starts no conversion is text.
+ */
+
+static bool language_args(FAR const char *s,
+                          FAR struct language_args_s *args)
+{
+  FAR const char *len;
+  FAR const char *p;
+  int stars;
+  char conv;
+
+  args->n = 0;
+  for (; *s != '\0'; s++)
+    {
+      if (*s != '%')
+        {
+          continue;
+        }
+
+      p = s + 1;
+      while (isdigit((unsigned char)*p))
+        {
+          p++;
+        }
+
+      if (p > s + 1 && *p == '$')
+        {
+          return false;
+        }
+
+      p = s + 1 + strspn(s + 1, "-+ #0'");
+      stars = 0;
+      if (*p == '*')
+        {
+          stars++;
+          p++;
+        }
+
+      while (isdigit((unsigned char)*p))
+        {
+          p++;
+        }
+
+      if (*p == '.')
+        {
+          p++;
+          if (*p == '*')
+            {
+              stars++;
+              p++;
+            }
+
+          while (isdigit((unsigned char)*p))
+            {
+              p++;
+            }
+        }
+
+      len = p;
+      if ((p[0] == 'h' && p[1] == 'h') || (p[0] == 'l' && p[1] == 'l'))
+        {
+          p += 2;
+        }
+      else if (*p != '\0' && strchr("hljztL", *p) != NULL)
+        {
+          p++;
+        }
+
+      conv = *p;
+      if (conv == '\0' || strchr("diouxXeEfgGcspn%", conv) == NULL)
+        {
+          continue;
+        }
+
+      s = p;
+      if (conv == '%')
+        {
+          continue;
+        }
+
+      for (; stars > 0; stars--)
+        {
+          if (!language_arg(args, 'd', "", 0))
+            {
+              return false;
+            }
+        }
+
+      conv = strchr("di", conv) != NULL ? 'd' :
+             strchr("uoxX", conv) != NULL ? 'u' :
+             strchr("eEfgG", conv) != NULL ? 'e' : conv;
+      if (!language_arg(args, conv, len, p - len))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/* Whether a translation takes its English's arguments; a plural's form
+ * may leave the last ones out ("one message"), as tools/i18n.py allows
+ */
+
+static bool language_same(FAR const char *english, FAR const char *trans,
+                          bool prefix)
+{
+  struct language_args_s a;
+  struct language_args_s b;
+  int i;
+
+  if (!language_args(english, &a) || !language_args(trans, &b) ||
+      b.n > a.n || (!prefix && b.n != a.n))
+    {
+      return false;
+    }
+
+  for (i = 0; i < b.n; i++)
+    {
+      if (strcmp(a.kind[i], b.kind[i]) != 0)
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static uint32_t language_word(FAR const uint8_t *mo, size_t at, bool swap)
+{
+  uint32_t w;
+
+  memcpy(&w, mo + at, sizeof(w));
+  if (swap)
+    {
+      w = (w >> 24) | ((w >> 8) & 0xff00) | ((w & 0xff00) << 8) | (w << 24);
+    }
+
+  return w;
+}
+
+/* A catalogue's string, by its entry in a table: in the file, its NUL
+ * there (as NuttX's gettext asks of the strings it reads); NULL if not
+ */
+
+static FAR const char *language_string(FAR const uint8_t *mo, size_t size,
+                                       size_t at, bool swap,
+                                       FAR uint32_t *len)
+{
+  uint32_t l = language_word(mo, at, swap);
+  uint32_t o = language_word(mo, at + 4, swap);
+
+  if (l >= size || o >= size - l || mo[o + l] != '\0')
+    {
+      return NULL;
+    }
+
+  *len = l;
+  return (FAR const char *)mo + o;
+}
+
+/* The plural forms a catalogue's header gives, read as NuttX's gettext
+ * reads them: 2 where it gives none
+ */
+
+static unsigned long language_nplurals(FAR const char *header)
+{
+  while (header != NULL && strncmp(header, "Plural-Forms:", 13) != 0)
+    {
+      header = strchr(header, '\n');
+      if (header != NULL)
+        {
+          header++;
+        }
+    }
+
+  if (header == NULL)
+    {
+      return 2;
+    }
+
+  header += 13;
+  while (isspace((unsigned char)*header))
+    {
+      header++;
+    }
+
+  return strncmp(header, "nplurals=", 9) == 0 ?
+         strtoul(header + 9, NULL, 10) : 2;
+}
+
+/* A catalogue (GNU gettext's .mo), whole in memory: 0, or -EBADMSG for
+ * one gettext could read past its end or loop in, or with a translation
+ * taking other arguments than its English
+ */
+
+static int language_mo(FAR const uint8_t *mo, size_t size)
+{
+  FAR const char *english;
+  FAR const char *plural;
+  FAR const char *trans;
+  FAR const char *orig;
+  FAR const char *prev;
+  FAR const char *form;
+  unsigned long nplurals = 2;
+  unsigned long forms;
+  uint32_t olen;
+  uint32_t tlen;
+  uint32_t n;
+  uint32_t o;
+  uint32_t t;
+  uint32_t i;
+  bool swap;
+
+  if (size < LANGUAGE_MO_HEAD)
+    {
+      return -EBADMSG;
+    }
+
+  n = language_word(mo, 0, false);
+  swap = n != LANGUAGE_MO_MAGIC;
+  if (swap && language_word(mo, 0, true) != LANGUAGE_MO_MAGIC)
+    {
+      return -EBADMSG;
+    }
+
+  /* A string at least (gettext searches none forever), the tables in the
+   * file, as gettext reads them
+   */
+
+  n = language_word(mo, 8, swap);
+  o = language_word(mo, 12, swap);
+  t = language_word(mo, 16, swap);
+  if (n == 0 || n > size / 8 || o > size - 8 * (size_t)n ||
+      t > size - 8 * (size_t)n || (o | t) % 4 != 0)
+    {
+      return -EBADMSG;
+    }
+
+  /* Every string in the file; the originals in order, each after the one
+   * before (up to its first NUL), as gettext searches them in two halves:
+   * so the header, the original "", is first or missing, as gettext finds
+   * it, and gives the plural forms
+   */
+
+  for (i = 0, prev = NULL; i < n; i++, prev = orig)
+    {
+      orig  = language_string(mo, size, o + 8 * (size_t)i, swap, &olen);
+      trans = language_string(mo, size, t + 8 * (size_t)i, swap, &tlen);
+      if (orig == NULL || trans == NULL ||
+          (prev != NULL && strcmp(prev, orig) >= 0))
+        {
+          return -EBADMSG;
+        }
+
+      if (orig[0] == '\0')
+        {
+          nplurals = language_nplurals(trans);
+        }
+    }
+
+  /* Every translation's arguments, as its English's (a context's text
+   * after its context); a plural's forms as many as the header gives,
+   * for gettext takes the next string in the file for a form past them
+   */
+
+  for (i = 0; i < n; i++)
+    {
+      orig  = language_string(mo, size, o + 8 * (size_t)i, swap, &olen);
+      trans = language_string(mo, size, t + 8 * (size_t)i, swap, &tlen);
+      if (orig[0] == '\0')
+        {
+          continue;
+        }
+
+      english = strchr(orig, '\004');
+      english = english != NULL ? english + 1 : orig;
+      plural  = strlen(orig) < olen ? orig + strlen(orig) + 1 : NULL;
+      if (plural == NULL)
+        {
+          if (!language_same(english, trans, false))
+            {
+              return -EBADMSG;
+            }
+
+          continue;
+        }
+
+      forms = 0;
+      for (form = trans; form <= trans + tlen; form += strlen(form) + 1)
+        {
+          if (!language_same(plural, form, true))
+            {
+              return -EBADMSG;
+            }
+
+          forms++;
+        }
+
+      if (forms != (nplurals > 0 ? nplurals : 1))
+        {
+          return -EBADMSG;
+        }
+    }
+
+  return 0;
+}
+
+/* A catalogue file, read whole and checked */
+
+static int language_mo_file(FAR const char *path)
+{
+  FAR uint8_t *mo;
+  struct stat st;
+  size_t size;
+  size_t got;
+  ssize_t n;
+  int ret;
+  int fd;
+
+  fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    {
+      return -EBADMSG;
+    }
+
+  if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+      st.st_size < LANGUAGE_MO_HEAD || st.st_size > LANGUAGE_MO_MAX)
+    {
+      close(fd);
+      return -EBADMSG;
+    }
+
+  size = st.st_size;
+  mo = malloc(size);
+  if (mo == NULL)
+    {
+      close(fd);
+      return -ENOMEM;
+    }
+
+  for (got = 0; got < size; got += n)
+    {
+      n = read(fd, mo + got, size - got);
+      if (n <= 0)
+        {
+          break;
+        }
+    }
+
+  close(fd);
+  ret = got == size ? language_mo(mo, size) : -EBADMSG;
+  free(mo);
+  return ret;
+}
+
+/* A pack's catalogues, every domain's (a program may translate in
+ * another's, as Messages' service does in its app's): 0 if all may be
+ * used
+ */
+
+static int language_check(FAR const char *dir, FAR const char *lang)
+{
+  FAR struct dirent *de;
+  char path[PATH_MAX];
+  size_t len;
+  int ret = 0;
+  DIR *d;
+
+  snprintf(path, sizeof(path), "%s/%s/LC_MESSAGES", dir, lang);
+  d = opendir(path);
+  if (d == NULL)
+    {
+      return -ENOENT;
+    }
+
+  while (ret == 0 && (de = readdir(d)) != NULL)
+    {
+      len = strlen(de->d_name);
+      if (len <= 3 || strcmp(de->d_name + len - 3, ".mo") != 0)
+        {
+          continue;
+        }
+
+      snprintf(path, sizeof(path), "%s/%s/LC_MESSAGES/%s", dir, lang,
+               de->d_name);
+      ret = language_mo_file(path);
+    }
+
+  closedir(d);
+  return ret;
+}
+
 /* A file's first line, without its end, into buf: its length, or -1 */
 
 static int language_line(FAR const char *path, FAR char *buf, size_t size)
@@ -104,6 +552,7 @@ int pnut_language_load(FAR const char *dir, FAR char *lang, size_t size)
 {
   char path[PATH_MAX];
   char code[PNUT_LANGUAGE_MAX + 1];
+  int ret;
 
   lang[0] = '\0';
   snprintf(path, sizeof(path), "%s/language", dir);
@@ -122,15 +571,23 @@ int pnut_language_load(FAR const char *dir, FAR char *lang, size_t size)
       return -ENOENT;             /* Its pack is not here: English */
     }
 
+  ret = language_check(dir, code);
+  if (ret < 0)
+    {
+      return ret;                 /* Refused: English */
+    }
+
   strlcpy(lang, code, size);
   return 0;
 }
 
-void pnut_language_apply(FAR const char *dir)
+int pnut_language_apply(FAR const char *dir)
 {
   char lang[PNUT_LANGUAGE_MAX];
+  int ret;
 
-  if (pnut_language_load(dir, lang, sizeof(lang)) == 0)
+  ret = pnut_language_load(dir, lang, sizeof(lang));
+  if (ret == 0)
     {
       setenv("LANG", lang, 1);
     }
@@ -138,6 +595,8 @@ void pnut_language_apply(FAR const char *dir)
     {
       unsetenv("LANG");
     }
+
+  return ret;
 }
 
 int pnut_language_choose(FAR const char *dir, FAR const char *lang)
@@ -173,41 +632,68 @@ int pnut_language_choose(FAR const char *dir, FAR const char *lang)
   return rename(tmp, path) < 0 ? -errno : 0;
 }
 
-int pnut_language_installed(FAR const char *dir, FAR char *lang,
-                            size_t size, FAR char *name, size_t nsize)
+void pnut_language_name(FAR const char *dir, FAR const char *lang,
+                        FAR char *name, size_t size)
+{
+  char path[PATH_MAX];
+
+  snprintf(path, sizeof(path), "%s/%s/name", dir, lang);
+  if (language_line(path, name, size) <= 0)
+    {
+      strlcpy(name, lang, size);  /* Unnamed: its code */
+    }
+}
+
+int pnut_language_list(FAR const char *dir,
+                       FAR struct pnut_language_s *packs, int max)
 {
   FAR struct dirent *de;
-  char path[PATH_MAX];
-  int ret = -ENOENT;
+  int n = 0;
+  int i;
   DIR *d;
 
-  lang[0] = '\0';
-  name[0] = '\0';
   d = opendir(dir);
   if (d == NULL)
     {
-      return -ENOENT;
+      return 0;
     }
 
   while ((de = readdir(d)) != NULL)
     {
-      if (!language_code(de->d_name) || strlen(de->d_name) >= size ||
-          !language_pack(dir, de->d_name))
+      if (!language_code(de->d_name) ||
+          strlen(de->d_name) >= sizeof(packs->code) ||
+          !language_pack(dir, de->d_name) ||
+          language_check(dir, de->d_name) < 0)
+        {
+          continue;               /* No pack, or one refused */
+        }
+
+      /* Its place among those kept, by its code; the last falls off a
+       * full list
+       */
+
+      i = n;
+      while (i > 0 && strcmp(packs[i - 1].code, de->d_name) > 0)
+        {
+          i--;
+        }
+
+      if (i >= max)
         {
           continue;
         }
 
-      strlcpy(lang, de->d_name, size);
-      snprintf(path, sizeof(path), "%s/%s/name", dir, de->d_name);
-      if (language_line(path, name, nsize) <= 0)
+      if (n < max)
         {
-          strlcpy(name, de->d_name, nsize);   /* Unnamed: its code */
+          n++;
         }
 
-      ret = 0;
-      break;                      /* One pack: the slot's */
+      memmove(&packs[i + 1], &packs[i], (n - 1 - i) * sizeof(*packs));
+      strlcpy(packs[i].code, de->d_name, sizeof(packs[i].code));
+      pnut_language_name(dir, packs[i].code, packs[i].name,
+                         sizeof(packs[i].name));
     }
 
   closedir(d);
-  return ret;
+  return n;
 }

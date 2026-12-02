@@ -1627,9 +1627,7 @@ static void wifit_run_as(wifit_step_t steps, int last, bool fresh,
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 64,
-    .texts    = 40,
-    .choices  = 48,
+    .per_owner = 64,
     .secrets  = 16,
   };
 

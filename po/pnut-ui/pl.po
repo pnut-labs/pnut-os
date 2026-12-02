@@ -304,6 +304,49 @@ msgctxt "month-short"
 msgid "Dec"
 msgstr "gru"
 
+#: src/ui/notif.c
+msgid "%u new"
+msgid_plural "%u new"
+msgstr[0] "%u nowe"
+msgstr[1] "%u nowe"
+msgstr[2] "%u nowych"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Silent"
+msgstr "Bez dźwięku"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Quiet"
+msgstr "Ciche"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Normal"
+msgstr "Zwykłe"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Urgent"
+msgstr "Pilne"
+
+#: src/ui/scr_notif_set.c
+msgid "In the list only"
+msgstr "Tylko na liście"
+
+#: src/ui/scr_notif_set.c
+msgid "Also the status bar, no sound"
+msgstr "Także pasek stanu, bez dźwięku"
+
+#: src/ui/scr_notif_set.c
+msgid "Also a banner, sound or vibration"
+msgstr "Także baner, dźwięk lub wibracja"
+
+#: src/ui/scr_notif_set.c
+msgid "Also wakes the screen at once"
+msgstr "Także od razu budzi ekran"
+
 #: src/ui/text.h
 msgid " · "
 msgstr " · "
@@ -636,6 +679,11 @@ msgid "Secured"
 msgstr "Zabezpieczona"
 
 #: src/ui/text.h
+msgctxt "network"
+msgid "Open"
+msgstr "Otwarta"
+
+#: src/ui/text.h
 msgid "saved"
 msgstr "zapisana"
 
@@ -846,6 +894,107 @@ msgstr "Telefonia nie odpowiada"
 #: src/ui/text.h
 msgid "Telephony failed"
 msgstr "Błąd telefonii"
+
+#: src/ui/text.h
+msgid "Notifications"
+msgstr "Powiadomienia"
+
+#: src/ui/text.h
+msgid "No notifications"
+msgstr "Brak powiadomień"
+
+#: src/ui/text.h
+msgid "Private notification"
+msgstr "Prywatne powiadomienie"
+
+#: src/ui/text.h
+msgid "Clear all"
+msgstr "Wyczyść wszystko"
+
+#: src/ui/text.h
+msgid "History"
+msgstr "Historia"
+
+#: src/ui/text.h
+msgid "Clear history"
+msgstr "Wyczyść historię"
+
+#: src/ui/text.h
+msgid "Yes, clear it"
+msgstr "Tak, wyczyść"
+
+#: src/ui/text.h
+msgid "PERMISSION"
+msgstr "UPRAWNIENIE"
+
+#: src/ui/text.h
+msgid "%s wants to notify you"
+msgstr "%s chce wysyłać powiadomienia"
+
+#: src/ui/text.h
+msgid "About %s."
+msgstr "Dotyczy: %s."
+
+#: src/ui/text.h
+msgid "You can change each kind later in Settings."
+msgstr "Każdy rodzaj zmienisz później w Ustawieniach."
+
+#: src/ui/text.h
+msgid "Allow"
+msgstr "Zezwól"
+
+#: src/ui/text.h
+msgid "Allow quietly"
+msgstr "Zezwól po cichu"
+
+#: src/ui/text.h
+msgid "Don’t allow"
+msgstr "Nie zezwalaj"
+
+#: src/ui/text.h
+msgid "Permission"
+msgstr "Uprawnienie"
+
+#: src/ui/text.h
+msgid "Channels"
+msgstr "Kanały"
+
+#: src/ui/text.h
+msgid "Importance"
+msgstr "Ważność"
+
+#: src/ui/text.h
+msgid "Allowed"
+msgstr "Dozwolone"
+
+#: src/ui/text.h
+msgid "Allowed quietly"
+msgstr "Dozwolone po cichu"
+
+#: src/ui/text.h
+msgctxt "answer"
+msgid "Quietly"
+msgstr "Po cichu"
+
+#: src/ui/text.h
+msgid "Not asked"
+msgstr "Nie zapytano"
+
+#: src/ui/text.h
+msgid "Reset to the app’s level"
+msgstr "Przywróć poziom aplikacji"
+
+#: src/ui/text.h
+msgid "Focus modes"
+msgstr "Tryby skupienia"
+
+#: src/ui/text.h
+msgid "Do not disturb"
+msgstr "Nie przeszkadzać"
+
+#: src/ui/text.h
+msgid "Everything waits in the centre"
+msgstr "Wszystko czeka w centrum"
 
 #~ msgid "Choose"
 #~ msgstr "Wybierz"

@@ -291,6 +291,69 @@ static bool offers(FAR const char *text)
   return ui_options_open(&g_ui) && shown_in(g_ui.options.box, text);
 }
 
+/* The label shown under obj with this text, NULL if none */
+
+static FAR lv_obj_t *label_in(FAR lv_obj_t *obj, FAR const char *text)
+{
+  FAR lv_obj_t *found;
+  uint32_t i;
+
+  if (obj == NULL || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+    {
+      return NULL;
+    }
+
+  if (lv_obj_check_type(obj, &lv_label_class) &&
+      strcmp(lv_label_get_text(obj), text) == 0)
+    {
+      return obj;
+    }
+
+  for (i = 0; i < lv_obj_get_child_count(obj); i++)
+    {
+      found = label_in(lv_obj_get_child(obj, i), text);
+      if (found != NULL)
+        {
+          return found;
+        }
+    }
+
+  return NULL;
+}
+
+/* Whether the row of this title is the one marked in use: its radio on */
+
+static bool marked(FAR const char *title)
+{
+  FAR lv_obj_t *obj = label_in(ui_top(&g_ui)->root, title);
+  FAR const char *text;
+  FAR lv_obj_t *icon;
+
+  assert_non_null(obj);
+  for (; obj != NULL; obj = lv_obj_get_parent(obj))
+    {
+      icon = lv_obj_get_child(obj, 0);
+      if (icon == NULL || !lv_obj_check_type(icon, &lv_label_class))
+        {
+          continue;
+        }
+
+      text = lv_label_get_text(icon);
+      if (strcmp(text, UI_ICON_RADIO_ON) == 0)
+        {
+          return true;
+        }
+
+      if (strcmp(text, UI_ICON_RADIO) == 0)
+        {
+          return false;
+        }
+    }
+
+  fail_msg("No row for %s", title);
+  return false;
+}
+
 /* The frame as a PBM picture (P4: a set bit black, the panel's white) */
 
 static void save(FAR const char *name)
@@ -501,6 +564,148 @@ static void test_lang_empty(void **state)
   assert_int_equal(g_restarts, 0);
 }
 
+/* test_lang_two: two packs in the slot, put there by hand: each offered,
+ * by its own name, in the order of their codes; the one chosen marked and
+ * named in Settings; English and the other offered, whichever is chosen
+ */
+
+static FAR const char *g_two;     /* The pack chosen: "pl" or "fr" */
+
+static void two_slot(void)
+{
+  pack("fr", "Fran\xc3\xa7" "ais");
+  assert_int_equal(pnut_language_choose(g_locale, g_two), 0);
+  ui_push(&g_ui, &g_scr_settings, NULL);
+}
+
+static void two_settings(void)
+{
+  FAR const char *name = strcmp(g_two, "pl") == 0 ? "Polski" :
+                                                    "Fran\xc3\xa7" "ais";
+
+  assert_string_equal(top(), "settings");
+  assert_true(shows(name));
+  assert_false(shows("English"));
+  key('s', false);
+  key('s', false);
+  key('e', false);
+  assert_string_equal(top(), "language");
+}
+
+static void two_list(void)
+{
+  bool pl = strcmp(g_two, "pl") == 0;
+
+  assert_true(shows("English"));
+  assert_true(shows("Fran\xc3\xa7" "ais"));
+  assert_true(shows("Polski"));
+  assert_false(shows(UI_T_LANG_NONE));
+  assert_false(marked("English"));
+  assert_true(marked("Fran\xc3\xa7" "ais") == !pl);
+  assert_true(marked("Polski") == pl);
+
+  key('e', false);                /* English, not in use: offered */
+  assert_true(offers("Restart in English"));
+  key('s', false);                /* Cancel */
+  key('e', false);
+  assert_false(ui_options_open(&g_ui));
+
+  key('s', false);                /* Français, then Polski */
+  key('e', false);
+  if (pl)
+    {
+      assert_true(offers("Restart in Fran\xc3\xa7" "ais"));
+    }
+  else
+    {
+      assert_false(ui_options_open(&g_ui));     /* In use */
+      key('s', false);
+      key('e', false);
+      assert_true(offers("Restart in Polski"));
+    }
+
+  assert_string_equal(chosen(), g_two);
+  key('e', false);
+}
+
+static void two_asked(void)
+{
+  assert_string_equal(chosen(), strcmp(g_two, "pl") == 0 ? "fr" : "pl");
+  assert_int_equal(g_restarts, 1);
+}
+
+static void test_lang_two(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, two_slot },
+    { 400, two_settings },
+    { 800, two_list },
+    { 1200, two_asked },
+    { 1300, NULL },
+  };
+
+  g_answer = POWER_OK;
+  g_two = "pl";
+  run(steps, 5, "pl", "Polski");
+  g_two = "fr";
+  run(steps, 5, "pl", "Polski");
+}
+
+/* test_lang_many: more packs than the screen lists: the one in use is
+ * still offered, marked, in place of the last
+ */
+
+static void many_slot(void)
+{
+  char code[4];
+  char name[16];
+  int i;
+
+  for (i = 0; i < 9; i++)
+    {
+      snprintf(code, sizeof(code), "b%c", 'a' + i);
+      snprintf(name, sizeof(name), "Lang %s", code);
+      pack(code, name);
+    }
+
+  assert_int_equal(pnut_language_choose(g_locale, "bi"), 0);
+  ui_push(&g_ui, &g_scr_settings, NULL);
+}
+
+static void many_settings(void)
+{
+  assert_true(shows("Lang bi"));
+  key('s', false);
+  key('s', false);
+  key('e', false);
+  assert_string_equal(top(), "language");
+}
+
+static void many_list(void)
+{
+  assert_true(shows("Lang ba"));
+  assert_true(shows("Lang bg"));
+  assert_false(shows("Lang bh"));
+  assert_true(shows("Lang bi"));
+  assert_true(marked("Lang bi"));
+  assert_false(marked("English"));
+}
+
+static void test_lang_many(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, many_slot },
+    { 400, many_settings },
+    { 800, many_list },
+    { 900, NULL },
+  };
+
+  g_answer = POWER_OK;
+  run(steps, 4, NULL, NULL);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -513,6 +718,8 @@ int main(void)
     cmocka_unit_test(test_lang_refused),
     cmocka_unit_test(test_lang_cancel),
     cmocka_unit_test(test_lang_empty),
+    cmocka_unit_test(test_lang_two),
+    cmocka_unit_test(test_lang_many),
   };
 
   return cmocka_run_group_tests_name("ui_lang", tests, NULL, NULL);

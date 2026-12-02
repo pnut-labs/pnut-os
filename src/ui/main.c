@@ -58,7 +58,12 @@
 
 #define UI_TIMERS     48
 
-/* Descriptors: four apps' connections, services topic, screens' clients */
+/* Descriptors, 23 at most: the log levels' Settings watch (2), the input
+ * devices (3), the header's topics (4), Notifications' client and topic
+ * (RFC 0020), Service states' client and services topic, the apps'
+ * service and four apps' connections, the screens' clients (Wi-Fi, Power,
+ * Telephony) and one screen's Settings watch (2)
+ */
 
 #define UI_FDS        24
 
@@ -122,6 +127,7 @@ int main(int argc, FAR char *argv[])
   uconfig.open_screen = fb_open;
   uconfig.open_input  = input_dev_open;
   uconfig.apps        = UI_APPS;
+  uconfig.notifications = "notifications";
   uconfig.services    = UI_SERVICES;
   ui_init(ui, &uconfig);
 

@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,22 @@
 #include <pnut/msg.h>
 #include <pnut/worker.h>
 
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+#  include <libintl.h>
+#endif
+
 #include "messages.h"
+
+/* Messages' notifications' texts, translated in the app's own domain
+ * (RFC 0037; the owner, 2026-11-20): Messages and its service share one
+ * catalogue.  Without gettext (the tests), the English.
+ */
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+#  define _(s)  dgettext(MESSAGES_APP, s)
+#else
+#  define _(s)  (s)
+#endif
 
 /****************************************************************************
  * Private Function Prototypes
@@ -80,10 +96,659 @@ static void msg_fail(FAR struct messages_s *m,
  *
  ****************************************************************************/
 
+/****************************************************************************
+ * Name: msg_notify, msg_notify_all, msg_notify_full
+ *
+ * Description:
+ *   The Messages app's notifications (RFC 0029, RFC 0020): one for each
+ *   conversation with unread messages, its group the conversation's id,
+ *   its title the peer and its text the newest's start, taken back once
+ *   none is unread; posted quietly unless a delivery is announced.  A
+ *   store full, and a message that could not be sent, have their own.
+ *   Neither the peer nor the text is logged.
+ *
+ ****************************************************************************/
+
+static void msg_sync(FAR struct messages_s *m);
+static void msg_due_run(FAR struct messages_s *m);
+
+/* An answer: room for one more call, the calls waiting first, then the
+ * re-sync's
+ */
+
+static void msg_notified(FAR struct pnut_notifications_client_s *client,
+                         int status,
+                         FAR const pnut_notifications_post_reply_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  msg_due_run(arg);
+  msg_sync(arg);
+}
+
+static void msg_unnotified(FAR struct pnut_notifications_client_s *client,
+                           int status,
+                           FAR const pnut_notifications_reply_t *out,
+                           FAR const pnut_error_t *err, FAR void *arg)
+{
+  msg_due_run(arg);
+  msg_sync(arg);
+}
+
+static bool msg_notify_ready(FAR struct messages_s *m)
+{
+  return m->notifs_open && m->loaded &&
+         pnut_client_connected(m->notifs.client);
+}
+
+/* Posted for the Messages app, its main action opening a conversation;
+ * with time, when what it tells happened (0: now), taken when quiet
+ */
+
+static int msg_post(FAR struct messages_s *m, FAR const char *channel,
+                    FAR const char *group, FAR const char *title,
+                    FAR const char *text, uint64_t conversation,
+                    int64_t time, bool quiet)
+{
+  FAR pnut_notifications_post_request_t *req;
+  FAR pnut_notification_t *n;
+  int ret;
+  int i;
+
+  req = calloc(1, sizeof(*req));       /* About 2 KB: not on the stack */
+  if (req == NULL)
+    {
+      return -ENOMEM;
+    }
+
+  req->has_notification = true;
+  req->quiet            = quiet;
+  n = &req->notification;
+  strlcpy(n->app, MESSAGES_APP, sizeof(n->app));
+  strlcpy(n->channel, channel, sizeof(n->channel));
+  strlcpy(n->group, group, sizeof(n->group));
+  strlcpy(n->title, title, sizeof(n->title));
+  strlcpy(n->text, text, sizeof(n->text));
+  n->time     = time;
+  n->has_main = true;
+  strlcpy(n->main.name, "open", sizeof(n->main.name));
+  for (i = 0; i < 8; i++)
+    {
+      n->main.data.bytes[i] = (uint8_t)(conversation >> (8 * i));
+    }
+
+  n->main.data.size = 8;
+  ret = pnut_notifications_post(&m->notifs, req, 0, msg_notified, m);
+  if (ret < 0)
+    {
+      pnut_log(&m->module, PNUT_LOG_DEBUG, "Cannot post a notification");
+    }
+
+  free(req);
+  return ret;
+}
+
+/* A group taken back; with forget, its lines in the history too: only
+ * for a conversation deleted, never for one read (R2)
+ */
+
+static int msg_unpost(FAR struct messages_s *m, FAR const char *group,
+                      bool forget)
+{
+  pnut_notifications_cancel_request_t req;
+  int ret;
+
+  memset(&req, 0, sizeof(req));
+  strlcpy(req.app, MESSAGES_APP, sizeof(req.app));
+  strlcpy(req.group, group, sizeof(req.group));
+  req.forget = forget;
+  ret = pnut_notifications_cancel(&m->notifs, &req, 0, msg_unnotified, m);
+  if (ret < 0)
+    {
+      pnut_log(&m->module, PNUT_LOG_DEBUG,
+               "Cannot take a notification back");
+    }
+
+  return ret;
+}
+
+/* A conversation's "Couldn't send" taken back: the conversation opened
+ * (marked read), a message sent into it again, or gone (D10), and then
+ * its history lines with it.  Whether one was posted is not known (it may
+ * be from before a restart)
+ */
+
+static int msg_unfail(FAR struct messages_s *m, uint64_t conversation)
+{
+  char group[32];
+
+  if (!msg_notify_ready(m))
+    {
+      return -ENOTCONN;
+    }
+
+  snprintf(group, sizeof(group), "failed-%" PRIu64, conversation);
+  return msg_unpost(m, group,
+                    store_find(&m->store, conversation) == NULL);
+}
+
+/* A conversation's notification in step with it: posted while it has
+ * unread messages, taken back when it has none
+ */
+
+static void msg_tell(FAR struct messages_s *m, uint64_t conversation,
+                     uint8_t what, bool loud);
+
+static int msg_notify(FAR struct messages_s *m, uint64_t conversation,
+                      bool quiet)
+{
+  FAR struct store_conv_s *conv;
+  char group[24];
+  int ret;
+
+  if (!msg_notify_ready(m))
+    {
+      return -ENOTCONN;
+    }
+
+  snprintf(group, sizeof(group), "%" PRIu64, conversation);
+  conv = store_find(&m->store, conversation);
+  if (conv == NULL)
+    {
+      /* Deleted: all its notifications taken back (D10), its history
+       * lines with them (R2)
+       */
+
+      ret = msg_unpost(m, group, true);
+      if (ret >= 0)
+        {
+          msg_tell(m, conversation, MESSAGES_DUE_UNFAIL, false);
+        }
+
+      return ret;
+    }
+
+  if (conv->unread == 0)
+    {
+      return msg_unpost(m, group, false);   /* Read: the history keeps it */
+    }
+
+  /* Posted again (quietly), it carries its newest message's time, not
+   * the time of the re-post (D11)
+   */
+
+  return msg_post(m, "new", group, conv->peer, conv->latest, conversation,
+                  conv->stored, quiet);
+}
+
+/* "Couldn't send" posted while its conversation is there: with an alert,
+ * or quietly once Notifications is back from away (R8); with the time the
+ * send failed, by which a late one is placed (R51)
+ */
+
+static int msg_post_failed(FAR struct messages_s *m, uint64_t conversation,
+                           int64_t when, bool quiet)
+{
+  FAR struct store_conv_s *conv;
+  char group[32];
+
+  if (!msg_notify_ready(m))
+    {
+      return -ENOTCONN;
+    }
+
+  conv = store_find(&m->store, conversation);
+  if (conv == NULL)
+    {
+      return 0;
+    }
+
+  snprintf(group, sizeof(group), "failed-%" PRIu64, conversation);
+  return msg_post(m, "failed", group, conv->peer,
+                  _("Couldn\xe2\x80\x99t send"), conversation, when, quiet);
+}
+
+/* The store full: "A message could not be kept" posted, or taken back */
+
+static int msg_post_full(FAR struct messages_s *m, bool quiet)
+{
+  if (!msg_notify_ready(m))
+    {
+      return -ENOTCONN;
+    }
+
+  return msg_post(m, "full", "full", "Messages",
+                  _("A message could not be kept"), 0, 0, quiet);
+}
+
+static int msg_unfull(FAR struct messages_s *m)
+{
+  if (!msg_notify_ready(m))
+    {
+      return -ENOTCONN;
+    }
+
+  return msg_unpost(m, "full", false);
+}
+
+/* A call waiting sent */
+
+static int msg_due_send(FAR struct messages_s *m,
+                        FAR const struct messages_due_s *d)
+{
+  switch (d->what)
+    {
+      case MESSAGES_DUE_NOTE:
+        return msg_notify(m, d->conversation, !d->loud);
+
+      case MESSAGES_DUE_FAILED:
+        return msg_post_failed(m, d->conversation, d->time, !d->loud);
+
+      case MESSAGES_DUE_FULL:
+        return msg_post_full(m, !d->loud);
+
+      case MESSAGES_DUE_UNFULL:
+        return msg_unfull(m);
+
+      default:
+        return msg_unfail(m, d->conversation);
+    }
+}
+
+/* Whether a waiting call is undone by a later one: a post and its
+ * take-back, of one conversation's "Couldn't send", or of the store's
+ * full
+ */
+
+static bool msg_due_undoes(FAR const struct messages_due_s *later,
+                           FAR const struct messages_due_s *w)
+{
+  if (later->conversation != w->conversation)
+    {
+      return false;
+    }
+
+  if (later->what == MESSAGES_DUE_FAILED ||
+      later->what == MESSAGES_DUE_UNFAIL)
+    {
+      return w->what == MESSAGES_DUE_FAILED ||
+             w->what == MESSAGES_DUE_UNFAIL;
+    }
+
+  return (later->what == MESSAGES_DUE_FULL ||
+          later->what == MESSAGES_DUE_UNFULL) &&
+         (w->what == MESSAGES_DUE_FULL || w->what == MESSAGES_DUE_UNFULL);
+}
+
+/* A call kept waiting: again at the front, as it was; or at the end, a
+ * conversation's own once (an alert kept), and a "Couldn't send" or the
+ * store's full posted or taken back after what came before it, the one
+ * it undoes no longer waiting.  No room: one given up, the last before
+ * the front, the oldest before the end.
+ */
+
+static void msg_due_keep(FAR struct messages_s *m,
+                         FAR const struct messages_due_s *d, bool front)
+{
+  FAR struct messages_due_s *w;
+  uint8_t kept = 0;
+  uint8_t i;
+
+  if (front)
+    {
+      if (m->ndue == MESSAGES_DUE)
+        {
+          m->ndue--;
+        }
+
+      memmove(&m->due[1], &m->due[0], m->ndue * sizeof(m->due[0]));
+      m->due[0] = *d;
+      m->ndue++;
+      return;
+    }
+
+  for (i = 0; i < m->ndue; i++)
+    {
+      w = &m->due[i];
+      if (w->conversation == d->conversation &&
+          w->what == MESSAGES_DUE_NOTE && d->what == MESSAGES_DUE_NOTE)
+        {
+          w->loud = w->loud || d->loud;
+          return;
+        }
+
+      if (!msg_due_undoes(d, w))
+        {
+          m->due[kept++] = *w;
+        }
+    }
+
+  m->ndue = kept;
+  if (m->ndue == MESSAGES_DUE)
+    {
+      pnut_log(&m->module, PNUT_LOG_WARNING,
+               "Notifications behind: a change not told");
+      m->ndue--;
+      memmove(&m->due[0], &m->due[1], m->ndue * sizeof(m->due[0]));
+    }
+
+  m->due[m->ndue++] = *d;
+}
+
+/* The calls waiting, the first first, while there is room */
+
+static void msg_due_run(FAR struct messages_s *m)
+{
+  struct messages_due_s d;
+
+  while (m->ndue > 0 && msg_notify_ready(m))
+    {
+      d = m->due[0];
+      m->ndue--;
+      memmove(&m->due[0], &m->due[1], m->ndue * sizeof(m->due[0]));
+      if (msg_due_send(m, &d) < 0)
+        {
+          msg_due_keep(m, &d, true);
+          return;                 /* No room: at the next answer */
+        }
+    }
+}
+
+/* With Notifications away, what waits: what the re-sync cannot make up
+ * for, a conversation gone and a "Couldn't send" posted or taken back,
+ * told once it is back, quietly (R8, A26); a conversation still there is
+ * posted again quietly by the re-sync, the store's full told again
+ */
+
+static bool msg_due_away_keeps(FAR struct messages_s *m,
+                               FAR const struct messages_due_s *d)
+{
+  return d->what == MESSAGES_DUE_FAILED || d->what == MESSAGES_DUE_UNFAIL ||
+         (d->what == MESSAGES_DUE_NOTE &&
+          store_find(&m->store, d->conversation) == NULL);
+}
+
+static void msg_due_away(FAR struct messages_s *m)
+{
+  uint8_t kept = 0;
+  uint8_t i;
+
+  for (i = 0; i < m->ndue; i++)
+    {
+      if (msg_due_away_keeps(m, &m->due[i]))
+        {
+          m->due[kept] = m->due[i];
+          m->due[kept++].loud = false;
+        }
+    }
+
+  m->ndue = kept;
+}
+
+/* A "Couldn't send" posted or taken back, kept count of: the notices
+ * Messages has up (it cannot see one the owner dismissed, nor one from
+ * before it started).  Full: the oldest forgotten.
+ */
+
+static void msg_failed_up(FAR struct messages_s *m, uint64_t conversation,
+                          bool up)
+{
+  uint8_t i;
+
+  for (i = 0; i < m->nfailed_up; i++)
+    {
+      if (m->failed_up[i] == conversation)
+        {
+          m->nfailed_up--;
+          memmove(&m->failed_up[i], &m->failed_up[i + 1],
+                  (m->nfailed_up - i) * sizeof(m->failed_up[0]));
+          break;
+        }
+    }
+
+  if (!up)
+    {
+      return;
+    }
+
+  if (m->nfailed_up == MESSAGES_NOTICES)
+    {
+      m->nfailed_up--;
+      memmove(&m->failed_up[0], &m->failed_up[1],
+              m->nfailed_up * sizeof(m->failed_up[0]));
+    }
+
+  m->failed_up[m->nfailed_up++] = conversation;
+}
+
+/* A change told now, or once there is room: a call that found none (8
+ * in flight, a re-sync going on) waits, sent at the next answer before
+ * the re-sync's.  With Notifications away, only what the re-sync cannot
+ * make up for waits, told quietly once it is back.
+ */
+
+static void msg_tell(FAR struct messages_s *m, uint64_t conversation,
+                     uint8_t what, bool loud)
+{
+  struct messages_due_s d;
+
+  if (!m->notifs_open)
+    {
+      return;
+    }
+
+  memset(&d, 0, sizeof(d));
+  d.conversation = conversation;
+  d.what         = what;
+  d.loud         = loud;
+  if (what == MESSAGES_DUE_FAILED || what == MESSAGES_DUE_UNFAIL)
+    {
+      msg_failed_up(m, conversation, what == MESSAGES_DUE_FAILED);
+    }
+
+  /* A failure keeps its time while it waits (R51) */
+
+  if (what == MESSAGES_DUE_FAILED)
+    {
+      d.time = (int64_t)time(NULL);
+    }
+
+  if (!msg_notify_ready(m))
+    {
+      if (msg_due_away_keeps(m, &d))
+        {
+          d.loud = false;
+          msg_due_keep(m, &d, false);
+        }
+
+      return;
+    }
+
+  /* Calls waiting: this one after them, in order */
+
+  if (m->ndue > 0)
+    {
+      msg_due_keep(m, &d, false);
+      msg_due_run(m);
+      return;
+    }
+
+  if (msg_due_send(m, &d) < 0)
+    {
+      msg_due_keep(m, &d, false);
+    }
+}
+
+/* The conversation the re-sync takes next: the oldest past its cursor (by
+ * its newest message's time, then its id), so that one moved or gone
+ * meanwhile makes it miss none; or NULL
+ */
+
+static FAR struct store_conv_s *msg_sync_next(FAR struct messages_s *m)
+{
+  FAR struct store_conv_s *next = NULL;
+  FAR struct store_conv_s *c;
+  uint32_t i;
+
+  for (i = 0; i < m->store.nconvs; i++)
+    {
+      c = &m->store.convs[i];
+      if ((c->stored > m->sync_stored ||
+           (c->stored == m->sync_stored && c->id > m->sync_id)) &&
+          (next == NULL || c->stored < next->stored ||
+           (c->stored == next->stored && c->id < next->id)))
+        {
+          next = c;
+        }
+    }
+
+  return next;
+}
+
+/* Whether the re-sync leaves an unread conversation alone: Notifications
+ * keeps an app's 16 at most, its own oldest going to the history (D8),
+ * so only the newest unread are posted again, as many as it keeps less
+ * the notices up, a "Couldn't send" and the store's full (one there, or
+ * that may be kept from before) (R7, R20)
+ */
+
+static bool msg_sync_skips(FAR struct messages_s *m,
+                           FAR const struct store_conv_s *c)
+{
+  FAR const struct store_conv_s *o;
+  uint32_t notices = m->nfailed_up + (m->full_posted ? 1 : 0);
+  uint32_t newer = 0;
+  uint32_t i;
+
+  if (c->unread == 0)
+    {
+      return false;               /* Taken back */
+    }
+
+  for (i = 0; i < m->store.nconvs; i++)
+    {
+      o = &m->store.convs[i];
+      newer += o->unread > 0 &&
+               (o->stored > c->stored ||
+                (o->stored == c->stored && o->id > c->id));
+    }
+
+  return newer + notices >= MESSAGES_NOTICES;
+}
+
+/* Notifications reached (again): every conversation brought in step,
+ * quietly, the oldest first (posted anew, the newest is listed first), a
+ * call at a time as the client has room (8 in flight), the rest as
+ * answers come back; an unread one past those Notifications keeps gets
+ * no call
+ */
+
+static void msg_sync(FAR struct messages_s *m)
+{
+  FAR struct store_conv_s *c;
+
+  while (m->syncing && msg_notify_ready(m))
+    {
+      c = msg_sync_next(m);
+      if (c == NULL)
+        {
+          m->syncing = false;     /* Done: later changes come one by one */
+          return;
+        }
+
+      if (!msg_sync_skips(m, c) && msg_notify(m, c->id, true) < 0)
+        {
+          return;                 /* No room: at the next answer */
+        }
+
+      m->sync_stored = c->stored;
+      m->sync_id     = c->id;
+    }
+}
+
+/* The store full: posted as it becomes full (quietly when told again:
+ * one that may be kept from before), taken back once room is made, the
+ * store within its limit (D10); each waiting with the other calls when
+ * they found no room
+ */
+
+static void msg_notify_full(FAR struct messages_s *m, bool quiet)
+{
+  if (!msg_notify_ready(m))
+    {
+      return;
+    }
+
+  if (m->full && (!m->full_posted || m->full_maybe))
+    {
+      quiet          = quiet || m->full_maybe;
+      m->full_posted = true;
+      m->full_maybe  = false;
+      msg_tell(m, 0, MESSAGES_DUE_FULL, !quiet);
+    }
+  else if (!m->full && m->full_posted &&
+           m->store.bytes <= m->store.limit)
+    {
+      m->full_posted = false;
+      m->full_maybe  = false;
+      msg_tell(m, 0, MESSAGES_DUE_UNFULL, false);
+    }
+}
+
+static void msg_notify_all(FAR struct messages_s *m)
+{
+  if (m->notifs_synced || !msg_notify_ready(m))
+    {
+      return;
+    }
+
+  m->notifs_synced = true;
+  m->syncing       = true;
+  m->sync_stored   = INT64_MIN;
+  m->sync_id       = 0;
+  msg_due_run(m);
+
+  /* Full: told again.  Not full: Notifications may have kept it from
+   * before (a restart of either), taken back once there is room, or told
+   * again if the store is found full
+   */
+
+  m->full_posted = !m->full;
+  m->full_maybe  = !m->full;
+  msg_notify_full(m, true);
+  msg_sync(m);
+}
+
+static void msg_notifs_state(FAR struct pnut_notifications_client_s *client,
+                             bool connected, FAR void *arg)
+{
+  FAR struct messages_s *m = arg;
+
+  /* Reached again: Notifications may have restarted; everything posted
+   * again, quietly
+   */
+
+  m->notifs_synced = false;
+  if (connected)
+    {
+      msg_notify_all(m);
+    }
+  else
+    {
+      msg_due_away(m);
+    }
+}
+
 static void msg_publish(FAR struct messages_s *m, uint64_t conversation)
 {
   pnut_messages_change_t msg;
   int ret;
+
+  if (conversation != 0)
+    {
+      msg_tell(m, conversation, MESSAGES_DUE_NOTE, m->loud);
+    }
+
+  msg_notify_full(m, false);
 
   if (m->changes == NULL)
     {
@@ -481,6 +1146,7 @@ static void msg_loaded(FAR struct pnut_loop_s *loop, FAR void *arg)
     }
 
   msg_publish(m, 0);
+  msg_notify_all(m);
   msg_next(m);
 }
 
@@ -867,7 +1533,27 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
         }
     }
 
+  /* A delivery is announced loudly; a message that could not be sent (its
+   * transport's report, or its record unreadable at the hand-over) has a
+   * notification of its own
+   */
+
+  m->loud = job->kind == MESSAGES_DELIVER;
   msg_after(m, w->conversation, job->kind == MESSAGES_DELETE);
+  m->loud = false;
+  if (job->kind == MESSAGES_MARK_READ || job->kind == MESSAGES_SEND)
+    {
+      msg_tell(m, w->conversation, MESSAGES_DUE_UNFAIL, false);
+    }
+
+  if ((job->kind == MESSAGES_REPORT &&
+       job->in.report.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
+      (job->kind == MESSAGES_REQUEUE &&
+       job->in.hand.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED))
+    {
+      msg_tell(m, w->conversation, MESSAGES_DUE_FAILED, true);
+    }
+
   msg_next(m);
 }
 
@@ -1178,6 +1864,8 @@ static bool msg_start_job(FAR struct messages_s *m)
           {
             pnut_messages_mark_read_reply(&m->server, &job->req,
                                           PNUT_STATUS_OK, &reply);
+            msg_tell(m, job->in.mark_read.conversation,
+                     MESSAGES_DUE_UNFAIL, false);
             return false;
           }
 
@@ -2168,6 +2856,12 @@ static void msg_cleanup(FAR struct messages_s *m)
       m->services_open = false;
     }
 
+  if (m->notifs_open)
+    {
+      pnut_notifications_disconnect(&m->notifs);
+      m->notifs_open = false;
+    }
+
   if (m->serving)
     {
       pnut_messages_close(&m->server);
@@ -2219,6 +2913,21 @@ static int msg_start(FAR struct pnut_module_s *module,
       else
         {
           m->services_open = true;
+        }
+    }
+
+  if (m->config.notifications != NULL)
+    {
+      ret = pnut_notifications_connect(loop, m->config.notifications,
+                                       msg_notifs_state, m, &m->notifs);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "No Notifications: %d; none posted", ret);
+        }
+      else
+        {
+          m->notifs_open = true;
         }
     }
 

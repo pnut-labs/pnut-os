@@ -10,7 +10,8 @@
  * in the slot (CONFIG_LIBC_LOCALE_PATH, here a folder of the build), the
  * language file naming it, LANG set as the loop is made, the catalogues
  * read by gettext (fake_gettext.c, as NuttX's reads them).  Its screens
- * drawn, to see that the longer words fit; its plurals and dates.
+ * drawn, to see that the longer words fit; its plurals and dates.  A pack
+ * refused as it is loaded: English.
  */
 
 /****************************************************************************
@@ -119,9 +120,9 @@ static void slot(FAR const char *lang)
   mkdir(CONFIG_LIBC_LOCALE_PATH, 0755);
   for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
     {
-      snprintf(path, sizeof(path), "%s/%s", CONFIG_LIBC_LOCALE_PATH,
+      snprintf(path, sizeof(path), "rm -rf %s/%s", CONFIG_LIBC_LOCALE_PATH,
                all[i]);
-      unlink(path);
+      assert_int_equal(system(path), 0);  /* A link, or a pack made here */
     }
 
   assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, NULL), 0);
@@ -349,7 +350,8 @@ static void run_images(void)
  *
  * Description:
  *   Polski: the screens; three plural forms; the date's short names and
- *   pattern; a string the catalogue lacks is the English.
+ *   pattern; a string the catalogue lacks is the English; "Open", the
+ *   softkey's verb and a network's state, told apart by their context.
  ****************************************************************************/
 
 static void test_langs_polish(void **state)
@@ -363,6 +365,8 @@ static void test_langs_polish(void **state)
 
   assert_string_equal(_("Cancel"), "Anuluj");
   assert_string_equal(_("Not in any catalogue"), "Not in any catalogue");
+  assert_string_equal(UI_T_OPEN, "Otw\xc3\xb3rz");    /* The softkey */
+  assert_string_equal(UI_T_OPEN_NETWORK, "Otwarta");  /* A network */
   assert_string_equal(UI_T_FOLDER_APPS(1), "FOLDER \xc2\xb7 %u APLIKACJA");
   assert_string_equal(UI_T_FOLDER_APPS(3), "FOLDER \xc2\xb7 %u APLIKACJE");
   assert_string_equal(UI_T_FOLDER_APPS(5), "FOLDER \xc2\xb7 %u APLIKACJI");
@@ -398,6 +402,8 @@ static void test_langs_french(void **state)
   slot("fr");
   run_images();
 
+  assert_string_equal(UI_T_OPEN, "Ouvrir");
+  assert_string_equal(UI_T_OPEN_NETWORK, "Ouvert");
   assert_string_equal(UI_T_FOLDER_APPS(0), "DOSSIER \xc2\xb7 %u APPLI");
   assert_string_equal(UI_T_FOLDER_APPS(1), "DOSSIER \xc2\xb7 %u APPLI");
   assert_string_equal(UI_T_FOLDER_APPS(2), "DOSSIER \xc2\xb7 %u APPLIS");
@@ -435,6 +441,82 @@ static void test_langs_none(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_refused
+ *
+ * Description:
+ *   A pack refused as it is loaded, here for a catalogue of no strings
+ *   (which gettext would search forever): the loop is made in English,
+ *   LANG unset, and says so in the log.
+ ****************************************************************************/
+
+static void test_langs_refused(void **state)
+{
+  static const uint32_t none[7] =
+  {
+    0x950412de, 0, 0, 28, 28, 0, 28
+  };
+
+  struct pnut_loop_config_s lconfig;
+  FAR struct pnut_loop_s *loop;
+  char dir[] = "/tmp/pnut-langs-XXXXXX";
+  char path[256];
+  char line[256];
+  bool said = false;
+  FILE *log;
+  FILE *f;
+  int saved;
+
+  g_lang = NULL;
+  slot(NULL);
+  snprintf(path, sizeof(path), "%s/pl", CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(mkdir(path, 0755), 0);
+  snprintf(path, sizeof(path), "%s/pl/LC_MESSAGES",
+           CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(mkdir(path, 0755), 0);
+  snprintf(path, sizeof(path), "%s/pl/LC_MESSAGES/%s.mo",
+           CONFIG_LIBC_LOCALE_PATH, UI_DOMAIN);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(none, sizeof(none), 1, f), 1);
+  fclose(f);
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, "pl"), 0);
+
+  /* The loop made, its log kept */
+
+  log = tmpfile();
+  assert_non_null(log);
+  fflush(stderr);
+  saved = dup(STDERR_FILENO);
+  assert_true(dup2(fileno(log), STDERR_FILENO) >= 0);
+
+  setenv("LANG", "pl", 1);
+  assert_non_null(mkdtemp(dir));
+  textdomain(UI_DOMAIN);
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+
+  assert_null(getenv("LANG"));
+  assert_string_equal(_("Cancel"), "Cancel");
+  rewind(log);
+  while (fgets(line, sizeof(line), log) != NULL)
+    {
+      said = said || strstr(line, "refused") != NULL;
+    }
+
+  fclose(log);
+  assert_true(said);
+
+  pnut_loop_destroy(loop);
+  rmdir(dir);
+  slot(NULL);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -445,6 +527,7 @@ int main(void)
     cmocka_unit_test(test_langs_polish),
     cmocka_unit_test(test_langs_french),
     cmocka_unit_test(test_langs_none),
+    cmocka_unit_test(test_langs_refused),
   };
 
   return cmocka_run_group_tests_name("ui_langs", tests, NULL, NULL);

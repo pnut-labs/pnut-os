@@ -16,7 +16,7 @@
 // screen it has left.
 //
 // Catalogue level 1: List, Detail, Confirm, Empty and Busy (RFC 0037's
-// step 1), and the life cycle's Shown and Resume (step 2); level 2:
+// step 1), and the life cycle's Shown, Hidden and Resume (step 2); level 2:
 // Conversation, with typed text and older bubbles (step 2).  Later steps
 // add methods (Text, Read, Intent) and templates under new numbers.
 
@@ -135,6 +135,8 @@ message UiEvent {
     UiStop stop = 4;
     UiShown shown = 5;
     UiText text = 6;
+    UiNotified notified = 7;
+    UiHidden hidden = 8;
   }
 }
 
@@ -150,6 +152,8 @@ message UiWelcome {
     OPENED = 1;                   // The owner opened the app
     RESUMED = 2;                  // ... again, after it was stopped
                                   // behind: token is its last Resume's
+    NOTIFIED = 3;                 // The owner opened one of its
+                                  // notifications: action, its data
   }
 
   uint32 level = 1;               // The system UI's catalogue level
@@ -166,6 +170,11 @@ message UiWelcome {
 
   Reason reason = 8;
   bytes token = 9 [(nanopb).max_size = 512];
+
+  // NOTIFIED: the notification's action (RFC 0008) and its data
+  string action = 10 [(nanopb).max_size = 33];
+  bytes action_data = 11 [(nanopb).max_size = 64];
+  uint32 notification = 12;
 }
 
 // What the owner did on a screen or a sheet
@@ -202,19 +211,45 @@ message UiInput {
 }
 
 // A list wants rows from the index first on (from 0, in the list's
-// order); the app answers with Rows
+// order); the app answers with Rows.  A Conversation wants its older
+// bubbles (first: those it holds), answered with Bubbles; or, newer set,
+// its newest back: it dropped them for older pages and the owner went
+// past the newest it holds, answered with a Show of the thread.
 message UiPageNeeded {
   uint32 screen = 1;
   uint32 first = 2;
+  bool newer = 3;
 }
 
 // Save and exit
 message UiStop {
 }
 
-// The app is on top again, from warm: it answers with Show of its current
-// screen
+// The app is on top again, from warm or from under a system screen: it
+// answers with Show of its current screen
 message UiShown {
+}
+
+// The app went behind: kept warm (Home, or another app opened over it), or
+// still the open one under a screen of the system UI's own (the
+// notification centre, the SIM PIN, any other).  Shown says when it is on
+// top again.  Told once: Home while covered sends no second Hidden.  Not
+// for its own sheets or options, a banner, or the UI's Busy over it
+// ("Waiting for", "isn't responding").  An app kept warm is told even
+// before its first screen; one with no screen yet is never under a
+// screen of the system UI's own.
+message UiHidden {
+}
+
+// The owner opened one of the app's notifications while it runs (RFC
+// 0020): its action and the action's data.  A warm app, or the open app
+// under the centre it was opened from, has Shown first; the app open on
+// top has this alone; an app started for it has Welcome's reason NOTIFIED
+// instead.
+message UiNotified {
+  string action = 1 [(nanopb).max_size = 33];
+  bytes action_data = 2 [(nanopb).max_size = 64];
+  uint32 notification = 3;
 }
 
 // A field's text: submitted (Enter, or the middle softkey), or, for a

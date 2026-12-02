@@ -476,9 +476,9 @@ static void test_start_twice(void **state)
  * Name: test_warm_reopen
  *
  * Description:
- *   Notes open, then Todo opened: Notes is kept warm.  Notes' tile then
- *   brings it back without a start: it is sent Shown, its Show is drawn,
- *   and Todo is warm in its turn.
+ *   Notes open, then Todo opened: Notes is kept warm, and told it is
+ *   hidden.  Notes' tile then brings it back without a start: it is sent
+ *   Shown, its Show is drawn, and Todo is warm and hidden in its turn.
  ****************************************************************************/
 
 static void menu_two(void)
@@ -626,9 +626,12 @@ static void test_warm_reopen(void **state)
   write_manifest(TODO, "reminders", 2, g_two);
   run(steps, 15);
   assert_int_equal(g_starts, 2);          /* Notes, Todo; not Notes again */
-  assert_int_equal(g_app.nevents, 2);     /* Welcome, Shown */
-  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
-  assert_true(g_app2.up);                 /* Todo warm */
+  assert_int_equal(g_app.nevents, 3);     /* Welcome, Hidden, Shown */
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
+  assert_int_equal(g_app.events[2].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
+  assert_true(g_app2.up);                 /* Todo warm, and told */
+  assert_int_equal(g_app2.nevents, 2);    /* Welcome, Hidden */
+  assert_int_equal(g_app2.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
   assert_int_equal(g_states[1], HOST_WARM);
   assert_string_equal(g_open_id, NOTES);
   assert_string_equal(g_top, "app");
@@ -684,7 +687,9 @@ static void test_warm_then_tile(void **state)
   };
 
   run_after(more, 4);
-  assert_int_equal(g_app.nevents, 2);     /* Welcome, Shown: no Stop */
+  assert_int_equal(g_app.nevents, 3);     /* Welcome, Hidden, Shown: no
+                                           * Stop */
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
 
   /* Open: warm once Reminders opens */
 
@@ -785,7 +790,8 @@ static void test_start_fails_late(void **state)
  *
  * Description:
  *   The SIM PIN is the system's (layer 5): the Opening Busy goes beneath
- *   it, and the app's first screen in its place, the PIN on top.
+ *   it, and the app's first screen in its place, the PIN on top.  The app
+ *   is told Hidden as that screen comes: it is covered (R36).
  ****************************************************************************/
 
 static void sim_locked(void)
@@ -828,6 +834,46 @@ static void test_opening_under_pin(void **state)
   assert_string_equal(g_top, "pin");
   assert_string_equal(g_top2, "pin");      /* Still on top after the Show */
   assert_int_equal(g_depth2, g_depth);     /* The Busy replaced */
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_HIDDEN_TAG), 1);
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_SHOWN_TAG), 0);
+}
+
+/****************************************************************************
+ * Name: test_pin_covers_app
+ *
+ * Description:
+ *   The SIM PIN over the open app's screen: the app told Hidden; the PIN
+ *   skipped, the app's screen on top again: Shown, which it answers with
+ *   its screen (R36).
+ ****************************************************************************/
+
+static void pin_skip(void)
+{
+  key(KEYMAP_F3, true);                   /* Skip */
+}
+
+static void test_pin_covers_app(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 100, sim_locked },
+    { 200, look },
+    { 250, pin_skip },
+    { 350, look2 },
+    { 360, show_inbox },
+    { 500, NULL },
+  };
+
+  run(steps, 10);
+  assert_string_equal(g_top, "pin");
+  assert_string_equal(g_top2, "app");
+  assert_int_equal(g_app.nevents, 3);     /* Welcome, Hidden, Shown */
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
+  assert_int_equal(g_app.events[2].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
 }
 
 /****************************************************************************
@@ -835,7 +881,7 @@ static void test_opening_under_pin(void **state)
  *
  * Description:
  *   Alt and Backspace held: Home, the open app kept warm, still connected,
- *   never told to stop; its tile brings it back.
+ *   told it is hidden, never told to stop; its tile brings it back.
  ****************************************************************************/
 
 static void home_down(void)
@@ -872,8 +918,9 @@ static void test_home_keeps_warm(void **state)
   assert_string_equal(g_top, "home");
   assert_int_equal(g_depth, 1);
   assert_int_equal(g_states[0], HOST_WARM);
-  assert_int_equal(g_app.nevents, 2);     /* Welcome, Shown */
-  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
+  assert_int_equal(g_app.nevents, 3);     /* Welcome, Hidden, Shown */
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
+  assert_int_equal(g_app.events[2].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
   assert_string_equal(g_top2, "app");
   assert_int_equal(g_starts, 1);
   assert_int_equal(g_stops, 0);
@@ -919,7 +966,9 @@ static void test_one_warm(void **state)
   assert_string_equal(g_top, "home");
   assert_int_equal(g_app.events[g_app.nevents - 1].which_kind,
                    PNUT_UI_EVENT_STOP_TAG);
-  assert_int_equal(g_app2.nevents, 1);    /* Todo: Welcome only */
+  assert_int_equal(g_app2.nevents, 2);    /* Todo: Welcome, Hidden */
+  assert_int_equal(g_app2.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
   assert_int_equal(g_stops, 1);
   assert_string_equal(g_stopped, NOTES);
   assert_int_equal(g_states[0], HOST_FREE);
@@ -1212,7 +1261,8 @@ static void test_resume_left(void **state)
  *
  * Description:
  *   Back asked of the app, unanswered by 3 s: the UI's Busy "Waiting for
- *   Notes…"; the app's Show then takes it off, its screen on top.
+ *   Notes…"; the app's Show then takes it off, its screen on top.  The
+ *   Busy is the app's own: it is told neither Hidden nor Shown (R36).
  ****************************************************************************/
 
 static void key_back(void)
@@ -1261,6 +1311,8 @@ static void test_back_waiting(void **state)
   assert_string_equal(g_busy, "Waiting for Notes\xe2\x80\xa6");
   assert_string_equal(g_top2, "app");
   assert_int_equal(g_depth2, g_depth - 1);
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_HIDDEN_TAG), 0);
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_SHOWN_TAG), 0);
 }
 
 /****************************************************************************
@@ -3057,8 +3109,8 @@ static void test_twin_not_stopped(void **state)
  *
  * Description:
  *   A shell's program is the developer's: a newer tap does not cancel it
- *   while it has drawn nothing, Home keeps it warm undrawn, and its
- *   connection closing is no crash.
+ *   while it has drawn nothing, Home keeps it warm undrawn (told Hidden,
+ *   R61), and its connection closing is no crash.
  ****************************************************************************/
 
 static int g_dev_state;
@@ -3117,7 +3169,9 @@ static void test_shell_kept(void **state)
   assert_int_equal(g_dev_state, HOST_OPEN);
 
   run(home, 5);
-  assert_int_equal(g_app.nevents, 1);
+  assert_int_equal(g_app.nevents, 2);     /* Welcome, Hidden (R61): never
+                                           * Stop */
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
   assert_int_equal(g_dev_state, HOST_WARM);
 
   run(closed, 7);
@@ -5054,7 +5108,7 @@ static void test_run_after_failure(void **state)
  *   name; and an app waiting to start whose start then fails.
  ****************************************************************************/
 
-static char g_after[32];
+static char g_top_after[32];
 
 static void look_failed(void)
 {
@@ -5070,7 +5124,7 @@ static void look_failed(void)
 
 static void look_after(void)
 {
-  strlcpy(g_after, ui_top(&g_ui)->cls->name, sizeof(g_after));
+  strlcpy(g_top_after, ui_top(&g_ui)->cls->name, sizeof(g_top_after));
 }
 
 static void img_failed(void)
@@ -5135,7 +5189,7 @@ static void test_open_failed(void **state)
   assert_string_equal(g_title, "Notes");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
   assert_int_equal(g_depth, 3);           /* The Busy gone */
-  assert_string_equal(g_after, "menu");
+  assert_string_equal(g_top_after, "menu");
   assert_non_null(strstr(out, "app " NOTES " not started: "));
 
   g_start_fail_first = 0;
@@ -5148,7 +5202,7 @@ static void test_open_failed(void **state)
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_title, "Memo");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Memo");
-  assert_string_equal(g_after, "menu");
+  assert_string_equal(g_top_after, "menu");
   assert_non_null(strstr(out, "app " NOTES " not started: "));
 
   g_busy[0] = '\0';
@@ -5158,7 +5212,7 @@ static void test_open_failed(void **state)
   assert_string_equal(g_top2, "opening");
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Notes");
-  assert_string_equal(g_after, "menu");
+  assert_string_equal(g_top_after, "menu");
   assert_non_null(strstr(out, "app " NOTES " not started: "));
 }
 
@@ -5788,14 +5842,14 @@ static void test_failed_close(void **state)
   run(body, 5);
   assert_string_equal(g_top, "failed");
   assert_string_equal(g_right_key, "Close");
-  assert_string_equal(g_after, "menu");
+  assert_string_equal(g_top_after, "menu");
   assert_int_equal(g_starts, 1);          /* The tap went no further */
 
   g_starts = 0;
-  g_after[0] = '\0';
+  g_top_after[0] = '\0';
   run(close, 5);
   assert_string_equal(g_top, "failed");
-  assert_string_equal(g_after, "menu");
+  assert_string_equal(g_top_after, "menu");
   assert_int_equal(g_starts, 1);
 }
 
@@ -5857,6 +5911,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_start_fails_late, setup, teardown),
     cmocka_unit_test_setup_teardown(test_opening_under_pin, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_pin_covers_app, setup, teardown),
     cmocka_unit_test_setup_teardown(test_home_keeps_warm, setup, teardown),
     cmocka_unit_test_setup_teardown(test_one_warm, setup, teardown),
     cmocka_unit_test_setup_teardown(test_stop_answered, setup, teardown),

@@ -93,6 +93,7 @@ int main(int argc, FAR char *argv[])
   mconfig.limit    = (uint64_t)CONFIG_PNUT_MESSAGES_LIMIT * 1024;
   mconfig.segmax   = STORE_SEGMENT_MAX;
   mconfig.services = DATA_SERVICES;
+  mconfig.notifications = "notifications";
   messages_init(messages, &mconfig);
 
   memset(&sconfig, 0, sizeof(sconfig));

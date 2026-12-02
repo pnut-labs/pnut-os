@@ -30,6 +30,8 @@
 #include <pnut/msg.h>
 
 #include "pnut/manifest.pb.h"
+
+#include "manifest.h"
 #include "pnut/ui.pb.h"
 
 /****************************************************************************
@@ -347,7 +349,7 @@ static void test_event_roundtrip(void **state)
  *
  * Description:
  *   A manifest at every limit fits the most nanopb gives, which is under
- *   the 1 KB the system UI reads.
+ *   the 2 KB the system UI reads (1 KB until notification channels came).
  ****************************************************************************/
 
 static void test_manifest_fits(void **state)
@@ -364,11 +366,21 @@ static void test_manifest_fits(void **state)
       m.templates[i] = PNUT_UI_TEMPLATE_UI_TEMPLATE_BUSY;
     }
 
+  m.channels_count = sizeof(m.channels) / sizeof(m.channels[0]);
+  for (i = 0; i < m.channels_count; i++)
+    {
+      FILL(m.channels[i].id, 'c');
+      FILL(m.channels[i].name, 'n');
+      FILL(m.channels[i].description, 'd');
+      m.channels[i].level =
+        PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_URGENT;
+    }
+
   /* nanopb's bound counts the packed templates' varints at their widest */
 
   assert_true(encoded(PNUT_APP_MANIFEST_FIELDS, &m) <=
               PNUT_APP_MANIFEST_SIZE);
-  assert_true(PNUT_APP_MANIFEST_SIZE <= 1024);
+  assert_true(PNUT_APP_MANIFEST_SIZE <= MANIFEST_SIZE_MAX);
 }
 
 /****************************************************************************

@@ -60,6 +60,14 @@
 #define MSGAPP_BUBBLES   6
 #define MSGAPP_TEXT      320
 
+/* The bubbles the system UI keeps of a thread (tpl_conversation.c's
+ * TPL_CONV_KEPT); a bubble's first words, kept for the Confirm that names
+ * it: 80 bytes, an ellipsis, the end
+ */
+
+#define MSGAPP_KEPT      30
+#define MSGAPP_GIST      84
+
 /* Its screens' ids */
 
 #define MSGAPP_INBOX     1
@@ -89,6 +97,14 @@ struct msgapp_conv_s
   uint32_t unread;
 };
 
+/* A bubble on screen: its message's id, its first words */
+
+struct msgapp_seen_s
+{
+  uint64_t id;
+  char gist[MSGAPP_GIST];
+};
+
 /* The app: its connections, the screen shown, the inbox's conversations
  * loaded, the thread open and a page of its messages being read, and the
  * requests (large, so in this state, which main() takes from the heap)
@@ -104,6 +120,8 @@ struct msgapp_s
   bool msgs_open;
   bool changes_open;
   bool welcomed;                  /* Welcome came: the first screen owed */
+  bool hidden;                    /* Kept warm behind (Hidden): nothing
+                                   * marked read until Shown (R12) */
   bool leaving;
   uint16_t stream;
   uint8_t screen;                 /* MSGAPP_INBOX, MSGAPP_THREAD, or 0 */
@@ -120,18 +138,53 @@ struct msgapp_s
   uint16_t nconvs;
   bool loading;                   /* Conversations being read */
   bool again;                     /* ... and read again once done */
+  FAR struct pnut_timer_s *retry; /* ... or once they could not be */
+  bool unreadable;                /* ... which is shown */
   uint64_t focus;                 /* The conversation to focus, or 0 */
+
+  /* A notification's conversation (RFC 0020): opened once the inbox is
+   * read, or 0
+   */
+
+  uint64_t notified;
 
   /* The thread open, and its messages loaded on screen */
 
   struct msgapp_conv_s thread;
-  uint64_t oldest;                /* The next older page reads after it */
-  uint32_t loaded;
   bool more;
 
-  /* A page of messages being read: for what, newest first */
+  /* Its bubbles the system UI holds, as it holds them (oldest first; the
+   * same rules as tpl_conversation.c's): the next older page reads after
+   * the oldest; a Confirm names one by its words.  Newer: the newest were
+   * dropped for older pages; none is added until the thread is shown
+   * again.
+   */
+
+  struct msgapp_seen_s seen[MSGAPP_KEPT];
+  uint8_t nseen;
+  bool newer;
+
+  /* The reply typed in a thread's composer, as its live echoes and its
+   * submit gave it, and that conversation (0: none): given back in the
+   * composer with every Show of that thread (R54)
+   */
+
+  uint64_t draft_of;
+  char draft[sizeof(((FAR pnut_ui_text_t *)0)->text)];
+  bool sending;                   /* A Send out: no other until answered */
+
+  /* A page of messages being read: for what, newest first.  One Read is
+   * out at a time: one for what went before (another thread, or the same
+   * shown again) is dropped as its answer comes, and the read that
+   * replaced it asked then, after the id in start
+   */
 
   uint8_t reading;                /* MSGAPP_READ_*, 0: none */
+  bool dropping;                  /* The Read out is dropped */
+  uint64_t marking;               /* ... a Mark read's (Inbox > Options):
+                                   * its conversation, marked read from
+                                   * the answer all the same */
+  uint64_t start;
   uint8_t ngot;
   uint32_t first;                 /* An older page's, as asked */
   pnut_messages_message_t got[MSGAPP_BUBBLES];

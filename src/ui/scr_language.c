@@ -7,8 +7,9 @@
  ****************************************************************************/
 
 /* Settings › Language (RFC 0037, #88), as the canvas's Cat-Choice:
- * English, built in, and the pack in the slot, each by its own name, the
- * one in use marked.  The other chosen, the owner confirms ("Restart in
+ * English, built in, then the pack in the slot (or each pack, should more
+ * be copied in, in the order of their codes), each by its own name, the
+ * one in use marked.  Another chosen, the owner confirms ("Restart in
  * Polski"), the choice is written and Power restarts the device; refused,
  * or not answered, the choice is put back and the owner told, so the
  * device never runs with a language saved but not in use.  An empty slot:
@@ -39,7 +40,8 @@
  ****************************************************************************/
 
 #define LANG_ENGLISH  1
-#define LANG_PACK     2
+#define LANG_PACK     2           /* The first pack's; the next ones' on */
+#define LANG_PACKS    8           /* Packs offered at most */
 
 /****************************************************************************
  * Private Types
@@ -48,14 +50,12 @@
 struct lang_scr_s
 {
   struct list_s list;
-  FAR lv_obj_t *english;
-  FAR lv_obj_t *pack;             /* NULL: none in the slot */
   FAR lv_obj_t *message;
-  char code[PNUT_LANGUAGE_MAX];   /* The pack's */
-  char name[PNUT_LANGUAGE_NAME_MAX];
-  char using[PNUT_LANGUAGE_MAX];  /* The one in use; "" for English */
+  struct pnut_language_s packs[LANG_PACKS];
+  int npacks;
+  int using;                      /* The one in use: its pack, -1 English */
+  int to;                         /* The one the offer is for, alike */
   char offer[UI_TEXT_MAX];        /* "Restart in Polski" */
-  bool to_pack;                   /* The one the offer is for */
 };
 
 /****************************************************************************
@@ -127,8 +127,10 @@ static void lang_restart(FAR struct screen_s *s)
       return;
     }
 
-  strlcpy(ui->lang_back, st->using, sizeof(ui->lang_back));
-  ret = pnut_language_choose(ui_locale(ui), st->to_pack ? st->code : NULL);
+  strlcpy(ui->lang_back, st->using < 0 ? "" : st->packs[st->using].code,
+          sizeof(ui->lang_back));
+  ret = pnut_language_choose(ui_locale(ui),
+                             st->to < 0 ? NULL : st->packs[st->to].code);
   if (ret < 0)
     {
       pnut_log(&ui->module, PNUT_LOG_WARNING,
@@ -156,7 +158,7 @@ static void lang_chosen(FAR struct screen_s *s, int index)
     }
 }
 
-/* A row chosen: the language in use, nothing; the other, the offer */
+/* A row chosen: the language in use, nothing; another, the offer */
 
 static void lang_open(FAR struct screen_s *s)
 {
@@ -166,33 +168,63 @@ static void lang_open(FAR struct screen_s *s)
     st->offer, UI_T_CANCEL
   };
 
-  bool pack = st->list.focus != NULL && st->list.focus == st->pack;
+  int to;
 
-  if (st->list.focus == NULL || s->ui->restarting ||
-      pack == (st->using[0] != '\0'))
+  if (st->list.focus == NULL || s->ui->restarting)
     {
       return;
     }
 
-  st->to_pack = pack;
+  to = (int)block_id(st->list.focus) - LANG_PACK;   /* English: -1 */
+  if (to == st->using || to >= st->npacks)
+    {
+      return;
+    }
+
+  st->to = to;
   snprintf(st->offer, sizeof(st->offer), UI_T_LANG_RESTART,
-           pack ? st->name : UI_T_ENGLISH);
+           to < 0 ? UI_T_ENGLISH : st->packs[to].name);
   ui_options(s, items, 2, lang_chosen);
+}
+
+/* The packs, and which one is in use; that one is offered even past the
+ * most a list holds, in place of the last
+ */
+
+static void lang_packs(FAR struct lang_scr_s *st, FAR const char *dir)
+{
+  char using[PNUT_LANGUAGE_MAX];
+  int i;
+
+  st->npacks = pnut_language_list(dir, st->packs, LANG_PACKS);
+  st->using  = -1;
+  if (pnut_language_load(dir, using, sizeof(using)) < 0)
+    {
+      return;
+    }
+
+  for (i = 0; i < st->npacks; i++)
+    {
+      if (strcmp(st->packs[i].code, using) == 0)
+        {
+          st->using = i;
+          return;
+        }
+    }
+
+  st->using = st->npacks < LANG_PACKS ? st->npacks++ : LANG_PACKS - 1;
+  strlcpy(st->packs[st->using].code, using,
+          sizeof(st->packs[st->using].code));
+  pnut_language_name(dir, using, st->packs[st->using].name,
+                     sizeof(st->packs[st->using].name));
 }
 
 static void lang_build(FAR struct screen_s *s)
 {
   FAR struct lang_scr_s *st = s->state;
-  FAR const char *dir = ui_locale(s->ui);
-  bool installed;
+  int i;
 
-  installed = pnut_language_installed(dir, st->code, sizeof(st->code),
-                                      st->name, sizeof(st->name)) == 0;
-  if (pnut_language_load(dir, st->using, sizeof(st->using)) < 0 ||
-      !installed || strcmp(st->using, st->code) != 0)
-    {
-      st->using[0] = '\0';
-    }
+  lang_packs(st, ui_locale(s->ui));
 
   /* Connected now, so that it is by the time the owner confirms */
 
@@ -200,16 +232,14 @@ static void lang_build(FAR struct screen_s *s)
 
   ui_header(s, UI_ICON_SETTINGS, UI_T_LANGUAGE);
   list_init(&st->list, s->root);
-  st->english = block_row(st->list.box, LANG_ENGLISH,
-                          st->using[0] == '\0' ? UI_ICON_RADIO_ON :
-                                                 UI_ICON_RADIO,
-                          UI_T_ENGLISH, NULL);
-  if (installed)
+  block_row(st->list.box, LANG_ENGLISH,
+            st->using < 0 ? UI_ICON_RADIO_ON : UI_ICON_RADIO, UI_T_ENGLISH,
+            NULL);
+  for (i = 0; i < st->npacks; i++)
     {
-      st->pack = block_row(st->list.box, LANG_PACK,
-                           st->using[0] != '\0' ? UI_ICON_RADIO_ON :
-                                                  UI_ICON_RADIO,
-                           st->name, NULL);
+      block_row(st->list.box, LANG_PACK + i,
+                i == st->using ? UI_ICON_RADIO_ON : UI_ICON_RADIO,
+                st->packs[i].name, NULL);
     }
 
   st->message = lv_label_create(st->list.box);
@@ -218,7 +248,7 @@ static void lang_build(FAR struct screen_s *s)
   lv_obj_set_width(st->message, lv_pct(100));
   lv_obj_set_style_pad_hor(st->message, 8, 0);
   lv_obj_set_style_pad_ver(st->message, 4, 0);
-  if (installed)
+  if (st->npacks > 0)
     {
       lv_obj_add_flag(st->message, LV_OBJ_FLAG_HIDDEN);
     }
@@ -275,13 +305,14 @@ void ui_language_name(FAR struct ui_s *ui, FAR char *name, size_t size)
 {
   FAR const char *dir = ui_locale(ui);
   char using[PNUT_LANGUAGE_MAX];
-  char code[PNUT_LANGUAGE_MAX];
 
-  if (pnut_language_load(dir, using, sizeof(using)) < 0 ||
-      pnut_language_installed(dir, code, sizeof(code), name, size) < 0 ||
-      strcmp(using, code) != 0)
+  if (pnut_language_load(dir, using, sizeof(using)) < 0)
     {
       strlcpy(name, UI_T_ENGLISH, size);
+    }
+  else
+    {
+      pnut_language_name(dir, using, name, size);
     }
 }
 

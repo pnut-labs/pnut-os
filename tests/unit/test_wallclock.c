@@ -532,9 +532,7 @@ static void wall_test_run(FAR struct wall_test_s *t, wall_step_t steps)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 32,
-    .texts    = 8,
-    .choices  = 16,
+    .per_owner = 32,
   };
 
   struct pnut_loop_config_s config;

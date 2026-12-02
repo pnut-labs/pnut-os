@@ -124,6 +124,7 @@ struct settings_owner_s
   bool loaded;                           /* Its file has been read */
   bool dirty;                            /* Changed since encoded */
   bool held;                             /* Its file is not written */
+  uint16_t count;                        /* Its settings */
   uint8_t failures;                      /* Writes failed in a row */
   uint64_t retry;                        /* Not tried before this time */
 };
@@ -250,10 +251,75 @@ static void settings_entry_insert(FAR struct settings_owner_s *owner,
 }
 
 /****************************************************************************
+ * Name: settings_heap_reserve, settings_heap_take, settings_heap_give,
+ *       settings_heap_unreserve
+ *
+ * Description:
+ *   Objects from the heap: n reserved first (-ENOMEM if the heap has no
+ *   room, those reserved kept until unreserved), then taken zeroed one by
+ *   one, and given back to the heap.
+ *
+ ****************************************************************************/
+
+static int settings_heap_reserve(FAR struct settings_heap_s *heap, int n)
+{
+  FAR void **obj;
+  int i;
+
+  for (i = 0; i < n; i++)
+    {
+      obj = calloc(1, heap->size);
+      if (obj == NULL)
+        {
+          return -ENOMEM;
+        }
+
+      *obj        = heap->spare;
+      heap->spare = obj;
+    }
+
+  return OK;
+}
+
+static FAR void *settings_heap_take(FAR struct settings_heap_s *heap)
+{
+  FAR void **obj = heap->spare;
+
+  /* Reserved beforehand, always: the callers count what they take */
+
+  heap->spare = *obj;
+  memset(obj, 0, heap->size);
+  heap->used++;
+  return obj;
+}
+
+static void settings_heap_give(FAR struct settings_heap_s *heap,
+                               FAR void *obj)
+{
+  if (obj != NULL)
+    {
+      free(obj);
+      heap->used--;
+    }
+}
+
+static void settings_heap_unreserve(FAR struct settings_heap_s *heap)
+{
+  FAR void **obj;
+
+  while (heap->spare != NULL)
+    {
+      obj         = heap->spare;
+      heap->spare = *obj;
+      free(obj);
+    }
+}
+
+/****************************************************************************
  * Name: settings_entry_release
  *
  * Description:
- *   Give back what an entry's type took from the pools.
+ *   Give back to the heap what an entry's type took.
  *
  ****************************************************************************/
 
@@ -264,8 +330,8 @@ static void settings_entry_release(FAR struct settings_store_s *store,
 
   if (entry->type == PNUT_SETTING_TYPE_STRING)
     {
-      pnut_pool_free(&store->texts, entry->value.text);
-      pnut_pool_free(&store->texts, entry->def.text);
+      settings_heap_give(&store->texts, entry->value.text);
+      settings_heap_give(&store->texts, entry->def.text);
       entry->value.text = NULL;
       entry->def.text   = NULL;
     }
@@ -280,7 +346,7 @@ static void settings_entry_release(FAR struct settings_store_s *store,
     {
       choice         = entry->choices;
       entry->choices = choice->next;
-      pnut_pool_free(&store->choices, choice);
+      settings_heap_give(&store->choices, choice);
     }
 
   entry->nchoices = 0;
@@ -730,8 +796,7 @@ static int settings_schema_check(FAR const pnut_setting_t *setting,
  *
  * Description:
  *   Fill an entry from its declaration, taking its texts and choices from
- *   the pools, which the caller has checked have room; its value is its
- *   default.
+ *   the reserves the caller made; its value is its default.
  *
  ****************************************************************************/
 
@@ -759,8 +824,8 @@ static void settings_schema_put(FAR struct settings_store_s *store,
 
   if (entry->type == PNUT_SETTING_TYPE_STRING)
     {
-      entry->value.text = pnut_pool_alloc(&store->texts);
-      entry->def.text   = pnut_pool_alloc(&store->texts);
+      entry->value.text = settings_heap_take(&store->texts);
+      entry->def.text   = settings_heap_take(&store->texts);
     }
 
   if (entry->type == PNUT_SETTING_TYPE_CHOICE)
@@ -768,7 +833,7 @@ static void settings_schema_put(FAR struct settings_store_s *store,
       link = &entry->choices;
       for (i = 0; i < setting->choices_count; i++)
         {
-          choice = pnut_pool_alloc(&store->choices);
+          choice = settings_heap_take(&store->choices);
           strlcpy(choice->name, setting->choices[i], sizeof(choice->name));
           *link = choice;
           link  = &choice->next;
@@ -778,7 +843,7 @@ static void settings_schema_put(FAR struct settings_store_s *store,
     }
 
   /* Without a default, the zeroed one stands: false, 0, an empty string
-   * (the pools give zeroed objects), the first choice
+   * (the heap's objects come zeroed), the first choice
    */
 
   if (setting->has_default_value)
@@ -1129,30 +1194,14 @@ int settings_store_init(FAR struct settings_store_s *store,
       return -ENOMEM;
     }
 
-  store->nowners = limits->owners;
+  store->nowners       = limits->owners;
+  store->per_owner     = limits->per_owner;
+  store->entries.size  = sizeof(struct settings_entry_s);
+  store->texts.size    = sizeof(struct settings_text_s);
+  store->choices.size  = sizeof(struct settings_choice_s);
 
-  ret = pnut_pool_init(&store->entries, sizeof(struct settings_entry_s),
-                       limits->settings);
-  if (ret >= 0)
-    {
-      ret = pnut_pool_init(&store->texts, sizeof(struct settings_text_s),
-                           limits->texts);
-    }
-
-  if (ret >= 0)
-    {
-      ret = pnut_pool_init(&store->choices,
-                           sizeof(struct settings_choice_s),
-                           limits->choices);
-    }
-
-  if (ret >= 0)
-    {
-      ret = pnut_pool_init(&store->sealed,
-                           sizeof(struct settings_sealed_s),
-                           limits->secrets);
-    }
-
+  ret = pnut_pool_init(&store->sealed, sizeof(struct settings_sealed_s),
+                       limits->secrets);
   if (ret < 0)
     {
       settings_store_deinit(store);
@@ -1163,13 +1212,29 @@ int settings_store_init(FAR struct settings_store_s *store,
 
 void settings_store_deinit(FAR struct settings_store_s *store)
 {
+  FAR struct settings_entry_s *entry;
+  uint8_t k;
+
   sodium_memzero(store->key, sizeof(store->key));
   sodium_memzero(store->opened, sizeof(store->opened));
   store->keyed = false;
+
+  /* Every owner's settings back to the heap, a secret's value to its
+   * pool first
+   */
+
+  for (k = 0; store->owners != NULL && k < store->nowners; k++)
+    {
+      while (store->owners[k].entries != NULL)
+        {
+          entry = store->owners[k].entries;
+          store->owners[k].entries = entry->next;
+          settings_entry_release(store, entry);
+          settings_heap_give(&store->entries, entry);
+        }
+    }
+
   pnut_pool_deinit(&store->sealed);
-  pnut_pool_deinit(&store->choices);
-  pnut_pool_deinit(&store->texts);
-  pnut_pool_deinit(&store->entries);
   free(store->owners);
   store->owners  = NULL;
   store->nowners = 0;
@@ -1256,14 +1321,13 @@ int settings_store_register(FAR struct settings_store_s *store,
           return PNUT_STATUS_INVALID;
         }
 
+      /* The texts and choices a declaration replaces go back to the heap
+       * before the new ones are taken: what it takes is reserved whole
+       */
+
       if (found[i] == NULL)
         {
           nentries++;
-        }
-      else
-        {
-          ntexts   -= found[i]->type == PNUT_SETTING_TYPE_STRING ? 2 : 0;
-          nchoices -= found[i]->nchoices;
         }
 
       ntexts   += setting->type == PNUT_SETTING_TYPE_STRING ? 2 : 0;
@@ -1284,14 +1348,19 @@ int settings_store_register(FAR struct settings_store_s *store,
         }
     }
 
-  /* What the last page will drop is not counted: an owner at the pools'
-   * limit renames its settings by registering an empty schema first
+  /* What the last page will drop is not counted: an owner at its limit
+   * renames its settings by registering an empty schema first.  What the
+   * page takes is reserved whole first, so that it never stops half done
    */
 
-  if (owner == NULL || nentries > store->entries.avail ||
-      ntexts > (int)store->texts.avail ||
-      nchoices > (int)store->choices.avail)
+  if (owner == NULL || owner->count + nentries > store->per_owner ||
+      settings_heap_reserve(&store->entries, nentries) < 0 ||
+      settings_heap_reserve(&store->texts, ntexts) < 0 ||
+      settings_heap_reserve(&store->choices, nchoices) < 0)
     {
+      settings_heap_unreserve(&store->entries);
+      settings_heap_unreserve(&store->texts);
+      settings_heap_unreserve(&store->choices);
       *code = PNUT_SETTINGS_ERROR_CODE_FULL;
       return PNUT_STATUS_BUSY;
     }
@@ -1355,9 +1424,10 @@ int settings_store_register(FAR struct settings_store_s *store,
       entry = found[i];
       if (entry == NULL)
         {
-          entry = pnut_pool_alloc(&store->entries);
+          entry = settings_heap_take(&store->entries);
           strlcpy(entry->key, in->settings[i].key, sizeof(entry->key));
           settings_entry_insert(owner, entry);
+          owner->count++;
         }
 
       settings_schema_put(store, entry, &in->settings[i]);
@@ -1419,7 +1489,8 @@ int settings_store_register(FAR struct settings_store_s *store,
 
           *link = entry->next;
           settings_entry_release(store, entry);
-          pnut_pool_free(&store->entries, entry);
+          settings_heap_give(&store->entries, entry);
+          owner->count--;
           if (owner->loaded)
             {
               owner->dirty = true;

@@ -105,6 +105,11 @@ void redraw_unswitch(FAR struct redraw_s *r)
   r->switched = false;
 }
 
+void redraw_flash(FAR struct redraw_s *r)
+{
+  r->flash = true;
+}
+
 uint64_t redraw_next(FAR const struct redraw_s *r)
 {
   return r->window || r->pending || r->app ? r->due : UINT64_MAX;
@@ -129,13 +134,14 @@ int redraw_take(FAR struct redraw_s *r, uint64_t now)
   r->quiet   = false;
 
   /* The switch's even in a text field, once, before anything is typed
-   * (the owner, 2026-11-22); the ghosting's never while typing
+   * (the owner, 2026-11-22); the ghosting's never while typing; an Urgent
+   * banner's at once, the screen the same, never while typing
    */
 
-  return r->screen &&
-         (r->switched ||
-          (!r->typing && r->partials >= REDRAW_FULL_AFTER)) ?
-         REDRAW_FULL : REDRAW_PARTIAL;
+  return (r->screen &&
+          (r->switched ||
+           (!r->typing && r->partials >= REDRAW_FULL_AFTER))) ||
+         (r->flash && !r->typing) ? REDRAW_FULL : REDRAW_PARTIAL;
 }
 
 void redraw_done(FAR struct redraw_s *r, bool full)
@@ -144,6 +150,7 @@ void redraw_done(FAR struct redraw_s *r, bool full)
     {
       r->partials = 0;
       r->switched = false;
+      r->flash    = false;
     }
   else if (r->partials < UINT8_MAX)
     {
