@@ -1206,9 +1206,7 @@ static void copy_run(FAR struct copy_test_s *c, FAR const char *path)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 32,
-    .texts    = 8,
-    .choices  = 16,
+    .per_owner = 32,
   };
 
   struct pnut_loop_config_s config;

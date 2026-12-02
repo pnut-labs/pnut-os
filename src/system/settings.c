@@ -1668,7 +1668,10 @@ static int settings_start(FAR struct pnut_module_s *module,
   settings->store.defaults_arg = settings;
   settings_defaults_load(settings);
 
-  settings->size   = SETTINGS_FILE_MAX(limits->settings, limits->texts) +
+  /* An owner's file at most: every setting a string, at the limit */
+
+  settings->size   = SETTINGS_FILE_MAX(limits->per_owner,
+                                       2 * limits->per_owner) +
                      SETTINGS_SECRETS_FILE_MAX(limits->secrets);
   settings->buffer = malloc(settings->size);
   if (settings->buffer == NULL)

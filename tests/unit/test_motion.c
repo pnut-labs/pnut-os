@@ -1275,9 +1275,7 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 16,
-    .texts    = 8,
-    .choices  = 16,
+    .per_owner = 16,
     .secrets  = 2,
   };
 

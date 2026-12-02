@@ -25,6 +25,14 @@ msgid "Delete conversation"
 msgstr "Usuń rozmowę"
 
 #: src/apps/messages/msgapp.c
+msgid "Couldn’t read messages"
+msgstr "Nie udało się odczytać wiadomości"
+
+#: src/apps/messages/msgapp.c
+msgid "Trying again in a moment."
+msgstr "Ponowna próba za chwilę."
+
+#: src/apps/messages/msgapp.c
 msgid "Send"
 msgstr "Wyślij"
 
@@ -45,8 +53,16 @@ msgid "Delete"
 msgstr "Usuń"
 
 #: src/apps/messages/msgapp.c
+msgid "Not confirmed"
+msgstr "Nie potwierdzono"
+
+#: src/apps/messages/msgapp.c
 msgid "Not sent"
 msgstr "Nie wysłano"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete the conversation with %s?"
+msgstr "Usunąć rozmowę z %s?"
 
 #: src/apps/messages/msgapp.c
 msgid "%lu message is removed from this phone."
@@ -56,13 +72,24 @@ msgstr[1] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
 msgstr[2] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
 
 #: src/apps/messages/msgapp.c
-msgid "Delete this conversation?"
-msgstr "Usunąć tę rozmowę?"
-
-#: src/apps/messages/msgapp.c
 msgid "Delete this message?"
 msgstr "Usunąć tę wiadomość?"
 
 #: src/apps/messages/msgapp.c
 msgid "It is removed from this phone."
 msgstr "Zostanie usunięta z tego telefonu."
+
+#: src/apps/messages/msgapp.c
+msgid "“%s” is removed from this phone."
+msgstr "Wiadomość „%s” zostanie usunięta z tego telefonu."
+
+#: src/data/messages.c
+msgid "Couldn’t send"
+msgstr "Nie udało się wysłać"
+
+#: src/data/messages.c
+msgid "A message could not be kept"
+msgstr "Nie udało się zachować wiadomości"
+
+#~ msgid "Delete this conversation?"
+#~ msgstr "Usunąć tę rozmowę?"

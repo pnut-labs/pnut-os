@@ -126,6 +126,26 @@ static void test_alt_enter(void **state)
   hold(&s, KEYMAP_ALT, false);
 }
 
+/* Alt+N: the notification centre (Cat-Notify), never in a text field */
+
+static void test_alt_n(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+
+  memset(&s, 0, sizeof(s));
+  hold(&s, KEYMAP_ALT, true);
+  press(&s, 'n', false, UI_ACT_NOTIFS, false);
+  press(&s, 'N', false, UI_ACT_NOTIFS, false);
+  hold(&s, KEYMAP_ALT, false);
+
+  s.typing = true;
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, 'n', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  hold(&s, KEYMAP_ALT, false);
+}
+
 static void test_typing(void **state)
 {
   struct keymap_state_s s;
@@ -339,6 +359,7 @@ int main(void)
     cmocka_unit_test(test_picker_digits),
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),
+    cmocka_unit_test(test_alt_n),
   };
 
   return cmocka_run_group_tests_name("ui_keymap", tests, NULL, NULL);

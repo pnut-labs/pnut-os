@@ -12,9 +12,10 @@ one glyph at a time and the letters would drift apart.  What the e-paper
 shows is what FreeType drew.
 
 "text" is Latin (ASCII, Latin-1, Latin Extended-A) and common punctuation;
-"digits" what a clock or a PIN needs.  The output defines
-`const lv_font_t NAME;`.  The system UI's fonts are made in build/ui at
-build time, never committed.
+"digits" what a clock, a PIN or a Number (its minus, and the ellipsis
+of one cut at its start) needs.  The output
+defines `const lv_font_t NAME;`.  The system UI's fonts are made in
+build/ui at build time, never committed.
 """
 import sys
 
@@ -28,7 +29,7 @@ TEXT = [cp for lo, hi in ((0x20, 0x7E), (0xA0, 0x17F))
         for cp in range(lo, hi + 1)]
 TEXT += [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E,
          0x2022, 0x2026, 0x202F, 0x20AC, 0x2190, 0x2192]
-DIGITS = [ord(c) for c in " 0123456789:"] + [0x2022, 0x25CF]
+DIGITS = [ord(c) for c in " -0123456789:"] + [0x2022, 0x2026, 0x25CF]
 
 LOAD = (freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO |
         freetype.FT_LOAD_FORCE_AUTOHINT)

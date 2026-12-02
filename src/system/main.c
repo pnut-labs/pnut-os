@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/boardctl.h>
 #include <sys/ioctl.h>
@@ -42,6 +43,7 @@
 #include "board.h"
 #include "firmware.h"
 #include "logs.h"
+#include "notifications.h"
 #include "power.h"
 #include "settings.h"
 #include "states.h"
@@ -65,6 +67,22 @@ static FAR const struct pnut_tz_s *system_zone(FAR void *arg)
   FAR struct wallclock_s *wall = arg;
 
   return &wall->tz;
+}
+
+/* The wall clock, for Notifications: the time, and whether a source set
+ * it (RFC 0028)
+ */
+
+static int64_t system_now(FAR void *arg)
+{
+  return (int64_t)time(NULL);
+}
+
+static bool system_clock_set(FAR void *arg)
+{
+  FAR struct wallclock_s *wall = arg;
+
+  return wall->source != 0;
 }
 
 /* Settings asks Service states who calls (RFC 0006) */
@@ -231,6 +249,8 @@ int main(int argc, FAR char *argv[])
   struct wallclock_config_s wconfig;
   struct alarms_config_s aconfig;
   struct logs_config_s lconfig;
+  struct notifications_config_s nconfig;
+  FAR struct notifications_s *notifs;
   FAR struct settings_s *settings;
   FAR struct board_s *board;
   FAR struct states_s *states;
@@ -251,8 +271,9 @@ int main(int argc, FAR char *argv[])
   wall     = calloc(1, sizeof(*wall));
   alarms   = calloc(1, sizeof(*alarms));
   logs     = calloc(1, sizeof(*logs));
+  notifs   = calloc(1, sizeof(*notifs));
   if (settings == NULL || board == NULL || states == NULL || power == NULL ||
-      wall == NULL || alarms == NULL || logs == NULL)
+      wall == NULL || alarms == NULL || logs == NULL || notifs == NULL)
     {
       fprintf(stderr, "pnut_system: no memory\n");
       free(settings);
@@ -262,6 +283,7 @@ int main(int argc, FAR char *argv[])
       free(wall);
       free(alarms);
       free(logs);
+      free(notifs);
       return EXIT_FAILURE;
     }
 
@@ -274,7 +296,7 @@ int main(int argc, FAR char *argv[])
    * they start: room besides for other programs' connections
    */
 
-  config.fds    = 32;
+  config.fds    = 44;           /* 12 of them Notifications' */
 
   /* Time's alarms: their service, Haptics' client, their timer, and one
    * more as the timer is armed again in its own handler
@@ -304,6 +326,7 @@ int main(int argc, FAR char *argv[])
       free(wall);
       free(alarms);
       free(logs);
+      free(notifs);
       return EXIT_FAILURE;
     }
 
@@ -327,10 +350,8 @@ int main(int argc, FAR char *argv[])
   sconfig.dir             = CONFIG_PNUT_SETTINGS_DIR;
   sconfig.defaults        = CONFIG_PNUT_SETTINGS_DEFAULTS[0] != '\0' ?
                             CONFIG_PNUT_SETTINGS_DEFAULTS : NULL;
-  sconfig.limits.owners   = CONFIG_PNUT_SETTINGS_OWNERS;
-  sconfig.limits.settings = CONFIG_PNUT_SETTINGS_MAX;
-  sconfig.limits.texts    = CONFIG_PNUT_SETTINGS_TEXTS;
-  sconfig.limits.choices  = CONFIG_PNUT_SETTINGS_CHOICES;
+  sconfig.limits.owners    = CONFIG_PNUT_SETTINGS_OWNERS;
+  sconfig.limits.per_owner = CONFIG_PNUT_SETTINGS_PER_OWNER;
 #ifdef CONFIG_PNUT_SETTINGS_SECRETS
   sconfig.limits.secrets  = CONFIG_PNUT_SETTINGS_SECRETS;
 #endif
@@ -430,6 +451,20 @@ int main(int argc, FAR char *argv[])
 #endif
   power_init(power, &pconfig);
 
+  memset(&nconfig, 0, sizeof(nconfig));
+  nconfig.dir       = CONFIG_PNUT_NOTIFICATIONS_DIR;
+  nconfig.apps      = "/etc/apps";
+  nconfig.who       = system_who;
+  nconfig.identity  = states;
+#ifdef CONFIG_PNUT_SETTINGS_SHELLS
+  nconfig.origin    = system_origin;
+  nconfig.shells    = CONFIG_PNUT_SETTINGS_SHELLS;
+#endif
+  nconfig.now       = system_now;
+  nconfig.clock_set = system_clock_set;
+  nconfig.clock     = wall;
+  notifications_init(notifs, &nconfig);
+
   /* Board first: the others read the description (RFC 0024) */
 
   ret = pnut_module_add(loop, &board->module);
@@ -465,6 +500,11 @@ int main(int argc, FAR char *argv[])
 
   if (ret >= 0)
     {
+      ret = pnut_module_add(loop, &notifs->module);
+    }
+
+  if (ret >= 0)
+    {
       ret = pnut_loop_run(loop);
     }
 
@@ -484,6 +524,7 @@ int main(int argc, FAR char *argv[])
   free(wall);
   free(alarms);
   free(logs);
+  free(notifs);
 
 #ifdef CONFIG_BOARDCTL_POWEROFF
   if (off)

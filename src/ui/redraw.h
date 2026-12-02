@@ -60,7 +60,8 @@ enum redraw_app_e
  * apps and going Home; it is taken at the next change of screen (the
  * app's screen, Home).  The switch's is taken even when a text field has
  * the keys on that screen, once; the one after partial ones never while
- * typing.  Times are in ms.
+ * typing.  An Urgent banner's is taken at the next draw, the screen the
+ * same, never while typing.  Times are in ms.
  */
 
 struct redraw_s
@@ -74,6 +75,8 @@ struct redraw_s
   bool quiet;                     /* An app's change waiting quietly */
   bool switched;                  /* Apps switched, or Home: a full one
                                    * at the screen's change */
+  bool flash;                     /* A full one at the next draw, the
+                                   * screen the same: an Urgent banner */
   bool app_drawn;                 /* app_last holds a draw */
   uint64_t app_last;              /* When the app's gathered change was */
   uint8_t partials;               /* Partial refreshes since a full one */
@@ -114,6 +117,12 @@ void redraw_app(FAR struct redraw_s *r, uint64_t now, int how,
 
 void redraw_switch(FAR struct redraw_s *r);
 void redraw_unswitch(FAR struct redraw_s *r);
+
+/* An Urgent banner (RFC 0020): the next draw is a full one, though the
+ * screen stays the same; never while typing
+ */
+
+void redraw_flash(FAR struct redraw_s *r);
 
 /* When to draw next: UINT64_MAX for nothing to draw */
 

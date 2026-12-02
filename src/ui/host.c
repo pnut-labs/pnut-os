@@ -138,6 +138,19 @@ static FAR struct host_app_s *host_free_slot(FAR struct host_s *h)
   return NULL;
 }
 
+/* A notification opened in the app: told how it went (UI_OPENED_) */
+
+static void host_opened(FAR struct host_app_s *app, uint8_t how)
+{
+  uint32_t id = app->opening;
+
+  if (id != 0)
+    {
+      app->opening = 0;
+      scr_notif_opened(app->host->ui, app->id, id, how);
+    }
+}
+
 /* An app whose old task may still exit, or NULL */
 
 static FAR struct host_exiting_s *host_exiting(FAR struct host_s *h,
@@ -220,6 +233,8 @@ static void host_forget(FAR struct host_app_s *app)
   FAR struct host_s *h = app->host;
   FAR pnut_ui_event_t *queue = app->queue;
   bool open = app->state == HOST_OPEN;
+
+  host_opened(app, UI_OPENED_FAILED);
 
   if (app->busy != NULL)
     {
@@ -315,6 +330,7 @@ static void host_end(FAR struct host_app_s *app)
   FAR struct host_s *h = app->host;
   bool open = app->state == HOST_OPEN;
 
+  host_opened(app, UI_OPENED_FAILED);
   if (app->shell || app->gone || !h->changes_open)
     {
       host_forget(app);
@@ -364,6 +380,8 @@ static void host_end(FAR struct host_app_s *app)
   app->count     = 0;
   app->head      = 0;
   app->wait      = HOST_WAIT_NONE;
+  app->shown     = false;
+  app->hidden    = false;
   app->state     = HOST_STOPPING;
   app_opening_gone(h->ui, app);
   if (open)
@@ -535,6 +553,8 @@ static void host_stop(FAR struct host_app_s *app)
 {
   FAR struct host_s *h = app->host;
   pnut_ui_event_t ev;
+
+  host_opened(app, UI_OPENED_FAILED);
 
   if (app->busy != NULL)
     {
@@ -889,6 +909,31 @@ static void host_refuse(FAR struct host_s *h, int status, uint32_t code,
   pnut_ui_fail(&h->server, &h->asked, status, code, why);
 }
 
+/* The open app kept warm behind: its screen off, and told so (Hidden)
+ * until it is on top again (Shown).  Never the way back from it: another
+ * app comes up, whose first screen takes the switch, or Home, which
+ * ui_home() switches to.
+ */
+
+static void host_hide(FAR struct host_app_s *app)
+{
+  pnut_ui_event_t ev;
+  bool told = app->hidden;        /* Covered already: told once */
+
+  host_opened(app, UI_OPENED_FAILED);   /* Behind before it showed */
+  host_unowe(app);
+  app->state  = HOST_WARM;
+  app->shown  = false;
+  app->hidden = true;
+  app_gone(app->host->ui, false);
+  if (!told)
+    {
+      memset(&ev, 0, sizeof(ev));
+      ev.which_kind = PNUT_UI_EVENT_HIDDEN_TAG;
+      host_event_to(app, &ev);
+    }
+}
+
 /* The app becomes the open one: the one open before is kept warm, its
  * screen off
  */
@@ -902,9 +947,7 @@ static void host_bring(FAR struct host_app_s *app)
     {
       if (&h->slots[i] != app && h->slots[i].state == HOST_OPEN)
         {
-          host_unowe(&h->slots[i]);
-          h->slots[i].state = HOST_WARM;
-          app_gone(h->ui, false);   /* The switch: the new app's */
+          host_hide(&h->slots[i]);
         }
     }
 
@@ -1004,6 +1047,22 @@ static void host_welcome(FAR struct host_app_s *app)
           sizeof(ev.kind.welcome.languages[0]));
   ev.kind.welcome.clock24 = true;
   ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+
+  /* Started for one of its notifications: its action, and the data */
+
+  if (app->notified.notification != 0)
+    {
+      ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_NOTIFIED;
+      ev.kind.welcome.notification = app->notified.notification;
+      strlcpy(ev.kind.welcome.action, app->notified.action,
+              sizeof(ev.kind.welcome.action));
+      ev.kind.welcome.action_data.size = app->notified.len;
+      memcpy(ev.kind.welcome.action_data.bytes, app->notified.data,
+             app->notified.len);
+      memset(&app->notified, 0, sizeof(app->notified));
+      host_event_to(app, &ev);
+      return;
+    }
 
   /* Started again after it was stopped behind: its token, kept until it
    * gives another or clears it, leaves of itself, or crashes
@@ -1411,12 +1470,15 @@ static void host_show(FAR struct pnut_ui_server_s *server,
         }
 
       app->drawn = true;
+      app->shown = true;
       app->wait  = HOST_WAIT_NONE;  /* Its Busy replaced */
       if (app->busy != NULL)
         {
           pnut_timer_cancel(h->loop, app->busy);
           app->busy = NULL;
         }
+
+      host_opened(app, UI_OPENED_SHOWN);
     }
 
   host_answer(server, req, pnut_ui_show_reply, ret);
@@ -1576,7 +1638,9 @@ static const struct pnut_ui_handlers_s g_host_handlers =
 };
 
 /* A tile's start failed: "Couldn't open <app>" in place of its Busy (the
- * owner, L52), with its manifest's name, or its id
+ * owner, L52), with its manifest's name, or its id.  An app opened for a
+ * notification has it said by the centre's line instead (D3, R14), its
+ * Busy simply gone.
  */
 
 static void host_failed(FAR struct host_s *h,
@@ -1584,6 +1648,11 @@ static void host_failed(FAR struct host_s *h,
                         FAR const char *id,
                         FAR const struct manifest_s *manifest)
 {
+  if (app != NULL && app->opening != 0)
+    {
+      return;                     /* The centre says it */
+    }
+
   app_failed(h->ui, app, app_icon(manifest->icon),
              manifest->name[0] != '\0' ? manifest->name : id);
 }
@@ -1650,11 +1719,13 @@ static void host_started(FAR struct pnut_services_client_s *client,
  * the times' opening unless it is up already, the Open's deadline.  The
  * Start waits as long as the Open (the owner, L53): Service states answers
  * when NxInit does, and an answer given up on would forget the slot of an
- * app still to open.
+ * app still to open.  Started for a notification (notified not NULL), its
+ * Welcome carries the action.
  */
 
 static int host_launch(FAR struct host_app_s *app, FAR const char *id,
-                       FAR const struct manifest_s *manifest)
+                       FAR const struct manifest_s *manifest,
+                       FAR const struct host_notified_s *notified)
 {
   FAR struct host_s *h = app->host;
   pnut_services_name_request_t in;
@@ -1665,6 +1736,11 @@ static int host_launch(FAR struct host_app_s *app, FAR const char *id,
   app->start    = ++h->starts;
   app->answered = false;
   strlcpy(app->id, id, sizeof(app->id));
+  memset(&app->notified, 0, sizeof(app->notified));
+  if (notified != NULL)
+    {
+      app->notified = *notified;
+    }
 
   memset(&in, 0, sizeof(in));
   strlcpy(in.name, id, sizeof(in.name));
@@ -1706,10 +1782,13 @@ static void host_next_clear(FAR struct host_s *h)
   h->getting = false;
 }
 
-/* The app waiting to start forgotten, its Busy off */
+/* The app waiting to start forgotten, its Busy off; a notification it
+ * waited with told it could not be opened, unless given up before
+ */
 
 static void host_next_drop(FAR struct host_s *h)
 {
+  host_opened(&h->next, UI_OPENED_FAILED);
   app_opening_gone(h->ui, &h->next);
   host_next_clear(h);
 }
@@ -1785,8 +1864,10 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
   FAR struct host_exiting_s *e;
   FAR struct host_app_s *app;
   pnut_services_name_request_t in;
+  struct host_notified_s notified;
   struct manifest_s manifest;
   char id[MANIFEST_ID_MAX + 1];
+  uint32_t opening;
   int ret;
 
   h->kick = NULL;
@@ -1826,10 +1907,15 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
 
   strlcpy(id, n->id, sizeof(id));
   manifest = n->manifest;
+  notified = n->notified;
+  opening  = n->opening;
   app->wait = HOST_WAIT_OPENING;
   app_opening_move(h->ui, n, app);
   host_next_clear(h);
-  if (host_launch(app, id, &manifest) < 0)
+  app->opening = opening;         /* Told as the slot's from now on */
+  if (host_launch(app, id, &manifest,
+                  notified.notification != 0 ? &notified : NULL) < 0 &&
+      opening == 0)
     {
       host_failed(h, NULL, id, &manifest);   /* Its Busy gone with it */
     }
@@ -2008,6 +2094,7 @@ void host_close(FAR struct host_s *h)
           pnut_stream_end(&app->stream, PNUT_STATUS_UNAVAILABLE);
         }
 
+      app->opening = 0;           /* Closing: nothing to tell */
       if (app->state != HOST_FREE)
         {
           host_forget(app);
@@ -2030,6 +2117,12 @@ void host_close(FAR struct host_s *h)
 
 int host_start(FAR struct host_s *h, FAR const char *id)
 {
+  return host_start_notified(h, id, NULL);
+}
+
+int host_start_notified(FAR struct host_s *h, FAR const char *id,
+                        FAR const struct host_notified_s *notified)
+{
   FAR struct host_app_s *found = NULL;
   FAR struct host_app_s *n = &h->next;
   FAR struct host_app_s *app;
@@ -2037,12 +2130,20 @@ int host_start(FAR struct host_s *h, FAR const char *id)
   struct manifest_s manifest;
   pnut_ui_event_t ev;
   bool stopping = false;
+  bool warm;
   int ret;
   int i;
 
   if (!h->serving)
     {
       return -ENODEV;             /* No apps served: no service */
+    }
+
+  /* Its waiting notification's banner is dropped: the owner sees it */
+
+  if (h->ui->notif_open)
+    {
+      notif_seen_app(&h->ui->notif, id);
     }
 
   if (!manifest_good_id(id))
@@ -2066,9 +2167,25 @@ int host_start(FAR struct host_s *h, FAR const char *id)
         }
     }
 
-  if (found != NULL && found->state != HOST_WARM)
+  if (found != NULL && found->state == HOST_OPENING)
     {
-      return 0;                   /* Opening, or open already */
+      if (notified == NULL)
+        {
+          return 0;               /* Opening */
+        }
+
+      if (!found->connected)
+        {
+          found->notified = *notified;    /* Its Welcome is still to come */
+        }
+
+      found->opening = notified->notification;
+      return HOST_LATER;
+    }
+
+  if (found != NULL && found->state != HOST_WARM && notified == NULL)
+    {
+      return 0;                   /* Open already */
     }
 
   if (found == NULL)
@@ -2076,12 +2193,20 @@ int host_start(FAR struct host_s *h, FAR const char *id)
       if (n->state != HOST_FREE && strcmp(n->id, id) == 0)
         {
           /* Waiting to start already: tapped again, Service states is
-           * asked again about an old task last seen exiting
+           * asked again about an old task last seen exiting.  Opened for
+           * a notification, it waits with that one's action.
            */
 
           h->getting = false;
           host_kick(h);
-          return 0;
+          if (notified == NULL)
+            {
+              return 0;
+            }
+
+          n->notified = *notified;
+          n->opening  = notified->notification;
+          return HOST_LATER;
         }
 
       c = host_crash(h, id, false);
@@ -2104,12 +2229,20 @@ int host_start(FAR struct host_s *h, FAR const char *id)
     }
 
   /* The newer tap wins: an app still opening, nothing drawn since its
-   * start, is cancelled; so is one waiting to start
+   * start, is cancelled; so is one waiting to start.  A tap is the owner's
+   * choice: an app opening for a notification is given up at once,
+   * whether it is cancelled here or sent behind once the app tapped
+   * opens, and no failure is said (R55).
    */
 
   for (i = 0; i < HOST_APPS; i++)
     {
       app = &h->slots[i];
+      if (app != found && notified == NULL)
+        {
+          host_opened(app, UI_OPENED_STOPPED);
+        }
+
       if (app != found && !app->shell && !app->drawn &&
           (app->state == HOST_OPENING || app->state == HOST_OPEN))
         {
@@ -2119,21 +2252,69 @@ int host_start(FAR struct host_s *h, FAR const char *id)
 
   if (n->state != HOST_FREE)
     {
+      if (notified == NULL)
+        {
+          host_opened(n, UI_OPENED_STOPPED);
+        }
+
       host_cancel(n);
     }
 
   /* A warm app is brought back: Shown, which it answers with Show of its
-   * current screen
+   * current screen; then, for a notification, Notified with its action,
+   * which the app open has alone.  The open app under the centre, opened
+   * from it, is on top again as the centre goes: Shown first too (R36).
    */
 
   if (found != NULL)
     {
-      host_bring(found);
-      pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s shown", id);
+      warm = found->state == HOST_WARM;
+      if (warm || (notified != NULL && found->state == HOST_OPEN &&
+                   found->hidden))
+        {
+          if (warm)
+            {
+              host_bring(found);
+            }
+
+          pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s shown", id);
+          found->hidden = false;
+          memset(&ev, 0, sizeof(ev));
+          ev.which_kind = PNUT_UI_EVENT_SHOWN_TAG;
+          host_event_to(found, &ev);
+        }
+
+      if (notified == NULL)
+        {
+          return 0;
+        }
+
       memset(&ev, 0, sizeof(ev));
-      ev.which_kind = PNUT_UI_EVENT_SHOWN_TAG;
+      ev.which_kind = PNUT_UI_EVENT_NOTIFIED_TAG;
+      ev.kind.notified.notification = notified->notification;
+      strlcpy(ev.kind.notified.action, notified->action,
+              sizeof(ev.kind.notified.action));
+      ev.kind.notified.action_data.size = notified->len;
+      memcpy(ev.kind.notified.action_data.bytes, notified->data,
+             notified->len);
       host_event_to(found, &ev);
-      return 0;
+      if (found->state == HOST_FREE)
+        {
+          return -ENOTCONN;       /* Taken off: its events waited */
+        }
+
+      /* Open with its screen up: done.  Brought back (now, or by its tile
+       * with no Show since), or open with no screen yet: done once it
+       * shows one.
+       */
+
+      if (found->shown)
+        {
+          return 0;
+        }
+
+      found->opening = notified->notification;
+      return HOST_LATER;
     }
 
   /* A task of the app still exits (NxInit would start nothing), in a
@@ -2152,10 +2333,24 @@ int host_start(FAR struct host_s *h, FAR const char *id)
       pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s waits to start", id);
       app_opening(h->ui, n);
       host_kick(h);
-      return 0;
+      if (notified == NULL)
+        {
+          return 0;
+        }
+
+      n->notified = *notified;    /* For its Welcome, once it starts */
+      n->opening  = notified->notification;
+      return HOST_LATER;
     }
 
-  return host_launch(app, id, &manifest);
+  ret = host_launch(app, id, &manifest, notified);
+  if (ret < 0 || notified == NULL)
+    {
+      return ret;
+    }
+
+  app->opening = notified->notification;
+  return HOST_LATER;
 }
 
 void host_cancel(FAR struct host_app_s *app)
@@ -2213,6 +2408,11 @@ void host_enable(FAR struct host_s *h, FAR const char *id)
   host_crash_clear(h, id);
 }
 
+void host_given_up(FAR struct host_app_s *app)
+{
+  host_opened(app, UI_OPENED_STOPPED);
+}
+
 void host_close_app(FAR struct host_app_s *app)
 {
   app->closed = true;
@@ -2238,12 +2438,11 @@ void host_home(FAR struct host_s *h)
   for (i = 0; i < HOST_APPS; i++)
     {
       app = &h->slots[i];
+      host_opened(app, UI_OPENED_STOPPED);  /* The owner's: no failure */
       if (app->state == HOST_OPEN && (app->drawn || app->shell))
         {
           pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s warm", app->id);
-          host_unowe(app);
-          app->state = HOST_WARM;
-          app_gone(h->ui, false);  /* Home's switch: ui_home() */
+          host_hide(app);
         }
       else if (app->state == HOST_OPENING || app->state == HOST_OPEN)
         {
@@ -2251,8 +2450,35 @@ void host_home(FAR struct host_s *h)
         }
     }
 
+  host_opened(&h->next, UI_OPENED_STOPPED);
   host_cancel(&h->next);
   host_one_warm(h);
+}
+
+void host_top(FAR struct host_s *h)
+{
+  FAR struct host_app_s *app = host_app(h);
+  pnut_ui_event_t ev;
+  int covered;
+
+  if (app == NULL || !app->connected || !app->stream.open)
+    {
+      return;
+    }
+
+  covered = app_covered(h->ui, app);
+  if (covered < 0 || (covered > 0) == app->hidden)
+    {
+      return;                     /* No screen of it, or told already */
+    }
+
+  app->hidden = covered > 0;
+  pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s %s", app->id,
+           app->hidden ? "covered" : "shown");
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = app->hidden ? PNUT_UI_EVENT_HIDDEN_TAG :
+                                PNUT_UI_EVENT_SHOWN_TAG;
+  host_event_to(app, &ev);
 }
 
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)

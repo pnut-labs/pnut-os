@@ -28,7 +28,7 @@
  * longest service name (RFC 0037)
  */
 
-#define MANIFEST_SIZE_MAX  1024
+#define MANIFEST_SIZE_MAX  2048
 #define MANIFEST_ID_MAX    63
 
 /****************************************************************************
@@ -58,6 +58,23 @@ struct manifest_s
 
 int manifest_load(FAR const char *dir, FAR const char *id,
                   FAR struct manifest_s *m);
+
+/* The whole manifest, decoded into in, which the caller takes from the
+ * heap: with its channels it is some 1.5 KB, too much for a loop's stack.
+ * manifest_load()'s errors.
+ */
+
+int manifest_decode(FAR const char *dir, FAR const char *id,
+                    FAR pnut_app_manifest_t *in);
+
+/* A notification channel's name and description (RFC 0020), as the
+ * app's manifest declares it: 0, -ENOENT for a channel it does not
+ * declare, or manifest_load()'s errors
+ */
+
+int manifest_channel(FAR const char *dir, FAR const char *id,
+                     FAR const char *channel, FAR char *name, size_t nsize,
+                     FAR char *desc, size_t dsize);
 
 /* Whether the app may show a template (a pnut_ui_template_t); none the
  * catalogue does not have

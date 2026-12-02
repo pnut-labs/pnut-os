@@ -18,7 +18,7 @@ MODULE    = $(CONFIG_PNUT_SYSTEM)
 MAINSRC   = main.c
 CSRCS     = alarms.c alarms_store.c
 CSRCS    += board.c firmware.c logs.c power.c programs.c settings.c
-CSRCS    += settings_store.c
+CSRCS    += notifications.c notifs_store.c settings_store.c
 CSRCS    += states.c
 CSRCS    += wallclock.c
 

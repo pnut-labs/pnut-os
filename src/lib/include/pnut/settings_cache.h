@@ -34,9 +34,12 @@
 
 #define PNUT_SETTINGS_CACHE_SERVICE  "settings"
 
-/* The most settings an owner's cache holds */
+/* The most settings an owner's cache holds: Settings' limit in an owner
+ * (RFC 0025, 256 since 2026-11-18).  A service's settings message has one
+ * fewer, for the log level its cache registers after them.
+ */
 
-#define PNUT_SETTINGS_CACHE_MAX  64
+#define PNUT_SETTINGS_CACHE_MAX  256
 
 /* The index a change handler is given when it cannot tell which setting
  * changed: the values were read anew
@@ -97,7 +100,7 @@ struct pnut_settings_desc_s
 {
   FAR const char *owner;
   FAR const struct pnut_setting_decl_s *decls;
-  uint8_t count;
+  uint16_t count;
 };
 
 struct pnut_settings_cache_s;
@@ -173,7 +176,7 @@ struct pnut_settings_cache_s
   uint32_t backoff;
 
   uint8_t state;
-  uint8_t next;                   /* The next declaration to register */
+  uint16_t next;                  /* The next declaration to register */
   bool ready;                     /* The values have been read */
   bool again;                     /* A change came while reading */
   bool level;                     /* Holds the module's log level */
@@ -183,7 +186,8 @@ struct pnut_settings_cache_s
    */
 
   bool full;
-  uint64_t touched;               /* The values that changed in a read */
+  uint8_t touched[PNUT_SETTINGS_CACHE_MAX / 8];   /* The values that
+                                                   * changed in a read */
   char after[sizeof(((FAR pnut_settings_page_request_t *)0)->after)];
 
   struct pnut_settings_set_s sets[PNUT_CLIENT_INFLIGHT];

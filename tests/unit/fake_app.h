@@ -253,6 +253,14 @@ static struct app_s g_app;
 static struct app_s g_app2;
 static time_t g_now = FAKE_NOW;
 
+/* A test's own fakes, served on the loop before the UI starts and closed
+ * after it ran; the Notifications service the UI reaches (NULL: none)
+ */
+
+static CODE void (*g_before)(FAR struct pnut_loop_s *loop);
+static CODE void (*g_after)(void);
+static FAR const char *g_notifications;
+
 /****************************************************************************
  * Inline Functions
  ****************************************************************************/
@@ -726,6 +734,21 @@ static void app_send_bubbles(FAR struct app_s *app,
                    0);
 }
 
+/* How many of the app's events are of a kind */
+
+static int app_events_of(FAR const struct app_s *app, pb_size_t kind)
+{
+  int n = 0;
+  int i;
+
+  for (i = 0; i < app->nevents; i++)
+    {
+      n += app->events[i].which_kind == kind;
+    }
+
+  return n;
+}
+
 /* The last text event from the index from on, and how many: submitted or
  * live
  */
@@ -995,6 +1018,11 @@ static void run_end(void)
 
   pnut_ui_disconnect(&g_app.client);
   pnut_ui_disconnect(&g_app2.client);
+  if (g_after != NULL)
+    {
+      g_after();
+    }
+
   if (!g_services_down)
     {
       pnut_services_close(&g_services);
@@ -1031,6 +1059,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   pnut_loop_defaults(&lconfig);
   lconfig.rundir = g_dir;
   lconfig.timers = 64;            /* Each step is one, beside the UI's */
+  lconfig.fds    = 32;            /* The UI's (main.c), the fakes' */
   assert_int_equal(pnut_loop_create(&lconfig, &g_loop), 0);
   assert_int_equal(pnut_time_change_advertise(g_loop, &g_time), 0);
   assert_int_equal(pnut_telephony_info_advertise(g_loop, &g_tel), 0);
@@ -1052,6 +1081,10 @@ static void run(FAR const struct step_s *steps, int nsteps)
   assert_int_equal(pnut_services_serve(g_loop, "services", 0,
                                        &g_fake_services, NULL,
                                        &g_services), 0);
+  if (g_before != NULL)
+    {
+      g_before(g_loop);
+    }
 
   memset(g_frame, 0xff, sizeof(g_frame));
   memset(&screen, 0, sizeof(screen));
@@ -1072,6 +1105,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.apps     = g_apps;
   uconfig.services = "services";
   uconfig.times    = g_times;
+  uconfig.notifications = g_notifications;
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(g_loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(g_loop, &g_input.module), 0);
@@ -1119,6 +1153,9 @@ static int fake_setup(void **state)
   g_manifest_name = "Notes";
   memset(&g_app, 0, sizeof(g_app));
   memset(&g_app2, 0, sizeof(g_app2));
+  g_before = NULL;
+  g_after = NULL;
+  g_notifications = NULL;
   return 0;
 }
 

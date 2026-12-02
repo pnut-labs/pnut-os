@@ -86,9 +86,7 @@ struct step_s
 static const struct settings_limits_s g_limits =
 {
   .owners   = 4,
-  .settings = 64,
-  .texts    = 32,
-  .choices  = 32,
+  .per_owner = 64,
 };
 
 static uint8_t g_frame[STRIDE * HEIGHT];

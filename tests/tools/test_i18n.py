@@ -102,6 +102,11 @@ msgstr ""
 msgid "%u of 4"
 msgstr "%s z 4"
 
+msgid "%u app"
+msgid_plural "%u apps"
+msgstr[0] "%u aplikacja"
+msgstr[1] "%u aplikacje"
+
 msgctxt "stamp-time"
 msgid "%d %s %02d:%02d"
 msgstr "%d %s, %02d:%02d"
@@ -124,6 +129,9 @@ msgstr "%d %s, %02d:%02d"
         self.assertIn(b"nplurals=3", entries[b""])
         self.assertNotIn(b"Untranslated", entries)
         self.assertNotIn(b"%u of 4", entries)       # %s for %u: English
+        # Two forms where the header says three: left out, so that only
+        # this string shows in English (the device refuses a pack with it)
+        self.assertNotIn(b"%u app\0%u apps", entries)
         self.assertEqual(entries[b"stamp-time\x04%d %s %02d:%02d"],
                          b"%d %s, %02d:%02d")
 
@@ -135,6 +143,95 @@ msgstr "%d %s, %02d:%02d"
         self.assertFalse(i18n.same_format("%d %s", "%s %d"))
         self.assertFalse(i18n.same_format("%s", "%s %s"))
         self.assertTrue(i18n.same_format("%02d:%02d", "%02d.%02d"))
+
+
+# Translations the device's printf (NuttX's lib_libvsprintf.c) reads
+# otherwise than their English, a check reading a format by a grammar of
+# its own would take; tests/unit/test_language.c has the same
+MISREAD = [
+    ("%s", "%y%s"),                 # An unknown conversion: an int
+    ("%s", "%5%%s"),                # "%5%" too: "%%" alone is text
+    ("%s", "%-%%s"),
+    ("%d %s", "%S%d %s"),           # %S is %s: a string
+    ("%d", "%F%d"),                 # %F a double
+    ("%s", "%lhd%s"),               # Modifiers in another order
+    ("%s", "%l5d%s"),               # A width after them: a conversion
+    ("%d", "%5-d%d"),               # A flag after the width: too
+    ("%s", "%**d%s"),               # Two stars, two ints
+    ("%lld %s", "%'lld %s"),        # "'" a conversion, of an int
+    ("%d", "%.5.d%d"),              # A second ".": printf stops there
+    ("%s", "%s%"),                  # A format ending in a conversion:
+    ("%s", "%s%l"),                 # printf reads past its end
+    ("%p", "%pV"),                  # The argument read as a va_format
+    ("%n", "%n"),                   # Unknown to printf, though both
+    # And what makes printf run on: an integer's width past 255 (its pad
+    # counted in a char, it loops forever), a double's precision of 255
+    # (its digits counted in a char up to one more), a number after a
+    # star (the star's value times ten), a precision of a billion zeros
+    ("%d", "%256d"),
+    ("%e", "%.255e"),
+    ("%*d", "%*5d"),
+    ("%d", "%.999999999d"),
+]
+
+
+class Formats(unittest.TestCase):
+    def test_misread(self):
+        for english, translated in MISREAD:
+            with self.subTest(english=english, translated=translated):
+                self.assertFalse(i18n.same_format(english, translated))
+
+    def test_as_printf_reads(self):
+        """Each argument's class, as the device's printf reads it: the
+        modifiers as it combines them (a second h or l after the other
+        makes it a char's or a long long's), a size's alone"""
+        c = i18n.conversions
+        self.assertEqual(c("%d%%, %s"), ["int", "string"])
+        self.assertEqual(c("%-+ #08.3ld %lu"), ["long", "long"])
+        self.assertEqual(c("%*.*f %E"), ["*", "*", "double", "double"])
+        self.assertEqual(c("%zu %td"), ["size", "size"])
+        self.assertEqual(c("%hhu %hd %c %x %o"), ["int"] * 5)
+        self.assertEqual(c("%jd %lld %hhld"), ["long long"] * 3)
+        self.assertEqual(c("%Lu"), ["long"])
+        self.assertEqual(c("%llhd"), ["int"])
+        self.assertEqual(c("%p %S"), ["pointer", "string"])
+        self.assertEqual(c("100%%"), [])
+        for refused in ("%", "%l", "%5%", "%y", "%n", "%1$s", "%zld",
+                        "%pB", "%ps", "%..d", "%-5-d", "%hh5d"):
+            with self.subTest(refused=refused):
+                self.assertIsNone(c(refused))
+
+
+class Plurals(unittest.TestCase):
+    """gettext finds a plural by its first original alone, the code's
+    singular: each form takes that one's arguments, whatever the second
+    original says, and the code's plural takes the same"""
+
+    def test_forms_as_the_key(self):
+        bad = [
+            # A singular in the code, keyed as a plural
+            i18n.PoEntry(None, "Opening %s…", "%d", ["%d", "x", "y"]),
+            # A plural's second original made to fit its forms
+            i18n.PoEntry(None, "%u new", "%s%s%s", ["%s%s%s"] * 3),
+            # A form leaving its number out
+            i18n.PoEntry(None, "%lu message", "%lu messages",
+                         ["jedna wiadomość", "%lu wiadomości",
+                          "%lu wiadomości"]),
+        ]
+        for e in bad:
+            with self.subTest(msgid=e.msgid):
+                self.assertTrue(i18n.entry_formats(e))
+        good = i18n.PoEntry(None, "%u app", "%u apps",
+                            ["%u aplikacja", "%u aplikacje", "%u aplikacji"])
+        self.assertEqual(i18n.entry_formats(good), [])
+
+    def test_english_pair(self):
+        for src in ('n = NG_("One app", "%u apps", n);',
+                    'n = NG_("%u app", "%lu apps", n);',
+                    'n = NG_("%u app", "%u apps %s", n, s);'):
+            with self.subTest(src=src):
+                with self.assertRaises(ValueError):
+                    i18n.extract_text(src, "x.c")
 
 
 class Check(unittest.TestCase):

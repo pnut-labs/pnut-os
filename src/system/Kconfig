@@ -129,6 +129,15 @@ config PNUT_LOG_BATCH
 		takes a copy of the whole RAM log too, until the crash report is
 		written.
 
+config PNUT_NOTIFICATIONS_DIR
+	string "Where the notifications are kept"
+	default "/tmp/notifications"
+	---help---
+		The notifications posted, one file each, the history of the
+		dismissed ones and the next ids (RFC 0020):
+		/var/lib/notifications on a device with a file system in flash
+		there (RFC 0010).  In /tmp, they are lost at a restart.
+
 config PNUT_SETTINGS_DIR
 	string "Where the settings' files are"
 	default "/tmp/settings"
@@ -169,28 +178,18 @@ config PNUT_SETTINGS_OWNERS
 		that finds no room is refused, and its program tries again,
 		logging only at debug.  About 50 bytes each.
 
-config PNUT_SETTINGS_MAX
-	int "Settings, all owners' together"
+config PNUT_SETTINGS_PER_OWNER
+	int "Settings in each owner"
 	default 256
-	range 1 65535
+	range 1 256
 	---help---
-		About 240 bytes each, with its key, label, group, unit, range and
-		value.
-
-config PNUT_SETTINGS_TEXTS
-	int "Strings, values and defaults together"
-	default 64
-	range 2 65535
-	---help---
-		About 270 bytes each; a string setting takes two, its value and
-		its default.
-
-config PNUT_SETTINGS_CHOICES
-	int "Choices' names, all settings' together"
-	default 128
-	range 1 65535
-	---help---
-		About 40 bytes each.
+		Each owner (a section of Settings: a service's, an app's) holds
+		up to so many settings, and all of them together have no limit
+		but memory: an owner's settings, strings and choices are taken
+		from the heap as it registers, about 240 bytes a setting and 270
+		a string (two for a string setting, its value and its default).
+		The file buffer is sized for one owner at the limit, every
+		setting a string: about 112 KB at 256.
 
 config PNUT_SETTINGS_SECRETS
 	int "Secrets holding a value, all owners' together"

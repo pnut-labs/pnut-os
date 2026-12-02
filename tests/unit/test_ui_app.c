@@ -925,7 +925,8 @@ static void test_list_gone_while_built(void **state)
  *
  * Description:
  *   The SIM PIN screen is the system's (layer 5): an app's first screen
- *   goes beneath it, and the PIN stays on top.
+ *   goes beneath it, and the PIN stays on top; the app is told Hidden, its
+ *   screen covered (R36).
  ****************************************************************************/
 
 static void sim_locked(void)
@@ -952,6 +953,7 @@ static void test_list_under_pin(void **state)
   assert_string_equal(g_top, "pin");
   assert_true(g_drawn_top);
   assert_int_equal(g_depth_after, g_depth + 1);
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_HIDDEN_TAG), 1);
 }
 
 /****************************************************************************

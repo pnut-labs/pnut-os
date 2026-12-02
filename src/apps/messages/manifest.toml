@@ -11,3 +11,24 @@ templates = [
   "ui_template_empty",
   "ui_template_busy",
 ]
+
+# Notification channels (RFC 0020): the level each starts at, which the
+# owner can change in Settings
+
+[[channels]]
+id = "new"
+name = "New messages"
+description = "All conversations"
+level = "notification_level_normal"
+
+[[channels]]
+id = "failed"
+name = "Couldn't send"
+description = "Failed messages"
+level = "notification_level_normal"
+
+[[channels]]
+id = "full"
+name = "Storage full"
+description = "A message could not be kept"
+level = "notification_level_normal"

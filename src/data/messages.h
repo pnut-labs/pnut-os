@@ -24,6 +24,7 @@
 
 #include "pnut/messages.pnut.h"
 #include "pnut/messages.topics.h"
+#include "pnut/notifications.pnut.h"
 #include "pnut/services.pnut.h"
 
 #include "store.h"
@@ -50,6 +51,11 @@
                                         * when it could not be */
 #define MESSAGES_PUSH_MS   200         /* A hand-over with no room, again */
 #define MESSAGES_HAND_MS   10000       /* One that could not be planned */
+#define MESSAGES_DUE       8           /* Notifications' calls waiting */
+#define MESSAGES_NOTICES   16          /* Notifications keeps an app's 16
+                                        * at most (D8): the re-sync posts
+                                        * as many conversations, less the
+                                        * notices up (R7, R20) */
 
 /****************************************************************************
  * Public Types
@@ -94,6 +100,31 @@ enum messages_work_e
 };
 
 struct messages_s;
+
+/* A call to Notifications, waiting: it found no room (8 in flight), or
+ * Notifications was away and the re-sync cannot make up for it (a
+ * conversation gone, a "Couldn't send" to post or take back).  About a
+ * conversation, or the store's full (conversation 0, which none has).
+ */
+
+enum messages_due_e
+{
+  MESSAGES_DUE_NOTE,              /* Its notification in step */
+  MESSAGES_DUE_FAILED,            /* "Couldn't send" posted */
+  MESSAGES_DUE_UNFAIL,            /* "Couldn't send" taken back */
+  MESSAGES_DUE_FULL,              /* "A message could not be kept" */
+  MESSAGES_DUE_UNFULL             /* ... taken back */
+};
+
+struct messages_due_s
+{
+  uint64_t conversation;
+  uint8_t what;                   /* enum messages_due_e */
+  bool loud;                      /* NOTE's, FAILED's, FULL's: alerting
+                                   * (never once it waited while
+                                   * Notifications was away) */
+  int64_t time;                   /* FAILED's: when the send failed, s */
+};
 
 /* A job for the store, waiting for its turn: the store does one at a
  * time, each planned once the last is committed
@@ -166,6 +197,8 @@ struct messages_config_s
                                    * let every caller in (tests) */
   uint32_t retry;                 /* ms before a broken store is read
                                    * again; 0 for MESSAGES_RETRY */
+  FAR const char *notifications;  /* Notifications' service, or NULL to
+                                   * post none (tests) */
 };
 
 struct messages_s
@@ -220,6 +253,37 @@ struct messages_s
   uint8_t count;
 
   /* Who calls */
+
+  /* Notifications for the Messages app (RFC 0029): one per conversation
+   * with unread messages; loud while a delivery is announced; all posted
+   * again quietly once both the store and Notifications are there
+   */
+
+  struct pnut_notifications_client_s notifs;
+  bool notifs_open;
+  bool notifs_synced;
+  bool syncing;                   /* Bringing them in step, the oldest
+                                   * first, as calls come back: past this
+                                   * newest message's time and this
+                                   * conversation */
+  int64_t sync_stored;
+  uint64_t sync_id;
+  struct messages_due_s due[MESSAGES_DUE];  /* Sent first, as calls come
+                                             * back */
+  uint8_t ndue;
+  bool loud;
+  bool full_posted;               /* Full told, or it may be kept from
+                                   * before: taken back once there is
+                                   * room */
+  bool full_maybe;                /* Only may be: told again quietly as
+                                   * the store is found full */
+
+  /* The conversations whose "Couldn't send" it posted (or is to post)
+   * and has not taken back: the notices up, with the store's full
+   */
+
+  uint64_t failed_up[MESSAGES_NOTICES];
+  uint8_t nfailed_up;
 
   struct pnut_services_client_s services;
   bool services_open;

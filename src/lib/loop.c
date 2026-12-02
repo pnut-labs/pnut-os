@@ -309,12 +309,6 @@ int pnut_loop_create(FAR const struct pnut_loop_config_s *config,
       return -ENOMEM;
     }
 
-#ifdef CONFIG_LIBC_LOCALE_GETTEXT
-  /* The program's language, before anything is drawn or asked (#88) */
-
-  pnut_language_apply(PNUT_LANGUAGE_DIR);
-#endif
-
   if (config != NULL)
     {
       loop->config = *config;
@@ -323,6 +317,19 @@ int pnut_loop_create(FAR const struct pnut_loop_config_s *config,
     {
       pnut_loop_defaults(&loop->config);
     }
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  /* The program's language, before anything is drawn or asked (#88); a
+   * pack refused as it is loaded, English
+   */
+
+  ret = pnut_language_apply(PNUT_LANGUAGE_DIR);
+  if (ret < 0 && ret != -ENOENT)
+    {
+      pnut_loop_log(loop, PNUT_LOG_WARNING,
+                    "The language chosen is refused (%d): English", ret);
+    }
+#endif
 
   loop->epfd      = -1;
   loop->sigfd     = -1;

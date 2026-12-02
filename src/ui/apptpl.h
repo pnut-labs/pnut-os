@@ -79,8 +79,8 @@ struct tpl_busy_s
 /* The Conversation's (Cat-Conversation): its bubbles' columns, oldest
  * first, their ids, which have a sender's name over them; the bubble
  * focused, or -1 for the composer; whether older bubbles may be asked,
- * and are; the composer's field over a draft from the heap, its hint, its
- * live echo
+ * and are; whether newer ones were dropped for them; the composer's field
+ * over a draft from the heap, its hint, its live echo
  */
 
 #define TPL_CONV_KEPT  30
@@ -95,6 +95,7 @@ struct tpl_conv_s
   int8_t focus;
   bool more;
   bool asked;
+  bool newer;
   bool has_field;
   bool live;
   bool typed;                     /* Since the last echo */
@@ -208,11 +209,16 @@ struct tpl_date_s
 #define TPL_DATE_TAKEN   1
 #define TPL_DATE_CHOSEN  2        /* A day chosen */
 
-/* A Number sheet's (Cat-Form-Number): the digits typed, the range */
+/* A Number sheet's (Cat-Form-Number): the digits typed, the range; the
+ * value as its box shows it when cut at its start
+ */
+
+#define TPL_NUMBER_MAX  20        /* Characters typed: a minus, 19 digits */
 
 struct tpl_number_s
 {
   struct block_field_s field;
+  char cut[TPL_NUMBER_MAX + 4];   /* The minus, an ellipsis, the end */
   int64_t min;
   int64_t max;
 };
@@ -317,6 +323,7 @@ extern const struct app_tpl_s g_tpl_choice;
 void app_input(FAR struct screen_s *s, int action, uint32_t row,
                uint32_t option);
 void app_page_needed(FAR struct screen_s *s, uint32_t first);
+void app_newest_needed(FAR struct screen_s *s);
 void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live);
 
 /* Choice's, for its screen and its sheet: whether a Show of it holds

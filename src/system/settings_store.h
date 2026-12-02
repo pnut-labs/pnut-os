@@ -73,15 +73,27 @@
  * Public Types
  ****************************************************************************/
 
-/* The pools' sizes */
+/* The limits: settings in each owner (a section of Settings), none for
+ * all of them together; secrets holding a value, together
+ */
 
 struct settings_limits_s
 {
   uint8_t owners;                 /* Owners registered */
-  uint16_t settings;              /* Settings, all owners' together */
-  uint16_t texts;                 /* Strings: a value and a default each */
-  uint16_t choices;               /* Choices' names */
+  uint16_t per_owner;             /* Settings in each owner */
   uint16_t secrets;               /* Secrets holding a value, together */
+};
+
+/* Objects from the heap, taken from a reserve made beforehand (so that a
+ * page of a schema is never left half done for want of memory) and given
+ * back to the heap
+ */
+
+struct settings_heap_s
+{
+  FAR void *spare;                /* Reserved, not taken yet */
+  size_t size;                    /* An object's */
+  uint32_t used;                  /* Taken, not given back */
 };
 
 /* Random bytes, for a nonce: zero (OK), or a negated errno */
@@ -91,7 +103,7 @@ typedef CODE int (*settings_random_t)(FAR void *arg, FAR uint8_t *buf,
 
 struct settings_owner_s;
 
-/* Every owner's schema and values, in fixed pools (RFC 0025).  The store
+/* Every owner's schema and values, from the heap (RFC 0025).  The store
  * does no I/O: the module reads and writes the owners' files through
  * settings_store_encode() and settings_store_decode().
  */
@@ -110,9 +122,10 @@ struct settings_store_s
   FAR struct settings_owner_s *owners;
   uint8_t nowners;
   uint8_t cursor;                 /* The next owner to look at */
-  struct pnut_pool_s entries;
-  struct pnut_pool_s texts;
-  struct pnut_pool_s choices;
+  uint16_t per_owner;             /* Settings in each owner, at most */
+  struct settings_heap_s entries;
+  struct settings_heap_s texts;
+  struct settings_heap_s choices;
 
   /* Set after settings_store_init(), or left NULL: a default that does
    * not fit its declaration is not taken

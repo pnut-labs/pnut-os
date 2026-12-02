@@ -626,8 +626,10 @@ class Settings:
         self.settings = [Setting(self, desc, f) for f in desc.field]
         if not self.settings:
             raise GenError(f"{self.full}: no settings")
-        if len(self.settings) > 64:
-            raise GenError(f"{self.full}: more than 64 settings")
+        # Settings' limit is 256 in an owner; the cache registers the
+        # module's log level after these
+        if len(self.settings) > 255:
+            raise GenError(f"{self.full}: more than 255 settings")
         keys = [s.key for s in self.settings]
         if len(set(keys)) != len(keys):
             raise GenError(f"{self.full}: a key used twice")

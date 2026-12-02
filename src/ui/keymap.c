@@ -195,6 +195,10 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
     {
       keymap_set(out, s->shift ? UI_ACT_PAGE_PREV : UI_ACT_PAGE_NEXT, true);
     }
+  else if (s->alt && lower == 'n')
+    {
+      keymap_set(out, UI_ACT_NOTIFS, false);  /* The centre (Cat-Notify) */
+    }
   else if (code >= '0' && code <= '9')
     {
       /* A digit, for a picker's (Cat-Time, Cat-Date-Year) */

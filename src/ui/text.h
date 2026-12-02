@@ -184,7 +184,7 @@
 #define UI_T_SCAN_FAILED      _("Nearby \xc2\xb7 scan failed")
 #define UI_T_NONE_NEARBY      _("Nearby \xc2\xb7 none in reach")
 #define UI_T_SECURED          _("Secured")
-#define UI_T_OPEN_NETWORK     _("Open")
+#define UI_T_OPEN_NETWORK     C_("network", "Open")
 #define UI_T_SAVED            _("saved")
 #define UI_T_JOINING_DOTS     _("Joining\xe2\x80\xa6")
 #define UI_T_SCAN_AGAIN       _("Scan again")
@@ -254,6 +254,42 @@
 #define UI_T_TEL_BUSY         _("Telephony is busy: try again")
 #define UI_T_TEL_NO_ANSWER    _("Telephony did not answer")
 #define UI_T_TEL_FAILED       _("Telephony failed")
+
+/* Notifications (Cat-Notifications, Cat-Notify) */
+
+#define UI_T_NOTIFICATIONS    _("Notifications")
+#define UI_T_NOTIF_NONE       _("No notifications")
+#define UI_T_NOTIF_PRIVATE    _("Private notification")
+#define UI_T_CLEAR_ALL        _("Clear all")
+#define UI_T_HISTORY          _("History")
+#define UI_T_CLEAR_HISTORY    _("Clear history")
+#define UI_T_CLEAR_HISTORY_YES  _("Yes, clear it")
+
+/* An app asked before it notifies (Proto-Perm-Notif) */
+
+#define UI_T_PERMISSION_HEAD  _("PERMISSION")
+#define UI_T_PERM_WANTS       _("%s wants to notify you")
+#define UI_T_PERM_ABOUT       _("About %s.")
+#define UI_T_PERM_LATER       _("You can change each kind later in Settings.")
+#define UI_T_ALLOW            _("Allow")
+#define UI_T_ALLOW_QUIETLY    _("Allow quietly")
+#define UI_T_DONT_ALLOW       _("Don\xe2\x80\x99t allow")
+
+/* Settings › Notifications, an app, a channel (Set-Notif, -App,
+ * -Channel); Focus modes (Set-Focus)
+ */
+
+#define UI_T_PERMISSION       _("Permission")
+#define UI_T_CHANNELS         _("Channels")
+#define UI_T_IMPORTANCE       _("Importance")
+#define UI_T_ANSWER_ALLOWED   _("Allowed")
+#define UI_T_ANSWER_QUIETLY   _("Allowed quietly")
+#define UI_T_ANSWER_QUIETLY_SHORT  C_("answer", "Quietly")
+#define UI_T_ANSWER_ASK       _("Not asked")
+#define UI_T_RESET_LEVEL      _("Reset to the app\xe2\x80\x99s level")
+#define UI_T_FOCUS_MODES      _("Focus modes")
+#define UI_T_DND              _("Do not disturb")
+#define UI_T_DND_DETAIL       _("Everything waits in the centre")
 
 /****************************************************************************
  * Public Function Prototypes

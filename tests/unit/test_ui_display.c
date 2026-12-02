@@ -71,6 +71,7 @@ static struct update_s g_updates[16];
 static int g_nupdates;
 static int g_fail;                /* Updates to fail with -EIO */
 static int g_fired;               /* An LVGL timer's runs */
+static int g_drawn;               /* Draws the display said were taken */
 
 /****************************************************************************
  * Private Functions
@@ -100,6 +101,11 @@ static const struct display_ops_s g_ops =
   fake_update
 };
 
+static void fake_drawn(FAR void *arg, bool full, bool sent)
+{
+  g_drawn++;
+}
+
 static void step_timer(FAR struct pnut_loop_s *loop,
                        FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -123,6 +129,7 @@ static void run(FAR const char *text, FAR const struct step_s *steps,
                 int nsteps)
 {
   struct display_config_s config;
+  struct display_hooks_s hooks;
   FAR struct pnut_loop_s *loop;
   int i;
 
@@ -131,6 +138,7 @@ static void run(FAR const char *text, FAR const struct step_s *steps,
   g_nupdates = 0;
   g_fail     = 0;
   g_fired    = 0;
+  g_drawn    = 0;
 
   assert_int_equal(pnut_loop_create(NULL, &loop), 0);
   assert_int_equal(glue_start(loop), 0);
@@ -143,6 +151,9 @@ static void run(FAR const char *text, FAR const struct step_s *steps,
   config.height = HEIGHT;
   config.ops    = &g_ops;
   assert_int_equal(display_open(&g_display, loop, &config), 0);
+  memset(&hooks, 0, sizeof(hooks));
+  hooks.drawn = fake_drawn;
+  display_hooks(&g_display, &hooks);
 
   lv_obj_set_style_bg_color(lv_screen_active(), lv_color_white(), 0);
   lv_obj_set_style_bg_opa(lv_screen_active(), LV_OPA_COVER, 0);
@@ -407,6 +418,42 @@ static void test_display_failed_update(void **state)
   run("a", steps, 4);
 }
 
+/* test_display_tells_drawn: a draw the screen took is told, one it
+ * refused not, until it is taken again
+ */
+
+static void drawn_first(void)
+{
+  assert_int_equal(g_drawn, 1);
+  g_fail = 1;
+  lv_label_set_text(g_label, "b");
+}
+
+static void drawn_refused(void)
+{
+  assert_int_equal(g_nupdates, 2);
+  assert_int_equal(g_drawn, 1);
+}
+
+static void drawn_again(void)
+{
+  assert_int_equal(g_nupdates, 3);
+  assert_int_equal(g_drawn, 2);
+}
+
+static void test_display_tells_drawn(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, drawn_first },
+    { 400, drawn_refused },
+    { 1000, drawn_again },
+    { 1200, NULL },
+  };
+
+  run("a", steps, 4);
+}
+
 /* test_display_lvgl_timer: a timer of LVGL's made while the loop is idle
  * runs (glue.c)
  */
@@ -611,6 +658,7 @@ int main(void)
     cmocka_unit_test(test_display_full_after_five),
     cmocka_unit_test(test_display_two_places),
     cmocka_unit_test(test_display_failed_update),
+    cmocka_unit_test(test_display_tells_drawn),
     cmocka_unit_test(test_display_lvgl_timer),
     cmocka_unit_test(test_display_failed_retried),
     cmocka_unit_test(test_display_glue_pool_full),

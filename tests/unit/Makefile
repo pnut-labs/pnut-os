@@ -120,7 +120,9 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_app $(BUILD)/test_ui_life \
                 $(BUILD)/test_ui_conv $(BUILD)/test_ui_lang \
                 $(BUILD)/test_ui_langs $(BUILD)/test_ui_form \
-                $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin
+                $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin \
+                $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
+                $(BUILD)/test_ui_notif_set
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -150,9 +152,17 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The language's plurals as a program translates them (#88): gettext on,
+# the tests' own, its slot a folder of the build
+
+$(BUILD)/test_language: fake_gettext.c
+$(BUILD)/test_language: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_language: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-language\"
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $< $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.

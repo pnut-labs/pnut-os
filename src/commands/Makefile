@@ -10,13 +10,14 @@ include $(APPDIR)/Make.defs
 
 # The shell's commands (RFC 0012)
 
-PROGNAME  = settings telephony messages logs wifi haptics alarm
+PROGNAME  = settings telephony messages logs wifi haptics alarm notify
 PRIORITY  = SCHED_PRIORITY_DEFAULT
 STACKSIZE = $(CONFIG_PNUT_COMMANDS_STACKSIZE)
 MODULE    = $(CONFIG_PNUT_COMMANDS)
 
 MAINSRC   = settings.c telephony.c messages.c logs.c wifi.c haptics.c
 MAINSRC  += alarm.c
+MAINSRC  += notify.c
 
 # The computers adb lets in, while adbd keeps the keys offered (RFC 0012)
 

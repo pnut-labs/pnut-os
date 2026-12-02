@@ -895,6 +895,19 @@ void app_page_needed(FAR struct screen_s *s, uint32_t first)
   host_event(&s->ui->host, &ev);
 }
 
+/* A Conversation's newest asked back, after older pages dropped them */
+
+void app_newest_needed(FAR struct screen_s *s)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_PAGE_TAG;
+  ev.kind.page.screen = app_state(s)->screen;
+  ev.kind.page.newer  = true;
+  host_event(&s->ui->host, &ev);
+}
+
 void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live)
 {
   pnut_ui_event_t ev;
@@ -1208,6 +1221,37 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
           app_failed(ui, NULL, a->icon, a->name);
         }
     }
+}
+
+int app_covered(FAR struct ui_s *ui, FAR const struct host_app_s *app)
+{
+  FAR struct screen_s *s;
+  int i;
+  int j;
+
+  for (i = ui->depth - 1; i >= 0; i--)
+    {
+      if (ui->stack[i]->cls == &g_scr_app)
+        {
+          break;
+        }
+    }
+
+  if (i < 0)
+    {
+      return -1;
+    }
+
+  for (j = i + 1; j < ui->depth; j++)
+    {
+      s = ui->stack[j];
+      if (s->cls != &g_scr_opening || s->arg != app)
+        {
+          return 1;
+        }
+    }
+
+  return 0;
 }
 
 void app_gone(FAR struct ui_s *ui, bool back)

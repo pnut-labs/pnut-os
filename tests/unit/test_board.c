@@ -452,9 +452,7 @@ static void test_board_airplane(void **state)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 16,
-    .texts    = 4,
-    .choices  = 8,
+    .per_owner = 16,
   };
 
   FAR struct board_test_s *t = board_test_new();

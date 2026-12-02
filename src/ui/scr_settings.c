@@ -30,6 +30,8 @@
 #define SETTINGS_WIFI  1
 #define SETTINGS_CELL  2
 #define SETTINGS_LANG  3
+#define SETTINGS_NOTIF 4
+#define SETTINGS_FOCUS 5
 
 /****************************************************************************
  * Private Types
@@ -41,6 +43,8 @@ struct settings_scr_s
   FAR lv_obj_t *wifi;
   FAR lv_obj_t *cell;
   FAR lv_obj_t *lang;
+  FAR lv_obj_t *notif;
+  FAR lv_obj_t *focus;
 };
 
 /****************************************************************************
@@ -72,6 +76,14 @@ static void settings_status(FAR struct screen_s *s, uint8_t what)
 
       block_row_set(st->cell, NULL, dev->has_tel ? line : UI_T_UNKNOWN);
     }
+
+  /* Focus modes: Do not disturb's state, as Notifications says */
+
+  if (what & UI_NOTIFS)
+    {
+      block_row_set(st->focus, NULL, !s->ui->notif.has_info ? UI_T_UNKNOWN :
+                    s->ui->notif.info.dnd ? UI_T_DND : UI_T_OFF);
+    }
 }
 
 static void settings_open(FAR struct screen_s *s)
@@ -90,6 +102,14 @@ static void settings_open(FAR struct screen_s *s)
     {
       ui_push(s->ui, &g_scr_language, NULL);
     }
+  else if (st->list.focus == st->notif)
+    {
+      ui_push(s->ui, &g_scr_notif_apps, NULL);
+    }
+  else if (st->list.focus == st->focus)
+    {
+      ui_push(s->ui, &g_scr_focus, NULL);
+    }
 }
 
 static void settings_build(FAR struct screen_s *s)
@@ -106,11 +126,17 @@ static void settings_build(FAR struct screen_s *s)
   ui_language_name(s->ui, name, sizeof(name));
   st->lang = block_row(st->list.box, SETTINGS_LANG, NULL, UI_T_LANGUAGE,
                        name);
+  st->notif = block_row(st->list.box, SETTINGS_NOTIF, NULL,
+                        UI_T_NOTIFICATIONS, NULL);
+  st->focus = block_row(st->list.box, SETTINGS_FOCUS, NULL,
+                        UI_T_FOCUS_MODES, UI_T_UNKNOWN);
   block_row_chevron(st->wifi);
   block_row_chevron(st->cell);
   block_row_chevron(st->lang);
+  block_row_chevron(st->notif);
+  block_row_chevron(st->focus);
   block_softkeys(s->root, "", UI_T_OPEN, UI_T_BACK);
-  settings_status(s, STATUS_WIFI | STATUS_TEL);
+  settings_status(s, STATUS_WIFI | STATUS_TEL | UI_NOTIFS);
   list_move(&st->list, 1);
   s->focus = SETTINGS_WIFI;
 }

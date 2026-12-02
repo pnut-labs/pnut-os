@@ -17,8 +17,15 @@
  * action submits the text (never an empty one), Find and W leave it for
  * the newest bubble.  On the bubbles W and S move, S past the newest goes
  * back to the composer, W past the oldest asks the app for the older page
- * once; Options name the bubble focused.  A live composer echoes its text
- * at most every 0.5 s, the first echo 0.5 s after the first key.
+ * once, until it answers (an empty page, more still set, lets W ask
+ * again); Options name the bubble focused.  A live composer echoes its
+ * text at most every 0.5 s, the first echo 0.5 s after the first key.
+ *
+ * It holds 30 bubbles: past them the far end makes room.  An older page
+ * drops the newest, and while they are gone S past the newest held asks
+ * the app for the thread again (its newest, the composer: a Show, which
+ * answers it) and a new bubble is not added; a new bubble drops the
+ * oldest.
  */
 
 /****************************************************************************
@@ -297,7 +304,9 @@ static void conv_drop(FAR struct tpl_conv_s *t, int i)
     }
 }
 
-/* Put a bubble at index n (0: the oldest; count: the newest) */
+/* Put a bubble at index n (0: the oldest; count: the newest); full, the
+ * far end makes room
+ */
 
 static void conv_put(FAR struct screen_s *s, FAR const pnut_ui_bubble_t *b,
                      int n)
@@ -309,12 +318,15 @@ static void conv_put(FAR struct screen_s *s, FAR const pnut_ui_bubble_t *b,
     {
       if (n == 0)
         {
-          return;                 /* Full: no older ones */
+          conv_drop(t, t->count - 1);   /* An older one: the newest goes */
+          t->newer = true;
         }
-
-      conv_drop(t, 0);            /* The oldest makes room */
-      t->more = true;
-      n--;
+      else
+        {
+          conv_drop(t, 0);              /* A newer one: the oldest goes */
+          t->more = true;
+          n--;
+        }
     }
 
   memmove(&t->items[n + 1], &t->items[n],
@@ -587,6 +599,14 @@ static bool conv_key(FAR struct screen_s *s, uint8_t action)
           {
             conv_focus(s, t->focus + 1);
           }
+        else if (t->newer)
+          {
+            if (!t->asked)
+              {
+                t->asked = true;      /* The thread comes again */
+                app_newest_needed(s);
+              }
+          }
         else if (t->has_field)
           {
             conv_focus(s, -1);
@@ -621,6 +641,8 @@ static int conv_update(FAR struct screen_s *s,
 {
   FAR struct tpl_conv_s *t = conv_of(s);
   FAR char *line = s->ui->texts[0];
+  uint32_t was = t->focus >= 0 ? t->ids[t->focus] : 0;
+  bool focused;
   int i;
 
   switch (in->which_change)
@@ -629,8 +651,21 @@ static int conv_update(FAR struct screen_s *s,
         i = conv_find(t, in->change.bubble.id);
         if (i >= 0)
           {
-            conv_drop(t, i);      /* Replaced in its place */
+            /* Replaced in its place, the focus kept on it: Options name
+             * the bubble drawn focused, never its neighbour
+             */
+
+            focused = t->focus == i;
+            conv_drop(t, i);
             conv_put(s, &in->change.bubble, i);
+            if (focused)
+              {
+                t->focus = i;
+              }
+          }
+        else if (t->newer)
+          {
+            return 0;             /* Newer than those held: not added */
           }
         else
           {
@@ -638,7 +673,11 @@ static int conv_update(FAR struct screen_s *s,
             i = t->count - 1;
           }
 
-        if (t->focus < 0 || t->focus == i)
+        /* Drawn again where the focus is now: on the bubble replaced, or
+         * on another when the one focused made room
+         */
+
+        if (t->focus < 0 || t->focus == i || t->ids[t->focus] != was)
           {
             conv_focus(s, t->focus);
           }
@@ -718,10 +757,13 @@ void tpl_conv_bubbles(FAR struct screen_s *s,
   FAR struct tpl_conv_s *t = conv_of(s);
   int i;
 
-  /* Only the page asked, from where it was asked */
+  /* Only the page asked, from where it was asked; one from elsewhere (a
+   * bubble came or went meanwhile) is dropped, and W asks again
+   */
 
   if (!t->asked || in->first != t->count)
     {
+      t->asked = false;
       return;
     }
 

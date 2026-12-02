@@ -22,6 +22,7 @@
  ****************************************************************************/
 
 uint32_t g_ui_event_block;
+lv_font_t g_ui_sans_12_marks;
 
 /****************************************************************************
  * Public Functions
@@ -30,6 +31,8 @@ uint32_t g_ui_event_block;
 void theme_init(void)
 {
   g_ui_event_block = lv_event_register_id();
+  g_ui_sans_12_marks = g_ui_sans_12;
+  g_ui_sans_12_marks.fallback = &g_ui_icons_11;
 }
 
 void theme_screen(FAR lv_obj_t *scr)
