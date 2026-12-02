@@ -1446,6 +1446,53 @@ static void test_msgapp_window(void **state)
 }
 
 /****************************************************************************
+ * Name: test_msgapp_page_not_taken
+ *
+ * Description:
+ *   An older page the system UI drops (asked from elsewhere than the
+ *   bubbles it holds: one came or went meanwhile) changes nothing in the
+ *   app: whether older ones are left stays as the pages taken said, so
+ *   the page asked again from the bubbles held comes, with the last three.
+ ****************************************************************************/
+
+static void older_5(void)
+{
+  page(MSGAPP_THREAD, 5);
+}
+
+static int g_nbubbles_dropped;
+static pnut_ui_bubbles_request_t g_bubbles_dropped;
+
+static void keep_dropped(void)
+{
+  g_nbubbles_dropped = g_nbubbles;
+  g_bubbles_dropped = g_bubbles;
+}
+
+static void test_msgapp_page_not_taken(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, older_5 },                     /* Six held: not taken */
+    { 500, keep_dropped },
+    { 600, older_6 },
+    { 800, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_nbubbles_dropped, 1);
+  assert_int_equal(g_bubbles_dropped.first, 5);
+
+  assert_int_equal(g_nbubbles, 2);
+  assert_int_equal(g_bubbles.first, 6);
+  assert_int_equal(g_bubbles.bubbles_count, 3);
+  assert_int_equal(g_bubbles.bubbles[0].id, 1001);
+  assert_int_equal(g_bubbles.bubbles[2].id, 1003);
+  assert_false(g_bubbles.more);
+}
+
+/****************************************************************************
  * Name: test_msgapp_window_unread
  *
  * Description:
@@ -2477,6 +2524,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_msgapp_remove_fresh, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_page_not_taken, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window_unread, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_back, setup, teardown),

@@ -719,9 +719,13 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
     }
 }
 
-/* An older page, oldest first, above what is loaded */
+/* An older page, oldest first, above what is loaded; more: whether older
+ * ones are left above it.  The system UI takes it only from where it was
+ * asked; one it drops says nothing of what it holds, so whether older ones
+ * are left stays as the pages taken said.
+ */
 
-static void msgapp_older_done(FAR struct msgapp_s *d)
+static void msgapp_older_done(FAR struct msgapp_s *d, bool more)
 {
   FAR pnut_ui_bubbles_request_t *in = &d->bubbles;
   bool taken = d->first == d->nseen;  /* The system UI's rule: from */
@@ -736,7 +740,11 @@ static void msgapp_older_done(FAR struct msgapp_s *d)
     }
 
   in->bubbles_count = d->ngot;
-  in->more = d->more;
+  in->more = more;
+  if (taken)
+    {
+      d->more = more;
+    }
 
   /* Each above the oldest, the page's newest first, as the system UI puts
    * them; full, the newest makes room (the owner's decision: the window
@@ -850,11 +858,12 @@ static void msgapp_page(FAR struct pnut_messages_client_s *client,
       d->got[d->ngot++] = out->messages[i];
     }
 
-  /* Whether older ones are left: as the first screen and the older pages
-   * say; the newest again says nothing of what is above the oldest held
+  /* Whether older ones are left: as the first screen says, and an older
+   * page once the system UI takes it (msgapp_older_done); the newest again
+   * says nothing of what is above the oldest held
    */
 
-  if (reading == MSGAPP_READ_SHOW || reading == MSGAPP_READ_OLDER)
+  if (reading == MSGAPP_READ_SHOW)
     {
       d->more = out->more;
     }
@@ -885,7 +894,7 @@ static void msgapp_page(FAR struct pnut_messages_client_s *client,
         break;
 
       case MSGAPP_READ_OLDER:
-        msgapp_older_done(d);
+        msgapp_older_done(d, out->more);
         break;
 
       case MSGAPP_READ_FRESH:
