@@ -673,6 +673,30 @@ out:
 }
 
 /****************************************************************************
+ * Name: cstore_keys_ok
+ *
+ * Description:
+ *   Whether keys read back are ones cstore_key can make: 9 digits, or a
+ *   short key of fewer than 9.
+ *
+ ****************************************************************************/
+
+static bool cstore_keys_ok(FAR const uint32_t *keys, pb_size_t n)
+{
+  pb_size_t k;
+
+  for (k = 0; k < n; k++)
+    {
+      if (keys[k] >= CSTORE_SHORT(CSTORE_DIGITS, 0))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: cstore_index_read
  *
  * Description:
@@ -732,7 +756,9 @@ static int cstore_index_read(FAR struct cstore_s *s, uint32_t f)
       else if (rec->which_kind != PNUT_CONTACTS_INDEX_RECORD_ENTRY_TAG ||
                rec->kind.entry.id == 0 ||
                (rec->kind.entry.id & (CSTORE_FOLDERS - 1)) != f ||
-               rec->kind.entry.keys_count > CSTORE_KEYS)
+               rec->kind.entry.keys_count > CSTORE_KEYS ||
+               !cstore_keys_ok(rec->kind.entry.keys,
+                               rec->kind.entry.keys_count))
         {
           ret = -EINVAL;
           break;
@@ -1057,6 +1083,10 @@ static bool cstore_holds(FAR const struct cstore_part_s *w, uint32_t key)
       key -= CSTORE_SHORT(0, 0);
       len  = key / 100000000u;
       key %= 100000000u;
+      if (len >= CSTORE_DIGITS)
+        {
+          return false;           /* No number gives it */
+        }
     }
 
   d[len] = '\0';

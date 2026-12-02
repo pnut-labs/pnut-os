@@ -730,6 +730,78 @@ static void test_cstore_rebuild(void **state)
 }
 
 /****************************************************************************
+ * Name: test_cstore_bad_key
+ *
+ * Description:
+ *   An index whose frames are whole but whose key no number can give (a
+ *   short key of 9 digits or more) is made again from the folder's files,
+ *   and the digits typed in Dial still find the contact.
+ *
+ ****************************************************************************/
+
+static void test_cstore_bad_key(void **state)
+{
+  static const uint32_t bad[] =
+  {
+    0xffffffffu, 1900000000u
+  };
+
+  pnut_contacts_index_record_t rec;
+  FAR const pnut_contacts_page_t *p;
+  struct cstore_s s;
+  uint8_t buf[PNUT_CONTACTS_INDEX_RECORD_SIZE + CSTORE_FRAME_EXTRA];
+  char path[128];
+  uint32_t id;
+  size_t i;
+  int fd;
+  int n;
+
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      cst_clean();
+      cst_open(&s, "48", 1000);
+      id = cst_add(&s, "Jeden", "600 000 001", false);
+      cstore_free(&s);
+
+      snprintf(path, sizeof(path), "%s/%02u/index", g_dir,
+               (unsigned)id % 32);
+      fd = open(path, O_WRONLY | O_TRUNC);
+      assert_true(fd >= 0);
+
+      memset(&rec, 0, sizeof(rec));
+      rec.which_kind = PNUT_CONTACTS_INDEX_RECORD_HEAD_TAG;
+      rec.kind.head.version = CSTORE_VERSION;
+      strlcpy(rec.kind.head.country, "48", sizeof(rec.kind.head.country));
+      n = cstore_frame(PNUT_CONTACTS_INDEX_RECORD_FIELDS, &rec, buf,
+                       sizeof(buf));
+      assert_true(n > 0);
+      assert_int_equal(write(fd, buf, n), n);
+
+      memset(&rec, 0, sizeof(rec));
+      rec.which_kind = PNUT_CONTACTS_INDEX_RECORD_ENTRY_TAG;
+      rec.kind.entry.id         = id;
+      rec.kind.entry.keys_count = 1;
+      rec.kind.entry.keys[0]    = bad[i];
+      strlcpy(rec.kind.entry.name, "Jeden", sizeof(rec.kind.entry.name));
+      strlcpy(rec.kind.entry.number, "600 000 001",
+              sizeof(rec.kind.entry.number));
+      n = cstore_frame(PNUT_CONTACTS_INDEX_RECORD_FIELDS, &rec, buf,
+                       sizeof(buf));
+      assert_true(n > 0);
+      assert_int_equal(write(fd, buf, n), n);
+      close(fd);
+
+      cst_open(&s, "48", 1000);
+      assert_int_equal(s.rebuilt, 1);
+      assert_int_equal(s.count, 1);
+      p = cst_part(&s, "600", NULL);
+      assert_int_equal(p->count, 1);
+      assert_int_equal(p->rows[0].id, id);
+      cstore_free(&s);
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -750,6 +822,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_cstore_match_part_pages,
                                     cst_setup, cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_full, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_bad_key, cst_setup,
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_rebuild, cst_setup,
                                     cst_teardown),
