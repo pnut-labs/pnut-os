@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+############################################################################
+# pnut-os/tools/app-manifest
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+"""A built-in app's manifest, from TOML to /etc/apps/<id>.manifest.
+
+    tools/app-manifest <descriptors> <manifest.toml> <outdir>
+
+Until Packages exists, the system UI reads a built-in app's manifest
+there (RFC 0037).  The TOML file names the app's id, a reverse-DNS name,
+and is otherwise a pnut.AppManifest (proto/pnut/manifest.proto), its
+fields by name, an enum's value by its name in lowercase:
+
+    id = "org.pnut.messages"
+    icon = "messages"
+    name = "Messages"
+    templates = ["ui_template_list", "ui_template_conversation"]
+
+Every field is checked against the message and nanopb's sizes, as
+tools/board-description checks a target's description.
+"""
+
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import tomllib
+
+_here = os.path.dirname(os.path.abspath(__file__))
+_loader = importlib.machinery.SourceFileLoader(
+    "board_description", os.path.join(_here, "board-description"))
+_spec = importlib.util.spec_from_loader("board_description", _loader)
+board = importlib.util.module_from_spec(_spec)
+_loader.exec_module(board)
+
+MESSAGE = "pnut.AppManifest"
+PROTO = "pnut/manifest.proto"
+
+# manifest.c's manifest_good_id(): labels of lowercase letters, digits,
+# hyphens and underscores, at least two, up to 63 bytes
+
+ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
+ID_MAX = 63
+
+
+def main(argv):
+    if len(argv) != 4:
+        sys.exit(f"usage: {argv[0]} <descriptors> <manifest.toml> <outdir>")
+    descriptors, source, outdir = argv[1:]
+
+    try:
+        messages, enums = board.types(descriptors)
+        with open(source, "rb") as f:
+            toml = tomllib.load(f)
+        app = toml.pop("id", None)
+        if not isinstance(app, str) or not ID.fullmatch(app) or \
+                len(app) > ID_MAX:
+            raise board.DescriptionError("id: an app's reverse-DNS name, "
+                                         f"up to {ID_MAX} bytes")
+        text = "\n".join(board.message("", messages["." + MESSAGE], toml,
+                                       messages, enums)) + "\n"
+        encoded = subprocess.run(
+            ["protoc", f"--descriptor_set_in={descriptors}",
+             f"--encode={MESSAGE}", PROTO],
+            input=text.encode(), capture_output=True, check=False)
+        if encoded.returncode != 0:
+            raise board.DescriptionError(encoded.stderr.decode().strip())
+    except (board.DescriptionError, tomllib.TOMLDecodeError, OSError) as e:
+        sys.exit(f"{source}: {e}")
+
+    out = os.path.join(outdir, app + ".manifest")
+    with open(out + ".tmp", "wb") as f:
+        f.write(encoded.stdout)
+    os.replace(out + ".tmp", out)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -153,3 +153,19 @@ service ui pnut_ui
 on property:svc.system.state=ready
    start ui
 #endif
+
+#ifdef CONFIG_PNUT_APP_MESSAGES
+
+/* The Messages app (RFC 0037): a program of its own, started by the
+ * system UI through Service states when the owner opens it, never at
+ * boot; never restarted by NxInit, as the system UI decides an app's life
+ * (and counts its crashes).  Asked to stop, it saves its place and exits.
+ */
+
+service org.pnut.messages pnut_msgapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif

@@ -1,0 +1,24 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_MESSAGES
+	bool "Messages"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI && PNUT_DATA
+	---help---
+		The Messages app (RFC 0037), org.pnut.messages: the inbox and
+		the threads of the messages store (RFC 0029), SMS so far; a
+		program of its own, pnut_msgapp, which the system UI starts
+		when the owner opens it.
+
+if PNUT_APP_MESSAGES
+
+config PNUT_APP_MESSAGES_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+endif

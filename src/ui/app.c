@@ -811,7 +811,7 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
        */
 
       ret = host_start(&ui->host, a->id);
-      if (ret == -ENOENT || ret == -EINVAL)
+      if (ret == -ENOENT || ret == -EINVAL || ret == -ENODEV)
         {
           ui_push(ui, &g_scr_unavailable, a);
         }

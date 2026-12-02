@@ -223,10 +223,12 @@ message UiRow {
   string title = 4 [(nanopb).max_size = 49];
   string detail = 5 [(nanopb).max_size = 49];
 
-  // At the right: text so far; typed values the system UI formats (a
-  // time, a count, RFC 0037) join it as other members
+  // At the right: text, or a typed value the system UI formats (RFC
+  // 0037): a time, UTC seconds (the clock today, the day this year, the
+  // year before); others join it as other members
   oneof value {
     string text = 6 [(nanopb).max_size = 17];
+    int64 at = 9;
   }
 
   bool unread = 7;                // The title bold

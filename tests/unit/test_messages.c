@@ -1564,6 +1564,21 @@ static void test_messages_unfull(void **state)
   msgt_free(t);
 }
 
+/* Who may read, send and delete: the system UI, the Messages app (RFC
+ * 0037: apps are programs of their own), the developer's shell; no other
+ * service
+ */
+
+static void test_messages_callers(void **state)
+{
+  assert_true(messages_caller("ui", false));
+  assert_true(messages_caller("org.pnut.messages", false));
+  assert_true(messages_caller("", true));
+  assert_false(messages_caller("telephony", false));
+  assert_false(messages_caller("org.example.notes", false));
+  assert_false(messages_caller("", false));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1581,6 +1596,7 @@ int main(void)
     cmocka_unit_test(test_messages_retry),
     cmocka_unit_test(test_messages_empty),
     cmocka_unit_test(test_messages_stuck),
+    cmocka_unit_test(test_messages_callers),
   };
 
   return cmocka_run_group_tests_name("messages", tests, NULL, NULL);

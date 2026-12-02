@@ -404,6 +404,7 @@ static void uidemo_count(FAR struct uidemo_s *d, FAR const char *text)
 
   memset(&d->update, 0, sizeof(d->update));
   d->update.screen = UIDEMO_CONV;
+  d->update.quiet = true;         /* A counter (RFC 0037, E-paper) */
   d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
   snprintf(d->update.change.hint, sizeof(d->update.change.hint),
            "%zu/160", n);

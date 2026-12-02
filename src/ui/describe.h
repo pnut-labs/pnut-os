@@ -96,4 +96,11 @@ size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size);
 size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
                       FAR char *buf, size_t size);
 
+/* The same, shorter, for a list's column: its clock today, its day this
+ * year ("14 Nov"), its year before
+ */
+
+size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
+                     FAR char *buf, size_t size);
+
 #endif /* __PNUT_OS_UI_DESCRIBE_H */

@@ -267,6 +267,48 @@ static void test_describe_sim_state(void **state)
   assert_string_equal(describe_sim_state(&t), "\xe2\x80\x94");
 }
 
+/* When a message was: the clock today; its day and clock this year, or
+ * its day alone in a list; its date before
+ */
+
+static void test_describe_stamp(void **state)
+{
+  struct tm now;
+  struct tm at;
+  char buf[32];
+
+  memset(&now, 0, sizeof(now));
+  now.tm_year = 126;
+  now.tm_yday = 320;
+  now.tm_mon  = 10;
+  now.tm_mday = 17;
+  now.tm_hour = 14;
+  now.tm_min  = 7;
+
+  at = now;
+  at.tm_hour = 9;
+  at.tm_min  = 5;
+  describe_stamp(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "09:05");
+  describe_when(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "09:05");
+
+  at.tm_yday = 319;
+  at.tm_mday = 16;
+  describe_stamp(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "16 Nov 09:05");
+  describe_when(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "16 Nov");
+
+  at.tm_year = 125;
+  at.tm_mon  = 2;
+  at.tm_mday = 3;
+  describe_stamp(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "3 Mar 2025");
+  describe_when(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "2025");
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -283,6 +325,7 @@ int main(void)
     cmocka_unit_test(test_describe_name),
     cmocka_unit_test(test_describe_wifi_failure),
     cmocka_unit_test(test_describe_sim_state),
+    cmocka_unit_test(test_describe_stamp),
   };
 
   return cmocka_run_group_tests_name("ui_describe", tests, NULL, NULL);

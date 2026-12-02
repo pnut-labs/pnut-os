@@ -546,6 +546,64 @@ static void test_list_text(void **state)
 }
 
 /****************************************************************************
+ * Name: test_list_time
+ *
+ * Description:
+ *   A row's value as a time the system UI formats (RFC 0037, typed
+ *   values): its clock today, its day before.
+ ****************************************************************************/
+
+static char g_value0[16];
+static char g_value1[16];
+
+static void show_times(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  strcpy(in.title, "Times");
+  in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+  in.content.list.count = 2;
+  in.content.list.rows_count = 2;
+  in.content.list.rows[0].id = 1;
+  strcpy(in.content.list.rows[0].title, "Ola");
+  in.content.list.rows[0].which_value = PNUT_UI_ROW_AT_TAG;
+  in.content.list.rows[0].value.at = FAKE_NOW - 15 * 60;
+  in.content.list.rows[1].id = 2;
+  strcpy(in.content.list.rows[1].title, "Tomek");
+  in.content.list.rows[1].which_value = PNUT_UI_ROW_AT_TAG;
+  in.content.list.rows[1].value.at = FAKE_NOW - 3 * 24 * 3600;
+  app_send_show(&g_app, &in);
+}
+
+static void look_values(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+
+  strlcpy(g_value0, block_row_value(st->t.list.rows[0]), sizeof(g_value0));
+  strlcpy(g_value1, block_row_value(st->t.list.rows[1]), sizeof(g_value1));
+}
+
+static void test_list_time(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_times },
+    { 400, look_values },
+    { 500, NULL },
+  };
+
+  write_manifest(FAKE_NOTES, "messages", 5, g_all);
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_value0, "13:52");   /* FAKE_NOW: 14:07 */
+  assert_string_equal(g_value1, "19 Sep");
+}
+
+/****************************************************************************
  * Name: test_list_invalid
  *
  * Description:
@@ -1686,6 +1744,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_list_open, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_list_options, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_list_time, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_list_text, fake_setup,
                                     fake_teardown),

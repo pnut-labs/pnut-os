@@ -36,7 +36,7 @@ CMOCKA_LIBS   ?= -lcmocka
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
-CFLAGS  += -I$(RADIOS) -I$(SENSORS)
+CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages
 CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests

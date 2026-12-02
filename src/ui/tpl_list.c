@@ -18,9 +18,11 @@
 
 #include <errno.h>
 #include <string.h>
+#include <time.h>
 
 #include "apptpl.h"
 #include "blocks.h"
+#include "describe.h"
 #include "keymap.h"
 #include "text.h"
 #include "theme.h"
@@ -85,6 +87,23 @@ static void tpl_list_fill(FAR struct screen_s *s, FAR lv_obj_t *block,
   FAR char *title = s->ui->texts[1];
   FAR char *detail = s->ui->texts[2];
   FAR char *value = s->ui->texts[3];
+  FAR const char *shown = NULL;
+  struct tm now;
+  struct tm at;
+
+  /* Its value: the app's text, or a time formatted here */
+
+  if (row->which_value == PNUT_UI_ROW_TEXT_TAG)
+    {
+      shown = app_text(row->value.text, value, UI_TEXT_MAX);
+    }
+  else if (row->which_value == PNUT_UI_ROW_AT_TAG)
+    {
+      status_local(&s->ui->status, status_now(&s->ui->status), &now);
+      status_local(&s->ui->status, (time_t)row->value.at, &at);
+      describe_when(&now, &at, value, UI_TEXT_MAX);
+      shown = value;
+    }
 
   block_app_row_set(block,
                     row->initials ?
@@ -94,9 +113,7 @@ static void tpl_list_fill(FAR struct screen_s *s, FAR lv_obj_t *block,
                     row->initials,
                     app_text(row->title, title, UI_TEXT_MAX),
                     app_text(row->detail, detail, UI_TEXT_MAX),
-                    row->which_value == PNUT_UI_ROW_TEXT_TAG ?
-                    app_text(row->value.text, value, UI_TEXT_MAX) : NULL,
-                    row->unread, tpl_list_trailer(row->trailer));
+                    shown, row->unread, tpl_list_trailer(row->trailer));
 }
 
 /* The page of the focus, and the header's page; a page asked for when

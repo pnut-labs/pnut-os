@@ -1,5 +1,6 @@
 # Made by nuttx-apps' build in src/ (apps/external links there)
 /src/Kconfig
+/src/apps/Kconfig
 .kconfig
 .built
 .depend

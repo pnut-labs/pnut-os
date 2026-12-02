@@ -57,6 +57,17 @@ if [ -f "$defaults" ]; then
     "$defaults" "$new/pnut/defaults.pb"
 fi
 
+# The built-in apps' manifests (RFC 0037), until Packages: each app's
+# manifest.toml, encoded into /etc/apps/<id>.manifest
+
+for manifest in "$root"/src/apps/*/manifest.toml; do
+  [ -f "$manifest" ] || continue
+  mkdir -p "$new/apps"
+  PYTHONPATH="$gen/py${PYTHONPATH:+:$PYTHONPATH}" \
+    "$python" "$root/tools/app-manifest" "$gen/descriptors.pb" \
+    "$manifest" "$new/apps"
+done
+
 if [ -d "$out" ] && diff -r -q "$new" "$out" > /dev/null 2>&1; then
   rm -rf "$new"
 else

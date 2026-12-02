@@ -34,6 +34,11 @@
 
 #define MESSAGES_SERVICE   "messages"
 #define MESSAGES_UI        "ui"        /* The system UI's program */
+
+/* The Messages app (RFC 0037): its service's name */
+
+#define MESSAGES_APP       "org.pnut.messages"
+
 #define MESSAGES_SMS       "sms"       /* SMS's transport, and its program */
 #define MESSAGES_SMS_OWNER "telephony"
 #define MESSAGES_TRANSPORTS 4          /* Transports registered at once */
@@ -265,5 +270,12 @@ void messages_init(FAR struct messages_s *messages,
  ****************************************************************************/
 
 void messages_deinit(FAR struct messages_s *messages);
+
+/* Whether a caller, named by Service states (its service's name, or a
+ * developer's shell), may read, send and delete: the system UI, the
+ * Messages app, the developer's shell (RFC 0029, RFC 0037)
+ */
+
+bool messages_caller(FAR const char *name, bool shell);
 
 #endif /* __PNUT_OS_DATA_MESSAGES_H */

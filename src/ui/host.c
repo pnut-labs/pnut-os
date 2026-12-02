@@ -2025,6 +2025,11 @@ int host_start(FAR struct host_s *h, FAR const char *id)
   int ret;
   int i;
 
+  if (!h->serving)
+    {
+      return -ENODEV;             /* No apps served: no service */
+    }
+
   if (!manifest_good_id(id))
     {
       return -EINVAL;

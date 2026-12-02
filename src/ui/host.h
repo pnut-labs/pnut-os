@@ -229,7 +229,8 @@ void host_close(FAR struct host_s *h);
  * waits to start, or is opening already;
  * -ENOENT with no manifest; -EACCES for an app disabled after
  * HOST_CRASHED crashes in a row, and never otherwise (a manifest not
- * read for want of permission is -EIO); another error when it fails.
+ * read for want of permission is -EIO); -ENODEV when apps are not
+ * served; another error when it fails.
  */
 
 int host_start(FAR struct host_s *h, FAR const char *id);
