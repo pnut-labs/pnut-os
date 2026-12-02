@@ -766,8 +766,9 @@ static void msgapp_older_done(FAR struct msgapp_s *d)
 /* The newest again: each bubble on screen replaced, and those newer than
  * it added, newest last.  An older one not on screen is not: it is above
  * the oldest held (one deleted made room in the newest six), and comes
- * with the older page.  Read, unless behind (R12): Shown reads it again
- * then.
+ * with the older page.  Read, once it is on screen: not behind (R12), nor
+ * while the newest are dropped for older pages (newer); the Show that
+ * brings it reads it then.
  */
 
 static void msgapp_fresh_done(FAR struct msgapp_s *d)
@@ -792,7 +793,8 @@ static void msgapp_fresh_done(FAR struct msgapp_s *d)
     }
 
   if (d->ngot > 0 && !d->hidden && !d->got[0].out &&
-      d->got[0].status == PNUT_MESSAGES_MESSAGE_STATUS_UNREAD)
+      d->got[0].status == PNUT_MESSAGES_MESSAGE_STATUS_UNREAD &&
+      msgapp_seen_find(d, (uint32_t)d->got[0].id) >= 0)
     {
       msgapp_mark(d, d->thread.id, d->got[0].id);
     }

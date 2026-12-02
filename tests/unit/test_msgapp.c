@@ -1446,6 +1446,63 @@ static void test_msgapp_window(void **state)
 }
 
 /****************************************************************************
+ * Name: test_msgapp_window_unread
+ *
+ * Description:
+ *   A message the owner is to read arriving while the newest are dropped
+ *   for older pages: not on screen, so not marked read (the inbox would
+ *   show it read, its notification gone); the newest asked back shows it,
+ *   and marks it read then.
+ ****************************************************************************/
+
+static int g_marks_window;
+static int g_marks_arrived;
+
+static void keep_marks(void)
+{
+  g_marks_window = g_marks;
+}
+
+static void keep_marks_arrived(void)
+{
+  g_marks_arrived = g_marks;
+}
+
+static void test_msgapp_window_unread(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, older_6 },
+    { 500, older_12 },
+    { 600, older_18 },
+    { 700, older_24 },
+    { 800, older_30 },                    /* The newest six dropped */
+    { 900, older_30 },
+    { 1000, keep_marks },
+    { 1100, arrive_far },                 /* 1040, the owner's to read */
+    { 1200, keep_marks_arrived },
+    { 1300, ask_newest },
+    { 1500, NULL },
+  };
+
+  FAR const pnut_ui_conversation_t *c = &g_show.content.conversation;
+
+  g_length = 39;
+  run(steps, 12);
+  assert_int_equal(g_marks_window, 1);    /* As the thread opened */
+  assert_int_equal(g_marks_arrived, 1);   /* Not on screen: not read */
+
+  /* The newest asked: shown, marked read up to the one arrived */
+
+  assert_int_equal(c->bubbles[5].id, 1040);
+  assert_false(c->bubbles[5].out);
+  assert_int_equal(g_marks, 2);
+  assert_int_equal(g_mark.conversation, 10);
+  assert_int_equal(g_mark.upto, 1040);
+}
+
+/****************************************************************************
  * Name: test_msgapp_back
  *
  * Description:
@@ -2420,6 +2477,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_msgapp_remove_fresh, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_window_unread, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_back, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_resumed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_notified, setup, teardown),
