@@ -93,6 +93,17 @@ int pnut_language_list(FAR const char *dir,
 void pnut_language_name(FAR const char *dir, FAR const char *lang,
                         FAR char *name, size_t size);
 
+/* A plural translated, ngettext()'s, in the program's domain: the
+ * English (singular for n of 1, else plural) where the pack has none or
+ * without gettext.  singular and plural take the same printf arguments
+ * (tools/i18n.py makes sure of it).
+ */
+
+FAR const char *pnut_language_ngettext(FAR const char *singular,
+                                       FAR const char *plural,
+                                       unsigned long n)
+  format_like(1) format_like(2);
+
 #ifdef __cplusplus
 }
 #endif

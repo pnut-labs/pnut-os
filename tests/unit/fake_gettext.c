@@ -10,8 +10,9 @@
  * CONFIG_LIBC_LOCALE_PATH/<LANG>/LC_MESSAGES/<domain>.mo, LANG read at
  * each call, the originals searched in two halves (sorted bytewise,
  * compared up to their first NUL), a plural's form chosen by the header's
- * plural= expression.  The computer's own gettext translates nothing in
- * the C locale, and other locales may be missing.
+ * plural= expression and counted through the file as NuttX's counts it.
+ * The computer's own gettext translates nothing in the C locale, and
+ * other locales may be missing.
  */
 
 /****************************************************************************
@@ -328,24 +329,38 @@ FAR char *gettext(FAR const char *msgid)
 FAR char *ngettext(FAR const char *msgid1, FAR const char *msgid2,
                    unsigned long n)
 {
-  FAR const char *t;
+  FAR const char *notrans = n == 1 ? msgid1 : msgid2;
   FAR const char *end;
+  FAR const char *t;
   unsigned long form;
   size_t len;
+  size_t l;
 
   t = mo_find(msgid1, &len);
   if (t == NULL)
     {
-      return (FAR char *)(n == 1 ? msgid1 : msgid2);
+      return (FAR char *)notrans;
     }
 
-  end = t + len;
-  for (form = plural_form(n); form > 0 && t < end; form--)
+  /* The form counted as NuttX's gettext counts it (lib_gettext.c): from
+   * the translation on through the file, not the entry's strings alone,
+   * so that a pack keying a plural as a singular gives the next string
+   * in the file; the English where the file ends first
+   */
+
+  end = (FAR const char *)g_mo + g_size;
+  for (form = plural_form(n); form > 0; form--)
     {
-      t += strlen(t) + 1;
+      l = strnlen(t, end - t);
+      if (l + 1 >= (size_t)(end - t))
+        {
+          return (FAR char *)notrans;
+        }
+
+      t += l + 1;
     }
 
-  return (FAR char *)(t < end ? t : (n == 1 ? msgid1 : msgid2));
+  return (FAR char *)t;
 }
 
 /* The same in a domain: the tests use one, the one set */

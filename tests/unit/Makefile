@@ -152,9 +152,17 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The language's plurals as a program translates them (#88): gettext on,
+# the tests' own, its slot a folder of the build
+
+$(BUILD)/test_language: fake_gettext.c
+$(BUILD)/test_language: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_language: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-language\"
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $< $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.

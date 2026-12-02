@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <pnut/language.h>
 #include <pnut/module.h>
 
 #include "pnut/messages.pnut.h"
@@ -39,16 +40,18 @@
 
 /* Its strings, English, translated in its own domain, its id (RFC 0037:
  * an app translates its own; tools/i18n.py finds the marks): _() a text,
- * NG_() a plural.  Without gettext (the tests), the English.
+ * NG_() a plural (what gettext finds checked as it is used: a pack may
+ * key a plural as a singular).  Without gettext (the tests), the
+ * English.
  */
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT
 #  define _(s)          gettext(s)
-#  define NG_(s, p, n)  ngettext(s, p, n)
 #else
 #  define _(s)          (s)
-#  define NG_(s, p, n)  ((n) == 1 ? (s) : (p))
 #endif
+
+#define NG_(s, p, n)    pnut_language_ngettext(s, p, n)
 
 /* The inbox's conversations, at most: the rows the system UI keeps
  * (RFC 0037); a page of bubbles; a bubble's text as sent to the system

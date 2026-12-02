@@ -37,6 +37,10 @@
 
 #include <pnut/language.h>
 
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT /* The configuration: pnut/compiler.h's */
+#  include <libintl.h>
+#endif
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -394,8 +398,8 @@ static unsigned long language_nplurals(FAR const char *header)
 }
 
 /* A catalogue (GNU gettext's .mo), whole in memory: 0, or -EBADMSG for
- * one gettext could read past its end or loop in, or with a translation
- * taking other arguments than its English
+ * one gettext could read past its end or loop in, one not ending in a
+ * NUL, or with a translation taking other arguments than its English
  */
 
 static int language_mo(FAR const uint8_t *mo, size_t size)
@@ -415,9 +419,9 @@ static int language_mo(FAR const uint8_t *mo, size_t size)
   uint32_t i;
   bool swap;
 
-  if (size < LANGUAGE_MO_HEAD)
+  if (size < LANGUAGE_MO_HEAD || mo[size - 1] != '\0')
     {
-      return -EBADMSG;
+      return -EBADMSG;            /* See pnut_language_ngettext() */
     }
 
   n = language_word(mo, 0, false);
@@ -763,4 +767,32 @@ int pnut_language_list(FAR const char *dir,
 
   closedir(d);
   return n;
+}
+
+/* A pack's entry is checked against the key it is found by, but nothing
+ * in a pack says which keys the code asks for as plurals: one keyed as a
+ * singular is taken, and gettext then counts a plural form on from its
+ * one string into the next strings in the file (lib_gettext.c).  So what
+ * it finds is checked here, as it is used: the English where it takes
+ * other arguments than the singular.  The file ends in a NUL (checked as
+ * the pack is loaded), so what it finds ends in it.
+ */
+
+FAR const char *pnut_language_ngettext(FAR const char *singular,
+                                       FAR const char *plural,
+                                       unsigned long n)
+{
+  FAR const char *english = n == 1 ? singular : plural;
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  FAR const char *trans = ngettext(singular, plural, n);
+
+  if (trans != english && !language_same(singular, trans))
+    {
+      return english;
+    }
+
+  return trans;
+#else
+  return english;
+#endif
 }

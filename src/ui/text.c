@@ -18,6 +18,8 @@
 
 #include "text.h"                 /* First: the configuration, on NuttX */
 
+#include <pnut/language.h>
+
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT
 #  include <libintl.h>
 #endif
@@ -35,13 +37,13 @@ FAR const char *ui_tr(FAR const char *s)
 #endif
 }
 
+/* A plural: what gettext finds checked as it is used (a pack may key a
+ * plural as a singular)
+ */
+
 FAR const char *ui_trn(FAR const char *s, FAR const char *p, uint32_t n)
 {
-#ifdef CONFIG_LIBC_LOCALE_GETTEXT
-  return ngettext(s, p, n);
-#else
-  return n == 1 ? s : p;
-#endif
+  return pnut_language_ngettext(s, p, n);
 }
 
 /* A context's key is "context\004text": gettext gives the key itself back

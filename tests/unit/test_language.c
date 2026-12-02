@@ -16,6 +16,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <limits.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -27,6 +28,7 @@
 #include <unistd.h>
 
 #include <cmocka.h>
+#include <libintl.h>
 
 #include <pnut/language.h>
 
@@ -156,6 +158,20 @@ static const struct entry_s g_alike[] =
   E("%p %S", "%p %s"),
 };
 
+/* A plural of the code's ("%u new") keyed as a singular, its one string
+ * followed in the file by others' translations, each of a string:
+ * nothing in the pack says the code asks for it as a plural
+ */
+
+static const struct entry_s g_as_singular[] =
+{
+  PL_HEADER,
+  E("%u app\0%u apps", "%u aplikacja\0%u aplikacje\0%u aplikacji"),
+  E("%u new", "%u"),
+  E("Opening %s\xe2\x80\xa6", "Otwieranie %s\xe2\x80\xa6"),
+  E("Restart in %s", "Uruchom ponownie: %s"),
+};
+
 /* Catalogues out of order: a header last, one form as it says; two */
 
 static const struct entry_s g_late[] =
@@ -244,20 +260,27 @@ static size_t mo_build(FAR uint8_t *buf, size_t size,
   return at;
 }
 
-/* A pack's catalogue of a domain, its bytes as given */
+/* A catalogue, its bytes as given, at a path; in a pack, of a domain */
+
+static void mo_put_at(FAR const char *path, FAR const uint8_t *mo,
+                      size_t size)
+{
+  FILE *f;
+
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(mo, 1, size, f), size);
+  fclose(f);
+}
 
 static void mo_put(FAR const char *lang, FAR const char *domain,
                    FAR const uint8_t *mo, size_t size)
 {
   char path[160];
-  FILE *f;
 
   snprintf(path, sizeof(path), "%s/%s/LC_MESSAGES/%s", g_dir, lang,
            domain);
-  f = fopen(path, "wb");
-  assert_non_null(f);
-  assert_int_equal(fwrite(mo, 1, size, f), size);
-  fclose(f);
+  mo_put_at(path, mo, size);
 }
 
 static void mo_write(FAR const char *lang, FAR const char *domain,
@@ -552,6 +575,70 @@ static void test_language_plurals(void **state)
 }
 
 /****************************************************************************
+ * Name: test_language_plural_used
+ *
+ * Description:
+ *   A plural is translated with pnut_language_ngettext(): a plural's form
+ *   from the pack, the English where the pack has none.  A pack keying a
+ *   plural of the code's as a singular is taken (no check of the pack can
+ *   know), but gettext, counting forms on from the entry's one string,
+ *   finds the next string in the file for a plural form: the English is
+ *   given where what gettext finds takes other arguments.
+ ****************************************************************************/
+
+static void test_language_plural_used(void **state)
+{
+  char path[PATH_MAX];
+  char cmd[PATH_MAX];
+  uint8_t mo[1024];
+
+  snprintf(cmd, sizeof(cmd), "mkdir -p %s/pl/LC_MESSAGES",
+           CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(system(cmd), 0);
+  snprintf(path, sizeof(path), "%s/pl/LC_MESSAGES/pnut-ui.mo",
+           CONFIG_LIBC_LOCALE_PATH);
+  unlink(path);
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, "pl"), 0);
+  assert_int_equal(pnut_language_apply(CONFIG_LIBC_LOCALE_PATH), 0);
+  textdomain("pnut-ui");
+
+  assert_string_equal(pnut_language_ngettext("%u app", "%u apps", 3),
+                      "%u apps");               /* No catalogue: English */
+
+  mo_put_at(path, mo, mo_build(mo, sizeof(mo), g_as_singular,
+                               sizeof(g_as_singular) /
+                               sizeof(g_as_singular[0])));
+  assert_int_equal(pnut_language_apply(CONFIG_LIBC_LOCALE_PATH), 0);
+
+  assert_string_equal(pnut_language_ngettext("%u app", "%u apps", 1),
+                      "%u aplikacja");
+  assert_string_equal(pnut_language_ngettext("%u app", "%u apps", 3),
+                      "%u aplikacje");
+  assert_string_equal(pnut_language_ngettext("%u app", "%u apps", 5),
+                      "%u aplikacji");
+  assert_string_equal(pnut_language_ngettext("%u bird", "%u birds", 5),
+                      "%u birds");
+
+  /* Keyed as a singular: its one string for the first form; for the
+   * others, gettext's next strings in the file, strings', and so the
+   * English
+   */
+
+  assert_string_equal(pnut_language_ngettext("%u new", "%u news", 1), "%u");
+  assert_string_equal(ngettext("%u new", "%u news", 3),
+                      "Otwieranie %s\xe2\x80\xa6");
+  assert_string_equal(ngettext("%u new", "%u news", 5),
+                      "Uruchom ponownie: %s");
+  assert_string_equal(pnut_language_ngettext("%u new", "%u news", 3),
+                      "%u news");
+  assert_string_equal(pnut_language_ngettext("%u new", "%u news", 5),
+                      "%u news");
+
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, NULL), 0);
+  unlink(path);
+}
+
+/****************************************************************************
  * Name: test_language_malformed
  *
  * Description:
@@ -624,6 +711,15 @@ static void test_language_malformed(void **state)
   mo_put("pl", "pnut-ui.mo", good, size - 1);       /* Cut short */
   refused();
 
+  /* Not ending in a NUL: a form gettext counts past an entry's strings
+   * (a plural keyed as a singular) would have no end in the file
+   */
+
+  memcpy(bad, good, size);
+  bad[size] = 'x';
+  mo_put("pl", "pnut-ui.mo", bad, size + 1);
+  refused();
+
   /* Out of order: gettext, searching in two halves, would not find this
    * header and would take two forms of a plural that has its one
    */
@@ -664,6 +760,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_language_misread, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_language_plurals, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_language_plural_used, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_language_malformed, setup,
                                     teardown),
