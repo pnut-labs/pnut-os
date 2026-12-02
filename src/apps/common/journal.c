@@ -895,6 +895,26 @@ int journal_plan_rewrite(FAR struct journal_s *j, journal_drop_t drop,
   return OK;
 }
 
+/****************************************************************************
+ * Name: journal_unrenamed
+ *
+ * Description:
+ *   A rename that failed.  On NuttX a rename removes the file it replaces
+ *   first (fs/vfs/fs_rename.c): with that gone, the new file, synced, is
+ *   the only copy, kept for journal_recover().  Else it goes.
+ *
+ ****************************************************************************/
+
+static void journal_unrenamed(FAR const char *temp, FAR const char *path)
+{
+  struct stat st;
+
+  if (stat(path, &st) == 0)
+    {
+      unlink(temp);
+    }
+}
+
 void journal_run(FAR struct journal_change_s *c)
 {
   off_t end;
@@ -906,7 +926,16 @@ void journal_run(FAR struct journal_change_s *c)
       return;
     }
 
+  /* A rewrite whose rename failed is put in place first: nothing writes
+   * over it, or makes a file beside it, until it is
+   */
+
   c->ret = c->create ? journal_mkdirs(c->path) : OK;
+  if (c->ret == OK)
+    {
+      c->ret = journal_recover(c->path);
+    }
+
   if (c->ret < 0)
     {
       return;
@@ -931,9 +960,9 @@ void journal_run(FAR struct journal_change_s *c)
       if (c->ret == OK && rename(c->temp, c->path) < 0)
         {
           c->ret = -errno;
+          journal_unrenamed(c->temp, c->path);
         }
-
-      if (c->ret < 0)
+      else if (c->ret < 0)
         {
           unlink(c->temp);
         }
@@ -945,8 +974,8 @@ void journal_run(FAR struct journal_change_s *c)
    * of the journal
    */
 
-  fd = open(c->path, O_WRONLY | O_CREAT | O_CLOEXEC |
-            (c->create ? O_TRUNC : 0), 0600);
+  fd = open(c->path, O_WRONLY | O_CLOEXEC |
+            (c->create ? O_CREAT | O_TRUNC : 0), 0600);
   if (fd < 0)
     {
       c->ret = -errno;
@@ -1123,6 +1152,11 @@ int journal_save(FAR const char *path, FAR const void *data, size_t len)
   strlcpy(temp, path, sizeof(temp));
   strlcat(temp, JOURNAL_TEMP, sizeof(temp));
   ret = journal_mkdirs(path);
+  if (ret == OK)
+    {
+      ret = journal_recover(path);    /* A save whose rename failed */
+    }
+
   if (ret < 0)
     {
       return ret;
@@ -1144,9 +1178,9 @@ int journal_save(FAR const char *path, FAR const void *data, size_t len)
   if (ret == OK && rename(temp, path) < 0)
     {
       ret = -errno;
+      journal_unrenamed(temp, path);
     }
-
-  if (ret < 0)
+  else if (ret < 0)
     {
       unlink(temp);
     }

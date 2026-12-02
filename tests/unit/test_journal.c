@@ -41,6 +41,9 @@
 
 #define J_MAX  5
 
+#define RENAME_OK     0
+#define RENAME_NUTTX  1           /* The name replaced goes, then ENOSPC */
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -51,6 +54,12 @@ struct jt_s
   char dir[64];
   char path[96];
 };
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static int g_rename;
 
 /****************************************************************************
  * Private Functions
@@ -80,6 +89,7 @@ static FAR struct jt_s *jt_new(void)
   FAR struct jt_s *t = calloc(1, sizeof(*t));
 
   assert_non_null(t);
+  g_rename = RENAME_OK;
   snprintf(t->dir, sizeof(t->dir), "/tmp/pnut-journal-%d", getpid());
   snprintf(t->path, sizeof(t->path), "%s/items", t->dir);
   jt_clean(t);
@@ -118,6 +128,15 @@ static uint64_t jt_add(FAR struct jt_s *t, FAR const char *title)
   assert_int_equal(journal_put(&t->j, &r), 0);
   assert_true(r.id != 0);
   return r.id;
+}
+
+static int jt_add_fails(FAR struct jt_s *t, FAR const char *title)
+{
+  pnut_reminder_t r;
+
+  memset(&r, 0, sizeof(r));
+  strlcpy(r.title, title, sizeof(r.title));
+  return journal_put(&t->j, &r);
 }
 
 static FAR const char *jt_title(FAR struct jt_s *t, uint64_t id)
@@ -606,6 +625,75 @@ static void test_journal_compact(void **state)
 }
 
 /****************************************************************************
+ * Name: test_journal_rename_fails
+ *
+ * Description:
+ *   A rewrite, or a whole file saved, whose rename fails after NuttX has
+ *   removed the old file: the new one is kept, the only copy, and nothing
+ *   writes over it or beside it until it is put in place.
+ *
+ ****************************************************************************/
+
+static void test_journal_rename_fails(void **state)
+{
+  FAR struct jt_s *t = jt_new();
+  char temp[160];
+  char list[128];
+  char buf[8];
+  int fd;
+
+  jt_add(t, "One");
+  jt_add(t, "Two");
+  jt_add(t, "Three");
+  snprintf(temp, sizeof(temp), "%s%s", t->path, JOURNAL_TEMP);
+
+  g_rename = RENAME_NUTTX;
+  assert_int_equal(journal_rewrite(&t->j, NULL, NULL), -ENOSPC);
+  assert_int_equal(jt_size(t->path), -1);
+  assert_true(jt_size(temp) > 0);
+
+  /* Still failing: an append neither makes a file beside it nor writes
+   * over it
+   */
+
+  assert_true(jt_add_fails(t, "Four") < 0);
+  assert_int_equal(jt_size(t->path), -1);
+  assert_true(jt_size(temp) > 0);
+
+  /* Room again: read back whole */
+
+  g_rename = RENAME_OK;
+  jt_reload(t);
+  assert_int_equal(t->j.n, 3);
+  assert_string_equal(jt_title(t, 1), "One");
+  assert_string_equal(jt_title(t, 3), "Three");
+  assert_int_equal(jt_size(temp), -1);
+
+  /* A whole file saved, as the lists are */
+
+  snprintf(list, sizeof(list), "%s/lists", t->dir);
+  snprintf(temp, sizeof(temp), "%s%s", list, JOURNAL_TEMP);
+  assert_int_equal(journal_save(list, "old", 3), 0);
+  g_rename = RENAME_NUTTX;
+  assert_int_equal(journal_save(list, "new", 3), -ENOSPC);
+  assert_int_equal(jt_size(list), -1);
+  assert_int_equal(jt_size(temp), 3);
+  assert_int_equal(journal_save(list, "newer", 5), -ENOSPC);
+  assert_int_equal(jt_size(temp), 3);
+
+  g_rename = RENAME_OK;
+  assert_int_equal(journal_recover(list), 0);
+  fd = open(list, O_RDONLY);
+  assert_true(fd >= 0);
+  assert_int_equal(read(fd, buf, sizeof(buf)), 3);
+  close(fd);
+  assert_memory_equal(buf, "new", 3);
+  unlink(list);
+
+  jt_free(t);
+}
+
+/****************************************************************************
  * Name: test_journal_skipped
  *
  * Description:
@@ -782,6 +870,23 @@ static void test_journal_dates(void **state)
  * Public Functions
  ****************************************************************************/
 
+/* rename() as the journal calls it, which g_rename makes fail: on NuttX
+ * the name a rename replaces is removed first, then the file system
+ * renames (fs/vfs/fs_rename.c), which a full flash can fail
+ */
+
+int rename(FAR const char *from, FAR const char *to)
+{
+  if (g_rename == RENAME_NUTTX)
+    {
+      unlink(to);
+      errno = ENOSPC;
+      return -1;
+    }
+
+  return renameat(AT_FDCWD, from, AT_FDCWD, to);
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -794,6 +899,7 @@ int main(void)
     cmocka_unit_test(test_journal_change),
     cmocka_unit_test(test_journal_batch),
     cmocka_unit_test(test_journal_compact),
+    cmocka_unit_test(test_journal_rename_fails),
     cmocka_unit_test(test_journal_skipped),
     cmocka_unit_test(test_journal_unread),
     cmocka_unit_test(test_journal_dates),
