@@ -42,8 +42,19 @@ int main(int argc, FAR char *argv[])
   struct pnut_loop_config_s config;
   struct haptics_config_s hconfig;
   FAR struct pnut_loop_s *loop;
-  static struct haptics_s haptics;
+  FAR struct haptics_s *haptics;
   int ret;
+
+  /* The module's state (5 KB) from the heap, in external memory: a static
+   * would keep it in the internal memory, the kernel's (#180)
+   */
+
+  haptics = calloc(1, sizeof(*haptics));
+  if (haptics == NULL)
+    {
+      fprintf(stderr, "pnut_media: no memory\n");
+      return EXIT_FAILURE;
+    }
 
   pnut_loop_defaults(&config);
   config.name    = "media";
@@ -55,6 +66,7 @@ int main(int argc, FAR char *argv[])
   if (ret < 0)
     {
       fprintf(stderr, "pnut_media: no loop: %d\n", ret);
+      free(haptics);
       return EXIT_FAILURE;
     }
 
@@ -66,14 +78,15 @@ int main(int argc, FAR char *argv[])
       hconfig.device = CONFIG_PNUT_HAPTICS_DEVICE;
     }
 
-  haptics_init(&haptics, &hconfig);
+  haptics_init(haptics, &hconfig);
 
-  ret = pnut_module_add(loop, &haptics.module);
+  ret = pnut_module_add(loop, &haptics->module);
   if (ret >= 0)
     {
       ret = pnut_loop_run(loop);
     }
 
   pnut_loop_destroy(loop);
+  free(haptics);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
