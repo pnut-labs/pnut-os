@@ -17,6 +17,7 @@
 
 #include <nuttx/config.h>
 
+#include <libintl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,6 +98,10 @@ int main(int argc, FAR char *argv[])
       free(input);
       return EXIT_FAILURE;
     }
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  textdomain(UI_DOMAIN);          /* Its catalogues' (RFC 0017) */
+#endif
 
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)

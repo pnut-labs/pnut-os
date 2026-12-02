@@ -138,7 +138,7 @@ static void pin_show_tries(FAR struct screen_s *s)
 
 static void pin_stage(FAR struct screen_s *s, uint8_t stage)
 {
-  static FAR const char * const heads[] =
+  FAR const char * const heads[] =
   {
     UI_T_SIM_PIN_HEAD, UI_T_SIM_PUK_HEAD, UI_T_SIM_NEW_PIN_HEAD, ""
   };

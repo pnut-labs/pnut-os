@@ -319,17 +319,52 @@ $(GEN)/.stamp: $(PROTOS) $(BUILD)/protos tools/protoc-gen-pnut tools/generate.sh
 # UI's with LVGL
 
 ifneq ($(TARGETTEST),y)
-test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp
-	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL)
+test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
+	  PACKS=$(PACKS)
 	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
+	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
+	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
+	  $(PYTHON) tools/i18n.py check po/$${d%%:*}/$$l.po $${d#*:} || \
+	    exit 1; \
+	done; done
 endif
+
+# Languages (RFC 0017, #88): English is the strings' own; each other
+# language's catalogues are po/<domain>/<language>.po, a domain's from its
+# sources.  `make po` writes in the strings marked since; `make packs`
+# builds the packs, build/packs/<language>/ (its name, and
+# LC_MESSAGES/<domain>.mo), copied into the device's slot from outside.
+
+I18N_DOMAINS := pnut-ui:src/ui org.pnut.messages:src/apps/messages
+I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
+PACKS        := $(BUILD)/packs
+
+.PHONY: po packs
+po:
+	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
+	  mkdir -p po/$${d%%:*}; \
+	  $(PYTHON) tools/i18n.py update po/$${d%%:*}/$$l.po $${d#*:} || \
+	    exit 1; \
+	done; done
+
+packs:
+	@for l in $(I18N_LANGS); do \
+	  mkdir -p $(PACKS)/$$l/LC_MESSAGES; \
+	  sed -n "s/^$$l //p" po/languages > $(PACKS)/$$l/name; \
+	  for d in $(I18N_DOMAINS); do \
+	    $(PYTHON) tools/i18n.py compile po/$${d%%:*}/$$l.po \
+	      $(PACKS)/$$l/LC_MESSAGES/$${d%%:*}.mo || exit 1; \
+	  done; \
+	done
 
 # The system UI's screens as its tests draw them, kept as the images in
 # tests/screens that `make test` compares them with: after looking at them
 
 .PHONY: screens
-screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp
-	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) screens
+screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
+	  PACKS=$(PACKS) screens
 	$(PYTHON) tools/screens.py update $(BUILD)/unit/screens tests/screens
 
 # Style: NuttX's nxstyle on every C file of pnut-os, submodules apart

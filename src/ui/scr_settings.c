@@ -7,7 +7,8 @@
  ****************************************************************************/
 
 /* Settings (Proto-Settings): what works so far, Wi-Fi and Cellular, each
- * with its one-line state from the topics.
+ * with its one-line state from the topics, and Language with the one in
+ * use.
  */
 
 /****************************************************************************
@@ -28,6 +29,7 @@
 
 #define SETTINGS_WIFI  1
 #define SETTINGS_CELL  2
+#define SETTINGS_LANG  3
 
 /****************************************************************************
  * Private Types
@@ -38,6 +40,7 @@ struct settings_scr_s
   struct list_s list;
   FAR lv_obj_t *wifi;
   FAR lv_obj_t *cell;
+  FAR lv_obj_t *lang;
 };
 
 /****************************************************************************
@@ -83,11 +86,16 @@ static void settings_open(FAR struct screen_s *s)
     {
       ui_push(s->ui, &g_scr_cell, NULL);
     }
+  else if (st->list.focus == st->lang)
+    {
+      ui_push(s->ui, &g_scr_language, NULL);
+    }
 }
 
 static void settings_build(FAR struct screen_s *s)
 {
   FAR struct settings_scr_s *st = s->state;
+  char name[PNUT_LANGUAGE_NAME_MAX];
 
   ui_header(s, UI_ICON_SETTINGS, UI_T_SETTINGS);
   list_init(&st->list, s->root);
@@ -95,8 +103,12 @@ static void settings_build(FAR struct screen_s *s)
                        UI_T_UNKNOWN);
   st->cell = block_row(st->list.box, SETTINGS_CELL, NULL, UI_T_CELLULAR,
                        UI_T_UNKNOWN);
+  ui_language_name(s->ui, name, sizeof(name));
+  st->lang = block_row(st->list.box, SETTINGS_LANG, NULL, UI_T_LANGUAGE,
+                       name);
   block_row_chevron(st->wifi);
   block_row_chevron(st->cell);
+  block_row_chevron(st->lang);
   block_softkeys(s->root, "", UI_T_OPEN, UI_T_BACK);
   settings_status(s, STATUS_WIFI | STATUS_TEL);
   list_move(&st->list, 1);

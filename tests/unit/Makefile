@@ -118,7 +118,8 @@ LVGL_LIB    := $(BUILD)/lib$(LVGL_NAME).a
 
 SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_app $(BUILD)/test_ui_life \
-                $(BUILD)/test_ui_conv \
+                $(BUILD)/test_ui_conv $(BUILD)/test_ui_lang \
+                $(BUILD)/test_ui_langs \
                 $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin
 
 run: $(TESTS)
@@ -132,9 +133,22 @@ screens: $(SCREEN_TESTS)
 
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
                     $(LVGL_LIB) | $(BUILD)/inc/lvgl
-	$(CC) $(CFLAGS) $(LVGL_CFLAGS) -I$(UI) -I$(UIGEN) \
-	  -DSCREENS_DIR=\"$(BUILD)/screens\" -o $@ $< $(SRCS) $(UI_SRCS) \
-	  $(LVGL_LIB) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) -I$(UI) -I$(UIGEN) \
+	  -DSCREENS_DIR=\"$(BUILD)/screens\" -o $@ $< $(TEST_SRCS) $(SRCS) \
+	  $(UI_SRCS) $(LVGL_LIB) $(LDLIBS)
+
+# The system UI in the packs' languages (#88): gettext on, as on the
+# device, its slot a folder of the build holding links to the packs that
+# the top-level Makefile builds (make packs), read by a gettext of the
+# tests' own
+
+PACKS ?= $(ROOT)/build/packs
+
+$(BUILD)/test_ui_langs: fake_gettext.c
+$(BUILD)/test_ui_langs: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
+  -DPACKS_DIR=\"$(PACKS)\"
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

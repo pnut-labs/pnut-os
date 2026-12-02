@@ -66,6 +66,8 @@ static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_show;     /* The last Show */
 static int g_shows;
 static int g_sheets;                      /* Of them, sheets */
+static uint32_t g_count = 9;              /* Each conversation's messages */
+static char g_detail[160];                /* The last sheet's detail */
 static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
 static int g_nupdates;
 static pnut_ui_rows_request_t g_rows;
@@ -146,6 +148,7 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
   if (in->sheet)
     {
       g_sheets++;
+      strlcpy(g_detail, in->content.confirm.detail, sizeof(g_detail));
     }
 
   g_show = *in;
@@ -235,7 +238,7 @@ static void msgs_convs(FAR struct pnut_messages_server_s *server,
       c->id = n;
       strcpy(c->transport, "sms");
       fake_peer(n, c->peer, sizeof(c->peer));
-      c->count = 9;
+      c->count = g_count;
       c->unread = g_unread;
       snprintf(c->latest, sizeof(c->latest), "Message %d", n * 100 + 9);
       c->stored = NOW - (g_nconvs - n) * 3600;
@@ -732,12 +735,31 @@ static void test_msgapp_delete(void **state)
 
   run(steps, 6);
   assert_int_equal(g_sheets, 2);
+  assert_string_equal(g_detail,
+                      "All 9 messages are removed from this phone.");
   assert_int_equal(g_deletes_cancelled, 0);
   assert_int_equal(g_deletes, 1);
   assert_int_equal(g_delete.conversation, 9);
   assert_int_equal(g_delete.message, 0);
   assert_true(g_shows > g_shows_before);  /* The inbox again */
   assert_int_equal(g_show.screen, MSGAPP_INBOX);
+}
+
+/* One message: its own words (a plural, #88) */
+
+static void test_msgapp_delete_one(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, delete_second },
+    { 400, NULL },
+  };
+
+  g_count = 1;
+  run(steps, 2);
+  g_count = 9;
+  assert_int_equal(g_sheets, 1);
+  assert_string_equal(g_detail, "1 message is removed from this phone.");
 }
 
 static void remove_message(void)
@@ -908,6 +930,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_msgapp_thread, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_delete, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_delete_one, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_remove, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_back, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_resumed, setup, teardown),

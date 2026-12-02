@@ -41,7 +41,7 @@
 
 #define MENU_GRID_H  (320 - BLOCK_HEADER_H - BLOCK_PAGES_H - BLOCK_FOOTER_H)
 #define MENU_PAD     3
-#define MENU_TILE_W  76
+#define MENU_TILE_W  BLOCK_TILE_W
 #define MENU_TILE_H  50
 
 /****************************************************************************
@@ -94,7 +94,8 @@ static void menu_page(FAR struct screen_s *s)
         }
 
       app = &m->folder->apps[first + i];
-      m->tiles[i] = block_tile(m->grid, first + i, app->icon, app->name);
+      m->tiles[i] = block_tile(m->grid, first + i, app->icon,
+                               _(app->name));
       lv_obj_set_pos(m->tiles[i],
                      MENU_PAD + (i % MENU_COLS) * (MENU_TILE_W + 2),
                      MENU_PAD + (i / MENU_COLS) * (MENU_TILE_H + 2));
@@ -113,7 +114,8 @@ static void menu_page(FAR struct screen_s *s)
   lv_obj_set_pos(m->foot, 0, BLOCK_HEADER_H + MENU_GRID_H);
   lv_obj_set_size(m->foot, 240, BLOCK_PAGES_H);
   block_rule(m->foot, 0, 0, 240, true);
-  snprintf(text, sizeof(text), UI_T_FOLDER_APPS, m->folder->count);
+  snprintf(text, sizeof(text), UI_T_FOLDER_APPS(m->folder->count),
+           m->folder->count);
   label = lv_label_create(m->foot);
   theme_label(label, &g_ui_mono_bold_10);
   lv_label_set_text(label, text);
@@ -165,7 +167,7 @@ static void menu_build(FAR struct screen_s *s)
   FAR struct menu_s *m = s->state;
 
   m->folder = s->arg != NULL ? s->arg : &g_ui_menu;
-  ui_header(s, m->folder->icon, m->folder->name);
+  ui_header(s, m->folder->icon, _(m->folder->name));
   block_softkeys(s->root, "", UI_T_OPEN, UI_T_BACK);
   page_grid(&m->page, m->folder->count, MENU_COLS, MENU_ROWS);
   menu_page(s);

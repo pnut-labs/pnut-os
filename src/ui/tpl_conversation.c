@@ -754,5 +754,5 @@ const struct app_tpl_s g_tpl_conversation =
   conv_update,
   NULL,
   conv_leave,
-  UI_T_SEND
+  N_("Send")                      /* Translated where drawn */
 };

@@ -691,7 +691,7 @@ static void wifi_forget_chosen(FAR struct screen_s *s, int index)
 
 static void wifi_chosen(FAR struct screen_s *s, int index)
 {
-  static FAR const char * const confirm[2] =
+  FAR const char * const confirm[2] =
   {
     UI_T_FORGET_YES, UI_T_KEEP
   };
@@ -733,7 +733,7 @@ static void wifi_chosen(FAR struct screen_s *s, int index)
 
 static void wifi_options(FAR struct screen_s *s, bool all)
 {
-  static FAR const char * const names[3] =
+  FAR const char * const names[3] =
   {
     UI_T_SCAN_AGAIN, UI_T_LEAVE, UI_T_FORGET
   };

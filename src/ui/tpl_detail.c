@@ -172,5 +172,5 @@ const struct app_tpl_s g_tpl_detail =
   NULL,
   NULL,
   NULL,
-  UI_T_OPEN
+  N_("Open")                      /* Translated where drawn */
 };

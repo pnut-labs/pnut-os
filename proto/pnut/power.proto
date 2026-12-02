@@ -3,13 +3,31 @@
 
 // Power, a module of the system program: the battery as the system UI
 // shows it, on the battery topic, published at Power's first reading and
-// then only when the level or charging changes.
+// then only when the level or charging changes; and the device's restart
+// (RFC 0007).
 
 syntax = "proto3";
 
 package pnut;
 
 import "pnut/options.proto";
+
+service Power {
+  option (pnut.iface) = 15;
+
+  // Restart the device (RFC 0037: a change of language).  Only the system
+  // UI may.  Answered at once; then the other programs stop, as for a
+  // power-off, and the device restarts.
+  rpc Restart (PowerRestartRequest) returns (PowerReply) {
+    option (pnut.method) = 1;
+  }
+}
+
+message PowerRestartRequest {
+}
+
+message PowerReply {
+}
 
 // The battery, on the battery topic (RFC 0005), for the system UI
 message BatteryInfo {

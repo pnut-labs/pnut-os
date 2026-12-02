@@ -175,6 +175,53 @@ static void test_blocks_same_text(void **state)
   lv_deinit();
 }
 
+/* A tile's name fits its tile, focused or not, in the largest font it
+ * fits in (#88: "Wiadomości", "Przypomnienia" in Polish); a short one
+ * keeps the regular and the bold 12; one too long even in 11 is cut on
+ * one line (LVGL's ellipsis)
+ */
+
+static FAR const lv_font_t *name_font(FAR lv_obj_t *tile)
+{
+  return lv_obj_get_style_text_font(lv_obj_get_child(tile, 1), 0);
+}
+
+static int32_t width_in(FAR const char *text, FAR lv_obj_t *tile)
+{
+  return lv_text_get_width(text, strlen(text), name_font(tile), 0);
+}
+
+static void test_blocks_tile_fits(void **state)
+{
+  static const char pl_messages[] = "Wiadomo\xc5\x9b" "ci";
+  static const char pl_reminders[] = "Przypomnienia";
+
+  lv_obj_t *scr = start();
+  lv_obj_t *tile;
+
+  tile = block_tile(scr, 1, UI_ICON_PHONE, "Phone");
+  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
+  block_focus(tile, true);
+  assert_ptr_equal(name_font(tile), &g_ui_sans_bold_12);
+
+  tile = block_tile(scr, 2, UI_ICON_PHONE, pl_messages);
+  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
+  block_focus(tile, true);
+  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
+  assert_true(width_in(pl_messages, tile) <= BLOCK_TILE_TEXT_W);
+
+  tile = block_tile(scr, 3, UI_ICON_PHONE, pl_reminders);
+  lv_obj_set_size(tile, BLOCK_TILE_W, 50);
+  assert_ptr_equal(name_font(tile), &g_ui_sans_11);
+  block_focus(tile, true);
+  block_focus(tile, false);
+  block_focus(tile, true);
+  assert_ptr_equal(name_font(tile), &g_ui_sans_11);
+  lv_obj_update_layout(scr);
+  assert_int_equal(lv_obj_get_height(lv_obj_get_child(tile, 1)),
+                   lv_font_get_line_height(&g_ui_sans_11));
+}
+
 static void test_blocks_softkeys_tapped(void **state)
 {
   lv_obj_t *scr = start();
@@ -529,6 +576,7 @@ int main(void)
     cmocka_unit_test(test_blocks_app_row),
     cmocka_unit_test(test_blocks_list),
     cmocka_unit_test(test_blocks_softkeys_tapped),
+    cmocka_unit_test(test_blocks_tile_fits),
   };
 
   return cmocka_run_group_tests_name("ui_blocks", tests, NULL, NULL);

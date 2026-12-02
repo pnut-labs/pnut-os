@@ -148,8 +148,8 @@ static void stopped_build(FAR struct screen_s *s)
   FAR const struct ui_app_s *a = s->arg;
   FAR char *heading = s->ui->texts[0];
 
-  ui_header(s, a->icon, a->name);
-  snprintf(heading, UI_TEXT_MAX, UI_T_STOPPED, a->name);
+  ui_header(s, a->icon, _(a->name));
+  snprintf(heading, UI_TEXT_MAX, UI_T_STOPPED, _(a->name));
   opening_parts(s, s->state, heading, UI_T_TRY_AGAIN_Q);
   block_softkeys(s->root, UI_T_TRY_AGAIN, "", UI_T_CANCEL);
 }
@@ -192,8 +192,8 @@ static void failed_build(FAR struct screen_s *s)
   FAR const struct failed_s *f = s->arg;
   FAR char *heading = s->ui->texts[0];
 
-  ui_header(s, f->icon, f->name);
-  snprintf(heading, UI_TEXT_MAX, UI_T_OPEN_FAILED, f->name);
+  ui_header(s, f->icon, _(f->name));
+  snprintf(heading, UI_TEXT_MAX, UI_T_OPEN_FAILED, _(f->name));
   opening_parts(s, s->state, heading, "");
   block_softkeys(s->root, "", "", UI_T_CLOSE);
   lv_obj_add_flag(s->root, LV_OBJ_FLAG_CLICKABLE);

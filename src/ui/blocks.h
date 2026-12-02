@@ -33,6 +33,8 @@
 #define BLOCK_FOOTER_H   32
 #define BLOCK_PAGES_H    30
 #define BLOCK_ROW_H      40
+#define BLOCK_TILE_W     76       /* A tile's, and its name's at most */
+#define BLOCK_TILE_TEXT_W (BLOCK_TILE_W - 4)
 #define BLOCK_HEADING_H  20
 #define BLOCK_LEAD_W     24      /* A row's lead: an icon, or initials */
 
@@ -165,6 +167,7 @@ void block_row_set(FAR lv_obj_t *row, FAR const char *title,
                    FAR const char *detail);
 void block_row_set_value(FAR lv_obj_t *row, FAR const char *value);
 void block_row_chevron(FAR lv_obj_t *row);  /* The value: an arrow */
+
 FAR lv_obj_t *block_row_title(FAR lv_obj_t *row);
 FAR const char *block_row_value(FAR lv_obj_t *row);
 

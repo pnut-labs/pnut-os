@@ -27,6 +27,7 @@
 #  define FAR
 #  define CODE
 #  define printf_like(a, b) __attribute__((format(printf, a, b)))
+#  define format_like(a)    __attribute__((__format_arg__(a)))
 #endif
 
 #ifndef OK
