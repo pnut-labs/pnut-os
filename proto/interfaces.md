@@ -21,6 +21,7 @@ Every interface has a number, given in its `.proto` file with
 | 13 | `pnut.Motion`, the motion sensors (RFC 0036) | `proto/pnut/motion.proto` |
 | 14 | `pnut.Ui`, the system UI's interface for apps (RFC 0037) | `proto/pnut/ui.proto` |
 | 17 | `pnut.Alarms`, Time's alarms for apps (RFC 0007, RFC 0037; before their RFC) | `proto/pnut/alarms.proto` |
+| 18 | `pnut.Contacts`, the address book and the call history (RFC 0038) | `proto/pnut/contacts.proto` |
 | 65000 | `pnut.test.Echo`, libpnut's tests | `tests/proto/pnut/test/echo.proto` |
 
 Numbers from 65000 are for tests.

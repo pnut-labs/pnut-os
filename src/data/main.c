@@ -19,6 +19,7 @@
 #include <pnut/loop.h>
 #include <pnut/module.h>
 
+#include "contacts.h"
 #include "messages.h"
 #include "storage.h"
 
@@ -35,8 +36,8 @@
  * Public Functions
  ****************************************************************************/
 
-/* The data program (RFC 0007): Messages, and Storage's first part; later
- * Contacts and Packages.  It starts once the system program is ready.
+/* The data program (RFC 0007): Messages, Storage's first part, and
+ * Contacts; later Packages.  It starts once the system program is ready.
  */
 
 int main(int argc, FAR char *argv[])
@@ -44,6 +45,8 @@ int main(int argc, FAR char *argv[])
   struct pnut_loop_config_s config;
   struct messages_config_s mconfig;
   struct storage_config_s sconfig;
+  struct contacts_config_s cconfig;
+  FAR struct contacts_s *contacts;
   FAR struct messages_s *messages;
   FAR struct storage_s *storage;
   FAR struct pnut_loop_s *loop;
@@ -53,11 +56,13 @@ int main(int argc, FAR char *argv[])
 
   messages = calloc(1, sizeof(*messages));
   storage  = calloc(1, sizeof(*storage));
-  if (messages == NULL || storage == NULL)
+  contacts = calloc(1, sizeof(*contacts));
+  if (messages == NULL || storage == NULL || contacts == NULL)
     {
       fprintf(stderr, "pnut_data: no memory\n");
       free(messages);
       free(storage);
+      free(contacts);
       return EXIT_FAILURE;
     }
 
@@ -66,12 +71,20 @@ int main(int argc, FAR char *argv[])
   config.levels    = true;
   config.stacksize = CONFIG_PNUT_DATA_WORKER_STACKSIZE;
 
+  /* Contacts' own: its listener, its Service states client and the time
+   * topic, and its callers' connections (the system UI, Phone, Messages,
+   * the shell) beside Messages'
+   */
+
+  config.fds       = CONFIG_PNUT_LIB_FDS + 8;
+
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
     {
       fprintf(stderr, "pnut_data: no loop: %d\n", ret);
       free(messages);
       free(storage);
+      free(contacts);
       return EXIT_FAILURE;
     }
 
@@ -87,10 +100,23 @@ int main(int argc, FAR char *argv[])
   sconfig.media = CONFIG_PNUT_STORAGE_MEDIA;
   storage_init(storage, &sconfig);
 
+  /* No missed call told yet: Notifications posts it once it exists */
+
+  memset(&cconfig, 0, sizeof(cconfig));
+  cconfig.dir      = CONFIG_PNUT_CONTACTS_DIR;
+  cconfig.country  = CONFIG_PNUT_CONTACTS_COUNTRY;
+  cconfig.services = DATA_SERVICES;
+  contacts_init(contacts, &cconfig);
+
   ret = pnut_module_add(loop, &messages->module);
   if (ret >= 0)
     {
       ret = pnut_module_add(loop, &storage->module);
+    }
+
+  if (ret >= 0)
+    {
+      ret = pnut_module_add(loop, &contacts->module);
     }
 
   if (ret >= 0)
@@ -100,7 +126,9 @@ int main(int argc, FAR char *argv[])
 
   pnut_loop_destroy(loop);
   messages_deinit(messages);
+  contacts_deinit(contacts);
   free(messages);
   free(storage);
+  free(contacts);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
