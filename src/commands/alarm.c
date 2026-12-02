@@ -192,6 +192,12 @@ static void alarm_print(FAR const pnut_alarm_t *a)
       printf(" snoozed until %s", next);
     }
 
+  if (a->missed)
+    {
+      alarm_utc(a->due, next, sizeof(next));
+      printf(" missed %s", next);
+    }
+
   printf(" \"%s\"\n", a->label);
 }
 

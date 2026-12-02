@@ -10,8 +10,9 @@
  * as the computer's does from a made-up start and steps when the test
  * says: who may do what, an alarm that rings on its timer with Haptics'
  * alarm effect (a fake Haptics) and is stopped and snoozed, the timer
- * armed again when Time tells of a step, and the file across a restart
- * with the late window.  The apps and labels are made up.
+ * armed again when Time tells of a step, the file across a restart with
+ * the late window, and the program's poster told of each event.  The
+ * apps and labels are made up.
  */
 
 /****************************************************************************
@@ -97,6 +98,13 @@ struct alarm_test_s
   pnut_alarm_event_t events[EVENTS];
   int effects;                    /* Haptics' alarm effects asked */
   int stops;                      /* Haptics' alarm stops asked */
+
+  /* What the program's poster was told, and a time for the alarms set */
+
+  int told;
+  uint8_t told_what[EVENTS];
+  pnut_alarm_t told_alarms[EVENTS];
+  int64_t at;
 
   alarm_step_t steps;
   int step;
@@ -206,6 +214,19 @@ static void test_event(FAR struct pnut_alarm_event_reader_s *reader,
 
   assert_true(t->nevents < EVENTS);
   t->events[t->nevents++] = *msg;
+}
+
+/* The program's poster, told of each event as it happens */
+
+static void test_told(FAR void *arg, FAR const pnut_alarm_t *alarm,
+                      uint8_t what, int64_t due)
+{
+  FAR struct alarm_test_s *t = arg;
+
+  assert_true(t->told < EVENTS);
+  t->told_what[t->told]   = what;
+  t->told_alarms[t->told] = *alarm;
+  t->told++;
 }
 
 /* The fake Haptics */
@@ -325,6 +346,19 @@ static void test_snooze(FAR struct alarm_test_s *t, FAR const char *app,
                    0);
 }
 
+/* A notify alarm of the caller's own, at an instant */
+
+static void test_notify(FAR struct alarm_test_s *t, uint32_t id,
+                        int64_t at)
+{
+  pnut_alarm_t a = test_alarm("", id);
+
+  a.kind = PNUT_ALARM_KIND_NOTIFY;
+  a.at   = at;
+  strlcpy(a.channel, "reminders", sizeof(a.channel));
+  test_set(t, &a);
+}
+
 /* The last event, if it is what */
 
 static bool test_saw(FAR struct alarm_test_s *t, int what, uint32_t id)
@@ -421,6 +455,8 @@ static void test_run(FAR struct alarm_test_s *t, alarm_step_t steps,
   aconfig.shells   = "nsh adbd";
   aconfig.gettime  = test_gettime;
   aconfig.clock    = t;
+  aconfig.event    = test_told;
+  aconfig.event_arg = t;
   assert_int_equal(alarms_init(&t->alarms, &aconfig), 0);
   assert_int_equal(pnut_module_add(t->loop, &t->alarms.module), 0);
 
@@ -829,6 +865,107 @@ static void test_alarms_restart(FAR void **state)
   alarm_test_free(t);
 }
 
+/* Six notify alarms due at once: the program's poster is told of each,
+ * with its channel, as it goes off, though the topic keeps four; gone
+ * off, they are not in List.  After a restart, those that came due while
+ * the program was not running are told as it starts.
+ */
+
+static bool test_told_steps(FAR struct alarm_test_s *t)
+{
+  int i;
+
+  if (t->step > 0 && t->step != 6)
+    {
+      assert_int_equal(t->status, PNUT_STATUS_OK);
+    }
+
+  if (t->step < 6)
+    {
+      if (t->step == 0)
+        {
+          t->at = test_now(t, NULL) + 3;
+        }
+
+      test_notify(t, t->step + 1, t->at);
+      return true;
+    }
+
+  switch (t->step)
+    {
+      case 6:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->told < 6)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->told, 6);
+        for (i = 0; i < 6; i++)
+          {
+            assert_int_equal(t->told_what[i], PNUT_ALARM_EVENT_WHAT_DUE);
+            assert_int_equal(t->told_alarms[i].id, i + 1);
+            assert_string_equal(t->told_alarms[i].app, CAL);
+            assert_int_equal(t->told_alarms[i].kind,
+                             PNUT_ALARM_KIND_NOTIFY);
+            assert_string_equal(t->told_alarms[i].channel, "reminders");
+            assert_int_equal(t->told_alarms[i].due, t->at);
+          }
+
+        test_list(t, "");
+        return true;
+
+      case 7:
+        assert_int_equal(t->page.alarms_count, 0);
+
+        /* Two more, in ten minutes */
+
+        t->at = test_now(t, NULL) + 600;
+        test_notify(t, 7, t->at);
+        return true;
+
+      case 8:
+        test_notify(t, 8, t->at);
+        return true;
+
+      case 9:
+        return true;
+    }
+
+  return false;
+}
+
+static bool test_told_after_steps(FAR struct alarm_test_s *t)
+{
+  if (t->told < 2)
+    {
+      return false;
+    }
+
+  assert_int_equal(t->told, 2);
+  assert_int_equal(t->told_what[0], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(t->told_alarms[0].id, 7);
+  assert_int_equal(t->told_what[1], PNUT_ALARM_EVENT_WHAT_DUE);
+  assert_int_equal(t->told_alarms[1].id, 8);
+  assert_int_equal(t->told_alarms[1].due, t->at);
+  return true;
+}
+
+static void test_alarms_told(FAR void **state)
+{
+  FAR struct alarm_test_s *t = alarm_test_new();
+
+  t->program = CAL;
+  test_run(t, test_told_steps, 10);
+
+  /* Off for eleven minutes */
+
+  t->offset += 660;
+  t->told    = 0;
+  test_run(t, test_told_after_steps, 1);
+  alarm_test_free(t);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -840,6 +977,7 @@ int main(void)
     cmocka_unit_test(test_alarms_access),
     cmocka_unit_test(test_alarms_ring),
     cmocka_unit_test(test_alarms_restart),
+    cmocka_unit_test(test_alarms_told),
   };
 
   return cmocka_run_group_tests_name("alarms", tests, NULL, NULL);

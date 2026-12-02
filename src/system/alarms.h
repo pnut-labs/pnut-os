@@ -53,9 +53,10 @@ typedef CODE int (*alarms_who_t)(FAR void *arg, pid_t pid,
  * one timer for the nearest, armed two minutes early, then to the second,
  * and again whenever Time tells of a step of the clock or a change of the
  * zone (alarms_clock()); each going off, snoozing, stopping or missed on
- * the alarm topic; Haptics' alarm effect while one rings.  Posting a
- * notify alarm's notification, and the ringing screen, come later: the
- * topic carries them meanwhile.
+ * the alarm topic, and told to the program's poster first; Haptics' alarm
+ * effect while one rings.  The poster, of a notify alarm's notification,
+ * comes with Notifications, and the ringing screen, the topic's reader,
+ * later.
  */
 
 struct alarms_config_s
@@ -81,6 +82,17 @@ struct alarms_config_s
   CODE int (*gettime)(FAR void *arg, FAR struct timespec *ts);
   CODE FAR const struct pnut_tz_s *(*zone)(FAR void *arg);
   FAR void *clock;
+
+  /* Told of each event as it happens, before the alarm topic, with the
+   * alarm's record as it was then, valid during the call only: the
+   * program's poster of a notify alarm's notification and of "Missed
+   * alarm".  The topic may miss events, and a notify alarm is gone from
+   * List once it went off, so no reader of the topic can be the poster.
+   * It must not call the alarms back.  NULL: nobody.
+   */
+
+  alarms_event_t event;
+  FAR void *event_arg;
 };
 
 /* The file's write, on a worker: the content encoded on the loop */

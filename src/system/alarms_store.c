@@ -37,12 +37,23 @@
 
 /****************************************************************************
  * Name: alarms_tell
+ *
+ * Description:
+ *   Say what happened to an alarm, and keep in its record whether it was
+ *   missed as it last went off, for List.
+ *
  ****************************************************************************/
 
 static void alarms_tell(FAR struct alarms_store_s *store,
-                        FAR const pnut_alarm_t *alarm, uint8_t what,
+                        FAR pnut_alarm_t *alarm, uint8_t what,
                         int64_t due)
 {
+  if (what == PNUT_ALARM_EVENT_WHAT_DUE ||
+      what == PNUT_ALARM_EVENT_WHAT_MISSED)
+    {
+      alarm->missed = what == PNUT_ALARM_EVENT_WHAT_MISSED;
+    }
+
   if (store->event != NULL)
     {
       store->event(store->arg, alarm, what, due);
@@ -487,6 +498,7 @@ int alarms_put(FAR struct alarms_store_s *store,
   copy.until   = 0;
   copy.snoozed = 0;
   copy.due     = 0;
+  copy.missed  = false;
   if (copy.on)
     {
       copy.next = alarms_next(&copy, tz, now);
@@ -757,19 +769,21 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
         }
 
       /* A wall time that went off by a clock ahead comes again, on again
-       * if it was once: its first time after it went off, which may have
-       * passed by now.  Another not yet come: as the zone now has it,
-       * after it last went off and the late window, so that a time it
-       * went off for comes no more.  One passed by a step goes off late
-       * (alarms_due()).
+       * if it was once, and not missed: its first time after it went off,
+       * which may have passed by now.  Another not yet come: as the zone
+       * now has it, after it last went off and the late window, so that a
+       * time it went off for comes no more.  One passed by a step goes off
+       * late (alarms_due()).
        */
 
       if (alarms_owed(alarm, tz))
         {
           next = alarms_next(alarm, tz, alarm->rang + ALARMS_LATE);
-          if (next != 0 && (!alarm->on || next != alarm->next))
+          if (next != 0 && (!alarm->on || alarm->missed ||
+                            next != alarm->next))
             {
               alarm->on      = true;
+              alarm->missed  = false;
               alarm->next    = next;
               store->changed = true;
             }

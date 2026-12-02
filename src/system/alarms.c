@@ -119,8 +119,8 @@ static FAR const struct pnut_tz_s *alarms_zone(FAR struct alarms_s *alarms)
  * Name: alarms_event
  *
  * Description:
- *   The store's word: on the alarm topic.  Names and ids only in the log;
- *   the label, the owner's text, at debug.
+ *   The store's word: to the program's poster, then on the alarm topic.
+ *   Names and ids only in the log; the label, the owner's text, at debug.
  *
  ****************************************************************************/
 
@@ -137,6 +137,11 @@ static void alarms_event(FAR void *arg, FAR const pnut_alarm_t *alarm,
            g_alarms_whats[what] : "?");
   pnut_log(&alarms->module, PNUT_LOG_DEBUG, "%s %" PRIu32 ": \"%s\"",
            alarm->app, alarm->id, alarm->label);
+
+  if (alarms->config.event != NULL)
+    {
+      alarms->config.event(alarms->config.event_arg, alarm, what, due);
+    }
 
   if (alarms->events == NULL)
     {

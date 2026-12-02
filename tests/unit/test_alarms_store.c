@@ -8,8 +8,9 @@
 
 /* Time's alarms' records (alarms_store.c), without a loop: when each goes
  * off, the timer's waits, a step of the clock and a change of the zone,
- * the late window, the ring's end, an app's limit, and the file.  The
- * apps and labels are made up.
+ * a clock put back, the late window, the ring's end, what List tells of
+ * one missed, an app's limit, and the file.  The apps and labels are
+ * made up.
  */
 
 /****************************************************************************
@@ -895,6 +896,7 @@ static void test_alarms_put_back(FAR void **state)
   assert_int_equal(alarms_find(&store, CLOCK, 1)->next,
                    sat7 + 2 * 86400);
   assert_false(alarms_find(&store, CLOCK, 2)->on);
+  assert_true(alarms_find(&store, CLOCK, 2)->missed);
   assert_false(alarms_find(&store, CLOCK, 3)->on);
   assert_true(alarms_find(&store, CLOCK, 4)->ringing);
 
@@ -906,6 +908,7 @@ static void test_alarms_put_back(FAR void **state)
   assert_int_equal(s.count, 4);
   assert_int_equal(alarms_find(&store, CLOCK, 1)->next, sat7);
   assert_true(alarms_find(&store, CLOCK, 2)->on);
+  assert_false(alarms_find(&store, CLOCK, 2)->missed);
   assert_int_equal(alarms_find(&store, CLOCK, 2)->next, sat7);
   assert_true(alarms_find(&store, CLOCK, 3)->on);
   assert_int_equal(alarms_find(&store, CLOCK, 3)->next, sat7 + 7200);
@@ -992,6 +995,76 @@ static void test_alarms_set_ahead(FAR void **state)
   alarms_store_deinit(&store);
 }
 
+/* What List tells of an alarm after it went off: the time it went off
+ * for, and whether it was missed, late or unanswered, or stopped.  Going
+ * off on time again, or set again, it is not missed any more.
+ */
+
+static void test_alarms_missed(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  FAR pnut_alarm_t *p;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  /* 13:00 rings and is stopped; 12:40 daily goes off 20 minutes late;
+   * 13:05 rings 10 minutes unanswered, with no snooze
+   */
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 2, 12 * 60 + 40, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 3, 13 * 60 + 5, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+
+  alarms_due(&store, &utc, T0 + 3600);
+  assert_int_equal(alarms_stop(&store, CLOCK, 1), 1);
+  p = alarms_find(&store, CLOCK, 1);
+  assert_false(p->on);
+  assert_false(p->missed);
+  assert_int_equal(p->due, T0 + 3600);
+
+  p = alarms_find(&store, CLOCK, 2);
+  assert_true(p->missed);
+  assert_int_equal(p->due, T0 + 2400);
+  assert_int_equal(p->next, T0 + 2400 + 86400);
+
+  alarms_due(&store, &utc, T0 + 3900);
+  assert_true(alarms_find(&store, CLOCK, 3)->ringing);
+  assert_false(alarms_find(&store, CLOCK, 3)->missed);
+  alarms_due(&store, &utc, T0 + 3900 + ALARMS_RING);
+  p = alarms_find(&store, CLOCK, 3);
+  assert_int_equal(s.what[s.count - 1], PNUT_ALARM_EVENT_WHAT_MISSED);
+  assert_false(p->on);
+  assert_true(p->missed);
+  assert_int_equal(p->due, T0 + 3900);
+
+  /* The daily one, on time the next day */
+
+  alarms_due(&store, &utc, T0 + 2400 + 86400);
+  p = alarms_find(&store, CLOCK, 2);
+  assert_true(p->ringing);
+  assert_false(p->missed);
+  assert_int_equal(p->due, T0 + 2400 + 86400);
+
+  /* Set again, whatever the caller says of it */
+
+  a = *alarms_find(&store, CLOCK, 3);
+  a.on = true;
+  assert_int_equal(alarms_put(&store, &a, &utc, T0 + 4500), 0);
+  p = alarms_find(&store, CLOCK, 3);
+  assert_false(p->missed);
+  assert_int_equal(p->due, 0);
+  assert_int_equal(p->next, T0 + 3900 + 86400);
+
+  alarms_store_deinit(&store);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1013,6 +1086,7 @@ int main(void)
     cmocka_unit_test(test_alarms_step_far),
     cmocka_unit_test(test_alarms_put_back),
     cmocka_unit_test(test_alarms_set_ahead),
+    cmocka_unit_test(test_alarms_missed),
   };
 
   return cmocka_run_group_tests_name("alarms_store", tests, NULL, NULL);
