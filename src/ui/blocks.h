@@ -59,7 +59,8 @@ enum block_header_part_e
   BLOCK_HEADER_TIME = 0,
   BLOCK_HEADER_BATTERY,
   BLOCK_HEADER_TITLE,
-  BLOCK_HEADER_PAGE
+  BLOCK_HEADER_PAGE,
+  BLOCK_HEADER_ICON
 };
 
 /* A one-line text field: its text in a fixed buffer, shown as a label of
@@ -118,6 +119,7 @@ void block_header_status(FAR lv_obj_t *header,
                          FAR const struct ui_status_s *st,
                          FAR const struct tm *local);
 void block_header_title(FAR lv_obj_t *header, FAR const char *title);
+void block_header_icon(FAR lv_obj_t *header, FAR const char *icon);
 void block_header_page(FAR lv_obj_t *header, uint16_t page,
                        uint16_t npages);    /* Shown from two pages */
 
@@ -223,8 +225,40 @@ FAR lv_obj_t *block_field(FAR lv_obj_t *parent, uint16_t id,
                           FAR const char *title,
                           FAR struct block_field_s *f);
 
-/* A key typed into the field: a character, Delete (nothing in an empty
- * field, and still taken: never Back).  Whether it was the field's.
+/* A Form's text row (Cat-Form): its title, its text in a box, shown as it
+ * is; focused, it inverts like a row (a field's focus is its cursor).  Its
+ * box's label, for a field typed over it.
+ */
+
+FAR lv_obj_t *block_form_text(FAR lv_obj_t *parent, uint16_t id,
+                              FAR const char *title, FAR const char *text);
+FAR lv_obj_t *block_form_text_label(FAR lv_obj_t *row);
+
+/* Any object tapped as a block of an id: its screen is told */
+
+void block_tappable(FAR lv_obj_t *obj, uint16_t id);
+
+/* A row's height other than 40 px, its rule moved to its foot
+ * (Cat-Choice's 52 px)
+ */
+
+void block_row_height(FAR lv_obj_t *row, int32_t h);
+
+/* A row whose texts keep their weights when it is focused: inverted only
+ * (Cat-Form's rows)
+ */
+
+void block_keep_weights(FAR lv_obj_t *row);
+
+/* A row's value at the right, an arrow after it (Cat-Form: a value that
+ * opens a picker)
+ */
+
+void block_row_more(FAR lv_obj_t *row, FAR const char *value);
+
+/* A key typed into the field: a character, Delete (the last character,
+ * nothing in an empty field, and still taken: never Back).  Whether it was
+ * the field's.
  */
 
 bool block_field_key(FAR struct block_field_s *f, uint8_t action,

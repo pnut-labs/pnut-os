@@ -107,6 +107,12 @@ app_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG:
         return &g_tpl_conversation;
 
+      case PNUT_UI_SHOW_REQUEST_FORM_TAG:
+        return &g_tpl_form;
+
+      case PNUT_UI_SHOW_REQUEST_CHOICE_TAG:
+        return &g_tpl_choice;
+
       default:
         return NULL;
     }
@@ -242,14 +248,44 @@ static void app_input_on(FAR struct screen_s *s, uint32_t screen,
 static void app_sheet_keys(FAR struct screen_s *s)
 {
   FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  int64_t value;
 
   if (sh->keys != NULL)
     {
       lv_obj_delete(sh->keys);
     }
 
-  sh->keys = block_softkeys(s->root, sh->busy ? "" : sh->confirm, "",
-                            !sh->busy || sh->cancel ? UI_T_CANCEL : "");
+  switch (sh->kind)
+    {
+      case APP_SHEET_BUSY:
+        sh->keys = block_softkeys(s->root, "", "",
+                                  sh->cancel ? UI_T_CANCEL : "");
+        break;
+
+      case APP_SHEET_CHOICE:
+        sh->keys = block_softkeys(s->root, "", UI_T_SELECT, UI_T_CANCEL);
+        break;
+
+      case APP_SHEET_NUMBER:
+        sh->keys = block_softkeys(s->root, "",
+                                  tpl_number_value(&sh->number, &value) ?
+                                  UI_T_SET : "", UI_T_CANCEL);
+        break;
+
+      case APP_SHEET_TIME:
+        sh->keys = block_softkeys(s->root, "", UI_T_SET, UI_T_CANCEL);
+        break;
+
+      case APP_SHEET_DATE:
+        sh->keys = block_softkeys(s->root, "", UI_T_SELECT,
+                                  tpl_date_days(&sh->date) ? UI_T_CANCEL :
+                                                             UI_T_BACK);
+        break;
+
+      default:
+        sh->keys = block_softkeys(s->root, sh->confirm, "", UI_T_CANCEL);
+        break;
+    }
 }
 
 /* The sheet off, the screen's softkeys back.  Its objects go after LVGL
@@ -281,6 +317,19 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
       lv_obj_delete_async(sh->shadow);
     }
 
+  if (sh->kind == APP_SHEET_NUMBER)
+    {
+      ui_typing(s, false);        /* The keys steer again */
+    }
+
+  if ((sh->kind == APP_SHEET_TIME || sh->kind == APP_SHEET_DATE) &&
+      s->header != NULL)
+    {
+      block_header_title(s->header, sh->title);
+      block_header_icon(s->header, sh->icon);
+    }
+
+  explicit_bzero(sh->number.field.text, sizeof(sh->number.field.text));
   memset(sh, 0, sizeof(*sh));
   if (st->keys != NULL)
     {
@@ -294,6 +343,12 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
 
 static void app_sheet_shadow(FAR struct app_sheet_s *sh)
 {
+  if (sh->kind == APP_SHEET_TIME || sh->kind == APP_SHEET_DATE)
+    {
+      lv_obj_add_flag(sh->shadow, LV_OBJ_FLAG_HIDDEN);    /* No frame */
+      return;
+    }
+
   lv_obj_update_layout(sh->box);
   lv_obj_set_pos(sh->shadow, lv_obj_get_x(sh->box) + APP_SHEET_SHADOW,
                  lv_obj_get_y(sh->box) + APP_SHEET_SHADOW);
@@ -317,11 +372,42 @@ static void app_sheet_open(FAR struct screen_s *s,
 
   app_sheet_close(s, true);      /* A request: one sheet replaces another */
   ui_options_shut(s->ui, s);
+  if (st->tpl == &g_tpl_form)
+    {
+      tpl_form_commit(s);         /* What was typed, before it is covered */
+    }
 
   sh->screen = in->screen;
-  sh->busy   = in->which_content == PNUT_UI_SHOW_REQUEST_BUSY_TAG;
-  sh->cancel = sh->busy && in->content.busy.cancel;
-  strlcpy(sh->confirm, !sh->busy && c->confirm[0] != '\0' ?
+  switch (in->which_content)
+    {
+      case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
+        sh->kind = APP_SHEET_BUSY;
+        break;
+
+      case PNUT_UI_SHOW_REQUEST_CHOICE_TAG:
+        sh->kind = APP_SHEET_CHOICE;
+        break;
+
+      case PNUT_UI_SHOW_REQUEST_NUMBER_TAG:
+        sh->kind = APP_SHEET_NUMBER;
+        break;
+
+      case PNUT_UI_SHOW_REQUEST_TIME_TAG:
+        sh->kind = APP_SHEET_TIME;
+        break;
+
+      case PNUT_UI_SHOW_REQUEST_DATE_TAG:
+        sh->kind = APP_SHEET_DATE;
+        break;
+
+      default:
+        sh->kind = APP_SHEET_CONFIRM;
+        break;
+    }
+
+  sh->cancel = sh->kind == APP_SHEET_BUSY && in->content.busy.cancel;
+  strlcpy(sh->confirm, sh->kind == APP_SHEET_CONFIRM &&
+                       c->confirm[0] != '\0' ?
                        app_text(c->confirm, text, sizeof(sh->confirm)) :
                        UI_T_OK, sizeof(sh->confirm));
 
@@ -344,9 +430,76 @@ static void app_sheet_open(FAR struct screen_s *s,
   lv_obj_add_flag(sh->box, LV_OBJ_FLAG_CLICKABLE);    /* Taps stop here */
   lv_obj_align(sh->box, LV_ALIGN_BOTTOM_LEFT, APP_SHEET_X, -APP_SHEET_FOOT);
 
-  if (sh->busy)
+  /* A picker over the whole screen: no frame, the content's place, the
+   * header's title and icon its own until it closes
+   */
+
+  if (sh->kind == APP_SHEET_TIME || sh->kind == APP_SHEET_DATE)
+    {
+      lv_obj_set_style_border_width(sh->box, 0, 0);
+      lv_obj_set_style_pad_all(sh->box, 0, 0);
+      lv_obj_set_style_pad_row(sh->box, 0, 0);
+      lv_obj_set_size(sh->box, 240,
+                      320 - BLOCK_HEADER_H - BLOCK_FOOTER_H);
+      lv_obj_align(sh->box, LV_ALIGN_TOP_LEFT, 0, BLOCK_HEADER_H);
+      if (s->header != NULL)
+        {
+          strlcpy(sh->title, block_header_text(s->header,
+                                               BLOCK_HEADER_TITLE),
+                  sizeof(sh->title));
+          strlcpy(sh->icon, block_header_text(s->header,
+                                              BLOCK_HEADER_ICON),
+                  sizeof(sh->icon));
+          block_header_title(s->header,
+                             app_text(in->title, text, UI_TEXT_MAX));
+          block_header_icon(s->header, sh->kind == APP_SHEET_TIME ?
+                                       UI_ICON_CLOCK : UI_ICON_CALENDAR);
+        }
+    }
+
+  if (sh->kind == APP_SHEET_BUSY)
     {
       tpl_busy_parts(s, &sh->parts, sh->box, &in->content.busy);
+    }
+  else if (sh->kind == APP_SHEET_CHOICE)
+    {
+      /* The sheet's frame, its heading, the title, the items' rows in a
+       * box of their own that scrolls past four
+       */
+
+      label = lv_label_create(sh->box);
+      theme_label(label, &g_ui_mono_bold_10);
+      lv_label_set_text(label, UI_T_CHOICE_HEAD);
+
+      label = lv_label_create(sh->box);
+      theme_label(label, &g_ui_sans_bold_16);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(label, lv_pct(100));
+      lv_label_set_text(label, app_text(in->title, text, UI_TEXT_LONG));
+
+      label = lv_obj_create(sh->box);
+      theme_box(label);
+      lv_obj_set_size(label, lv_pct(100), LV_SIZE_CONTENT);
+      lv_obj_set_style_max_height(label, 4 * BLOCK_ROW_H, 0);
+      lv_obj_set_flex_flow(label, LV_FLEX_FLOW_COLUMN);
+      lv_obj_add_flag(label, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_set_scroll_dir(label, LV_DIR_VER);
+      lv_obj_set_scrollbar_mode(label, LV_SCROLLBAR_MODE_OFF);
+      tpl_choice_rows(s, &sh->choice, label, in, BLOCK_ROW_H,
+                      TPL_CHOICE_SHEET);
+    }
+  else if (sh->kind == APP_SHEET_NUMBER)
+    {
+      tpl_number_parts(s, &sh->number, sh->box, in);
+      ui_typing(s, true);         /* Letter keys type its digits */
+    }
+  else if (sh->kind == APP_SHEET_TIME)
+    {
+      tpl_time_parts(s, &sh->time, sh->box, in);
+    }
+  else if (sh->kind == APP_SHEET_DATE)
+    {
+      tpl_date_parts(s, &sh->date, sh->box, in);
     }
   else
     {
@@ -377,20 +530,141 @@ static void app_sheet_open(FAR struct screen_s *s,
   app_sheet_keys(s);
 }
 
-/* A key while the sheet is open: its own.  A Confirm is answered by its
- * left softkey, Enter or E, and cancelled by Cancel or Back; a Busy is
- * cancelled, when the app allows it; the sheet closes as it is answered.
+/* A Choice sheet's item focused, chosen: the sheet closes as the app is
+ * told
  */
 
-static void app_sheet_key(FAR struct screen_s *s, uint8_t action)
+static void app_sheet_chosen(FAR struct screen_s *s)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  uint32_t id = tpl_choice_focused(&sh->choice);
+
+  if (id != 0)
+    {
+      app_sheet_close(s, false);
+      app_input_on(s, screen, PNUT_UI_INPUT_ACTION_CHOICE_MADE, id, 0);
+    }
+}
+
+/* A Number sheet's value, set when it is one in the range, or a Time
+ * sheet's time: the sheet closes as the app is told
+ */
+
+static void app_sheet_set(FAR struct screen_s *s)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  pnut_ui_input_t in;
+  int64_t value;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = screen;
+  if (sh->kind == APP_SHEET_DATE)
+    {
+      in.action      = PNUT_UI_INPUT_ACTION_DATE_CHOSEN;
+      in.which_value = PNUT_UI_INPUT_DAY_TAG;
+      tpl_date_value(&sh->date, &in.value.day);
+    }
+  else if (sh->kind == APP_SHEET_TIME)
+    {
+      in.action        = PNUT_UI_INPUT_ACTION_TIME_SET;
+      in.which_value   = PNUT_UI_INPUT_MINUTES_TAG;
+      in.value.minutes = tpl_time_value(&sh->time);
+    }
+  else if (tpl_number_value(&sh->number, &value))
+    {
+      in.action       = PNUT_UI_INPUT_ACTION_VALUE_SET;
+      in.which_value  = PNUT_UI_INPUT_NUMBER_TAG;
+      in.value.number = value;
+    }
+  else
+    {
+      return;
+    }
+
+  app_sheet_close(s, false);
+  app_send_input(s, &in);
+}
+
+/* A key while the sheet is open: its own.  A Confirm is answered by its
+ * left softkey, Enter or E; a Choice's item is chosen by Select, Enter or
+ * E; both are cancelled by Cancel or Back; a Busy is cancelled, when the
+ * app allows it; the sheet closes as it is answered.
+ */
+
+static void app_sheet_key(FAR struct screen_s *s, uint8_t action,
+                          uint32_t ch)
 {
   FAR struct app_sheet_s *sh = &app_state(s)->sheet;
   uint32_t screen = sh->screen;
   bool cancel = action == UI_ACT_BACK || action == UI_ACT_SOFT_RIGHT;
-  bool confirm = !sh->busy && (action == UI_ACT_OPEN ||
-                               action == UI_ACT_SOFT_LEFT);
+  bool confirm = sh->kind == APP_SHEET_CONFIRM &&
+                 (action == UI_ACT_OPEN || action == UI_ACT_SOFT_LEFT);
 
-  if (confirm || (cancel && (!sh->busy || sh->cancel)))
+  if (sh->kind == APP_SHEET_DATE)
+    {
+      switch (tpl_date_key(s, &sh->date, action, ch))
+        {
+          case TPL_DATE_CHOSEN:
+            app_sheet_set(s);
+            return;
+
+          case TPL_DATE_TAKEN:
+            app_sheet_keys(s);    /* Cancel, or Back from the months */
+            return;
+
+          default:
+            break;                /* Cancel or Back, from the days */
+        }
+    }
+
+  if (sh->kind == APP_SHEET_TIME)
+    {
+      if (tpl_time_key(&sh->time, action, ch))
+        {
+          return;
+        }
+
+      if (action == UI_ACT_OPEN || action == UI_ACT_SOFT_MIDDLE)
+        {
+          app_sheet_set(s);
+          return;
+        }
+    }
+
+  if (sh->kind == APP_SHEET_NUMBER)
+    {
+      if (tpl_number_key(s, &sh->number, action, ch))
+        {
+          app_sheet_keys(s);      /* Set comes and goes with the range */
+          return;
+        }
+
+      if (action == UI_ACT_CONFIRM || action == UI_ACT_OPEN ||
+          action == UI_ACT_SOFT_MIDDLE)
+        {
+          app_sheet_set(s);
+          return;
+        }
+    }
+
+  if (sh->kind == APP_SHEET_CHOICE)
+    {
+      if (action == UI_ACT_UP || action == UI_ACT_DOWN)
+        {
+          list_move(&sh->choice.list, action == UI_ACT_DOWN ? 1 : -1);
+          return;
+        }
+
+      if (action == UI_ACT_OPEN || action == UI_ACT_SOFT_MIDDLE)
+        {
+          app_sheet_chosen(s);
+          return;
+        }
+    }
+
+  if (confirm || (cancel && (sh->kind != APP_SHEET_BUSY || sh->cancel)))
     {
       app_sheet_close(s, false);
       app_input_on(s, screen, confirm ? PNUT_UI_INPUT_ACTION_CONFIRMED :
@@ -453,6 +727,11 @@ static void app_chosen(FAR struct screen_s *s, int index)
     {
       id = tpl_conv_focused(s);
     }
+  else if (st->tpl == &g_tpl_form && st->t.form.list.focus != NULL)
+    {
+      item = block_id(st->t.form.list.focus) - 1;
+      id   = item >= 0 ? st->t.form.rows[item].id : 0;
+    }
 
   app_input(s, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, id,
             st->option_ids[index]);
@@ -466,8 +745,17 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
   if (st->sheet.screen != 0)
     {
-      app_sheet_key(s, action);
+      app_sheet_key(s, action, ch);
       return true;
+    }
+
+  /* A field of a Form being typed takes every key, Back included: it
+   * leaves the field, never the screen
+   */
+
+  if (st->tpl == &g_tpl_form && s->typing)
+    {
+      return st->tpl->key(s, action, ch);
     }
 
   /* A Busy screen: Cancel or Back cancels, when the app allows it */
@@ -519,7 +807,43 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
 {
   FAR struct app_scr_s *st = app_state(s);
 
-  if (st->sheet.screen == 0 && st->tpl != NULL && st->tpl->event != NULL)
+  FAR lv_obj_t *row;
+
+  /* A Choice sheet's item tapped: focused, and chosen */
+
+  if (st->sheet.screen != 0 && st->sheet.kind == APP_SHEET_DATE)
+    {
+      switch (tpl_date_tap(s, &st->sheet.date, id))
+        {
+          case TPL_DATE_CHOSEN:
+            app_sheet_set(s);
+            break;
+
+          case TPL_DATE_TAKEN:
+            app_sheet_keys(s);
+            break;
+
+          default:
+            break;
+        }
+
+      return;
+    }
+
+  if (st->sheet.screen != 0)
+    {
+      row = st->sheet.kind == APP_SHEET_CHOICE ?
+            list_find(&st->sheet.choice.list, id) : NULL;
+      if (row != NULL && id > TPL_CHOICE_SHEET)
+        {
+          list_focus(&st->sheet.choice.list, row);
+          app_sheet_chosen(s);
+        }
+
+      return;
+    }
+
+  if (st->tpl != NULL && st->tpl->event != NULL)
     {
       st->tpl->event(s, id);
     }
@@ -583,6 +907,34 @@ void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live)
   host_event(&s->ui->host, &ev);
 }
 
+void app_text_row(FAR struct screen_s *s, uint32_t row,
+                  FAR const char *text)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = app_state(s)->screen;
+  ev.kind.text.row    = row;
+  strlcpy(ev.kind.text.text, text, sizeof(ev.kind.text.text));
+  host_event(&s->ui->host, &ev);
+}
+
+void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input = *in;
+  if (ev.kind.input.screen == 0)
+    {
+      ev.kind.input.screen = app_state(s)->screen;
+    }
+
+  host_event(&s->ui->host, &ev);
+}
+
 bool app_primary_on(FAR struct screen_s *s)
 {
   return !app_state(s)->middle_off;
@@ -629,6 +981,38 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
 
           case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
             if (g_tpl_busy.check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
+            break;
+
+          case PNUT_UI_SHOW_REQUEST_CHOICE_TAG:
+            if (tpl_choice_check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
+            break;
+
+          case PNUT_UI_SHOW_REQUEST_NUMBER_TAG:
+            if (tpl_number_check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
+            break;
+
+          case PNUT_UI_SHOW_REQUEST_TIME_TAG:
+            if (tpl_time_check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
+            break;
+
+          case PNUT_UI_SHOW_REQUEST_DATE_TAG:
+            if (tpl_date_check(in) < 0)
               {
                 return -EINVAL;
               }
@@ -708,7 +1092,7 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
   if (st->sheet.screen != 0 && st->sheet.screen == in->screen)
     {
       if (in->which_change != PNUT_UI_UPDATE_REQUEST_BUSY_TAG ||
-          !st->sheet.busy ||
+          st->sheet.kind != APP_SHEET_BUSY ||
           (in->change.busy.has_progress && in->change.busy.progress > 100))
         {
           return -EINVAL;

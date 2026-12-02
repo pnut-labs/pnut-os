@@ -105,21 +105,139 @@ struct tpl_conv_s
   FAR struct pnut_timer_s *echo;
 };
 
-/* The one sheet over the app's screen (RFC 0037, layer 3): a Confirm or
- * a Busy, with its own screen id; the screen's softkeys hidden under its
- * own
+/* The Form's (Cat-Form): its rows as the app last gave them, their blocks'
+ * ids their index + 1; the text row being typed, or -1, and the field
+ * typed over its box's label
  */
+
+#define TPL_FORM_ROWS \
+  (sizeof(((FAR pnut_ui_form_t *)0)->rows) / \
+   sizeof(((FAR pnut_ui_form_t *)0)->rows[0]))
+
+struct tpl_form_s
+{
+  struct list_s list;
+  pnut_ui_form_row_t rows[TPL_FORM_ROWS];
+  uint8_t count;
+  int8_t editing;
+  struct block_field_s field;
+};
+
+/* Choice's (Cat-Choice), on its screen or its sheet: its items' rows,
+ * their blocks' ids base + their index + 1 (a sheet's apart from the
+ * screen's beneath), the items' ids by index
+ */
+
+#define TPL_CHOICE_ITEMS \
+  (sizeof(((FAR pnut_ui_choice_t *)0)->items) / \
+   sizeof(((FAR pnut_ui_choice_t *)0)->items[0]))
+
+struct tpl_choice_s
+{
+  struct list_s list;
+  uint32_t ids[TPL_CHOICE_ITEMS];
+  uint16_t base;
+  uint8_t count;
+};
+
+#define TPL_CHOICE_SHEET  0x100   /* A sheet's rows' first block id - 1 */
+
+/* The one sheet over the app's screen (RFC 0037, layer 3), with its own
+ * screen id: a Confirm, a Busy, a Choice, a picker; the screen's softkeys
+ * hidden under its own
+ */
+
+enum app_sheet_kind_e
+{
+  APP_SHEET_CONFIRM = 0,
+  APP_SHEET_BUSY,
+  APP_SHEET_CHOICE,
+  APP_SHEET_NUMBER,
+  APP_SHEET_TIME,                 /* Over the whole screen, as its board */
+  APP_SHEET_DATE                  /* ... the same */
+};
+
+/* A Time sheet's (Cat-Time): the hours and the minutes, the part changed
+ * (0 the hours), whether a first digit was typed into it; their boxes
+ */
+
+struct tpl_time_s
+{
+  uint8_t value[2];
+  uint8_t part;
+  bool typed;
+  FAR lv_obj_t *boxes[2];
+  FAR lv_obj_t *labels[2];
+};
+
+/* A Date sheet's (Cat-Date, -Month, -Year): the day chosen so far; the
+ * view; the focus on the bar's name; the months' year and month at the
+ * cursor, the years' first and the one at the cursor, a year being typed;
+ * today; the area drawn on
+ */
+
+enum tpl_date_view_e
+{
+  TPL_DATE_DAYS = 0,
+  TPL_DATE_MONTHS,
+  TPL_DATE_YEARS
+};
+
+struct tpl_date_s
+{
+  uint16_t year;
+  uint8_t month;
+  uint8_t day;
+  uint8_t view;
+  bool head;
+  uint16_t myear;
+  uint8_t mmonth;
+  uint16_t first;
+  uint16_t ypick;
+  uint16_t typed;
+  uint8_t ntyped;
+  uint16_t today_year;
+  uint8_t today_month;
+  uint8_t today_day;
+  FAR lv_obj_t *area;
+};
+
+/* What a key or a tap did to a Date sheet */
+
+#define TPL_DATE_OTHER   0        /* Not its own: Cancel, Back from days */
+#define TPL_DATE_TAKEN   1
+#define TPL_DATE_CHOSEN  2        /* A day chosen */
+
+/* A Number sheet's (Cat-Form-Number): the digits typed, the range */
+
+struct tpl_number_s
+{
+  struct block_field_s field;
+  int64_t min;
+  int64_t max;
+};
 
 struct app_sheet_s
 {
   uint32_t screen;                /* Its id; 0: none open */
-  bool busy;                      /* A Busy, else a Confirm */
+  uint8_t kind;                   /* enum app_sheet_kind_e */
   bool cancel;                    /* A Busy the owner may cancel */
   char confirm[sizeof(((FAR pnut_ui_confirm_t *)0)->confirm)];
   FAR lv_obj_t *shadow;
   FAR lv_obj_t *box;
   FAR lv_obj_t *keys;
   struct tpl_busy_s parts;        /* A Busy's */
+  struct tpl_choice_s choice;     /* A Choice's */
+  struct tpl_number_s number;     /* A Number's */
+  struct tpl_time_s time;         /* A Time's */
+  struct tpl_date_s date;         /* A Date's */
+
+  /* A sheet over the whole screen has the header: the screen's title and
+   * icon, given back as it closes
+   */
+
+  char title[UI_TEXT_MAX];
+  char icon[8];
 };
 
 /* The open app's screen (RFC 0037): the screen on top of its own stack, as
@@ -148,6 +266,8 @@ struct app_scr_s
       struct tpl_detail_s detail;
       struct tpl_busy_s busy;
       struct tpl_conv_s conv;
+      struct tpl_form_s form;
+      struct tpl_choice_s choice;
     } t;
 };
 
@@ -182,6 +302,8 @@ extern const struct app_tpl_s g_tpl_detail;
 extern const struct app_tpl_s g_tpl_empty;
 extern const struct app_tpl_s g_tpl_busy;
 extern const struct app_tpl_s g_tpl_conversation;
+extern const struct app_tpl_s g_tpl_form;
+extern const struct app_tpl_s g_tpl_choice;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -196,6 +318,75 @@ void app_input(FAR struct screen_s *s, int action, uint32_t row,
                uint32_t option);
 void app_page_needed(FAR struct screen_s *s, uint32_t first);
 void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live);
+
+/* Choice's, for its screen and its sheet: whether a Show of it holds
+ * together; its items as rows (h px high) in t's list, on parent, the one
+ * focus names or else the one chosen focused; the item focused's id, or 0
+ */
+
+int tpl_choice_check(FAR const pnut_ui_show_request_t *in);
+void tpl_choice_rows(FAR struct screen_s *s, FAR struct tpl_choice_s *t,
+                     FAR lv_obj_t *parent,
+                     FAR const pnut_ui_show_request_t *in, int32_t h,
+                     uint16_t base);
+uint32_t tpl_choice_focused(FAR struct tpl_choice_s *t);
+
+/* Number's, for its sheet: whether a Show of it holds together; its parts
+ * in the sheet's frame; a key (Delete, a digit or a letter key that types
+ * one, a leading minus where the range has negatives): whether it was
+ * taken; the value typed, if it is one in the range
+ */
+
+int tpl_number_check(FAR const pnut_ui_show_request_t *in);
+void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
+                      FAR lv_obj_t *box,
+                      FAR const pnut_ui_show_request_t *in);
+bool tpl_number_key(FAR struct screen_s *s, FAR struct tpl_number_s *n,
+                    uint8_t action, uint32_t ch);
+bool tpl_number_value(FAR const struct tpl_number_s *n,
+                      FAR int64_t *value);
+
+/* Time's, for its sheet (tpl_pick.c): whether a Show of it holds
+ * together; its parts on area; a key (W, S change, A, D switch, digits
+ * type): whether it was taken; the time set, minutes since midnight
+ */
+
+int tpl_time_check(FAR const pnut_ui_show_request_t *in);
+void tpl_time_parts(FAR struct screen_s *s, FAR struct tpl_time_s *t,
+                    FAR lv_obj_t *area,
+                    FAR const pnut_ui_show_request_t *in);
+bool tpl_time_key(FAR struct tpl_time_s *t, uint8_t action, uint32_t ch);
+uint32_t tpl_time_value(FAR const struct tpl_time_s *t);
+
+/* Date's, for its sheet: whether a Show of it holds together; its parts
+ * on area; a key, a tap on a block of id: TPL_DATE_*; whether it shows
+ * the days (Cancel, else Back); the day chosen
+ */
+
+int tpl_date_check(FAR const pnut_ui_show_request_t *in);
+void tpl_date_parts(FAR struct screen_s *s, FAR struct tpl_date_s *d,
+                    FAR lv_obj_t *area,
+                    FAR const pnut_ui_show_request_t *in);
+int tpl_date_key(FAR struct screen_s *s, FAR struct tpl_date_s *d,
+                 uint8_t action, uint32_t ch);
+int tpl_date_tap(FAR struct screen_s *s, FAR struct tpl_date_s *d,
+                 uint16_t id);
+bool tpl_date_days(FAR const struct tpl_date_s *d);
+void tpl_date_value(FAR const struct tpl_date_s *d, FAR pnut_ui_day_t *out);
+
+#define TPL_DATE_TAP  0x200       /* Its blocks' ids, apart from others */
+
+/* The Form's text row being typed, committed (a sheet comes over it) */
+
+void tpl_form_commit(FAR struct screen_s *s);
+
+/* A Form's text row committed; an event with what was set (its screen 0:
+ * the app's screen's)
+ */
+
+void app_text_row(FAR struct screen_s *s, uint32_t row,
+                  FAR const char *text);
+void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 bool app_primary_on(FAR struct screen_s *s);
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
 FAR const char *app_icon(FAR const char *name);

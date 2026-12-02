@@ -47,6 +47,32 @@ static FAR const char * const g_weekdays[7] =
   NC_("weekday-short", "Sat")
 };
 
+/* The months' names in full, as a calendar's heading (Cat-Date), and the
+ * weekdays' initials, from Monday (Cat-Date's)
+ */
+
+static FAR const char * const g_months_long[12] =
+{
+  NC_("month-long", "January"), NC_("month-long", "February"),
+  NC_("month-long", "March"), NC_("month-long", "April"),
+  NC_("month-long", "May"), NC_("month-long", "June"),
+  NC_("month-long", "July"), NC_("month-long", "August"),
+  NC_("month-long", "September"), NC_("month-long", "October"),
+  NC_("month-long", "November"), NC_("month-long", "December")
+};
+
+/* Each its own context: English's initials repeat (T, S), others' may
+ * not
+ */
+
+static FAR const char * const g_initials[7] =
+{
+  NC_("initial-monday", "M"), NC_("initial-tuesday", "T"),
+  NC_("initial-wednesday", "W"), NC_("initial-thursday", "T"),
+  NC_("initial-friday", "F"), NC_("initial-saturday", "S"),
+  NC_("initial-sunday", "S")
+};
+
 static FAR const char * const g_months[12] =
 {
   NC_("month-short", "Jan"), NC_("month-short", "Feb"),
@@ -310,6 +336,64 @@ size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size)
 
   n = snprintf(buf, size, UI_T_DATE, describe_weekday(tm->tm_wday),
                tm->tm_mday, describe_month(tm->tm_mon));
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+FAR const char *describe_month_name(int mon, bool full)
+{
+  mon = mon >= 0 && mon < 12 ? mon : 0;
+  return full ? ui_trk(g_months_long[mon]) : describe_month(mon);
+}
+
+FAR const char *describe_initial(int i)
+{
+  return ui_trk(g_initials[i >= 0 && i < 7 ? i : 0]);
+}
+
+unsigned int describe_days_in(unsigned int year, unsigned int month)
+{
+  static const uint8_t days[12] =
+  {
+    31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+  };
+
+  if (month < 1 || month > 12)
+    {
+      return 0;
+    }
+
+  return days[month - 1] + (month == 2 && year % 4 == 0 &&
+                            (year % 100 != 0 || year % 400 == 0));
+}
+
+int describe_weekday_of(unsigned int year, unsigned int month,
+                        unsigned int day)
+{
+  static const uint8_t offsets[12] =
+  {
+    0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4
+  };
+
+  /* Sakamoto's: January and February count in the year before */
+
+  if (month < 1 || month > 12)
+    {
+      return 0;
+    }
+
+  year -= month < 3;
+  return (int)((year + year / 4 - year / 100 + year / 400 +
+                offsets[month - 1] + day) % 7);
+}
+
+size_t describe_day(unsigned int year, unsigned int month, unsigned int day,
+                    FAR char *buf, size_t size)
+{
+  int n;
+
+  n = snprintf(buf, size, UI_T_DAY_YEAR,
+               describe_weekday(describe_weekday_of(year, month, day)),
+               (int)day, describe_month((int)month - 1), (int)year);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 

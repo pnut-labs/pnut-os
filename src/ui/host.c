@@ -1260,6 +1260,21 @@ static int host_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_CONVERSATION;
 
+      case PNUT_UI_SHOW_REQUEST_FORM_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM;
+
+      case PNUT_UI_SHOW_REQUEST_CHOICE_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE;
+
+      case PNUT_UI_SHOW_REQUEST_DATE_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_DATE;
+
+      case PNUT_UI_SHOW_REQUEST_TIME_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME;
+
+      case PNUT_UI_SHOW_REQUEST_NUMBER_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_NUMBER;
+
       default:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE;
     }

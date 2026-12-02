@@ -92,6 +92,11 @@ enum UiTemplate {
   UI_TEMPLATE_EMPTY = 4;
   UI_TEMPLATE_BUSY = 5;
   UI_TEMPLATE_CONVERSATION = 6;   // Catalogue level 2
+  UI_TEMPLATE_FORM = 7;           // Catalogue level 3
+  UI_TEMPLATE_CHOICE = 8;
+  UI_TEMPLATE_DATE = 9;
+  UI_TEMPLATE_TIME = 10;
+  UI_TEMPLATE_NUMBER = 11;
 }
 
 message UiReply {
@@ -173,13 +178,27 @@ message UiInput {
     MIDDLE = 3;                   // Empty: the primary action
     BACK = 4;                     // Answered with Show, a Confirm or Leave
     CONFIRMED = 5;                // Confirm
-    CANCELLED = 6;                // Confirm, Busy
+    CANCELLED = 6;                // Confirm, Busy, Choice's sheet, the
+                                  // pickers
+    VALUE_CHANGED = 7;            // A Form's switch: on, the new value
+    CHOICE_MADE = 8;              // Choice: row, the item chosen
+    DATE_CHOSEN = 9;              // Date: day
+    TIME_SET = 10;                // Time: minutes
+    VALUE_SET = 11;               // Number: number
   }
 
   uint32 screen = 1;              // The screen's or the sheet's id
   Action action = 2;
   uint32 row = 3;                 // The row's or the item's id; 0: none
   uint32 option = 4;              // The option's id
+
+  // What was set, by the action
+  oneof value {
+    bool on = 5;
+    int64 number = 6;
+    UiDay day = 7;
+    uint32 minutes = 8;           // Since midnight
+  }
 }
 
 // A list wants rows from the index first on (from 0, in the list's
@@ -204,6 +223,14 @@ message UiText {
   uint32 screen = 1;
   string text = 2 [(nanopb).max_size = 481];
   bool live = 3;                  // Echoed, not submitted
+  uint32 row = 4;                 // A Form's text row; 0: the composer
+}
+
+// A day of the calendar, in the owner's zone
+message UiDay {
+  uint32 year = 1;
+  uint32 month = 2;               // 1 to 12
+  uint32 day = 3;                 // 1 to 31
 }
 
 // A row of a list (Cat-Rows): its lead, an icon of the system's set by
@@ -268,6 +295,68 @@ message UiItem {
 
 message UiDetail {
   repeated UiItem items = 1 [(nanopb).max_count = 12];
+}
+
+// A row of a Form (Cat-Form): what kind, its label, its value; the system
+// UI formats a day and a time
+message UiFormRow {
+  enum Kind {
+    TEXT = 0;                     // Typed in place: Text, with the row,
+                                  // once committed
+    CHOICE = 1;                   // The chosen one's name under the label;
+                                  // opens
+    VALUE = 2;                    // A value at the right ("14 dBm"); opens
+    SWITCH = 3;                   // On or off, toggled in place: value
+                                  // changed
+    DATE = 4;                     // A day; opens
+    TIME = 5;                     // A time of day; opens
+  }
+
+  uint32 id = 1;                  // The app's; never 0
+  Kind kind = 2;
+  string label = 3 [(nanopb).max_size = 33];
+
+  oneof value {
+    string text = 4 [(nanopb).max_size = 65];
+    bool on = 5;
+    UiDay day = 6;
+    uint32 minutes = 7;           // Since midnight
+  }
+}
+
+message UiForm {
+  repeated UiFormRow rows = 1 [(nanopb).max_count = 12];
+}
+
+// One of several (Cat-Choice): an item's title and what it means
+message UiChoiceItem {
+  uint32 id = 1;                  // Never 0
+  string title = 2 [(nanopb).max_size = 33];
+  string detail = 3 [(nanopb).max_size = 49];
+}
+
+message UiChoice {
+  repeated UiChoiceItem items = 1 [(nanopb).max_count = 12];
+  uint32 chosen = 2;              // The item marked; 0: none
+  string note = 3 [(nanopb).max_size = 129];      // Under the items
+}
+
+// The pickers, shown as sheets: a day (Cat-Date), a time of day
+// (Cat-Time), a whole number in a range (Cat-Form-Number)
+message UiDate {
+  UiDay day = 1;                  // Chosen at first
+}
+
+message UiTime {
+  uint32 minutes = 1;             // Since midnight
+}
+
+message UiNumber {
+  int64 value = 1;
+  int64 min = 2;
+  int64 max = 3;
+  string unit = 4 [(nanopb).max_size = 9];
+  string hint = 5 [(nanopb).max_size = 65];
 }
 
 // A sheet: the question, what it means, the confirming answer's label
@@ -348,7 +437,8 @@ message UiShowRequest {
   // beneath (MALFORMED).
   uint32 screen = 1;
   string title = 2 [(nanopb).max_size = 49];
-  bool sheet = 3;                 // Over the screen: Confirm, Busy
+  bool sheet = 3;                 // Over the screen: Confirm, Busy,
+                                  // Choice, and the pickers always
   uint32 focus = 4;               // The row or item focused; 0: the first
 
   // The primary action's label (the middle softkey), and whether it is
@@ -365,6 +455,11 @@ message UiShowRequest {
     UiEmpty empty = 11;
     UiBusy busy = 12;
     UiConversation conversation = 15;
+    UiForm form = 16;
+    UiChoice choice = 17;
+    UiDate date = 18;
+    UiTime time = 19;
+    UiNumber number = 20;
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -396,6 +491,8 @@ message UiUpdateRequest {
     // sent): apart, so that a hint never undoes what the owner types
     string hint = 10 [(nanopb).max_size = 33];
     string draft = 11 [(nanopb).max_size = 481];
+
+    UiFormRow form_row = 12;      // The Form row of that id, replaced
   }
 
   // As a Show's (e-paper)

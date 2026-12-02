@@ -70,7 +70,13 @@ static void test_command_letters(void **state)
   assert_int_equal(r.action, UI_ACT_CHAR);
   assert_int_equal(r.ch, 'c');
 
-  press(&s, '1', false, UI_ACT_NONE, false);
+  /* A digit is one, for the pickers (test_picker_digits); punctuation is
+   * nothing
+   */
+
+  keymap_key(&s, '1', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, '1');
   press(&s, '.', false, UI_ACT_NONE, false);
 }
 
@@ -194,6 +200,42 @@ static void test_digits(void **state)
   assert_int_equal(keymap_digit(NULL, 'w'), 0);
 }
 
+/* Outside a text field, the pickers' digits (Cat-Time, Cat-Date-Year):
+ * a digit key types its digit; Alt and a letter key, the digit printed on
+ * it (on the Q20); a letter alone still steers
+ */
+
+static void test_picker_digits(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+
+  memset(&s, 0, sizeof(s));
+  s.layout = "blackberry-q20";
+
+  keymap_key(&s, '7', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, '7');
+
+  keymap_key(&s, 'w', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_UP);
+
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, 'w', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, '1');
+  keymap_key(&s, 'q', false, true, &r);   /* No digit on it: Back */
+  assert_int_equal(r.action, UI_ACT_BACK);
+  hold(&s, KEYMAP_ALT, false);
+
+  /* Another keyboard: Alt and a letter steer as before */
+
+  s.layout = NULL;
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, 'w', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_UP);
+}
+
 static void test_repeat(void **state)
 {
   struct keymap_state_s s;
@@ -294,6 +336,7 @@ int main(void)
     cmocka_unit_test(test_typing),
     cmocka_unit_test(test_find_steers),
     cmocka_unit_test(test_digits),
+    cmocka_unit_test(test_picker_digits),
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),
   };
