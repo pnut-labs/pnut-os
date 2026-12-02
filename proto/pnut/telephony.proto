@@ -48,6 +48,8 @@ service Telephony {
   // Call a number.  Telephony refuses no number for the SIM's or the
   // network's state, so that an emergency number always reaches the
   // modem, which decides; holding a key for one is the system UI's.
+  // While another call is under way: IN_CALL, an emergency number's too;
+  // hang that call up, wait for ENDED on the call topic, and dial again.
   rpc Dial (TelephonyDialRequest) returns (TelephonyCallReply) {
     option (pnut.method) = 5;
   }
@@ -57,7 +59,9 @@ service Telephony {
     option (pnut.method) = 6;
   }
 
-  // End the call; one ringing here is declined
+  // End the call; one ringing here is declined.  Asked again while the
+  // call stays (the modem kept it), it is sent again; while one is on its
+  // way, nothing more is sent.
   rpc HangUp (TelephonyCallRequest) returns (TelephonyReply) {
     option (pnut.method) = 7;
   }
