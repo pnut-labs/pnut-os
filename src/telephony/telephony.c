@@ -3897,11 +3897,16 @@ static int tel_call_command(FAR void *arg, FAR const char *command,
     }
 
   /* Calls first: a data dial that holds the AT channel is given up, once
-   * the command waits there
+   * the command waits there.  Not for AT+CLIP=1, asked as the SIM's phone
+   * book is read: no call waits for it.
    */
 
   ret = at_command(&tel->at, command, prefix, timeout, 0, done, done_arg);
-  data_yield(&tel->data);
+  if (strncmp(command, "AT+CLIP", 7) != 0)
+    {
+      data_yield(&tel->data);
+    }
+
   return ret;
 }
 

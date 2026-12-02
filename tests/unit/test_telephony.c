@@ -162,6 +162,10 @@ struct tel_test_s
   bool data_stop_up;              /* The program stops while data is up */
   bool data_left_on;              /* A call left in data mode at start */
   bool data_once;                 /* The run ends once data is on */
+  bool clip_late;                 /* AT+CLIP=1 refused until PB DONE,
+                                   * said while channel 2 dials */
+  bool pb_done;
+  int clips;                      /* AT+CLIP=1 seen */
   FAR const char *apn;            /* The access point's name, or NULL */
   bool data_connected;            /* Past CONNECT, till the hang-up */
   bool d2;                        /* AT&D2 given: DTR dropped hangs up;
@@ -593,6 +597,16 @@ static void tel_test_command(FAR struct tel_test_s *t, FAR const char *cmd)
       t->mux  = true;
       t->flen = 0;
       return;
+    }
+
+  if (strcmp(cmd, "AT+CLIP=1") == 0)
+    {
+      t->clips++;
+      if (t->clip_late && !t->pb_done)
+        {
+          tel_test_say(t, "+CME ERROR: SIM busy");
+          return;
+        }
     }
 
   if (strcmp(cmd, "AT+CPIN?") == 0)
@@ -1790,6 +1804,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
       tel_test_say(t, "+CEREG: 0");     /* Not registered: no change */
     }
 
+  if (t->clip_late && t->dialing && !t->pb_done)
+    {
+      t->pb_done = true;
+      tel_test_say(t, "PB DONE");
+    }
+
   if (t->dialing && pnut_now() >= t->connect_at)
     {
       t->dialing        = false;
@@ -1874,7 +1894,8 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
 
       if (t->stop_at == 0 &&
           (((t->again || t->data_left_on || t->data_once) &&
-            t->info.data == PNUT_TELEPHONY_INFO_DATA_DATA_ON) ||
+            t->info.data == PNUT_TELEPHONY_INFO_DATA_DATA_ON &&
+            (!t->clip_late || t->clips >= 2)) ||
            (t->data_fail && t->hangups > 0 &&
             t->info.data == PNUT_TELEPHONY_INFO_DATA_CONNECTING) ||
            (t->apn != NULL && !t->data_once && t->tel.data.fails > 0)))
@@ -3002,6 +3023,33 @@ static void test_telephony_data_apn(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_data_clip
+ *
+ * Description:
+ *   The caller's number asked for again as the SIM's phone book is read
+ *   (PB DONE) while channel 2 dials: AT+CLIP=1 waits for CONNECT, and
+ *   the dial is not given up, since no call waits for it.
+ *
+ ****************************************************************************/
+
+static void test_telephony_data_clip(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->data      = true;
+  t->data_once = true;
+  t->clip_late = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_true(t->pb_done);
+  assert_int_equal(t->clips, 2);
+  assert_int_equal(t->dials, 1);
+  assert_int_equal(t->hangups, 0);
+  assert_int_equal(t->tel.data.fails, 0);
+  assert_int_equal(t->data_at_stop, PNUT_TELEPHONY_INFO_DATA_DATA_ON);
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Name: test_telephony_data_fail
  *
  * Description:
@@ -3199,6 +3247,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_fail),
     cmocka_unit_test(test_telephony_data_stop),
     cmocka_unit_test(test_telephony_data_call),
+    cmocka_unit_test(test_telephony_data_clip),
     cmocka_unit_test(test_telephony_calls),
     cmocka_unit_test(test_telephony_emergency),
   };
