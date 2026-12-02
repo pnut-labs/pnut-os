@@ -45,6 +45,7 @@
 #define LANGUAGE_MO_HEAD   28           /* Its header's bytes */
 #define LANGUAGE_MO_MAX    (1024 * 1024)
 #define LANGUAGE_ARGS      16           /* A format's arguments at most */
+#define LANGUAGE_NUM       255          /* A width or precision at most */
 
 /* An argument's class, as the device's printf reads it: an int (any
  * conversion of an int's size: d, u, x, c, and of a short or a char's),
@@ -63,7 +64,7 @@
 
 /* A conversion's state as printf reads it, its FL_* flags: a width (or a
  * "*") or a precision begun; a long's, a short's modifier, either twice;
- * and, the check's own, a size's
+ * and, the check's own, a size's, a "*" in the width or precision read
  */
 
 #define LANGUAGE_WIDTH     0x01
@@ -72,6 +73,7 @@
 #define LANGUAGE_H         0x08
 #define LANGUAGE_TWICE     0x10
 #define LANGUAGE_Z         0x20
+#define LANGUAGE_STARRED   0x40
 #define LANGUAGE_LENGTH    (LANGUAGE_L | LANGUAGE_H | LANGUAGE_TWICE)
 
 /****************************************************************************
@@ -159,6 +161,11 @@ static bool language_arg(FAR struct language_args_s *args, char kind)
  * CONFIG_LIBC_PRINT_EXTENSION reads its argument as another format, a
  * symbol's), are refused too.  Numbered arguments ("%1$s") are not taken
  * (CONFIG_LIBC_NUMBERED_ARGS is off): "$" is an unknown conversion.
+ *
+ * Nor what makes printf run on: a width or precision written past 255
+ * (an integer's pad is counted in a char, and never reaches a wider
+ * width), or a digit after a "*" (printf makes it the star's value
+ * times ten, and more).
  */
 
 static bool language_args(FAR const char *s,
@@ -168,6 +175,7 @@ static bool language_args(FAR const char *s,
   char kind;
   char c;
   int mods;
+  int num;
 
   args->n = 0;
   while ((c = *s++) != '\0')
@@ -177,7 +185,7 @@ static bool language_args(FAR const char *s,
           continue;
         }
 
-      for (st = 0, mods = 0; c != '\0'; c = *s++)
+      for (st = 0, mods = 0, num = 0; c != '\0'; c = *s++)
         {
           if ((st & (LANGUAGE_WIDTH | LANGUAGE_PREC | LANGUAGE_LENGTH)) ==
               0 && strchr("0+ -#", c) != NULL)
@@ -194,9 +202,22 @@ static bool language_args(FAR const char *s,
                       st |= LANGUAGE_WIDTH;
                     }
 
-                  if (c == '*' && !language_arg(args, LANGUAGE_STAR))
+                  if (c == '*')
                     {
-                      return false;
+                      st |= LANGUAGE_STARRED;
+                      if (!language_arg(args, LANGUAGE_STAR))
+                        {
+                          return false;
+                        }
+                    }
+                  else
+                    {
+                      num = 10 * num + c - '0';
+                      if ((st & LANGUAGE_STARRED) != 0 ||
+                          num > LANGUAGE_NUM)
+                        {
+                          return false;
+                        }
                     }
 
                   continue;
@@ -209,7 +230,8 @@ static bool language_args(FAR const char *s,
                       return false;
                     }
 
-                  st |= LANGUAGE_PREC;
+                  st = (st | LANGUAGE_PREC) & ~LANGUAGE_STARRED;
+                  num = 0;
                   continue;
                 }
             }

@@ -111,6 +111,15 @@ static const struct entry_s g_misread[] =
   E("%s", "%s%l"),                /* printf reads past its end */
   E("%p", "%pV"),                 /* The argument read as a va_format */
   E("%n", "%n"),                  /* Unknown to printf, though both */
+
+  /* And what makes printf run on: an integer's width past 255 (its pad
+   * counted in a char, it loops forever), a number after a star (the
+   * star's value times ten), a precision of a billion zeros
+   */
+
+  E("%d", "%256d"),
+  E("%*d", "%*5d"),
+  E("%d", "%.999999999d"),
 };
 
 /* Translations the device's printf reads alike their English, written

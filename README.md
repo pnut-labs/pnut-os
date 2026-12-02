@@ -179,7 +179,8 @@ argument's class (an int, a long, a long long, a size, a double, a
 pointer, a string, a `*` width's int) must be the English's, in order;
 and a conversion that printf does not know (`%n`, `%y`, a `%` after a
 flag or a width: only `%%` is text), a format ending inside a
-conversion, `%pB` and `%pV`, or a numbered argument (`%1$s`) refuses
+conversion, `%pB` and `%pV`, a numbered argument (`%1$s`), or a width
+or precision past 255 (printf would pad an integer forever) refuses
 the pack even where the English has it.
 
 NSH cuts a line at 64 characters: when copying on the device's shell,

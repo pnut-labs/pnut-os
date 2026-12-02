@@ -156,6 +156,12 @@ MISREAD = [
     ("%s", "%s%l"),                 # printf reads past its end
     ("%p", "%pV"),                  # The argument read as a va_format
     ("%n", "%n"),                   # Unknown to printf, though both
+    # And what makes printf run on: an integer's width past 255 (its pad
+    # counted in a char, it loops forever), a number after a star (the
+    # star's value times ten), a precision of a billion zeros
+    ("%d", "%256d"),
+    ("%*d", "%*5d"),
+    ("%d", "%.999999999d"),
 ]
 
 
