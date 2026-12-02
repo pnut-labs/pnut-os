@@ -214,7 +214,11 @@ message UiInput {
 // order); the app answers with Rows.  A Conversation wants its older
 // bubbles (first: those it holds), answered with Bubbles; or, newer set,
 // its newest back: it dropped them for older pages and the owner went
-// past the newest it holds, answered with a Show of the thread.
+// past the newest it holds, answered with a Show of the thread.  Each is
+// answered: the system UI waits for it, and asks no more meanwhile.  A
+// page the app cannot give now (another read out, the read failed) is
+// answered with Bubbles from first with none, more still set: the owner's
+// W asks again.
 message UiPageNeeded {
   uint32 screen = 1;
   uint32 first = 2;

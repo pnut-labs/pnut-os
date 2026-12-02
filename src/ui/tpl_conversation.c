@@ -17,13 +17,15 @@
  * action submits the text (never an empty one), Find and W leave it for
  * the newest bubble.  On the bubbles W and S move, S past the newest goes
  * back to the composer, W past the oldest asks the app for the older page
- * once; Options name the bubble focused.  A live composer echoes its text
- * at most every 0.5 s, the first echo 0.5 s after the first key.
+ * once, until it answers (an empty page, more still set, lets W ask
+ * again); Options name the bubble focused.  A live composer echoes its
+ * text at most every 0.5 s, the first echo 0.5 s after the first key.
  *
  * It holds 30 bubbles: past them the far end makes room.  An older page
  * drops the newest, and while they are gone S past the newest held asks
- * the app for the thread again (its newest, the composer) and a new
- * bubble is not added; a new bubble drops the oldest.
+ * the app for the thread again (its newest, the composer: a Show, which
+ * answers it) and a new bubble is not added; a new bubble drops the
+ * oldest.
  */
 
 /****************************************************************************

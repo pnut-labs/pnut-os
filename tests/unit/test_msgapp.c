@@ -1460,13 +1460,15 @@ static void older_5(void)
   page(MSGAPP_THREAD, 5);
 }
 
-static int g_nbubbles_dropped;
-static pnut_ui_bubbles_request_t g_bubbles_dropped;
+/* The pages sent so far, and the last */
 
-static void keep_dropped(void)
+static int g_nanswers;
+static pnut_ui_bubbles_request_t g_answer;
+
+static void keep_answer(void)
 {
-  g_nbubbles_dropped = g_nbubbles;
-  g_bubbles_dropped = g_bubbles;
+  g_nanswers = g_nbubbles;
+  g_answer = g_bubbles;
 }
 
 static void test_msgapp_page_not_taken(void **state)
@@ -1475,14 +1477,14 @@ static void test_msgapp_page_not_taken(void **state)
   {
     { 300, open_first },
     { 400, older_5 },                     /* Six held: not taken */
-    { 500, keep_dropped },
+    { 500, keep_answer },
     { 600, older_6 },
     { 800, NULL },
   };
 
   run(steps, 5);
-  assert_int_equal(g_nbubbles_dropped, 1);
-  assert_int_equal(g_bubbles_dropped.first, 5);
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answer.first, 5);
 
   assert_int_equal(g_nbubbles, 2);
   assert_int_equal(g_bubbles.first, 6);
@@ -1490,6 +1492,170 @@ static void test_msgapp_page_not_taken(void **state)
   assert_int_equal(g_bubbles.bubbles[0].id, 1001);
   assert_int_equal(g_bubbles.bubbles[2].id, 1003);
   assert_false(g_bubbles.more);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_page_busy
+ *
+ * Description:
+ *   Every page asked is answered (an answer owed, as a page of rows is:
+ *   the system UI waits for it, and its W asks no more until it came):
+ *   one asked while another read is out (the newest again, after a
+ *   change) is answered at once, empty, older ones still left; W again
+ *   then reads it.
+ ****************************************************************************/
+
+static void change_held(void)
+{
+  g_hold_reads = 1;
+  told_deleted();                         /* The newest read again */
+}
+
+static void test_msgapp_page_busy(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, change_held },
+    { 500, older_6 },
+    { 550, keep_answer },
+    { 600, release_reads },
+    { 700, older_6 },
+    { 900, NULL },
+  };
+
+  run(steps, 7);
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answer.first, 6);
+  assert_int_equal(g_answer.bubbles_count, 0);
+  assert_true(g_answer.more);
+
+  assert_int_equal(g_nbubbles, 2);
+  assert_int_equal(g_bubbles.first, 6);
+  assert_int_equal(g_bubbles.bubbles_count, 3);
+  assert_int_equal(g_bubbles.bubbles[0].id, 1001);
+  assert_false(g_bubbles.more);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_page_none_left
+ *
+ * Description:
+ *   A page asked with none left above the oldest held is answered, empty,
+ *   none left.
+ ****************************************************************************/
+
+static void older_9(void)
+{
+  page(MSGAPP_THREAD, 9);
+}
+
+static void test_msgapp_page_none_left(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, older_6 },                     /* The last three */
+    { 500, older_9 },
+    { 700, NULL },
+  };
+
+  run(steps, 4);
+  assert_int_equal(g_nbubbles, 2);
+  assert_int_equal(g_bubbles.first, 9);
+  assert_int_equal(g_bubbles.bubbles_count, 0);
+  assert_false(g_bubbles.more);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_page_failed
+ *
+ * Description:
+ *   An older page that cannot be read (Messages refused, or did not answer
+ *   in time) is answered all the same, empty, older ones still left; W
+ *   again reads it once Messages can.
+ ****************************************************************************/
+
+static void reads_fail(void)
+{
+  g_read_fail = 10;
+}
+
+static void reads_heal(void)
+{
+  g_read_fail = 0;
+}
+
+static void test_msgapp_page_failed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, reads_fail },
+    { 450, older_6 },
+    { 550, keep_answer },
+    { 600, reads_heal },
+    { 700, older_6 },
+    { 900, NULL },
+  };
+
+  run(steps, 7);
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answer.first, 6);
+  assert_int_equal(g_answer.bubbles_count, 0);
+  assert_true(g_answer.more);
+
+  assert_int_equal(g_nbubbles, 2);
+  assert_int_equal(g_bubbles.bubbles_count, 3);
+  assert_int_equal(g_bubbles.bubbles[0].id, 1001);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_page_unreachable
+ *
+ * Description:
+ *   Messages gone, so no read can even be asked: an older page is answered
+ *   all the same, empty; the newest asked (Page, newer), which a Show of
+ *   the thread answers, gets the inbox's "Couldn't read messages", as a
+ *   thread that cannot be read does.
+ ****************************************************************************/
+
+static void messages_gone(void)
+{
+  pnut_messages_close(&g_msgs);
+}
+
+static int g_shows_gone;
+
+static void keep_shows(void)
+{
+  keep_answer();
+  g_shows_gone = g_shows;
+}
+
+static void test_msgapp_page_unreachable(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, messages_gone },
+    { 500, older_6 },
+    { 600, keep_shows },
+    { 700, ask_newest },
+    { 900, NULL },
+  };
+
+  run(steps, 6);
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answer.first, 6);
+  assert_int_equal(g_answer.bubbles_count, 0);
+  assert_true(g_answer.more);
+
+  assert_int_equal(g_shows - g_shows_gone, 1);
+  assert_int_equal(g_show.screen, MSGAPP_INBOX);
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(g_show.content.empty.heading,
+                      "Couldn\xe2\x80\x99t read messages");
 }
 
 /****************************************************************************
@@ -2525,6 +2691,13 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_page_not_taken, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_page_busy, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_page_none_left, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_page_failed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_page_unreachable, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window_unread, setup,
                                     teardown),

@@ -719,17 +719,45 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
     }
 }
 
+/* An older page asked from first that is not read: answered all the same,
+ * empty, with whether older ones are left.  Every page asked is answered:
+ * the system UI owes it as it owes a page of rows (RFC 0037's late
+ * answers, host.c), showing "Waiting for" and then "isn't responding"
+ * without it, and its W asks no more until it came.
+ */
+
+static void msgapp_no_page(FAR struct msgapp_s *d, uint32_t first)
+{
+  FAR pnut_ui_bubbles_request_t *in = &d->bubbles;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = MSGAPP_THREAD;
+  in->first = first;
+  in->more = d->more;
+  if (pnut_ui_bubbles(&d->ui, in, MSGAPP_TIMEOUT, msgapp_done, d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "older page not sent");
+    }
+}
+
 /* An older page, oldest first, above what is loaded; more: whether older
  * ones are left above it.  The system UI takes it only from where it was
- * asked; one it drops says nothing of what it holds, so whether older ones
- * are left stays as the pages taken said.
+ * asked (its rule: the bubbles it holds then); one from elsewhere, as a
+ * bubble came or went meanwhile, would be dropped: answered empty instead,
+ * whether older ones are left staying as the pages taken said, and W asks
+ * again from where the system UI is.
  */
 
 static void msgapp_older_done(FAR struct msgapp_s *d, bool more)
 {
   FAR pnut_ui_bubbles_request_t *in = &d->bubbles;
-  bool taken = d->first == d->nseen;  /* The system UI's rule: from */
-  int i;                              /* where it was asked */
+  int i;
+
+  if (d->first != d->nseen)
+    {
+      msgapp_no_page(d, d->first);
+      return;
+    }
 
   memset(in, 0, sizeof(*in));
   in->screen = MSGAPP_THREAD;
@@ -741,17 +769,14 @@ static void msgapp_older_done(FAR struct msgapp_s *d, bool more)
 
   in->bubbles_count = d->ngot;
   in->more = more;
-  if (taken)
-    {
-      d->more = more;
-    }
+  d->more = more;
 
   /* Each above the oldest, the page's newest first, as the system UI puts
    * them; full, the newest makes room (the owner's decision: the window
    * scrolls on)
    */
 
-  for (i = 0; taken && i < d->ngot; i++)
+  for (i = 0; i < d->ngot; i++)
     {
       if (msgapp_seen_find(d, (uint32_t)d->got[i].id) < 0)
         {
@@ -808,6 +833,26 @@ static void msgapp_fresh_done(FAR struct msgapp_s *d)
     }
 }
 
+/* The read out failed (refused, not answered in time, or not even asked):
+ * a thread that cannot be read gives the inbox, read again (it may be gone
+ * meanwhile); an older page asked is answered all the same, empty
+ */
+
+static void msgapp_read_failed(FAR struct msgapp_s *d)
+{
+  uint8_t reading = d->reading;
+
+  d->reading = 0;
+  if (reading == MSGAPP_READ_SHOW)
+    {
+      msgapp_inbox(d);
+    }
+  else if (reading == MSGAPP_READ_OLDER)
+    {
+      msgapp_no_page(d, d->first);
+    }
+}
+
 /* A page of messages read: kept, the next asked until six, then used */
 
 static void msgapp_page(FAR struct pnut_messages_client_s *client,
@@ -843,13 +888,7 @@ static void msgapp_page(FAR struct pnut_messages_client_s *client,
   if (status != PNUT_STATUS_OK || out == NULL)
     {
       msgapp_log(d, PNUT_LOG_WARNING, "read", status);
-      d->reading = 0;
-      if (reading == MSGAPP_READ_SHOW)
-        {
-          msgapp_inbox(d);        /* The thread cannot be read: the inbox,
-                                   * read (it may be gone meanwhile) */
-        }
-
+      msgapp_read_failed(d);
       return;
     }
 
@@ -918,7 +957,7 @@ static void msgapp_read_page(FAR struct msgapp_s *d, uint64_t after)
   if (ret < 0)
     {
       msgapp_log(d, PNUT_LOG_WARNING, "read", ret);
-      d->reading = 0;
+      msgapp_read_failed(d);
     }
 }
 
@@ -1285,6 +1324,30 @@ static void msgapp_ask_remove(FAR struct msgapp_s *d, uint32_t row)
                  _("Delete this message?"), line);
 }
 
+/* An older page asked, from first (the bubbles the system UI holds): read
+ * on from the oldest held.  Every page asked is answered: one that cannot
+ * be read now (none left, another read out, or off the thread) at once,
+ * empty; one asked again while an older page is read, by that page.
+ */
+
+static void msgapp_older(FAR struct msgapp_s *d, uint32_t first)
+{
+  if (d->reading == MSGAPP_READ_OLDER)
+    {
+      return;
+    }
+
+  if (d->screen != MSGAPP_THREAD || !d->more || d->reading != 0 ||
+      d->nseen == 0)
+    {
+      msgapp_no_page(d, first);
+      return;
+    }
+
+  d->first = first;
+  msgapp_read(d, MSGAPP_READ_OLDER, d->seen[0].id);
+}
+
 /* The inbox's page asked: from memory */
 
 static void msgapp_rows(FAR struct msgapp_s *d, uint32_t first)
@@ -1394,21 +1457,23 @@ static void msgapp_event(FAR struct pnut_ui_client_s *client, int status,
             msgapp_rows(d, ev->kind.page.first);
           }
         else if (ev->kind.page.screen == MSGAPP_THREAD &&
-                 ev->kind.page.newer && d->screen == MSGAPP_THREAD)
+                 ev->kind.page.newer)
           {
             /* Its newest back, after older pages dropped them: the
-             * thread shown again, a read still out dropped
+             * thread shown again, a read still out dropped (or, when it
+             * cannot be read, the inbox).  Off the thread, the Show of
+             * the screen coming answers it.
              */
 
-            msgapp_drop_read(d);
-            msgapp_read(d, MSGAPP_READ_SHOW, 0);
+            if (d->screen == MSGAPP_THREAD)
+              {
+                msgapp_drop_read(d);
+                msgapp_read(d, MSGAPP_READ_SHOW, 0);
+              }
           }
-        else if (ev->kind.page.screen == MSGAPP_THREAD &&
-                 !ev->kind.page.newer && d->more && d->reading == 0 &&
-                 d->nseen > 0)
+        else if (ev->kind.page.screen == MSGAPP_THREAD)
           {
-            d->first = ev->kind.page.first;
-            msgapp_read(d, MSGAPP_READ_OLDER, d->seen[0].id);
+            msgapp_older(d, ev->kind.page.first);
           }
 
         break;

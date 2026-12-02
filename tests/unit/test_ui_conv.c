@@ -929,6 +929,70 @@ static void test_conv_page_dropped(void **state)
   assert_int_equal(g_ids[0], 1);
 }
 
+/* An empty page answers the page asked (the app could not read it now):
+ * with more, W asks again; without, the thread begins there and W asks
+ * no more
+ */
+
+static void no_page(bool more)
+{
+  static pnut_ui_bubbles_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD;
+  in.first = 4;
+  in.more = more;
+  app_send_bubbles(&g_app, &in);
+}
+
+static void no_page_yet(void)
+{
+  no_page(true);
+}
+
+static void no_page_left(void)
+{
+  no_page(false);
+}
+
+static void test_conv_page_empty(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_more },
+    { 300, mark },
+    { 310, steer_up },
+    { 320, up4 },                         /* To the oldest, and past it */
+    { 400, no_page_yet },
+    { 500, up },                          /* Asked again */
+    { 600, no_page_left },
+    { 700, up },                          /* None left: not asked */
+    { 800, look },
+    { 900, NULL },
+  };
+
+  int n = 0;
+  int i;
+
+  run(steps, 12);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_PAGE_TAG)
+        {
+          assert_int_equal(g_app.events[i].kind.page.first, 4);
+          assert_false(g_app.events[i].kind.page.newer);
+          n++;
+        }
+    }
+
+  assert_int_equal(n, 2);
+  assert_int_equal(g_count, 4);
+  assert_int_equal(g_focus, 0);           /* Still on the oldest */
+}
+
 /****************************************************************************
  * Name: test_conv_draft_given
  *
@@ -1070,6 +1134,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_conv_window, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_page_dropped, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_conv_page_empty, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_draft_given, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_conv_invalid, setup, teardown),
