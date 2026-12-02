@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Time's alarms (RFC 0007, RFC 0037; built before their RFC, from the
+// apps' notes of 2026-12-01): a module of the system program beside Time.
+// An app keeps up to 32 alarms, each by an id of its own; Time keeps them
+// in /var/lib/alarms, wakes for them, and announces each on the alarm
+// topic as it goes off; a notify alarm's notification is posted by Time's
+// program, not a reader of the topic.  One that rings starts Haptics'
+// alarm effect, and rings until stopped or snoozed, 10 minutes at most:
+// then it snoozes, if it may, or ends as missed.  After a restart, or a
+// step of the clock, one up to 15 minutes late still goes off; an older
+// one is missed.  One that went off by a clock that was ahead comes again
+// when the clock is put back.
+//
+// Callers are known by program (RFC 0006): an app reaches its own alarms
+// only; the system UI and the developer's shell reach any app's.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/options.proto";
+
+service Alarms {
+  option (pnut.iface) = 17;
+
+  // Set an alarm, or replace the app's one of the same id.  Replacing one
+  // that rings or is snoozed ends that (the topic says STOPPED).
+  rpc Set (Alarm) returns (AlarmsReply) {
+    option (pnut.method) = 1;
+  }
+
+  // Remove one of the app's alarms, or all of them (id 0)
+  rpc Cancel (AlarmsIdRequest) returns (AlarmsReply) {
+    option (pnut.method) = 2;
+  }
+
+  // The app's alarms, by id, a page at a time; the system UI's and the
+  // shell's, every app's when it names none, by app and id
+  rpc List (AlarmsListRequest) returns (AlarmsPage) {
+    option (pnut.method) = 3;
+  }
+
+  // End a ring or a snooze: the system UI's, or the alarm's app's.  Id 0:
+  // every one of the app's, or with no app every app's, that rings or is
+  // snoozed
+  rpc Stop (AlarmsIdRequest) returns (AlarmsReply) {
+    option (pnut.method) = 4;
+  }
+
+  // Snooze one that rings, or is snoozed: the system UI's
+  rpc Snooze (AlarmsSnoozeRequest) returns (AlarmsReply) {
+    option (pnut.method) = 5;
+  }
+}
+
+// The detail of an error answer (pnut.Error's code)
+message AlarmsError {
+  enum Code {
+    NONE = 0;
+    NOT_FOUND = 1;                // No such alarm
+    FULL = 2;                     // The app's 32, or every app's together
+    PAST = 3;                     // A time more than 15 minutes ago
+    NOT_RINGING = 4;              // Neither rings nor is snoozed
+    NO_SNOOZE = 5;                // Snooze off, or used 3 times
+  }
+}
+
+// An alarm.  When it goes off: at an instant (at), or at a wall time in
+// the phone's zone, which follows a change of the zone: on a date, or on
+// weekdays, or once at its next.  The fields from next on are Time's,
+// left out of Set.
+message Alarm {
+  enum Kind {
+    RING = 0;                     // Rings full screen, and vibrates
+    NOTIFY = 1;                   // A notification (Reminders, Calendar)
+  }
+
+  uint32 id = 1;                  // The app's own; not 0
+  string app = 2 [(nanopb).max_size = 65];      // Its id; in Set, empty
+                                                // for the caller's own
+  string label = 3 [(nanopb).max_size = 65];    // Shown as it goes off;
+                                                // a notification's title
+  bool on = 4;
+  Kind kind = 5;
+
+  int64 at = 6;                   // An instant, seconds since 1970 UTC,
+                                  // up to 2099-12-31 23:59:59; 0 for a
+                                  // wall time
+  bool countdown = 7;             // At counts down from when it was set (a
+                                  // timer): a step of the clock moves it
+  uint32 minute = 8;              // The wall time: minutes since midnight
+  uint32 days = 9;                // Weekdays it repeats on: bit 0 Monday
+                                  // to bit 6 Sunday; 0 for once
+  uint32 date = 10;               // Once on a day, yyyymmdd; 0 for the
+                                  // next day the wall time comes
+  uint32 snooze = 11;             // Minutes, 1 to 60; 0 for off.  Up to 3
+                                  // times
+  string channel = 12 [(nanopb).max_size = 33];  // Notify: its channel
+
+  // Time's: when it goes off next, 0 for none (off, or once and gone
+  // off); when it last went off, 0 never; whether it rings now; snoozed
+  // until, 0 for not; times snoozed since it went off
+  int64 next = 13;
+  int64 rang = 14;
+  bool ringing = 15;
+  int64 until = 16;
+  uint32 snoozed = 17;
+
+  // Time's: the time it last went off for, 0 never.  If the clock is put
+  // back, and by it the alarm went off more than 15 minutes before that,
+  // it was the clock's mistake: the alarm comes again, unless that time
+  // is more than 15 minutes past by then.
+  int64 due = 18;
+
+  // Time's: whether it was missed as it last went off, more than 15
+  // minutes late or rung 10 minutes unanswered with no snooze left
+  // ("Missed alarm"), rather than stopped; cleared as it goes off on time,
+  // and by Set
+  bool missed = 19;
+}
+
+message AlarmsIdRequest {
+  string app = 1 [(nanopb).max_size = 65];      // Empty for the caller's
+                                                // own
+  uint32 id = 2;                  // 0: all (Cancel), or every one ringing
+                                  // or snoozed (Stop)
+}
+
+message AlarmsListRequest {
+  string app = 1 [(nanopb).max_size = 65];      // Empty: the caller's own;
+                                                // the system UI's, every
+                                                // app's
+  string after_app = 2 [(nanopb).max_size = 65];  // The last of the page
+  uint32 after_id = 3;                            // before; none first
+}
+
+message AlarmsPage {
+  repeated Alarm alarms = 1 [(nanopb).max_count = 12];
+  bool more = 2;
+}
+
+message AlarmsSnoozeRequest {
+  string app = 1 [(nanopb).max_size = 65];
+  uint32 id = 2;
+  uint32 minutes = 3;             // 0 for the alarm's own snooze; 1-60
+}
+
+message AlarmsReply {
+}
+
+// An alarm went off, or its ring or snooze ended, on the alarm topic: the
+// ringing screen's.  A new reader gets the last event, however old; seq
+// counts the events from 1 when Time starts.  The topic keeps 4 events
+// for a reader, so one may miss some: a reader who sees a gap asks List
+// what rings, is snoozed or was missed now.  A notify alarm is gone from
+// List once it went off, so no reader can post its notification: Time's
+// program does, told of each event as it happens (with Notifications).
+message AlarmEvent {
+  option (pnut.topic) = "alarm";
+  option (pnut.depth) = 4;
+
+  enum What {
+    DUE = 0;                      // Went off: a ring alarm rings until
+                                  // STOPPED, SNOOZED or MISSED; a notify
+                                  // alarm's notification is to post
+    SNOOZED = 1;                  // Until until
+    STOPPED = 2;                  // Stopped, removed or replaced
+    MISSED = 3;                   // Went off more than 15 minutes late, or
+                                  // rang 10 minutes unanswered with no
+                                  // snooze left: "Missed alarm"
+  }
+
+  What what = 1;
+  string app = 2 [(nanopb).max_size = 65];
+  uint32 id = 3;
+  Alarm.Kind kind = 4;
+  string label = 5 [(nanopb).max_size = 65];
+  int64 due = 6;                  // When it was due, seconds since 1970
+  int64 until = 7;                // SNOOZED: until when
+  uint32 seq = 8;
+}

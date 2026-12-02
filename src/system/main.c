@@ -9,10 +9,11 @@
 /* The system program (RFC 0007): the services every other program waits
  * on.  Board comes first, so that the others can ask it for the device's
  * description; then Service states, since the others ask it who calls;
- * then Settings, then Time, which keeps its settings there, then Log,
- * once the clock is near the right time for its marks, then Power, which
- * may stop the program to power the device off: Settings, Time and Log,
- * stopping, write what they have not written yet.
+ * then Settings, then Time, which keeps its settings there, then Time's
+ * alarms, on Time's clock and zone, then Log, once the clock is near the
+ * right time for its marks, then Power, which may stop the program to
+ * power the device off: Settings, Time, the alarms and Log, stopping,
+ * write what they have not written yet.
  */
 
 /****************************************************************************
@@ -37,6 +38,7 @@
 #include <pnut/loop.h>
 #include <pnut/module.h>
 
+#include "alarms.h"
 #include "board.h"
 #include "firmware.h"
 #include "logs.h"
@@ -48,6 +50,22 @@
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* Time tells its alarms of a step of the clock or a change of the zone,
+ * and gives them the zone in use
+ */
+
+static void system_time_changed(FAR void *arg, int64_t step)
+{
+  alarms_changed(arg, step);
+}
+
+static FAR const struct pnut_tz_s *system_zone(FAR void *arg)
+{
+  FAR struct wallclock_s *wall = arg;
+
+  return &wall->tz;
+}
 
 /* Settings asks Service states who calls (RFC 0006) */
 
@@ -195,14 +213,17 @@ int main(int argc, FAR char *argv[])
   struct states_config_s tconfig;
   struct power_config_s pconfig;
   struct wallclock_config_s wconfig;
+  struct alarms_config_s aconfig;
   struct logs_config_s lconfig;
   FAR struct settings_s *settings;
   FAR struct board_s *board;
   FAR struct states_s *states;
   FAR struct power_s *power;
   FAR struct wallclock_s *wall;
+  FAR struct alarms_s *alarms;
   FAR struct logs_s *logs;
   FAR struct pnut_loop_s *loop;
+  bool alarms_ok;
   bool off;
   int ret;
 
@@ -211,9 +232,10 @@ int main(int argc, FAR char *argv[])
   states   = calloc(1, sizeof(*states));
   power    = calloc(1, sizeof(*power));
   wall     = calloc(1, sizeof(*wall));
+  alarms   = calloc(1, sizeof(*alarms));
   logs     = calloc(1, sizeof(*logs));
   if (settings == NULL || board == NULL || states == NULL || power == NULL ||
-      wall == NULL || logs == NULL)
+      wall == NULL || alarms == NULL || logs == NULL)
     {
       fprintf(stderr, "pnut_system: no memory\n");
       free(settings);
@@ -221,6 +243,7 @@ int main(int argc, FAR char *argv[])
       free(states);
       free(power);
       free(wall);
+      free(alarms);
       free(logs);
       return EXIT_FAILURE;
     }
@@ -235,6 +258,13 @@ int main(int argc, FAR char *argv[])
    */
 
   config.fds    = 32;
+
+  /* Time's alarms: their service, Haptics' client, their timer, and one
+   * more as the timer is armed again in its own handler
+   */
+
+  config.fds    += 2;
+  config.timers += 4;
 
 #ifdef CONFIG_PNUT_TIME_NTP
   /* Two workers: Time's NTP question may wait half a minute for a name
@@ -255,6 +285,7 @@ int main(int argc, FAR char *argv[])
       free(states);
       free(power);
       free(wall);
+      free(alarms);
       free(logs);
       return EXIT_FAILURE;
     }
@@ -304,7 +335,34 @@ int main(int argc, FAR char *argv[])
   wconfig.board     = BOARD_SERVICE;
   wconfig.who       = system_who;
   wconfig.identity  = states;
+  wconfig.changed   = system_time_changed;
+  wconfig.changed_arg = alarms;
   wallclock_init(wall, &wconfig);
+
+  /* Without room for the alarms, the program goes on without them */
+
+  memset(&aconfig, 0, sizeof(aconfig));
+  aconfig.path     = CONFIG_PNUT_TIME_ALARMS[0] != '\0' ?
+                     CONFIG_PNUT_TIME_ALARMS : NULL;
+  aconfig.max      = CONFIG_PNUT_TIME_ALARMS_MAX;
+#ifdef CONFIG_PNUT_MEDIA
+  aconfig.haptics  = "haptics";
+#endif
+  aconfig.who      = system_who;
+  aconfig.identity = states;
+#ifdef CONFIG_PNUT_SETTINGS_SHELLS
+  aconfig.origin   = system_origin;
+  aconfig.shells   = CONFIG_PNUT_SETTINGS_SHELLS;
+#endif
+  aconfig.zone     = system_zone;
+  aconfig.clock    = wall;
+  ret = alarms_init(alarms, &aconfig);
+  if (ret < 0)
+    {
+      fprintf(stderr, "pnut_system: no room for the alarms: %d\n", ret);
+    }
+
+  alarms_ok = ret >= 0;
 
   memset(&lconfig, 0, sizeof(lconfig));
   lconfig.source     = CONFIG_PNUT_LOG_SOURCE[0] != '\0' ?
@@ -366,6 +424,11 @@ int main(int argc, FAR char *argv[])
       ret = pnut_module_add(loop, &wall->module);
     }
 
+  if (ret >= 0 && alarms_ok)
+    {
+      ret = pnut_module_add(loop, &alarms->module);
+    }
+
   if (ret >= 0)
     {
       ret = pnut_module_add(loop, &logs->module);
@@ -388,11 +451,13 @@ int main(int argc, FAR char *argv[])
   settings_deinit(settings);
   states_deinit(states);
   logs_deinit(logs);
+  alarms_deinit(alarms);
   free(settings);
   free(board);
   free(states);
   free(power);
   free(wall);
+  free(alarms);
   free(logs);
 
 #ifdef CONFIG_BOARDCTL_POWEROFF

@@ -259,7 +259,8 @@ static void wallclock_offset(FAR struct wallclock_s *wall, int64_t utc,
  * Name: wallclock_publish
  *
  * Description:
- *   Announce the zone, and a step of the clock, on the time topic.
+ *   Announce the zone, and a step of the clock, on the time topic; tell
+ *   the alarms first.
  *
  ****************************************************************************/
 
@@ -268,6 +269,11 @@ static void wallclock_publish(FAR struct wallclock_s *wall, int64_t step)
   pnut_time_change_t msg;
   struct timespec ts;
   int ret;
+
+  if (wall->config.changed != NULL)
+    {
+      wall->config.changed(wall->config.changed_arg, step);
+    }
 
   if (wall->changes == NULL)
     {
