@@ -78,6 +78,7 @@
 /* Softkeys */
 
 #define UI_T_OPEN             N_("Open")
+#define UI_T_SEND             N_("Send")
 #define UI_T_BACK             N_("Back")
 #define UI_T_OPTIONS          N_("Options")
 #define UI_T_MENU             N_("Menu")

@@ -16,7 +16,8 @@
 // screen it has left.
 //
 // Catalogue level 1: List, Detail, Confirm, Empty and Busy (RFC 0037's
-// step 1), and the life cycle's Shown and Resume (step 2).  Later steps
+// step 1), and the life cycle's Shown and Resume (step 2); level 2:
+// Conversation, with typed text and older bubbles (step 2).  Later steps
 // add methods (Text, Read, Intent) and templates under new numbers.
 
 syntax = "proto3";
@@ -73,6 +74,13 @@ service Ui {
   rpc Resume (UiResumeRequest) returns (UiReply) {
     option (pnut.method) = 6;
   }
+
+  // A page of a Conversation's older bubbles, as a page needed asked
+  // (first: the bubbles loaded, counted from the newest); one for a
+  // screen no longer on top, or not from the bubble asked, is dropped
+  rpc Bubbles (UiBubblesRequest) returns (UiReply) {
+    option (pnut.method) = 7;
+  }
 }
 
 // The catalogue's templates (RFC 0037), as a manifest lists them
@@ -83,6 +91,7 @@ enum UiTemplate {
   UI_TEMPLATE_CONFIRM = 3;
   UI_TEMPLATE_EMPTY = 4;
   UI_TEMPLATE_BUSY = 5;
+  UI_TEMPLATE_CONVERSATION = 6;   // Catalogue level 2
 }
 
 message UiReply {
@@ -120,6 +129,7 @@ message UiEvent {
     UiPageNeeded page = 3;
     UiStop stop = 4;
     UiShown shown = 5;
+    UiText text = 6;
   }
 }
 
@@ -186,6 +196,14 @@ message UiStop {
 // The app is on top again, from warm: it answers with Show of its current
 // screen
 message UiShown {
+}
+
+// A field's text: submitted (Enter, or the middle softkey), or, for a
+// field the app marks live, echoed as it is typed, at most every 0.5 s
+message UiText {
+  uint32 screen = 1;
+  string text = 2 [(nanopb).max_size = 481];
+  bool live = 3;                  // Echoed, not submitted
 }
 
 // A row of a list (Cat-Rows): its lead, an icon of the system's set by
@@ -265,6 +283,55 @@ message UiEmpty {
   string icon = 3 [(nanopb).max_size = 17];
 }
 
+// A message in a Conversation (Cat-Conversation): the owner's on the
+// right, framed solid, others' on the left, dotted; a sender's name over
+// it in a group (Msg-Thread-Quiet); under it the network's icon, its time
+// (formatted by the system UI), a few words more ("1 hop"), and for the
+// owner's the mark of how it went
+message UiBubble {
+  enum Mark {
+    NONE = 0;
+    SENDING = 1;
+    SENT = 2;
+    DELIVERED = 3;
+    READ = 4;
+    FAILED = 5;
+  }
+
+  uint32 id = 1;                  // The app's, for options on it
+  bool out = 2;                   // The owner's
+  string text = 3 [(nanopb).max_size = 321];
+  bool cut = 4;                   // Longer: shown with an ellipsis
+  string from = 5 [(nanopb).max_size = 33];
+  int64 at = 6;                   // UTC seconds; 0: none
+  string meta = 7 [(nanopb).max_size = 25];
+  string icon = 8 [(nanopb).max_size = 17];
+  Mark mark = 9;
+}
+
+// A Conversation's composer: the draft, the line under it (a counter
+// such as "54/70"), what it says when empty, the network it goes by and
+// its icon (none: no choice shown); live: its text echoed as typed (the
+// app's counter); max: the most bytes it takes (0: 480)
+message UiField {
+  string text = 1 [(nanopb).max_size = 481];
+  string hint = 2 [(nanopb).max_size = 33];
+  string placeholder = 3 [(nanopb).max_size = 33];
+  string via = 4 [(nanopb).max_size = 17];
+  string via_icon = 5 [(nanopb).max_size = 17];
+  bool live = 6;
+  uint32 max = 7;
+}
+
+// A thread (Cat-Conversation): its newest bubbles, oldest first, the
+// newest at the foot; more: older ones the app can give (Bubbles); the
+// composer, if the owner can write
+message UiConversation {
+  repeated UiBubble bubbles = 1 [(nanopb).max_count = 6];
+  bool more = 2;
+  optional UiField field = 3;
+}
+
 // Waiting: what for, a line of how it goes; whether the owner may cancel;
 // how far, when the app knows (Cat-Busy's bar of ten steps)
 message UiBusy {
@@ -295,6 +362,7 @@ message UiShowRequest {
     UiConfirm confirm = 10;
     UiEmpty empty = 11;
     UiBusy busy = 12;
+    UiConversation conversation = 15;
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -318,6 +386,14 @@ message UiUpdateRequest {
     UiRow row = 3;                // The row of that id, replaced
     UiMiddle middle = 4;
     UiBusy busy = 5;              // A Busy's: all of it, replaced
+    UiBubble bubble = 8;          // The bubble of that id replaced, or a
+                                  // new one, the newest
+    uint32 removed = 9;           // The bubble of that id taken off
+
+    // The composer's line under it; its text, replaced (cleared once
+    // sent): apart, so that a hint never undoes what the owner types
+    string hint = 10 [(nanopb).max_size = 33];
+    string draft = 11 [(nanopb).max_size = 481];
   }
 
   // As a Show's (e-paper)
@@ -332,6 +408,15 @@ message UiRowsRequest {
 }
 
 message UiLeaveRequest {
+}
+
+// A page of older bubbles, oldest first, ending just before the bubble
+// first counts back to (from the newest, 0); more: older ones still
+message UiBubblesRequest {
+  uint32 screen = 1;
+  uint32 first = 2;
+  repeated UiBubble bubbles = 3 [(nanopb).max_count = 6];
+  bool more = 4;
 }
 
 // An app's resume token: opaque to the system UI

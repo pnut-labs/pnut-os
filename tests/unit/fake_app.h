@@ -719,6 +719,37 @@ static void app_send_rows(FAR struct app_s *app,
   assert_int_equal(pnut_ui_rows(&app->client, in, 3000, app_done, app), 0);
 }
 
+static void app_send_bubbles(FAR struct app_s *app,
+                             FAR const pnut_ui_bubbles_request_t *in)
+{
+  assert_int_equal(pnut_ui_bubbles(&app->client, in, 3000, app_done, app),
+                   0);
+}
+
+/* The last text event from the index from on, and how many: submitted or
+ * live
+ */
+
+static int app_texts(FAR const struct app_s *app, int from, bool live,
+                     FAR const pnut_ui_text_t **last)
+{
+  int n = 0;
+  int i;
+
+  *last = NULL;
+  for (i = from; i < app->nevents; i++)
+    {
+      if (app->events[i].which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+          app->events[i].kind.text.live == live)
+        {
+          *last = &app->events[i].kind.text;
+          n++;
+        }
+    }
+
+  return n;
+}
+
 static void app_resume(FAR struct app_s *app, FAR const char *token)
 {
   pnut_ui_resume_request_t in;

@@ -182,7 +182,8 @@ static int tpl_list_build(FAR struct screen_s *s,
   return 0;
 }
 
-static bool tpl_list_key(FAR struct screen_s *s, uint8_t action)
+static bool tpl_list_key(FAR struct screen_s *s, uint8_t action,
+                         uint32_t ch)
 {
   FAR struct applist_s *l = &tpl_list_of(s)->list;
 

@@ -36,6 +36,8 @@ struct ui_app_s;
 int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in);
 int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in);
 int app_rows(FAR struct ui_s *ui, FAR const pnut_ui_rows_request_t *in);
+int app_bubbles(FAR struct ui_s *ui,
+                FAR const pnut_ui_bubbles_request_t *in);
 
 /* The app is gone: its screen and its sheet off.  Back from it (it left,
  * crashed, was taken off or closed; not another app brought up), its

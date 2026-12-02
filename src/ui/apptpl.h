@@ -22,6 +22,7 @@
 #include "pnut/ui.pb.h"
 
 #include "applist.h"
+#include "blocks.h"
 #include "list.h"
 #include "ui.h"
 
@@ -75,6 +76,35 @@ struct tpl_busy_s
   FAR lv_obj_t *text;
 };
 
+/* The Conversation's (Cat-Conversation): its bubbles' columns, oldest
+ * first, their ids, which have a sender's name over them; the bubble
+ * focused, or -1 for the composer; whether older bubbles may be asked,
+ * and are; the composer's field over a draft from the heap, its hint, its
+ * live echo
+ */
+
+#define TPL_CONV_KEPT  30
+
+struct tpl_conv_s
+{
+  FAR lv_obj_t *box;
+  FAR lv_obj_t *items[TPL_CONV_KEPT];
+  uint32_t ids[TPL_CONV_KEPT];
+  uint32_t froms;
+  int8_t count;
+  int8_t focus;
+  bool more;
+  bool asked;
+  bool has_field;
+  bool live;
+  bool typed;                     /* Since the last echo */
+  struct block_text_s field;
+  FAR char *draft;
+  char placeholder[sizeof(((FAR pnut_ui_field_t *)0)->placeholder)];
+  FAR lv_obj_t *hint;
+  FAR struct pnut_timer_s *echo;
+};
+
 /* The one sheet over the app's screen (RFC 0037, layer 3): a Confirm or
  * a Busy, with its own screen id; the screen's softkeys hidden under its
  * own
@@ -117,6 +147,7 @@ struct app_scr_s
       struct tpl_list_s list;
       struct tpl_detail_s detail;
       struct tpl_busy_s busy;
+      struct tpl_conv_s conv;
     } t;
 };
 
@@ -132,7 +163,7 @@ struct app_tpl_s
   CODE int (*check)(FAR const pnut_ui_show_request_t *in);
   CODE int (*build)(FAR struct screen_s *s,
                     FAR const pnut_ui_show_request_t *in);
-  CODE bool (*key)(FAR struct screen_s *s, uint8_t action);
+  CODE bool (*key)(FAR struct screen_s *s, uint8_t action, uint32_t ch);
   CODE void (*event)(FAR struct screen_s *s, uint16_t id);
   CODE int (*update)(FAR struct screen_s *s,
                      FAR const pnut_ui_update_request_t *in);
@@ -150,6 +181,7 @@ extern const struct app_tpl_s g_tpl_list;
 extern const struct app_tpl_s g_tpl_detail;
 extern const struct app_tpl_s g_tpl_empty;
 extern const struct app_tpl_s g_tpl_busy;
+extern const struct app_tpl_s g_tpl_conversation;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -163,6 +195,7 @@ extern const struct app_tpl_s g_tpl_busy;
 void app_input(FAR struct screen_s *s, int action, uint32_t row,
                uint32_t option);
 void app_page_needed(FAR struct screen_s *s, uint32_t first);
+void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live);
 bool app_primary_on(FAR struct screen_s *s);
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
 FAR const char *app_icon(FAR const char *name);
@@ -171,6 +204,14 @@ FAR const char *app_icon(FAR const char *name);
  * from the app's description: the progress, 0 to 100, lights a step for
  * each tenth
  */
+
+/* The Conversation's: the bubble focused's id (0: the composer); a page
+ * of older bubbles, as asked
+ */
+
+uint32_t tpl_conv_focused(FAR struct screen_s *s);
+void tpl_conv_bubbles(FAR struct screen_s *s,
+                      FAR const pnut_ui_bubbles_request_t *in);
 
 void tpl_busy_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
                     FAR lv_obj_t *parent, FAR const pnut_ui_busy_t *busy);

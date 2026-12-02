@@ -113,7 +113,8 @@ static int tpl_detail_build(FAR struct screen_s *s,
   return 0;
 }
 
-static bool tpl_detail_key(FAR struct screen_s *s, uint8_t action)
+static bool tpl_detail_key(FAR struct screen_s *s, uint8_t action,
+                           uint32_t ch)
 {
   FAR struct tpl_detail_s *t = tpl_detail_of(s);
 
