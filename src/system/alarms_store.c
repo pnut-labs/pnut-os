@@ -176,27 +176,36 @@ static int64_t alarms_move(int64_t t, int64_t step)
  * Name: alarms_owed
  *
  * Description:
- *   Whether a wall time went off only because the clock was ahead: by the
- *   clock as put back, more than ALARMS_LATE before the time it went off
- *   for, and not within ALARMS_LATE of a time of its own (one set while
- *   the clock was ahead went off at its wall time, on the right day).
+ *   When a wall time that went off only because the clock was ahead comes
+ *   again, or 0: by the clock as put back, it went off more than
+ *   ALARMS_LATE before the time it went off for, and not within
+ *   ALARMS_LATE of a time of its own (one set while the clock was ahead
+ *   went off at its wall time, on the right day).  It comes again at its
+ *   first time after that, unless that is more than ALARMS_LATE ago: it
+ *   went off early, and is not missed.
  *
  ****************************************************************************/
 
-static bool alarms_owed(FAR const pnut_alarm_t *alarm,
-                        FAR const struct pnut_tz_s *tz)
+static int64_t alarms_owed(FAR const pnut_alarm_t *alarm,
+                           FAR const struct pnut_tz_s *tz, int64_t now)
 {
   int64_t near;
 
   if (alarm->at != 0 || alarm->rang <= 0 || alarm->due <= alarm->rang ||
       alarm->due - alarm->rang <= ALARMS_LATE)
     {
-      return false;
+      return 0;
     }
 
   near = alarms_next(alarm, tz, alarm->rang > ALARMS_LATE ?
                                 alarm->rang - ALARMS_LATE - 1 : 0);
-  return near == 0 || near - alarm->rang > ALARMS_LATE;
+  if (near != 0 && near - alarm->rang <= ALARMS_LATE)
+    {
+      return 0;
+    }
+
+  near = alarms_next(alarm, tz, alarm->rang + ALARMS_LATE);
+  return near != 0 && now - near <= ALARMS_LATE ? near : 0;
 }
 
 /****************************************************************************
@@ -770,17 +779,16 @@ void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
 
       /* A wall time that went off by a clock ahead comes again, on again
        * if it was once, and not missed: its first time after it went off,
-       * which may have passed by now.  Another not yet come: as the zone
-       * now has it, after it last went off and the late window, so that a
-       * time it went off for comes no more.  One passed by a step goes off
-       * late (alarms_due()).
+       * up to ALARMS_LATE ago (alarms_owed()).  Another not yet come: as
+       * the zone now has it, after it last went off and the late window,
+       * so that a time it went off for comes no more.  One passed by a
+       * step goes off late (alarms_due()).
        */
 
-      if (alarms_owed(alarm, tz))
+      next = alarms_owed(alarm, tz, now);
+      if (next != 0)
         {
-          next = alarms_next(alarm, tz, alarm->rang + ALARMS_LATE);
-          if (next != 0 && (!alarm->on || alarm->missed ||
-                            next != alarm->next))
+          if (!alarm->on || alarm->missed || next != alarm->next)
             {
               alarm->on      = true;
               alarm->missed  = false;

@@ -995,6 +995,43 @@ static void test_alarms_set_ahead(FAR void **state)
   alarms_store_deinit(&store);
 }
 
+/* Rung on time and stopped; two hours later the clock is put back 20
+ * minutes.  By it, each went off early, but that time has long passed:
+ * nothing comes again, and nothing is missed.
+ */
+
+static void test_alarms_back_later(FAR void **state)
+{
+  struct alarms_store_s store;
+  struct pnut_tz_s utc;
+  struct seen_s s;
+  pnut_alarm_t a;
+  int64_t now = T0 + 3 * 3600 - 1200;
+
+  zone("UTC", &utc);
+  store_new(&store, &s, 0);
+
+  a = wall_alarm(CLOCK, 1, 13 * 60, 0x7f);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  a = wall_alarm(CLOCK, 2, 13 * 60, 0);
+  assert_int_equal(alarms_put(&store, &a, &utc, T0), 0);
+  alarms_due(&store, &utc, T0 + 3600);
+  assert_int_equal(alarms_stop(&store, CLOCK, 0), 2);
+  assert_int_equal(s.count, 4);
+
+  alarms_clock(&store, -1200, &utc, now);
+  alarms_due(&store, &utc, now);
+  assert_int_equal(s.count, 4);
+  assert_false(alarms_find(&store, CLOCK, 1)->missed);
+  assert_int_equal(alarms_find(&store, CLOCK, 1)->next,
+                   T0 + 3600 + 86400);
+  assert_false(alarms_find(&store, CLOCK, 2)->on);
+  assert_false(alarms_find(&store, CLOCK, 2)->missed);
+  assert_int_equal(alarms_wake(&store), T0 + 3600 + 86400);
+
+  alarms_store_deinit(&store);
+}
+
 /* What List tells of an alarm after it went off: the time it went off
  * for, and whether it was missed, late or unanswered, or stopped.  Going
  * off on time again, or set again, it is not missed any more.
@@ -1086,6 +1123,7 @@ int main(void)
     cmocka_unit_test(test_alarms_step_far),
     cmocka_unit_test(test_alarms_put_back),
     cmocka_unit_test(test_alarms_set_ahead),
+    cmocka_unit_test(test_alarms_back_later),
     cmocka_unit_test(test_alarms_missed),
   };
 

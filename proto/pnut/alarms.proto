@@ -111,7 +111,8 @@ message Alarm {
 
   // Time's: the time it last went off for, 0 never.  If the clock is put
   // back, and by it the alarm went off more than 15 minutes before that,
-  // it was the clock's mistake: the alarm comes again.
+  // it was the clock's mistake: the alarm comes again, unless that time
+  // is more than 15 minutes past by then.
   int64 due = 18;
 
   // Time's: whether it was missed as it last went off, more than 15

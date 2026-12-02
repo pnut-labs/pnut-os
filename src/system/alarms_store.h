@@ -159,8 +159,8 @@ void alarms_due(FAR struct alarms_store_s *store,
  * and snoozes' times, and when one went off, taken in this run move with
  * it, kept within 1 and ALARMS_AT_MAX; wall times follow the zone.  A
  * wall time that went off, by the clock as put back, more than
- * ALARMS_LATE before its time comes again: the clock was ahead.  Then
- * call alarms_due().
+ * ALARMS_LATE before its time comes again, unless that time is more than
+ * ALARMS_LATE past: the clock was ahead.  Then call alarms_due().
  */
 
 void alarms_clock(FAR struct alarms_store_s *store, int64_t step,
