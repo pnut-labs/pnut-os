@@ -49,7 +49,7 @@
 #define LANGUAGE_MO_HEAD   28           /* Its header's bytes */
 #define LANGUAGE_MO_MAX    (1024 * 1024)
 #define LANGUAGE_ARGS      16           /* A format's arguments at most */
-#define LANGUAGE_NUM       255          /* A width or precision at most */
+#define LANGUAGE_NUM       254          /* A width or precision at most */
 
 /* An argument's class, as the device's printf reads it: an int (any
  * conversion of an int's size: d, u, x, c, and of a short or a char's),
@@ -166,10 +166,11 @@ static bool language_arg(FAR struct language_args_s *args, char kind)
  * symbol's), are refused too.  Numbered arguments ("%1$s") are not taken
  * (CONFIG_LIBC_NUMBERED_ARGS is off): "$" is an unknown conversion.
  *
- * Nor what makes printf run on: a width or precision written past 255
- * (an integer's pad is counted in a char, and never reaches a wider
- * width), or a digit after a "*" (printf makes it the star's value
- * times ten, and more).
+ * Nor what makes printf run on: a width or precision written past 254
+ * (an integer's pad is counted in a char, and never reaches a width
+ * past 255; a double's digits are, up to one past the precision, never
+ * reaching 256), or a digit after a "*" (printf makes it the star's
+ * value times ten, and more).
  */
 
 static bool language_args(FAR const char *s,

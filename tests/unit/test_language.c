@@ -114,11 +114,13 @@ static const struct entry_s g_misread[] =
   E("%n", "%n"),                  /* Unknown to printf, though both */
 
   /* And what makes printf run on: an integer's width past 255 (its pad
-   * counted in a char, it loops forever), a number after a star (the
-   * star's value times ten), a precision of a billion zeros
+   * counted in a char, it loops forever), a double's precision of 255
+   * (its digits counted in a char up to one more), a number after a star
+   * (the star's value times ten), a precision of a billion zeros
    */
 
   E("%d", "%256d"),
+  E("%e", "%.255e"),
   E("%*d", "%*5d"),
   E("%d", "%.999999999d"),
 };

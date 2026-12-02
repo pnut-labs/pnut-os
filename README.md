@@ -182,8 +182,9 @@ pointer, a string, a `*` width's int) must be the English's, in order;
 and a conversion that printf does not know (`%n`, `%y`, a `%` after a
 flag or a width: only `%%` is text), a format ending inside a
 conversion, `%pB` and `%pV`, a numbered argument (`%1$s`), or a width
-or precision past 255 (printf would pad an integer forever) refuses
-the pack even where the English has it. Nothing in a pack says which
+or precision past 254 (printf would pad an integer, or write a
+double's digits, forever) refuses the pack even where the English has
+it. Nothing in a pack says which
 of its keys the code asks for as plurals: a plural keyed as a
 singular passes, and gettext then counts a plural form on into the
 next strings of the file. So a plural is checked again as it is

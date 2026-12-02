@@ -380,8 +380,9 @@ def conversions(text):
     end there, a size's modifier with another, a "%p" followed by B, V, S
     or s (CONFIG_LIBC_PRINT_EXTENSION), and "%1$s" (numbered arguments
     are off) are refused.  So is what makes printf run on: a width or
-    precision written past 255 (an integer's pad is counted in a char),
-    a digit after a "*" (the star's value times ten)."""
+    precision written past 254 (an integer's pad, a double's digits up
+    to one past the precision, are counted in a char), a digit after a
+    "*" (the star's value times ten)."""
     out = []
     i = 0
     n = len(text)
@@ -411,7 +412,7 @@ def conversions(text):
                         out.append("*")
                         continue
                     num = 10 * num + int(c)
-                    if starred or num > 255:
+                    if starred or num > 254:
                         return None
                     continue
                 if c == ".":
