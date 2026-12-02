@@ -89,4 +89,11 @@ size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
 size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size);
 size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size);
 
+/* When something was, against now: its clock today ("13:55"), its day
+ * and clock this year ("14 Nov 18:20"), its date before ("3 Mar 2025")
+ */
+
+size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
+                      FAR char *buf, size_t size);
+
 #endif /* __PNUT_OS_UI_DESCRIBE_H */

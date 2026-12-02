@@ -307,6 +307,73 @@ static void test_blocks_field(void **state)
   lv_deinit();
 }
 
+/* A composer's field (Cat-Conversation): UTF-8 text in the caller's
+ * buffer, up to max bytes, never a character cut; Delete takes the last
+ * character, whole; the placeholder when empty and not focused; the caret
+ * when focused; the end of the text shown when it is too long
+ */
+
+static void test_blocks_text(void **state)
+{
+  struct block_text_s t;
+  char buf[16];
+  lv_obj_t *scr = start();
+  lv_obj_t *box;
+  int i;
+
+  box = block_text(scr, &t, buf, sizeof(buf), 10, "Message");
+  assert_non_null(box);
+  assert_string_equal(lv_label_get_text(t.label), "Message");
+
+  block_text_focus(&t, true);
+  assert_string_equal(lv_label_get_text(t.label), "_");
+
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 'z'));
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 0x0105));      /* a ogonek */
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 0x0107));      /* c acute */
+  assert_string_equal(buf, "z\xc4\x85\xc4\x87");
+  assert_int_equal(t.len, 5);
+  assert_string_equal(lv_label_get_text(t.label), "z\xc4\x85\xc4\x87_");
+
+  /* Delete: one character, both its bytes */
+
+  assert_true(block_text_key(&t, UI_ACT_DELETE, 0));
+  assert_string_equal(buf, "z\xc4\x85");
+
+  /* Full at 10 bytes: a two-byte character that would pass it is
+   * refused, a one-byte one still fits
+   */
+
+  for (i = 0; i < 6; i++)
+    {
+      block_text_key(&t, UI_ACT_CHAR, 'a');
+    }
+
+  assert_int_equal(t.len, 9);
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 0x0105));
+  assert_int_equal(t.len, 9);
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 'b'));
+  assert_int_equal(t.len, 10);
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 'c'));
+  assert_int_equal(t.len, 10);
+
+  /* Control characters are not text; steering is not the field's */
+
+  block_text_set(&t, "");
+  assert_true(block_text_key(&t, UI_ACT_CHAR, 0x07));
+  assert_int_equal(t.len, 0);
+  assert_false(block_text_key(&t, UI_ACT_UP, 0));
+  assert_true(block_text_key(&t, UI_ACT_DELETE, 0));
+
+  /* Set by the app: cut at max bytes on a character's start */
+
+  block_text_set(&t, "abcdefghi\xc4\x85");
+  assert_string_equal(buf, "abcdefghi");
+  block_text_focus(&t, false);
+  assert_string_equal(lv_label_get_text(t.label), "abcdefghi");
+  lv_deinit();
+}
+
 static void test_blocks_rows(void **state)
 {
   lv_obj_t *scr = start();
@@ -457,6 +524,7 @@ int main(void)
     cmocka_unit_test(test_blocks_same_text),
     cmocka_unit_test(test_blocks_header_same),
     cmocka_unit_test(test_blocks_field),
+    cmocka_unit_test(test_blocks_text),
     cmocka_unit_test(test_blocks_rows),
     cmocka_unit_test(test_blocks_app_row),
     cmocka_unit_test(test_blocks_list),

@@ -104,6 +104,9 @@ app_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
         return &g_tpl_busy;
 
+      case PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG:
+        return &g_tpl_conversation;
+
       default:
         return NULL;
     }
@@ -446,6 +449,10 @@ static void app_chosen(FAR struct screen_s *s, int index)
       item = block_id(st->t.detail.list.focus) - 1;
       id   = item >= 0 ? st->t.detail.ids[item] : 0;
     }
+  else if (st->tpl == &g_tpl_conversation)
+    {
+      id = tpl_conv_focused(s);
+    }
 
   app_input(s, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, id,
             st->option_ids[index]);
@@ -501,7 +508,7 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       default:
         if (st->tpl != NULL)
           {
-            st->tpl->key(s, action);
+            st->tpl->key(s, action, ch);
           }
 
         return true;              /* The app's screen is never popped */
@@ -561,6 +568,18 @@ void app_page_needed(FAR struct screen_s *s, uint32_t first)
   ev.which_kind = PNUT_UI_EVENT_PAGE_TAG;
   ev.kind.page.screen = app_state(s)->screen;
   ev.kind.page.first  = first;
+  host_event(&s->ui->host, &ev);
+}
+
+void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = app_state(s)->screen;
+  strlcpy(ev.kind.text.text, text, sizeof(ev.kind.text.text));
+  ev.kind.text.live = live;
   host_event(&s->ui->host, &ev);
 }
 
@@ -754,6 +773,21 @@ int app_rows(FAR struct ui_s *ui, FAR const pnut_ui_rows_request_t *in)
     }
 
   return 0;                       /* Not the screen's, or not asked */
+}
+
+int app_bubbles(FAR struct ui_s *ui,
+                FAR const pnut_ui_bubbles_request_t *in)
+{
+  FAR struct screen_s *s = app_screen(ui);
+
+  if (s != NULL && app_state(s)->screen == in->screen &&
+      app_state(s)->tpl == &g_tpl_conversation)
+    {
+      tpl_conv_bubbles(s, in);
+      ui_place(ui);
+    }
+
+  return 0;                       /* Not the screen's: dropped */
 }
 
 void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)

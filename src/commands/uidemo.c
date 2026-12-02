@@ -16,6 +16,8 @@
  *   uidemo empty      an Empty
  *   uidemo confirm    a List, and a Confirm sheet over it
  *   uidemo busy       a Busy screen whose bar fills, then a List
+ *   uidemo conversation  a thread: what is sent becomes a bubble, the
+ *                     hint counts the draft, older bubbles a page above
  */
 
 /****************************************************************************
@@ -28,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <pnut/loop.h>
 #include <pnut/module.h>
@@ -59,6 +62,7 @@
 #define UIDEMO_EMPTY    3
 #define UIDEMO_BUSY     4
 #define UIDEMO_SHEET    5
+#define UIDEMO_CONV     6
 
 /****************************************************************************
  * Private Types
@@ -85,6 +89,8 @@ struct uidemo_s
   pnut_ui_show_request_t show;
   pnut_ui_rows_request_t rows;
   pnut_ui_update_request_t update;
+  pnut_ui_bubbles_request_t bubbles;
+  uint32_t sent;                  /* Bubbles sent from the composer */
 };
 
 /****************************************************************************
@@ -328,9 +334,128 @@ static void uidemo_tick(FAR struct pnut_loop_s *loop,
     }
 }
 
+/* A bubble of the made-up thread, minutes ago */
+
+static void uidemo_bubble(FAR pnut_ui_bubble_t *b, uint32_t id, bool out,
+                          FAR const char *text, int minutes, int mark)
+{
+  memset(b, 0, sizeof(*b));
+  b->id   = id;
+  b->out  = out;
+  b->at   = time(NULL) - minutes * 60;
+  b->mark = mark;
+  strlcpy(b->text, text, sizeof(b->text));
+  strlcpy(b->icon, "messages", sizeof(b->icon));
+}
+
+static void uidemo_conversation(FAR struct uidemo_s *d)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+  FAR pnut_ui_conversation_t *c = &in->content.conversation;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_CONV;
+  strlcpy(in->title, "Ola", sizeof(in->title));
+  strlcpy(in->middle, "Send", sizeof(in->middle));
+  in->options_count = 1;
+  in->options[0].id = 1;
+  strlcpy(in->options[0].label, "Delete message",
+          sizeof(in->options[0].label));
+  strlcpy(in->options[0].letter, "x", sizeof(in->options[0].letter));
+  in->which_content = PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG;
+  c->bubbles_count = 4;
+  uidemo_bubble(&c->bubbles[0], 1, false, "Are we still on for Thursday?",
+                15, PNUT_UI_BUBBLE_MARK_NONE);
+  uidemo_bubble(&c->bubbles[1], 2, true, "Yes, 18:00 at the station", 12,
+                PNUT_UI_BUBBLE_MARK_DELIVERED);
+  uidemo_bubble(&c->bubbles[2], 3, false, "No signal here, on the mesh", 9,
+                PNUT_UI_BUBBLE_MARK_NONE);
+  uidemo_bubble(&c->bubbles[3], 4, true, "OK, see you there", 5,
+                PNUT_UI_BUBBLE_MARK_SENDING);
+  c->more = true;
+  c->has_field = true;
+  strlcpy(c->field.placeholder, "Message", sizeof(c->field.placeholder));
+  strlcpy(c->field.via, "SMS", sizeof(c->field.via));
+  strlcpy(c->field.via_icon, "messages", sizeof(c->field.via_icon));
+  c->field.live = true;
+  uidemo_send(d);
+}
+
+/* An update of the thread, sent */
+
+static void uidemo_change(FAR struct uidemo_s *d)
+{
+  if (pnut_ui_update(&d->client, &d->update, 3000, uidemo_done, d) < 0)
+    {
+      printf("uidemo: update not sent\n");
+    }
+}
+
+/* The draft's length in characters against an SMS's 160, as the hint */
+
+static void uidemo_count(FAR struct uidemo_s *d, FAR const char *text)
+{
+  size_t n = 0;
+
+  for (; *text != '\0'; text++)
+    {
+      n += ((uint8_t)*text & 0xc0) != 0x80;
+    }
+
+  memset(&d->update, 0, sizeof(d->update));
+  d->update.screen = UIDEMO_CONV;
+  d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
+  snprintf(d->update.change.hint, sizeof(d->update.change.hint),
+           "%zu/160", n);
+  uidemo_change(d);
+}
+
+/* Sent from the composer: a bubble, the draft cleared */
+
+static void uidemo_sent(FAR struct uidemo_s *d, FAR const char *text)
+{
+  memset(&d->update, 0, sizeof(d->update));
+  d->update.screen = UIDEMO_CONV;
+  d->update.which_change = PNUT_UI_UPDATE_REQUEST_BUBBLE_TAG;
+  uidemo_bubble(&d->update.change.bubble, 100 + d->sent++, true, text, 0,
+                PNUT_UI_BUBBLE_MARK_SENDING);
+  uidemo_change(d);
+
+  memset(&d->update, 0, sizeof(d->update));
+  d->update.screen = UIDEMO_CONV;
+  d->update.which_change = PNUT_UI_UPDATE_REQUEST_DRAFT_TAG;
+  uidemo_change(d);
+}
+
+/* The older page: three bubbles of yesterday, no more */
+
+static void uidemo_older(FAR struct uidemo_s *d, uint32_t first)
+{
+  FAR pnut_ui_bubbles_request_t *in = &d->bubbles;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_CONV;
+  in->first  = first;
+  in->bubbles_count = 3;
+  uidemo_bubble(&in->bubbles[0], 11, false, "Lunch tomorrow?", 24 * 60,
+                PNUT_UI_BUBBLE_MARK_NONE);
+  uidemo_bubble(&in->bubbles[1], 12, true, "Sure, 12:30", 24 * 60 - 3,
+                PNUT_UI_BUBBLE_MARK_DELIVERED);
+  uidemo_bubble(&in->bubbles[2], 13, false, "Great", 24 * 60 - 4,
+                PNUT_UI_BUBBLE_MARK_NONE);
+  if (pnut_ui_bubbles(&d->client, in, 3000, uidemo_done, d) < 0)
+    {
+      printf("uidemo: bubbles not sent\n");
+    }
+}
+
 static void uidemo_first(FAR struct uidemo_s *d)
 {
-  if (strcmp(d->what, "detail") == 0)
+  if (strcmp(d->what, "conversation") == 0)
+    {
+      uidemo_conversation(d);
+    }
+  else if (strcmp(d->what, "detail") == 0)
     {
       uidemo_detail(d);
     }
@@ -457,7 +582,35 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
       case PNUT_UI_EVENT_PAGE_TAG:
         printf("uidemo: page needed from %u\n",
                (unsigned)item->kind.page.first);
-        uidemo_rows(d, item->kind.page.first);
+        if (item->kind.page.screen == UIDEMO_CONV)
+          {
+            uidemo_older(d, item->kind.page.first);
+          }
+        else
+          {
+            uidemo_rows(d, item->kind.page.first);
+          }
+
+        break;
+
+      case PNUT_UI_EVENT_TEXT_TAG:
+        printf("uidemo: text %s, %zu bytes\n",
+               item->kind.text.live ? "echoed" : "submitted",
+               strlen(item->kind.text.text));
+        if (item->kind.text.live)
+          {
+            uidemo_count(d, item->kind.text.text);
+          }
+        else
+          {
+            uidemo_sent(d, item->kind.text.text);
+          }
+
+        break;
+
+      case PNUT_UI_EVENT_SHOWN_TAG:
+        printf("uidemo: shown again\n");
+        uidemo_first(d);
         break;
 
       case PNUT_UI_EVENT_STOP_TAG:
@@ -558,9 +711,11 @@ int main(int argc, FAR char *argv[])
                     strcmp(argv[1], "detail") != 0 &&
                     strcmp(argv[1], "empty") != 0 &&
                     strcmp(argv[1], "confirm") != 0 &&
-                    strcmp(argv[1], "busy") != 0))
+                    strcmp(argv[1], "busy") != 0 &&
+                    strcmp(argv[1], "conversation") != 0))
     {
-      fprintf(stderr, "usage: uidemo list|detail|empty|confirm|busy\n");
+      fprintf(stderr, "usage: uidemo list|detail|empty|confirm|busy|"
+              "conversation\n");
       return EXIT_FAILURE;
     }
 

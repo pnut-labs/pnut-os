@@ -59,6 +59,19 @@ static void fill_row(FAR pnut_ui_row_t *row, uint32_t id)
   row->trailer = PNUT_UI_ROW_TRAILER_CHEVRON;
 }
 
+static void fill_bubble(FAR pnut_ui_bubble_t *b, uint32_t id)
+{
+  b->id = 0xffffffff - id;
+  b->out = true;
+  FILL(b->text, 'x');
+  b->cut = true;
+  FILL(b->from, 'f');
+  b->at = INT64_MIN;
+  FILL(b->meta, 'm');
+  FILL(b->icon, 'i');
+  b->mark = PNUT_UI_BUBBLE_MARK_FAILED;
+}
+
 static void fill_screen(FAR pnut_ui_show_request_t *in)
 {
   int i;
@@ -118,9 +131,76 @@ static void test_show_fits(void **state)
       fill_row(&in.content.list.rows[i], i);
     }
 
+  /* Within nanopb's bound, which a Conversation reaches */
+
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+  assert_true(PNUT_UI_SHOW_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+}
+
+/****************************************************************************
+ * Name: test_conversation_fits
+ *
+ * Description:
+ *   A Conversation's Show at every limit, six bubbles of 320 bytes and the
+ *   composer's draft of 480, fits one message; so do a page of older
+ *   bubbles and the owner's text sent up.
+ ****************************************************************************/
+
+static void test_conversation_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_bubbles_request_t page;
+  static pnut_ui_event_t ev;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG;
+  in.content.conversation.bubbles_count = 6;
+  assert_int_equal(sizeof(in.content.conversation.bubbles) /
+                   sizeof(in.content.conversation.bubbles[0]), 6);
+  assert_int_equal(sizeof(in.content.conversation.bubbles[0].text), 321);
+  for (i = 0; i < 6; i++)
+    {
+      fill_bubble(&in.content.conversation.bubbles[i], i);
+    }
+
+  in.content.conversation.more = true;
+  in.content.conversation.has_field = true;
+  FILL(in.content.conversation.field.text, 'd');
+  assert_int_equal(sizeof(in.content.conversation.field.text), 481);
+  FILL(in.content.conversation.field.hint, 'h');
+  FILL(in.content.conversation.field.placeholder, 'p');
+  FILL(in.content.conversation.field.via, 'v');
+  FILL(in.content.conversation.field.via_icon, 'i');
+  in.content.conversation.field.live = true;
+  in.content.conversation.field.max = 0xffffffff;
+
   assert_int_equal(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in),
                    PNUT_UI_SHOW_REQUEST_SIZE);
   assert_true(PNUT_UI_SHOW_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&page, 0, sizeof(page));
+  page.screen = 0xffffffff;
+  page.first  = 0xffffffff;
+  page.more   = true;
+  page.bubbles_count = 6;
+  for (i = 0; i < 6; i++)
+    {
+      fill_bubble(&page.bubbles[i], i);
+    }
+
+  assert_int_equal(encoded(PNUT_UI_BUBBLES_REQUEST_FIELDS, &page),
+                   PNUT_UI_BUBBLES_REQUEST_SIZE);
+  assert_true(PNUT_UI_BUBBLES_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = 0xffffffff;
+  FILL(ev.kind.text.text, 't');
+  ev.kind.text.live = true;
+  assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
 }
 
 /****************************************************************************
@@ -300,6 +380,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test(test_show_fits),
+    cmocka_unit_test(test_conversation_fits),
     cmocka_unit_test(test_rows_fits),
     cmocka_unit_test(test_detail_fits),
     cmocka_unit_test(test_event_roundtrip),

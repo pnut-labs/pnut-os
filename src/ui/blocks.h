@@ -77,6 +77,24 @@ struct block_field_s
   FAR lv_obj_t *label;
 };
 
+/* A composer's field (Cat-Conversation): UTF-8 text in the caller's
+ * buffer, up to max bytes; its frame and its label; the placeholder shown
+ * when empty and not focused, the caret when focused, the end of a text
+ * too long for the frame
+ */
+
+struct block_text_s
+{
+  FAR char *text;
+  size_t size;                    /* The buffer's */
+  size_t max;                     /* Bytes taken at most, < size */
+  size_t len;
+  FAR const char *placeholder;
+  bool focused;
+  FAR lv_obj_t *box;
+  FAR lv_obj_t *label;
+};
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
@@ -211,6 +229,28 @@ bool block_field_key(FAR struct block_field_s *f, uint8_t action,
 void block_field_show(FAR struct block_field_s *f);
 FAR const char *block_field_shown(FAR struct block_field_s *f);
 void block_field_wipe(FAR struct block_field_s *f);
+
+/* A composer's field in parent, over buf (size bytes, emptied), taking
+ * max bytes; its frame
+ */
+
+FAR lv_obj_t *block_text(FAR lv_obj_t *parent, FAR struct block_text_s *t,
+                         FAR char *buf, size_t size, size_t max,
+                         FAR const char *placeholder);
+
+/* A key typed into it: a character, as UTF-8 (refused whole when it does
+ * not fit), Delete (the last character, nothing when empty, and still
+ * taken).  Whether it was the field's.
+ */
+
+bool block_text_key(FAR struct block_text_s *t, uint8_t action, uint32_t ch);
+
+/* Its text replaced (cut at max bytes on a character's start); typing
+ * goes to it, or not
+ */
+
+void block_text_set(FAR struct block_text_s *t, FAR const char *text);
+void block_text_focus(FAR struct block_text_s *t, bool focused);
 
 /* A rule: 2 px black, or a dotted hairline (the canvas's light grey) */
 

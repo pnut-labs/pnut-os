@@ -1257,6 +1257,9 @@ static int host_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_BUSY;
 
+      case PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_CONVERSATION;
+
       default:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE;
     }
@@ -1454,6 +1457,25 @@ static void host_rows(FAR struct pnut_ui_server_s *server,
     }
 }
 
+static void host_bubbles(FAR struct pnut_ui_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_ui_bubbles_request_t *in,
+                         FAR void *arg)
+{
+  FAR struct host_s *h = arg;
+  FAR struct host_app_s *app = host_open_from(server, req, h);
+  int ret;
+
+  if (app != NULL)
+    {
+      host_draw_begin(app, false, false);
+      host_unowe(app);            /* Answered */
+      ret = app_bubbles(h->ui, in);
+      host_draw_end(app);
+      host_answer(server, req, pnut_ui_bubbles_reply, ret);
+    }
+}
+
 /* Any app connected may leave: the open one's screen goes with it */
 
 static void host_leave(FAR struct pnut_ui_server_s *server,
@@ -1529,12 +1551,13 @@ static void host_resume(FAR struct pnut_ui_server_s *server,
 
 static const struct pnut_ui_handlers_s g_host_handlers =
 {
-  .open   = host_open_app,
-  .show   = host_show,
-  .update = host_update,
-  .rows   = host_rows,
-  .leave  = host_leave,
-  .resume = host_resume
+  .open    = host_open_app,
+  .show    = host_show,
+  .update  = host_update,
+  .rows    = host_rows,
+  .leave   = host_leave,
+  .resume  = host_resume,
+  .bubbles = host_bubbles
 };
 
 /* A tile's start failed: "Couldn't open <app>" in place of its Busy (the

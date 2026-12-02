@@ -115,7 +115,7 @@ static void test_theme_icons(void **state)
    */
 
   assert_string_equal(UI_ICON_AI_CHAT, "\xee\x80\x80");
-  assert_string_equal(UI_ICON_WIFI, "\xee\x80\x9c");
+  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xa0");
 }
 
 /* Every glyph of a font, decoded by LVGL as it draws it: the tools trim a

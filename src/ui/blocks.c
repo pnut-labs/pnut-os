@@ -971,6 +971,171 @@ FAR const char *block_field_shown(FAR struct block_field_s *f)
   return f->shown;
 }
 
+/* What a composer's field shows: its text and the caret, or the
+ * placeholder; the end of a text too long for the frame
+ */
+
+static void block_text_show(FAR struct block_text_s *t)
+{
+  FAR const lv_font_t *font;
+  int32_t w;
+
+  if (t->len == 0 && !t->focused)
+    {
+      lv_label_set_text(t->label, t->placeholder != NULL ?
+                                  t->placeholder : "");
+    }
+  else
+    {
+      lv_label_set_text_fmt(t->label, "%s%s", t->text,
+                            t->focused ? "_" : "");
+    }
+
+  font = lv_obj_get_style_text_font(t->label, 0);
+  lv_obj_update_layout(t->box);
+  w = lv_text_get_width(lv_label_get_text(t->label),
+                        strlen(lv_label_get_text(t->label)), font, 0);
+  lv_obj_set_style_text_align(t->label,
+                              w > lv_obj_get_content_width(t->box) ?
+                              LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
+}
+
+/* Bytes of the UTF-8 character starting with c */
+
+static size_t block_utf8_len(uint8_t c)
+{
+  return c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+}
+
+FAR lv_obj_t *block_text(FAR lv_obj_t *parent, FAR struct block_text_s *t,
+                         FAR char *buf, size_t size, size_t max,
+                         FAR const char *placeholder)
+{
+  memset(t, 0, sizeof(*t));
+  t->text = buf;
+  t->size = size;
+  t->max  = max < size ? max : size - 1;
+  t->placeholder = placeholder;
+  buf[0] = '\0';
+
+  t->box = lv_obj_create(parent);
+  theme_box(t->box);
+  lv_obj_set_height(t->box, BLOCK_BOX_H);
+  lv_obj_set_style_border_width(t->box, 2, 0);
+  lv_obj_set_style_border_color(t->box, lv_color_black(), 0);
+  lv_obj_set_style_pad_hor(t->box, BLOCK_BOX_PAD, 0);
+
+  t->label = lv_label_create(t->box);
+  theme_label(t->label, &g_ui_sans_13);
+  lv_label_set_long_mode(t->label, LV_LABEL_LONG_CLIP);
+  lv_obj_set_width(t->label, lv_pct(100));
+  lv_obj_align(t->label, LV_ALIGN_LEFT_MID, 0, 0);
+  block_text_show(t);
+  return t->box;
+}
+
+bool block_text_key(FAR struct block_text_s *t, uint8_t action, uint32_t ch)
+{
+  char utf8[4];
+  size_t n;
+
+  switch (action)
+    {
+      case UI_ACT_CHAR:
+        if (ch < 0x20 || ch == 0x7f || (ch >= 0x80 && ch < 0xa0) ||
+            (ch >= 0xd800 && ch < 0xe000) || ch > 0x10ffff)
+          {
+            return true;          /* Not text */
+          }
+
+        if (ch < 0x80)
+          {
+            utf8[0] = (char)ch;
+            n = 1;
+          }
+        else if (ch < 0x800)
+          {
+            utf8[0] = (char)(0xc0 | (ch >> 6));
+            utf8[1] = (char)(0x80 | (ch & 0x3f));
+            n = 2;
+          }
+        else if (ch < 0x10000)
+          {
+            utf8[0] = (char)(0xe0 | (ch >> 12));
+            utf8[1] = (char)(0x80 | ((ch >> 6) & 0x3f));
+            utf8[2] = (char)(0x80 | (ch & 0x3f));
+            n = 3;
+          }
+        else
+          {
+            utf8[0] = (char)(0xf0 | (ch >> 18));
+            utf8[1] = (char)(0x80 | ((ch >> 12) & 0x3f));
+            utf8[2] = (char)(0x80 | ((ch >> 6) & 0x3f));
+            utf8[3] = (char)(0x80 | (ch & 0x3f));
+            n = 4;
+          }
+
+        if (t->len + n <= t->max)
+          {
+            memcpy(t->text + t->len, utf8, n);
+            t->len += n;
+            t->text[t->len] = '\0';
+            block_text_show(t);
+          }
+
+        return true;
+
+      case UI_ACT_DELETE:
+        if (t->len > 0)
+          {
+            do
+              {
+                t->len--;
+              }
+            while (t->len > 0 &&
+                   ((uint8_t)t->text[t->len] & 0xc0) == 0x80);
+
+            t->text[t->len] = '\0';
+            block_text_show(t);
+          }
+
+        return true;
+
+      default:
+        return false;
+    }
+}
+
+void block_text_set(FAR struct block_text_s *t, FAR const char *text)
+{
+  size_t len = 0;
+  size_t n;
+
+  /* Whole characters, up to max bytes */
+
+  while (text[len] != '\0')
+    {
+      n = block_utf8_len((uint8_t)text[len]);
+      if (len + n > t->max || strnlen(text + len, n) < n)
+        {
+          break;
+        }
+
+      len += n;
+    }
+
+  memmove(t->text, text, len);
+  t->text[len] = '\0';
+  t->len = len;
+  block_text_show(t);
+}
+
+void block_text_focus(FAR struct block_text_s *t, bool focused)
+{
+  t->focused = focused;
+  block_text_show(t);
+}
+
 void block_field_wipe(FAR struct block_field_s *f)
 {
   explicit_bzero(f->text, sizeof(f->text));
