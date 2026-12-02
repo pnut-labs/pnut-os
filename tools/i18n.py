@@ -489,7 +489,12 @@ def bad_formats(path):
 def compile_po(path, out):
     """GNU gettext's .mo of a catalogue (little-endian, no hash table)"""
     pairs = []
-    for e in read_po(path):
+    entries = read_po(path)
+    header = next((e.strs[0] for e in entries
+                   if e.msgid == "" and e.context is None and not e.obsolete),
+                  "")
+    forms = nplurals(header)
+    for e in entries:
         if e.obsolete:
             continue
         if e.msgid == "" and e.context is None:
@@ -497,6 +502,8 @@ def compile_po(path, out):
             continue
         if not e.strs or not all(e.strs) or entry_formats(e):
             continue                    # Untranslated: English shows
+        if e.plural is not None and len(e.strs) != forms:
+            continue                    # The device would refuse the pack
         key = e.msgid.encode()
         if e.context is not None:
             key = e.context.encode() + b"\x04" + key

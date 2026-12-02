@@ -102,6 +102,11 @@ msgstr ""
 msgid "%u of 4"
 msgstr "%s z 4"
 
+msgid "%u app"
+msgid_plural "%u apps"
+msgstr[0] "%u aplikacja"
+msgstr[1] "%u aplikacje"
+
 msgctxt "stamp-time"
 msgid "%d %s %02d:%02d"
 msgstr "%d %s, %02d:%02d"
@@ -124,6 +129,9 @@ msgstr "%d %s, %02d:%02d"
         self.assertIn(b"nplurals=3", entries[b""])
         self.assertNotIn(b"Untranslated", entries)
         self.assertNotIn(b"%u of 4", entries)       # %s for %u: English
+        # Two forms where the header says three: left out, so that only
+        # this string shows in English (the device refuses a pack with it)
+        self.assertNotIn(b"%u app\0%u apps", entries)
         self.assertEqual(entries[b"stamp-time\x04%d %s %02d:%02d"],
                          b"%d %s, %02d:%02d")
 
