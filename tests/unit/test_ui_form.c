@@ -1249,6 +1249,94 @@ static void test_number_long(void **state)
 }
 
 /****************************************************************************
+ * Name: test_number_overflow
+ *
+ * Description:
+ *   A range up to a whole number's ends: a value typed past them (twenty
+ *   9s, a minus and nineteen 9s) is refused as any value out of the range
+ *   is, no Set and Enter setting nothing; the ends themselves are set.
+ ****************************************************************************/
+
+static void number_type(FAR const char *text)
+{
+  while (number_field()->len > 0)
+    {
+      key(KEYMAP_BACKSPACE, true);
+    }
+
+  while (*text != '\0')
+    {
+      key((uint8_t)*text++, false);
+    }
+}
+
+static void whole_show(void)
+{
+  g_value = 0;
+  g_min   = INT64_MIN;
+  g_max   = INT64_MAX;
+  show_offset();
+}
+
+static void whole_past(void)
+{
+  mark();
+  number_type("99999999999999999999");
+  g_seen[0] = strcmp(number_field()->text, "99999999999999999999") == 0 &&
+              !shows(UI_T_SET);
+  enter();                                /* Nothing set */
+  number_type("-9999999999999999999");
+  g_seen[1] = strcmp(number_field()->text, "-9999999999999999999") == 0 &&
+              !shows(UI_T_SET);
+  enter();
+  g_seen[2] = ui_top(&g_ui)->typing;      /* Still open */
+  number_type("9223372036854775807");
+  g_seen[3] = shows(UI_T_SET);
+  enter();                                /* INT64_MAX */
+}
+
+static void whole_least(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  g_seen[5] = app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_VALUE_SET,
+                         &in) == 1 && in->value.number == INT64_MAX;
+  number_type("-9223372036854775808");
+  g_seen[4] = shows(UI_T_SET);
+  enter();                                /* INT64_MIN */
+}
+
+static void test_number_overflow(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_lora },
+    { 250, whole_show },
+    { 350, whole_past },
+    { 450, whole_show },
+    { 550, whole_least },
+    { 650, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  memset(g_seen, 0, sizeof(g_seen));
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 8);
+  assert_true(g_seen[0]);                 /* Twenty 9s: no Set */
+  assert_true(g_seen[1]);                 /* Minus nineteen 9s: no Set */
+  assert_true(g_seen[2]);                 /* Enter: still open */
+  assert_true(g_seen[3]);                 /* INT64_MAX: Set */
+  assert_true(g_seen[4]);                 /* INT64_MIN: Set */
+  assert_true(g_seen[5]);                 /* INT64_MAX set, alone */
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_VALUE_SET, &in), 2);
+  assert_int_equal(in->value.number, INT64_MIN);
+}
+
+/****************************************************************************
  * Name: test_time
  *
  * Description:
@@ -1771,6 +1859,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_number_invalid, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_number_long, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_number_overflow, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_time, fake_setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_time_one_digit, fake_setup,

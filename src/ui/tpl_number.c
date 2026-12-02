@@ -223,8 +223,13 @@ bool tpl_number_value(FAR const struct tpl_number_s *n,
       return false;
     }
 
+  /* Past what a whole number holds, strtoll gives its end: out of any
+   * range, as the one typed is
+   */
+
+  errno = 0;
   v = strtoll(n->field.text, &end, 10);
-  if (*end != '\0' || v < n->min || v > n->max)
+  if (*end != '\0' || errno == ERANGE || v < n->min || v > n->max)
     {
       return false;
     }
