@@ -58,14 +58,22 @@
 
 #define UI_TIMERS     48
 
-/* Descriptors, 23 at most: the log levels' Settings watch (2), the input
- * devices (3), the header's topics (4), Notifications' client and topic
- * (RFC 0020), Service states' client and services topic, the apps'
- * service and four apps' connections, the screens' clients (Wi-Fi, Power,
- * Telephony) and one screen's Settings watch (2)
+/* Descriptors, 19 beside the apps' connections: the log levels' Settings
+ * link (2), the input devices (3), the header's topics (4),
+ * Notifications' client and topic (RFC 0020), Service states' client and
+ * services topic, the apps' service's socket, the screens' clients
+ * (Wi-Fi, Power, Telephony: 3, kept once opened) and one screen's
+ * Settings watch (2: Wi-Fi's, Mobile network's or Focus's, never two of
+ * them on the stack).  Then the connections the apps' service takes
+ * (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 29 in all),
+ * and 2 to spare: a descriptor closed in a handler frees its slot once
+ * the batch of events is done (Board's client as the input devices open,
+ * an app's connection gone as another comes).  Past that a watch fails
+ * (-EBUSY): an app's connection is closed as it is accepted, logging
+ * nothing, and the app tries again later.
  */
 
-#define UI_FDS        24
+#define UI_FDS        (19 + CONFIG_PNUT_LIB_CONNS + 2)
 
 /****************************************************************************
  * Public Functions

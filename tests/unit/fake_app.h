@@ -1059,7 +1059,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   pnut_loop_defaults(&lconfig);
   lconfig.rundir = g_dir;
   lconfig.timers = 64;            /* Each step is one, beside the UI's */
-  lconfig.fds    = 32;            /* The UI's 24 (main.c), the fakes' */
+  lconfig.fds    = 32;            /* The UI's (main.c), the fakes' */
   assert_int_equal(pnut_loop_create(&lconfig, &g_loop), 0);
   assert_int_equal(pnut_time_change_advertise(g_loop, &g_time), 0);
   assert_int_equal(pnut_telephony_info_advertise(g_loop, &g_tel), 0);
