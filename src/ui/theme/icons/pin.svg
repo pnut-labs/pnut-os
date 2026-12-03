@@ -1,0 +1,4 @@
+<!-- The canvas's pin, as Note-List (N1) draws a pinned note -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>
+</svg>

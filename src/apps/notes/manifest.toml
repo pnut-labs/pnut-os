@@ -1,0 +1,11 @@
+# The Notes app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.notes.manifest
+
+id = "org.pnut.notes"
+icon = "notes"
+name = "Notes"
+templates = [
+  "ui_template_list",
+  "ui_template_confirm",
+  "ui_template_empty",
+]

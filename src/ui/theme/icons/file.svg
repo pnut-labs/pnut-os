@@ -1,0 +1,5 @@
+<!-- A file in Files (F2): the notes icon's page without its lines; no
+     board draws one yet -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/>
+</svg>

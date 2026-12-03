@@ -130,7 +130,9 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_editor \
                 $(BUILD)/test_ui_phone \
                 $(BUILD)/test_ui_calendar \
-                $(BUILD)/test_ui_clock
+                $(BUILD)/test_ui_clock \
+                $(BUILD)/test_ui_notes \
+                $(BUILD)/test_ui_files
 SCREEN_TESTS += $(BUILD)/test_ui_readout
 SCREEN_TESTS += $(BUILD)/test_ui_rowact
 SCREEN_TESTS += $(BUILD)/test_ui_views
