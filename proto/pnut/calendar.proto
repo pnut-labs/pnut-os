@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Calendar's events, as the Calendar app keeps them in its journal,
+// /var/lib/apps/org.pnut.calendar/data/events (pnut.JournalRecord's
+// items).  Each field keeps iCalendar's meaning (RFC 5545's VEVENT), so
+// that sync can come later.  Occurrences of a repeating event are never
+// stored: they are worked out in the event's zone.
+//
+// Records only: no interface, so no number in interfaces.md.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+
+message CalendarEvent {
+  // RRULE's FREQ, from DTSTART: the simple repeats
+  enum Repeat {
+    NEVER = 0;
+    DAILY = 1;
+    WEEKDAYS = 2;                 // FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR
+    WEEKLY = 3;                   // On DTSTART's weekday
+    MONTHLY = 4;                  // On DTSTART's day of the month: none in
+                                  // a month without it (the 31st)
+    YEARLY = 5;                   // On DTSTART's day and month: 29 Feb
+                                  // in leap years only
+  }
+
+  uint64 id = 1;                  // The phone's own, from 1; never reused
+  string title = 2 [(nanopb).max_size = 65];  // SUMMARY
+  string place = 3 [(nanopb).max_size = 65];  // LOCATION
+  bool all_day = 4;               // DTSTART;VALUE=DATE: dates, no zone
+
+  // A timed event: DTSTART and DTEND, seconds since 1970 UTC, DTEND
+  // exclusive; its zone's IANA name (TZID), in which it repeats, or empty
+  // for the phone's
+  int64 start = 5;
+  int64 end = 6;
+  string zone = 7 [(nanopb).max_size = 40];
+
+  // An all-day event: DTSTART's date and DTEND's, YYYYMMDD; DTEND is the
+  // day after its last (exclusive)
+  uint32 start_date = 8;
+  uint32 end_date = 9;
+
+  Repeat repeat = 10;
+  uint32 until = 11;              // RRULE's UNTIL: the last date an
+                                  // occurrence starts on, in its zone,
+                                  // YYYYMMDD (inclusive); 0: none, as
+                                  // for an event that does not repeat
+  repeated uint32 skipped = 12 [(nanopb).max_count = 8];  // EXDATE: the
+                                  // dates skipped occurrences start on, in
+                                  // its zone, YYYYMMDD; none for an event
+                                  // that does not repeat
+
+  // VALARM's TRIGGER, RELATED=START: seconds from the start, negative
+  // before it; an all-day event's from its first day's 00:00 on the
+  // phone's clock (On the day 09:00 is 32400).  None: no reminder.
+  optional sint32 reminder = 13;
+}

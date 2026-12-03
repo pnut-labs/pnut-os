@@ -14,7 +14,12 @@
 #   make test             run the unit tests, on the computer
 #   make gen              generate the interfaces' code from proto/
 #   make <target> test    build, then run the tests inside it (sim)
+#   make screens          keep the system UI's screens as its tests draw
+#                         them (tests/screens), after looking at them
 #   make style            check pnut-os's C code with NuttX's nxstyle
+#   make ram-check        check pnut-os's statics in the device's internal
+#                         RAM, in the last device build's map (#180);
+#                         make <target> ram-check builds it first
 #   make clean            remove the build
 #
 # A target is a directory in configs/: its target.mk names the board's
@@ -39,6 +44,7 @@ NANOPB_TARBALL := $(BUILD)/dl/nanopb-$(NANOPB_VERSION).tar.gz
 NANOPB         := $(BUILD)/nanopb-$(NANOPB_VERSION)
 NANOPB_LINK    := $(APPS)/netutils/nanopb/nanopb
 GEN            := $(BUILD)/gen
+UIGEN          := $(BUILD)/ui
 PROTOS         := $(shell find proto tests/proto -name '*.proto' 2> /dev/null)
 
 # pnut-os's files in /etc, laid over the board's (RFC 0010): etc/, with
@@ -64,7 +70,8 @@ GOALS   := $(filter $(TARGETS),$(MAKECMDGOALS))
 TARGET  := $(firstword $(GOALS))
 
 .DEFAULT_GOAL := help
-.PHONY: help $(TARGETS) run flash test style clean submodules external force
+.PHONY: help $(TARGETS) run flash test style ram-check clean submodules
+.PHONY: external force
 .PHONY: nanopb gen
 
 ifneq ($(word 2,$(GOALS)),)
@@ -117,6 +124,16 @@ ifneq ($(shell cat $(BUILD)/target 2> /dev/null),$(TARGET))
   RECONFIGURE := force
 endif
 
+# The nuttx submodule's commit at the last configuring: a move can bring
+# options an old .config lacks (13.1.1's TASK_ARG_MAX, which limits.h
+# needs), and NuttX's make does not configure again, so this does
+
+NUTTX_COMMIT := $(shell git -C $(NUTTX) rev-parse HEAD 2> /dev/null)
+
+ifneq ($(shell cat $(BUILD)/nuttx 2> /dev/null),$(NUTTX_COMMIT))
+  RECONFIGURE := force
+endif
+
 # The board's own configuration, <board>:<config>, which a move of the
 # nuttx submodule may change: configured afresh then too
 
@@ -127,7 +144,13 @@ BOARD_DEFCONFIG := $(wildcard $(NUTTX)/boards/*/*/$(firstword \
 # Configuring runs nuttx-apps' distclean, which removes the nanopb link:
 # it is made again here, after configuring, before building
 
-$(TARGET): $(NUTTX)/.config $(GEN)/.stamp | external
+# A target with the system UI needs its fonts and icons (UI_PYTHON)
+
+ifneq ($(shell grep -s '^CONFIG_PNUT_UI=y' configs/$(TARGET)/fragment.config),)
+  TARGET_UI := $(UIGEN)/.stamp
+endif
+
+$(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) | external
 	$(nanopb_link)
 	$(ROOT)/tools/stage-etc.sh $(ROOT) $(ETC) $(TARGET) $(PYTHON) $(GEN)
 	$(ROOT)/tools/stage-usr.sh $(ROOT) $(BUILD)/usr $(TARGET) $(PYTHON)
@@ -137,12 +160,13 @@ $(TARGET): $(NUTTX)/.config $(GEN)/.stamp | external
 .PRECIOUS: $(NUTTX)/.config
 
 $(NUTTX)/.config: configs/$(TARGET)/target.mk configs/$(TARGET)/fragment.config $(BOARD_DEFCONFIG) $(RECONFIGURE) | submodules external nanopb
-	rm -f $(BUILD)/target
+	rm -f $(BUILD)/target $(BUILD)/nuttx
 	mkdir -p $(ETC)
 	PYTHON=$(PYTHON) $(ROOT)/tools/configure-target.sh \
 	  $(NUTTX) $(BOARD_CONFIG) $(ROOT)/configs/$(TARGET)/fragment.config
 	mkdir -p $(BUILD)
 	echo $(TARGET) > $(BUILD)/target
+	git -C $(NUTTX) rev-parse HEAD > $(BUILD)/nuttx
 
 run: $(TARGET)
 	$(RUN)
@@ -214,6 +238,85 @@ $(NANOPB)/pb.h:
 	tar xzf $(NANOPB_TARBALL) -C $(NANOPB).tmp --strip-components=1
 	mv $(NANOPB).tmp $(NANOPB)
 
+# LVGL (RFC 0019), for the system UI's tests on the computer: pinned and
+# checked as nanopb is.  NuttX's build fetches its own copy through
+# nuttx-apps' package, of the version its Kconfig names
+# (CONFIG_LVGL_VERSION_*): the two must be the same.
+
+LVGL_VERSION := 9.2.2
+LVGL_SHA256  := 129b4e00e06639fa79d7e8a6cab3c1ecce2445b1a246652ccd34f22e7b17ad6f
+LVGL_TARBALL := $(BUILD)/dl/lvgl-$(LVGL_VERSION).tar.gz
+LVGL         := $(BUILD)/lvgl-$(LVGL_VERSION)
+
+.PHONY: lvgl
+lvgl: $(LVGL)/lvgl.h
+
+$(LVGL)/lvgl.h:
+	rm -rf $(LVGL) $(LVGL).tmp
+	mkdir -p $(BUILD)/dl $(LVGL).tmp
+	if ! echo "$(LVGL_SHA256)  $(LVGL_TARBALL)" | sha256sum -c - > /dev/null 2>&1; then \
+	  curl -fsSL --http1.1 --retry 5 --retry-all-errors --retry-delay 5 \
+	    --retry-max-time 60 -o $(LVGL_TARBALL) \
+	    https://github.com/lvgl/lvgl/archive/refs/tags/v$(LVGL_VERSION).tar.gz && \
+	  echo "$(LVGL_SHA256)  $(LVGL_TARBALL)" | sha256sum -c -; \
+	fi
+	tar xzf $(LVGL_TARBALL) -C $(LVGL).tmp --strip-components=1
+	mv $(LVGL).tmp $(LVGL)
+
+# The system UI's fonts and icons (RFC 0019), made in build/ui from
+# src/ui/theme, never committed.  UI_PYTHON has the packages of
+# tools/requirements.txt.  A font is name:file:size:characters.
+
+UI_PYTHON ?= $(PYTHON)
+UI_THEME  := $(ROOT)/src/ui/theme
+UI_FONTS  := sans_11:IBMPlexSans-Regular:11:text \
+             sans_12:IBMPlexSans-Regular:12:text \
+             sans_13:IBMPlexSans-Regular:13:text \
+             sans_14:IBMPlexSans-Regular:14:text \
+             sans_bold_12:IBMPlexSans-Bold:12:text \
+             sans_bold_13:IBMPlexSans-Bold:13:text \
+             sans_bold_14:IBMPlexSans-Bold:14:text \
+             sans_bold_16:IBMPlexSans-Bold:16:text \
+             mono_bold_10:IBMPlexMono-Bold:10:text \
+             mono_bold_11:IBMPlexMono-Bold:11:text \
+             mono_bold_12:IBMPlexMono-Bold:12:text \
+             mono_bold_26:IBMPlexMono-Bold:26:digits \
+             mono_bold_36:IBMPlexMono-Bold:36:digits
+
+# A Readout's (#142): CA1's typed line and keys, PH1's typed line, CA1's
+# result; CA1's history, in a font of its own (mono_bold_11 is the text's)
+
+UI_FONTS  += mono_bold_15:IBMPlexMono-Bold:15:sums \
+             mono_bold_22:IBMPlexMono-Bold:22:sums \
+             mono_bold_30:IBMPlexMono-Bold:30:sums \
+             mono_bold_11_sums:IBMPlexMono-Bold:11:sums
+
+.PHONY: ui-assets
+ui-assets: $(UIGEN)/.stamp
+
+# The list of fonts and of the theme's files, rewritten only when it
+# changes: a font added or resized, an icon removed, makes them again
+
+UI_FILES := $(sort $(wildcard $(UI_THEME)/fonts/*.ttf $(UI_THEME)/icons/*.svg))
+
+$(BUILD)/ui-inputs: force
+	@mkdir -p $(BUILD)
+	@printf '%s\n' $(UI_FONTS) $(UI_FILES) > $@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+$(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
+                 tools/mkicons.py tools/requirements.txt
+	rm -rf $(UIGEN)
+	mkdir -p $(UIGEN)
+	@for f in $(UI_FONTS); do \
+	  set -- $$(echo $$f | tr : ' '); \
+	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
+	    g_ui_$$1 $$4 $(UIGEN)/$$1.c > /dev/null || exit 1; \
+	done
+	$(UI_PYTHON) $(ROOT)/tools/mkicons.py $(UIGEN) $(UI_THEME)/icons/*.svg \
+	  > /dev/null
+	touch $@
+
 # The interfaces' code (RFC 0023), made afresh in build/gen whenever a
 # .proto file or the generator changes, or a .proto file comes or goes
 # (the list of them changes); never committed
@@ -229,12 +332,65 @@ $(GEN)/.stamp: $(PROTOS) $(BUILD)/protos tools/protoc-gen-pnut tools/generate.sh
 	$(ROOT)/tools/generate.sh $(ROOT) $(GEN) $(PYTHON) $(NANOPB)
 	touch $@
 
-# The unit tests: libpnut built for the computer, with cmocka
+# The unit tests: libpnut built for the computer, with cmocka; the system
+# UI's with LVGL
 
 ifneq ($(TARGETTEST),y)
-test: $(GEN)/.stamp
-	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB)
+test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
+	  PACKS=$(PACKS)
+	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
+	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
+	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
+	  $(PYTHON) tools/i18n.py check po/$${d%%:*}/$$l.po \
+	    $$(echo $${d#*:} | tr , ' ') || \
+	    exit 1; \
+	done; done
 endif
+
+# Languages (RFC 0017, #88): English is the strings' own; each other
+# language's catalogues are po/<domain>/<language>.po, a domain's from its
+# sources (the paths after the colon, comma-separated: Messages' service
+# shares its app's).  `make po` writes in the strings marked since;
+# `make packs` builds the packs, build/packs/<language>/ (its name, and
+# LC_MESSAGES/<domain>.mo), copied into the device's slot from outside.
+
+I18N_DOMAINS := pnut-ui:src/ui \
+                org.pnut.messages:src/apps/messages,src/data/messages.c \
+                org.pnut.phone:src/apps/phone,src/data/contacts_notify.c \
+                org.pnut.calendar:src/apps/calendar \
+                org.pnut.clock:src/apps/clock,src/system/alarms_post.c
+I18N_DOMAINS += pnut:src/lib/daynames.c
+I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
+PACKS        := $(BUILD)/packs
+
+.PHONY: po packs
+po:
+	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
+	  mkdir -p po/$${d%%:*}; \
+	  $(PYTHON) tools/i18n.py update po/$${d%%:*}/$$l.po \
+	    $$(echo $${d#*:} | tr , ' ') || \
+	    exit 1; \
+	done; done
+
+packs:
+	@for l in $(I18N_LANGS); do \
+	  mkdir -p $(PACKS)/$$l/LC_MESSAGES; \
+	  sed -n "s/^$$l //p" po/languages > $(PACKS)/$$l/name; \
+	  for d in $(I18N_DOMAINS); do \
+	    $(PYTHON) tools/i18n.py compile po/$${d%%:*}/$$l.po \
+	      $(PACKS)/$$l/LC_MESSAGES/$${d%%:*}.mo || exit 1; \
+	  done; \
+	done
+
+# The system UI's screens as its tests draw them, kept as the images in
+# tests/screens that `make test` compares them with: after looking at them
+
+.PHONY: screens
+screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
+	  PACKS=$(PACKS) screens
+	$(PYTHON) tools/screens.py update $(BUILD)/unit/screens tests/screens
 
 # Style: NuttX's nxstyle on every C file of pnut-os, submodules apart
 
@@ -245,6 +401,13 @@ style: submodules
 	  $(NUTTX)/tools/nxstyle $(ROOT)/$$f || status=1; \
 	done; \
 	exit $$status
+
+# pnut-os's statics in the device's internal RAM (#180): in a flat build
+# every program's .bss and .data stay there, out of the kernel's heap.
+# From the build's map, no object of src/ more than 1024 bytes of them.
+
+ram-check: $(TARGET)
+	$(PYTHON) $(ROOT)/tools/ram_statics.py $(NUTTX)/nuttx.map $(ROOT)
 
 clean:
 	@if [ -f $(NUTTX)/.config ]; then $(MAKE) -C $(NUTTX) distclean; fi

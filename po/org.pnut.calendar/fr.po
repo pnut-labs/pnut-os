@@ -1,0 +1,478 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/calendar/calapp.c
+msgid "Next day"
+msgstr "Jour suivant"
+
+#: src/apps/calendar/calapp.c
+msgid "Previous day"
+msgstr "Jour précédent"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/calwords.c
+msgid "Today"
+msgstr "Aujourd’hui"
+
+#: src/apps/calendar/calapp.c
+msgid "Go to date"
+msgstr "Aller à la date"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "New event"
+msgstr "Nouvel évènement"
+
+#: src/apps/calendar/calapp.c
+msgid "Calendar"
+msgstr "Calendrier"
+
+#: src/apps/calendar/calapp.c
+msgid "Couldn’t read the calendar"
+msgstr "Impossible de lire le calendrier"
+
+#: src/apps/calendar/calapp.c
+msgid "Its events stay as they are on this phone."
+msgstr "Ses évènements restent tels quels sur ce téléphone."
+
+#: src/apps/calendar/calapp.c
+msgid "Not deleted"
+msgstr "Non supprimé"
+
+#: src/apps/calendar/calapp.c
+msgid "A repeating event skips 8 dates at most. Delete this and following instead."
+msgstr "Un évènement répété saute 8 dates au plus. Supprimez plutôt celui-ci et les suivants."
+
+#: src/apps/calendar/calapp.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/calendar/calapp.c
+msgid "Delete only %s?"
+msgstr "Supprimer seulement le %s ?"
+
+#: src/apps/calendar/calapp.c
+msgid "Delete %s and after?"
+msgstr "Supprimer le %s et les suivants ?"
+
+#: src/apps/calendar/calapp.c
+msgid "Delete all of them?"
+msgstr "Tout supprimer ?"
+
+#: src/apps/calendar/calapp.c
+msgid "“%s” is removed from this phone."
+msgstr "« %s » sera supprimé de ce téléphone."
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/apps/calendar/calapp.c
+msgid "Delete this event?"
+msgstr "Supprimer cet évènement ?"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Discard your changes?"
+msgstr "Abandonner vos modifications ?"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Discard"
+msgstr "Abandonner"
+
+#: src/apps/calendar/calapp.c
+msgid "The calendar is full"
+msgstr "Le calendrier est plein"
+
+#: src/apps/calendar/calapp.c
+msgid "It holds 300 events. Delete some to make room."
+msgstr "Il contient 300 évènements. Supprimez-en pour faire de la place."
+
+#: src/apps/calendar/calapp.c
+msgid "Not saved"
+msgstr "Non enregistré"
+
+#: src/apps/calendar/calapp.c
+msgid "It would end before it starts, or have no day left."
+msgstr "Il finirait avant de commencer, ou n’aurait plus aucun jour."
+
+#: src/apps/calendar/calapp.c
+msgid "This phone’s storage could not be written."
+msgstr "Impossible d’écrire dans la mémoire du téléphone."
+
+#: src/apps/calendar/calapp.c
+msgid "New"
+msgstr "Nouveau"
+
+#: src/apps/calendar/calapp.c
+msgid "Nothing on %s"
+msgstr "Rien le %s"
+
+#: src/apps/calendar/calapp.c
+msgid "New adds an event."
+msgstr "Nouveau ajoute un évènement."
+
+#: src/apps/calendar/calapp.c
+msgid "Edit"
+msgstr "Modifier"
+
+#: src/apps/calendar/calapp.c
+msgid "When"
+msgstr "Quand"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Where"
+msgstr "Où"
+
+#: src/apps/calendar/calapp.c
+msgid "On this phone"
+msgstr "Sur ce téléphone"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Repeat"
+msgstr "Répétition"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/caledit.c
+msgid "Reminder"
+msgstr "Rappel"
+
+#: src/apps/calendar/calapp.c
+msgid "Open"
+msgstr "Ouvrir"
+
+#: src/apps/calendar/calapp.c
+msgid "Snooze 10 min"
+msgstr "Rappel dans 10 min"
+
+#: src/apps/calendar/calapp.c
+msgid "Dismiss"
+msgstr "Ignorer"
+
+#: src/apps/calendar/calapp.c
+msgid "Delete a repeating event"
+msgstr "Supprimer un évènement répété"
+
+#: src/apps/calendar/calapp.c
+msgid "Change a repeating event"
+msgstr "Modifier un évènement répété"
+
+#: src/apps/calendar/calapp.c
+msgid "Only this one"
+msgstr "Celui-ci seulement"
+
+#: src/apps/calendar/calapp.c
+msgid "This and following"
+msgstr "Celui-ci et les suivants"
+
+#: src/apps/calendar/calapp.c
+msgid "from %s on"
+msgstr "à partir du %s"
+
+#: src/apps/calendar/calapp.c
+msgid "All of them"
+msgstr "Tous"
+
+#: src/apps/calendar/calapp.c
+msgctxt "all-of-them"
+msgid "%s, past ones too"
+msgstr "%s, passés compris"
+
+#: src/apps/calendar/caledit.c
+#: src/apps/calendar/calwords.c
+msgctxt "date-time"
+msgid "%s · %s"
+msgstr "%s · %s"
+
+#: src/apps/calendar/caledit.c
+msgid "%s · %d day"
+msgid_plural "%s · %d days"
+msgstr[0] "%s · %d jour"
+msgstr[1] "%s · %d jours"
+
+#: src/apps/calendar/caledit.c
+msgid "Starts"
+msgstr "Début"
+
+#: src/apps/calendar/caledit.c
+msgid "Ends"
+msgstr "Fin"
+
+#: src/apps/calendar/caledit.c
+msgid "Edit event"
+msgstr "Modifier l’évènement"
+
+#: src/apps/calendar/caledit.c
+msgid "Save"
+msgstr "Enregistrer"
+
+#: src/apps/calendar/caledit.c
+msgid "Title"
+msgstr "Titre"
+
+#: src/apps/calendar/caledit.c
+#: src/apps/calendar/calwords.c
+msgid "All day"
+msgstr "Toute la journée"
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Sun"
+msgstr "dim."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Mon"
+msgstr "lun."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Tue"
+msgstr "mar."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Wed"
+msgstr "mer."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Thu"
+msgstr "jeu."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Fri"
+msgstr "ven."
+
+#: src/apps/calendar/calwords.c
+msgctxt "weekday-short"
+msgid "Sat"
+msgstr "sam."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Jan"
+msgstr "janv."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Feb"
+msgstr "févr."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Mar"
+msgstr "mars"
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Apr"
+msgstr "avr."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "May"
+msgstr "mai"
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Jun"
+msgstr "juin"
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Jul"
+msgstr "juil."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Aug"
+msgstr "août"
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Sep"
+msgstr "sept."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Oct"
+msgstr "oct."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Nov"
+msgstr "nov."
+
+#: src/apps/calendar/calwords.c
+msgctxt "month-short"
+msgid "Dec"
+msgstr "déc."
+
+#: src/apps/calendar/calwords.c
+msgctxt "ordinal-1"
+msgid "%dst"
+msgstr "%der"
+
+#: src/apps/calendar/calwords.c
+msgctxt "ordinal-th"
+msgid "%dth"
+msgstr "%d"
+
+#: src/apps/calendar/calwords.c
+msgctxt "ordinal-st"
+msgid "%dst"
+msgstr "%d"
+
+#: src/apps/calendar/calwords.c
+msgctxt "ordinal-nd"
+msgid "%dnd"
+msgstr "%d"
+
+#: src/apps/calendar/calwords.c
+msgctxt "ordinal-rd"
+msgid "%drd"
+msgstr "%d"
+
+#: src/apps/calendar/calwords.c
+msgctxt "day-month"
+msgid "%d %s"
+msgstr "%d %s"
+
+#: src/apps/calendar/calwords.c
+msgid "(No title)"
+msgstr "(Sans titre)"
+
+#: src/apps/calendar/calwords.c
+msgctxt "date"
+msgid "%s %d %s"
+msgstr "%s %d %s"
+
+#: src/apps/calendar/calwords.c
+msgid "All day · day %d/%d"
+msgstr "Toute la journée · jour %d/%d"
+
+#: src/apps/calendar/calwords.c
+msgid "%s – %s · %d day"
+msgid_plural "%s – %s · %d days"
+msgstr[0] "%s – %s · %d jour"
+msgstr[1] "%s – %s · %d jours"
+
+#: src/apps/calendar/calwords.c
+msgctxt "date-span"
+msgid "%s · %s–%s"
+msgstr "%s · %s–%s"
+
+#: src/apps/calendar/calwords.c
+msgctxt "dates-span"
+msgid "%s %s – %s %s"
+msgstr "%s %s – %s %s"
+
+#: src/apps/calendar/calwords.c
+msgid "Every day"
+msgstr "Tous les jours"
+
+#: src/apps/calendar/calwords.c
+msgid "Every weekday"
+msgstr "Tous les jours ouvrés"
+
+#: src/apps/calendar/calwords.c
+msgid "Every week on %s"
+msgstr "Chaque semaine le %s"
+
+#: src/apps/calendar/calwords.c
+msgid "Every month on the %s"
+msgstr "Chaque mois le %s"
+
+#: src/apps/calendar/calwords.c
+msgid "Every year on %s"
+msgstr "Chaque année le %s"
+
+#: src/apps/calendar/calwords.c
+msgid "Never"
+msgstr "Jamais"
+
+#: src/apps/calendar/calwords.c
+msgctxt "until"
+msgid "%s, until %s"
+msgstr "%s, jusqu’au %s"
+
+#: src/apps/calendar/calwords.c
+msgid "None"
+msgstr "Aucun"
+
+#: src/apps/calendar/calwords.c
+msgid "On the day, %02d:%02d"
+msgstr "Le jour même, %02d:%02d"
+
+#: src/apps/calendar/calwords.c
+msgid "Day before, %02d:%02d"
+msgstr "La veille, %02d:%02d"
+
+#: src/apps/calendar/calwords.c
+msgid "%d day before, %02d:%02d"
+msgid_plural "%d days before, %02d:%02d"
+msgstr[0] "%d jour avant, %02d:%02d"
+msgstr[1] "%d jours avant, %02d:%02d"
+
+#: src/apps/calendar/calwords.c
+msgid "At start"
+msgstr "Au début"
+
+#: src/apps/calendar/calwords.c
+msgid "%d min after start"
+msgstr "%d min après le début"
+
+#: src/apps/calendar/calwords.c
+msgid "%d day before"
+msgid_plural "%d days before"
+msgstr[0] "%d jour avant"
+msgstr[1] "%d jours avant"
+
+#: src/apps/calendar/calwords.c
+msgid "%d h before"
+msgstr "%d h avant"
+
+#: src/apps/calendar/calwords.c
+msgid "%d min before"
+msgstr "%d min avant"
+
+#: src/apps/calendar/calwords.c
+msgid "Tomorrow"
+msgstr "Demain"
+
+#: src/apps/calendar/calwords.c
+msgid "Now"
+msgstr "Maintenant"
+
+#: src/apps/calendar/calwords.c
+msgid "Started %d minute ago"
+msgid_plural "Started %d minutes ago"
+msgstr[0] "Commencé il y a %d minute"
+msgstr[1] "Commencé il y a %d minutes"
+
+#: src/apps/calendar/calwords.c
+msgid "Started %d hour ago"
+msgid_plural "Started %d hours ago"
+msgstr[0] "Commencé il y a %d heure"
+msgstr[1] "Commencé il y a %d heures"
+
+#: src/apps/calendar/calwords.c
+msgid "In %d minute"
+msgid_plural "In %d minutes"
+msgstr[0] "Dans %d minute"
+msgstr[1] "Dans %d minutes"
+
+#: src/apps/calendar/calwords.c
+msgid "In %d hour"
+msgid_plural "In %d hours"
+msgstr[0] "Dans %d heure"
+msgstr[1] "Dans %d heures"

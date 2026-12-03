@@ -34,6 +34,7 @@
 #include <pb_encode.h>
 
 #include "pnut/test/prefs.settings.h"
+#include "pnut/test/wide.settings.h"
 #include "settings.h"
 
 /****************************************************************************
@@ -75,9 +76,7 @@ struct cache_test_s
 static const struct settings_limits_s g_limits =
 {
   .owners   = 4,
-  .settings = 32,
-  .texts    = 16,
-  .choices  = 32,
+  .per_owner = 32,
 };
 
 /****************************************************************************
@@ -364,6 +363,134 @@ static void cache_test_clean(FAR const char *dir, FAR const char *defaults)
   rmdir(dir);
 }
 
+/* test_cache_past_64: an owner of 70 settings; another program changes
+ * the 67th, and the cache tells that setting, not another (#141: up to 256
+ * in an owner)
+ */
+
+struct wide_test_s
+{
+  struct pnut_module_s module;
+  struct pnut_test_wide_s wide;
+  struct pnut_settings_client_s other;
+  int changes[8];
+  int nchanges;
+};
+
+static void wide_set_done(FAR struct pnut_settings_client_s *client,
+                          int status, FAR const pnut_settings_reply_t *out,
+                          FAR const pnut_error_t *err, FAR void *arg)
+{
+  assert_int_equal(status, PNUT_STATUS_OK);
+}
+
+static void wide_changed(FAR struct pnut_settings_cache_s *cache, int index,
+                         FAR void *arg)
+{
+  FAR struct wide_test_s *w = arg;
+  pnut_settings_set_request_t req;
+
+  if (w->nchanges < 8)
+    {
+      w->changes[w->nchanges++] = index;
+    }
+
+  if (index != PNUT_SETTINGS_CACHE_ALL)
+    {
+      return;
+    }
+
+  memset(&req, 0, sizeof(req));
+  strlcpy(req.owner, PNUT_TEST_WIDE_OWNER, sizeof(req.owner));
+  strlcpy(req.key, "b.66", sizeof(req.key));
+  req.has_value           = true;
+  req.value.which_value   = PNUT_SETTING_VALUE_BOOLEAN_TAG;
+  req.value.value.boolean = true;
+  assert_int_equal(pnut_settings_set(&w->other, &req, 0, wide_set_done,
+                                     w), 0);
+}
+
+static int wide_start(FAR struct pnut_module_s *module,
+                      FAR struct pnut_loop_s *loop)
+{
+  FAR struct wide_test_s *w = (FAR struct wide_test_s *)module;
+  int ret;
+
+  ret = pnut_test_wide_open(module, wide_changed, w, &w->wide);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  pnut_module_ready(module);
+  return pnut_settings_connect(loop, SETTINGS_SERVICE, NULL, NULL,
+                               &w->other);
+}
+
+static void wide_stop(FAR struct pnut_module_s *module,
+                      FAR struct pnut_loop_s *loop)
+{
+  FAR struct wide_test_s *w = (FAR struct wide_test_s *)module;
+
+  pnut_settings_disconnect(&w->other);
+  pnut_test_wide_close(&w->wide);
+}
+
+static void test_cache_past_64(void **state)
+{
+  static const struct settings_limits_s limits =
+  {
+    .owners    = 2,
+    .per_owner = 256,
+    .secrets   = 1,
+  };
+
+  FAR struct wide_test_s *w = calloc(1, sizeof(*w));
+  struct pnut_loop_config_s config;
+  struct settings_config_s sconfig;
+  struct settings_s settings;
+  FAR struct pnut_loop_s *loop;
+  char dir[64];
+  char path[160];
+
+  assert_non_null(w);
+  snprintf(dir, sizeof(dir), "/tmp/pnut-wide-%d", (int)getpid());
+  assert_int_equal(mkdir(dir, 0700), 0);
+
+  pnut_loop_defaults(&config);
+  config.rundir = dir;
+  assert_int_equal(pnut_loop_create(&config, &loop), 0);
+  memset(&sconfig, 0, sizeof(sconfig));
+  sconfig.dir    = dir;
+  sconfig.limits = limits;
+  sconfig.delay  = 20;
+  settings_init(&settings, &sconfig);
+  assert_int_equal(pnut_module_add(loop, &settings.module), 0);
+  w->module.name  = "wide";
+  w->module.start = wide_start;
+  w->module.stop  = wide_stop;
+  assert_int_equal(pnut_module_add(loop, &w->module), 0);
+  pnut_timer_start(loop, 1000, 0, cache_test_stop, NULL, NULL);
+  assert_int_equal(pnut_loop_run(loop), 0);
+  pnut_loop_destroy(loop);
+  settings_deinit(&settings);
+
+  assert_int_equal(w->nchanges, 2);
+  assert_int_equal(w->changes[0], PNUT_SETTINGS_CACHE_ALL);
+  assert_int_equal(w->changes[1], PNUT_TEST_WIDE_B66);
+  assert_true(w->wide.values.b66);
+  assert_false(w->wide.values.b2);
+
+  snprintf(path, sizeof(path), "%s/%s.pb", dir, PNUT_TEST_WIDE_OWNER);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/topic.settings/last", dir);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/topic.settings", dir);
+  rmdir(path);
+  rmdir(dir);
+  free(w);
+}
+
 /* Defaults at once; then Settings' values, changes by the program and by
  * others; and the values Settings kept, after a restart
  */
@@ -493,9 +620,7 @@ static void test_settings_cache_full(void **state)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 2,
-    .texts    = 16,
-    .choices  = 32,
+    .per_owner = 2,
   };
 
   FAR struct cache_test_s *t = calloc(1, sizeof(*t));
@@ -965,6 +1090,7 @@ int main(void)
     cmocka_unit_test(test_settings_cache_full),
     cmocka_unit_test(test_settings_cache_levels),
     cmocka_unit_test(test_settings_cache_levels_late),
+    cmocka_unit_test(test_cache_past_64),
   };
 
   return cmocka_run_group_tests_name("settings_cache", tests, NULL, NULL);

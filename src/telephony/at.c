@@ -36,7 +36,8 @@ static FAR const char *const g_at_calls[] =
 };
 
 /* Lines the modem sends unasked.  An answer may begin as one does
- * ("+CPIN:" to AT+CPIN?): its command's prefix tells.
+ * ("+CPIN:" to AT+CPIN?): its command's prefix tells.  A call's end
+ * comes so while another command is out, or none.
  */
 
 static FAR const char *const g_at_urcs[] =
@@ -44,7 +45,8 @@ static FAR const char *const g_at_urcs[] =
   "RING", "+CLIP:", "+CMTI:", "+CMT:", "*ATREADY", "RDY", "+CPIN:",
   "+CREG:", "+CEREG:", "+CGREG:", "NO CARRIER", "VOICE CALL:", "+CGEV:",
   "SMS DONE", "PB DONE", "+CTZV:", "+CTZE:", "+CTZEU:", "*PSUTTZ", "DST:",
-  "MISSED_CALL", "+CLCC:", "+CSQ:", "+CPSI:", "+SIMCARD:", NULL
+  "MISSED_CALL", "+CLCC:", "+CSQ:", "+CPSI:", "+SIMCARD:", "BUSY",
+  "NO ANSWER", "NO DIALTONE", NULL
 };
 
 /****************************************************************************

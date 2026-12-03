@@ -1,0 +1,7 @@
+<!-- The "E-ink Softkey Phone" canvas's ticked box (Rem-Today, Rem-Done: a
+     reminder done), 14 px filled, its tick cut out, at the rows' 18 px
+     lead -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.667" stroke-linecap="square" stroke-linejoin="miter">
+  <rect x="2.667" y="2.667" width="18.667" height="18.667" fill="#000" stroke="none"/>
+  <path d="M7.56 12.28l2.77 2.78 6.11-6.12" stroke="#fff"/>
+</svg>

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Reminders, as the Reminders app keeps them in
+// /var/lib/apps/org.pnut.reminders/data/: the reminders in a journal,
+// reminders (pnut.JournalRecord's items), and the lists in one small
+// file, lists, written whole and renamed.  Each field keeps iCalendar's
+// meaning (RFC 5545's VTODO), so that sync can come later.
+//
+// Records only: no interface, so no number in interfaces.md.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+
+message Reminder {
+  // RRULE's FREQ, from the due date
+  enum Repeat {
+    NEVER = 0;
+    DAILY = 1;
+    WEEKLY = 2;
+    MONTHLY = 3;                  // None in a month without the day
+    YEARLY = 4;
+  }
+
+  uint64 id = 1;                  // The phone's own, from 1; never reused
+  string title = 2 [(nanopb).max_size = 65];  // SUMMARY
+  uint32 list = 3;                // Its list's id (RemindersList)
+
+  // DUE, on the phone's clock wherever it is (floating): its date,
+  // YYYYMMDD, 0 for none; and its time, minutes past midnight, none for
+  // the day only (VALUE=DATE)
+  uint32 due_date = 4;
+  optional uint32 due_time = 5;
+
+  Repeat repeat = 6;
+  uint32 interval = 7;            // RRULE's INTERVAL: every n days, weeks,
+                                  // months or years; 0 and 1: every one
+
+  // PRIORITY: 0 none, 1 to 4 high, 5 medium, 6 to 9 low; the app sets
+  // 1, 5 or 9
+  uint32 priority = 8;
+
+  // COMPLETED, seconds since 1970 UTC; 0: not done (STATUS:NEEDS-ACTION)
+  int64 completed = 9;
+
+  // Its alert snoozed until this instant, seconds since 1970 UTC; 0: not
+  // snoozed.  The phone's own: no iCalendar property.
+  int64 snoozed = 10;
+}
+
+message RemindersList {
+  uint32 id = 1;                  // 1 for Inbox, which is never removed;
+                                  // never reused
+  string name = 2 [(nanopb).max_size = 33];   // Inbox's is empty: the
+                                  // app names it in the owner's language
+}
+
+// The lists file: Inbox first, then the lists in the order made
+message RemindersLists {
+  repeated RemindersList lists = 1 [(nanopb).max_count = 16];
+  uint32 next = 2;                // The next list's id
+}

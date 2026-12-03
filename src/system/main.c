@@ -9,10 +9,11 @@
 /* The system program (RFC 0007): the services every other program waits
  * on.  Board comes first, so that the others can ask it for the device's
  * description; then Service states, since the others ask it who calls;
- * then Settings, then Time, which keeps its settings there, then Log,
- * once the clock is near the right time for its marks, then Power, which
- * may stop the program to power the device off: Settings, Time and Log,
- * stopping, write what they have not written yet.
+ * then Settings, then Time, which keeps its settings there, then Time's
+ * alarms, on Time's clock and zone, then Log, once the clock is near the
+ * right time for its marks, then Power, which may stop the program to
+ * power the device off: Settings, Time, the alarms and Log, stopping,
+ * write what they have not written yet.
  */
 
 /****************************************************************************
@@ -27,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/boardctl.h>
 #include <sys/ioctl.h>
@@ -39,9 +41,12 @@
 #include <pnut/loop.h>
 #include <pnut/module.h>
 
+#include "alarms.h"
+#include "alarms_post.h"
 #include "board.h"
 #include "firmware.h"
 #include "logs.h"
+#include "notifications.h"
 #include "power.h"
 #include "settings.h"
 #include "states.h"
@@ -96,6 +101,38 @@ static void system_usr(void)
 }
 #endif
 
+/* Time tells its alarms of a step of the clock or a change of the zone,
+ * and gives them the zone in use
+ */
+
+static void system_time_changed(FAR void *arg, int64_t step)
+{
+  alarms_changed(arg, step);
+}
+
+static FAR const struct pnut_tz_s *system_zone(FAR void *arg)
+{
+  FAR struct wallclock_s *wall = arg;
+
+  return &wall->tz;
+}
+
+/* The wall clock, for Notifications: the time, and whether a source set
+ * it (RFC 0028)
+ */
+
+static int64_t system_now(FAR void *arg)
+{
+  return (int64_t)time(NULL);
+}
+
+static bool system_clock_set(FAR void *arg)
+{
+  FAR struct wallclock_s *wall = arg;
+
+  return wall->source != 0;
+}
+
 /* Settings asks Service states who calls (RFC 0006) */
 
 static int system_who(FAR void *arg, pid_t pid,
@@ -128,14 +165,27 @@ static int system_origin(FAR void *arg, pid_t pid,
  */
 
 static int system_measure(FAR void *arg, int gauge, int charger,
-                          FAR int *mv, FAR bool *external)
+                          FAR int *mv, FAR bool *external, FAR int *level,
+                          FAR bool *charging)
 {
+  int capacity;
   int state;
+  int ret;
 
   if (ioctl(gauge, BATIOC_VOLTAGE, (unsigned long)mv) < 0)
     {
       return -errno;
     }
+
+  /* The level and charging, for the battery topic: none if the gauge
+   * cannot tell
+   */
+
+  *level    = ioctl(gauge, BATIOC_CAPACITY, (unsigned long)&capacity) < 0 ?
+              -1 : capacity;
+  ret       = ioctl(gauge, BATIOC_STATE, (unsigned long)&state) < 0 ?
+              -errno : OK;
+  *charging = ret >= 0 && state == BATTERY_CHARGING;
 
   if (charger >= 0)
     {
@@ -146,9 +196,11 @@ static int system_measure(FAR void *arg, int gauge, int charger,
     }
   else
     {
-      if (ioctl(gauge, BATIOC_STATE, (unsigned long)&state) < 0)
+      /* Without a charger the gauge's state tells of external power */
+
+      if (ret < 0)
         {
-          return -errno;
+          return ret;
         }
 
       *external = state == BATTERY_CHARGING || state == BATTERY_FULL;
@@ -180,11 +232,12 @@ static int system_ready(FAR void *arg)
   return firmware_confirm(&states->module);
 }
 
-/* Power stops the other programs before it powers the device off: through
- * Service states, which asks NxInit, and tells it once they have stopped
+/* Power stops the other programs before it powers the device off or
+ * restarts it: through Service states, which asks NxInit, and tells it once
+ * they have stopped
  */
 
-#ifdef CONFIG_BOARDCTL_POWEROFF
+#if defined(CONFIG_BOARDCTL_POWEROFF) || defined(CONFIG_BOARDCTL_RESET)
 static void system_halted(FAR void *arg, int running)
 {
   power_halted(arg, running);
@@ -215,6 +268,21 @@ static void system_power_off(void)
 }
 #endif
 
+/* The same, to restart the device (RFC 0037: a change of language) */
+
+#ifdef CONFIG_BOARDCTL_RESET
+static void system_restart(void)
+{
+  int ret;
+
+  sync();
+
+  ret = boardctl(BOARDIOC_RESET, 0);
+  syslog(LOG_ERR, "cannot restart: %d\n",
+         ret < 0 ? -errno : ret);
+}
+#endif
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -227,14 +295,22 @@ int main(int argc, FAR char *argv[])
   struct states_config_s tconfig;
   struct power_config_s pconfig;
   struct wallclock_config_s wconfig;
+  struct alarms_config_s aconfig;
+  struct alarms_post_config_s oconfig;
   struct logs_config_s lconfig;
+  struct notifications_config_s nconfig;
+  FAR struct notifications_s *notifs;
   FAR struct settings_s *settings;
   FAR struct board_s *board;
   FAR struct states_s *states;
   FAR struct power_s *power;
   FAR struct wallclock_s *wall;
+  FAR struct alarms_s *alarms;
+  FAR struct alarms_post_s *post;
   FAR struct logs_s *logs;
   FAR struct pnut_loop_s *loop;
+  bool alarms_ok;
+  bool restart;
   bool off;
   int ret;
 
@@ -247,9 +323,11 @@ int main(int argc, FAR char *argv[])
   states   = calloc(1, sizeof(*states));
   power    = calloc(1, sizeof(*power));
   wall     = calloc(1, sizeof(*wall));
+  alarms   = calloc(1, sizeof(*alarms));
   logs     = calloc(1, sizeof(*logs));
+  notifs   = calloc(1, sizeof(*notifs));
   if (settings == NULL || board == NULL || states == NULL || power == NULL ||
-      wall == NULL || logs == NULL)
+      wall == NULL || alarms == NULL || logs == NULL || notifs == NULL)
     {
       fprintf(stderr, "pnut_system: no memory\n");
       free(settings);
@@ -257,7 +335,9 @@ int main(int argc, FAR char *argv[])
       free(states);
       free(power);
       free(wall);
+      free(alarms);
       free(logs);
+      free(notifs);
       return EXIT_FAILURE;
     }
 
@@ -270,7 +350,21 @@ int main(int argc, FAR char *argv[])
    * they start: room besides for other programs' connections
    */
 
-  config.fds    = 32;
+  config.fds    = 44;           /* 12 of them Notifications' */
+
+  /* Time's alarms: their service, Haptics' client, their timer, and one
+   * more as the timer is armed again in its own handler
+   */
+
+  config.fds    += 2;
+  config.timers += 4;
+
+  /* Their notifications' poster: its client of Notifications (its
+   * accepted end one of Notifications' own), and its timer to try again
+   */
+
+  config.fds    += 1;
+  config.timers += 2;
 
 #ifdef CONFIG_PNUT_TIME_NTP
   /* Two workers: Time's NTP question may wait half a minute for a name
@@ -291,7 +385,9 @@ int main(int argc, FAR char *argv[])
       free(states);
       free(power);
       free(wall);
+      free(alarms);
       free(logs);
+      free(notifs);
       return EXIT_FAILURE;
     }
 
@@ -315,14 +411,13 @@ int main(int argc, FAR char *argv[])
   sconfig.dir             = CONFIG_PNUT_SETTINGS_DIR;
   sconfig.defaults        = CONFIG_PNUT_SETTINGS_DEFAULTS[0] != '\0' ?
                             CONFIG_PNUT_SETTINGS_DEFAULTS : NULL;
-  sconfig.limits.owners   = CONFIG_PNUT_SETTINGS_OWNERS;
-  sconfig.limits.settings = CONFIG_PNUT_SETTINGS_MAX;
-  sconfig.limits.texts    = CONFIG_PNUT_SETTINGS_TEXTS;
-  sconfig.limits.choices  = CONFIG_PNUT_SETTINGS_CHOICES;
+  sconfig.limits.owners    = CONFIG_PNUT_SETTINGS_OWNERS;
+  sconfig.limits.per_owner = CONFIG_PNUT_SETTINGS_PER_OWNER;
 #ifdef CONFIG_PNUT_SETTINGS_SECRETS
   sconfig.limits.secrets  = CONFIG_PNUT_SETTINGS_SECRETS;
 #endif
   sconfig.delay           = CONFIG_PNUT_SETTINGS_DELAY;
+  sconfig.conns           = CONFIG_PNUT_SETTINGS_CONNS;
   sconfig.who             = system_who;
   sconfig.runs            = system_runs;
   sconfig.identity        = states;
@@ -339,7 +434,51 @@ int main(int argc, FAR char *argv[])
   wconfig.board     = BOARD_SERVICE;
   wconfig.who       = system_who;
   wconfig.identity  = states;
+  wconfig.changed   = system_time_changed;
+  wconfig.changed_arg = alarms;
   wallclock_init(wall, &wconfig);
+
+  /* Without room for the alarms, the program goes on without them */
+
+  memset(&aconfig, 0, sizeof(aconfig));
+  aconfig.path     = CONFIG_PNUT_TIME_ALARMS[0] != '\0' ?
+                     CONFIG_PNUT_TIME_ALARMS : NULL;
+  aconfig.max      = CONFIG_PNUT_TIME_ALARMS_MAX;
+#ifdef CONFIG_PNUT_MEDIA
+  aconfig.haptics  = "haptics";
+#endif
+  aconfig.who      = system_who;
+  aconfig.identity = states;
+#ifdef CONFIG_PNUT_SETTINGS_SHELLS
+  aconfig.origin   = system_origin;
+  aconfig.shells   = CONFIG_PNUT_SETTINGS_SHELLS;
+#endif
+  aconfig.zone     = system_zone;
+  aconfig.clock    = wall;
+
+  /* Their notifications (Clock 5): the poster, told of each event; without
+   * room for it, the alarms go on without
+   */
+
+  post = calloc(1, sizeof(*post));
+  if (post != NULL)
+    {
+      memset(&oconfig, 0, sizeof(oconfig));
+      oconfig.notifications = "notifications";
+      oconfig.zone          = system_zone;
+      oconfig.clock         = wall;
+      alarms_post_init(post, &oconfig);
+      aconfig.event         = alarms_post_event;
+      aconfig.event_arg     = post;
+    }
+
+  ret = alarms_init(alarms, &aconfig);
+  if (ret < 0)
+    {
+      fprintf(stderr, "pnut_system: no room for the alarms: %d\n", ret);
+    }
+
+  alarms_ok = ret >= 0;
 
   memset(&lconfig, 0, sizeof(lconfig));
   lconfig.source     = CONFIG_PNUT_LOG_SOURCE[0] != '\0' ?
@@ -373,15 +512,36 @@ int main(int argc, FAR char *argv[])
   pconfig.interval  = CONFIG_PNUT_POWER_INTERVAL;
   pconfig.reads     = CONFIG_PNUT_POWER_READS;
   pconfig.board     = BOARD_SERVICE;
+#endif
+#if defined(CONFIG_BOARDCTL_POWEROFF) || defined(CONFIG_BOARDCTL_RESET)
   pconfig.halt      = system_halt;
   pconfig.halt_arg  = states;
   pconfig.halt_wait = CONFIG_PNUT_POWER_HALT_WAIT;
+#endif
+#ifdef CONFIG_BOARDCTL_RESET
+  pconfig.restart   = true;
+  pconfig.who       = system_who;
+  pconfig.identity  = states;
 #endif
   pconfig.measure  = system_measure;
 #ifdef CONFIG_BOARDCTL_SLEEP_RATE
   pconfig.sleep_rate = system_sleep_rate;
 #endif
   power_init(power, &pconfig);
+
+  memset(&nconfig, 0, sizeof(nconfig));
+  nconfig.dir       = CONFIG_PNUT_NOTIFICATIONS_DIR;
+  nconfig.apps      = "/etc/apps";
+  nconfig.who       = system_who;
+  nconfig.identity  = states;
+#ifdef CONFIG_PNUT_SETTINGS_SHELLS
+  nconfig.origin    = system_origin;
+  nconfig.shells    = CONFIG_PNUT_SETTINGS_SHELLS;
+#endif
+  nconfig.now       = system_now;
+  nconfig.clock_set = system_clock_set;
+  nconfig.clock     = wall;
+  notifications_init(notifs, &nconfig);
 
   /* Board first: the others read the description (RFC 0024) */
 
@@ -401,6 +561,16 @@ int main(int argc, FAR char *argv[])
       ret = pnut_module_add(loop, &wall->module);
     }
 
+  if (ret >= 0 && alarms_ok)
+    {
+      ret = pnut_module_add(loop, &alarms->module);
+    }
+
+  if (ret >= 0 && alarms_ok && post != NULL)
+    {
+      ret = pnut_module_add(loop, &post->module);
+    }
+
   if (ret >= 0)
     {
       ret = pnut_module_add(loop, &logs->module);
@@ -413,22 +583,32 @@ int main(int argc, FAR char *argv[])
 
   if (ret >= 0)
     {
+      ret = pnut_module_add(loop, &notifs->module);
+    }
+
+  if (ret >= 0)
+    {
       ret = pnut_loop_run(loop);
     }
 
   /* A write may run on a worker until the loop is destroyed */
 
   pnut_loop_destroy(loop);
-  off = power_wants_off(power);
+  off     = power_wants_off(power);
+  restart = power_wants_restart(power);
   settings_deinit(settings);
   states_deinit(states);
   logs_deinit(logs);
+  alarms_deinit(alarms);
   free(settings);
   free(board);
   free(states);
   free(power);
   free(wall);
+  free(alarms);
+  free(post);
   free(logs);
+  free(notifs);
 
 #ifdef CONFIG_BOARDCTL_POWEROFF
   if (off)
@@ -438,6 +618,16 @@ int main(int argc, FAR char *argv[])
     }
 #else
   (void)off;
+#endif
+
+#ifdef CONFIG_BOARDCTL_RESET
+  if (restart)
+    {
+      system_restart();
+      return EXIT_FAILURE;
+    }
+#else
+  (void)restart;
 #endif
 
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;

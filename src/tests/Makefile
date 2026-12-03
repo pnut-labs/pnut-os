@@ -50,6 +50,8 @@ CSRCS     = $(GENDIR)/pnut/test/echo.pb.c $(GENDIR)/pnut/test/echo.pnut.c
 CSRCS    += $(GENDIR)/pnut/test/tick.pb.c $(GENDIR)/pnut/test/tick.topics.c
 CSRCS    += $(GENDIR)/pnut/test/prefs.pb.c
 CSRCS    += $(GENDIR)/pnut/test/prefs.settings.c
+CSRCS    += $(GENDIR)/pnut/test/wide.pb.c
+CSRCS    += $(GENDIR)/pnut/test/wide.settings.c
 
 CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/external/lib
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)

@@ -20,6 +20,9 @@ TELEPHONY := $(ROOT)/src/telephony
 DATA   := $(ROOT)/src/data
 NETWORK := $(ROOT)/src/network
 MEDIA  := $(ROOT)/src/media
+RADIOS := $(ROOT)/src/radios
+SENSORS := $(ROOT)/src/sensors
+APPS_SRC := $(ROOT)/src/apps
 BUILD  := $(ROOT)/build/unit
 
 # The interfaces' code and nanopb: the top-level Makefile names them
@@ -33,11 +36,21 @@ CMOCKA_LIBS   ?= -lcmocka
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
+CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages
 CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
+
+# The files the system ships (etc), which tests read as they are
+
+CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
+
+# The native apps' headers, each app's folder
+
+CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
+
 # Settings' secrets: libsodium (libsodium-dev), as on the targets
 
 LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
@@ -62,17 +75,131 @@ SRCS    += $(NETWORK)/network.c $(NETWORK)/wifi.c
 
 SRCS    += $(MEDIA)/haptics.c $(MEDIA)/audio.c $(MEDIA)/mixer.c
 SRCS    += $(MEDIA)/wav.c
+
+# The radios program's Radio; its LoRa radio is NuttX's SX126x driver:
+# the tests give a fake
+
+SRCS    += $(RADIOS)/packetradio.c $(RADIOS)/rules.c
+
+# The sensors program's Location, whose receiver speaks UBX through
+# NuttX's GNSS driver, and Motion, whose hub is NuttX's BHI260AP driver:
+# the tests give fakes
+
+SRCS    += $(SENSORS)/location.c $(SENSORS)/ubx.c $(SENSORS)/motion.c
+
+# The native apps' logic (RFC 0037), each app a program of its own
+
+SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
-HDRS    += $(wildcard $(MEDIA)/*.h)
+HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
+HDRS    += $(wildcard $(APPS_SRC)/*/*.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
-.PHONY: run
+# The system UI's tests (test_ui_*): its files but those of the device
+# alone, the fonts and icons made for it (build/ui), and LVGL, built once
+# into a library from lv_conf.h here, which follows the LVGL options of
+# configs/tdeck-max/fragment.config.  The top-level Makefile names LVGL
+# (make test).
+
+LVGL    ?= $(firstword $(wildcard $(ROOT)/build/lvgl-*))
+UI      := $(ROOT)/src/ui
+UIGEN   := $(ROOT)/build/ui
+UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
+UI_SRCS += $(wildcard $(UIGEN)/*.c)
+UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
+
+LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
+LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
+LVGL_NAME   := $(notdir $(LVGL))
+LVGL_SRCS   := $(shell find $(LVGL)/src -name '*.c' 2> /dev/null)
+LVGL_OBJS   := $(patsubst $(LVGL)/%.c,$(BUILD)/$(LVGL_NAME)/%.o,$(LVGL_SRCS))
+LVGL_LIB    := $(BUILD)/lib$(LVGL_NAME).a
+
+.PHONY: run screens
+
+# The screens' tests write the screens they draw to $(BUILD)/screens,
+# made afresh each run
+
+SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
+                $(BUILD)/test_ui_app $(BUILD)/test_ui_life \
+                $(BUILD)/test_ui_conv $(BUILD)/test_ui_lang \
+                $(BUILD)/test_ui_langs $(BUILD)/test_ui_form \
+                $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin \
+                $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
+                $(BUILD)/test_ui_notif_set \
+                $(BUILD)/test_ui_editor \
+                $(BUILD)/test_ui_phone \
+                $(BUILD)/test_ui_calendar \
+                $(BUILD)/test_ui_clock
+SCREEN_TESTS += $(BUILD)/test_ui_readout
+SCREEN_TESTS += $(BUILD)/test_ui_rowact
+SCREEN_TESTS += $(BUILD)/test_ui_views
 
 run: $(TESTS)
+	@rm -rf $(BUILD)/screens
 	@failed=0; for t in $(TESTS); do $$t || failed=1; done; exit $$failed
+
+screens: $(SCREEN_TESTS)
+	@rm -rf $(BUILD)/screens
+	@failed=0; for t in $(SCREEN_TESTS); do $$t || failed=1; done; \
+	exit $$failed
+
+$(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
+                    $(LVGL_LIB) | $(BUILD)/inc/lvgl
+	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) -I$(UI) -I$(UIGEN) \
+	  -DSCREENS_DIR=\"$(BUILD)/screens\" -o $@ $< $(TEST_SRCS) $(SRCS) \
+	  $(UI_SRCS) $(LVGL_LIB) $(LDLIBS)
+
+# The system UI in the packs' languages (#88): gettext on, as on the
+# device, its slot a folder of the build holding links to the packs that
+# the top-level Makefile builds (make packs), read by a gettext of the
+# tests' own
+
+PACKS ?= $(ROOT)/build/packs
+
+$(BUILD)/test_ui_langs: fake_gettext.c
+$(BUILD)/test_ui_langs: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The language's plurals as a program translates them (#88): gettext on,
+# the tests' own, its slot a folder of the build
+
+$(BUILD)/test_language: fake_gettext.c
+$(BUILD)/test_language: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_language: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-language\"
+
+# The days' and months' names (pnut/daynames.h) in the packs' languages:
+# gettext on, the tests' own, its slot a folder of the build holding links
+# to the packs (make packs)
+
+$(BUILD)/test_daynames: fake_gettext.c
+$(BUILD)/test_daynames: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
+  -DPACKS_DIR=\"$(PACKS)\"
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $< $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)
+
+# Named for LVGL's version, so that another version is built afresh.  The
+# link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.
+
+$(LVGL_LIB): $(LVGL_OBJS)
+	@rm -f $@
+	@$(AR) rcs $@ $^
+	@mkdir -p $(BUILD)/inc
+	@ln -sfn $(LVGL) $(BUILD)/inc/lvgl
+
+$(BUILD)/inc/lvgl:
+	@mkdir -p $(BUILD)/inc
+	@ln -sfn $(LVGL) $@
+
+$(BUILD)/$(LVGL_NAME)/%.o: $(LVGL)/%.c lv_conf.h
+	@mkdir -p $(dir $@)
+	@$(CC) $(LVGL_CFLAGS) -c -o $@ $<

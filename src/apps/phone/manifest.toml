@@ -1,0 +1,25 @@
+# The Phone and Contacts app's manifest (RFC 0037), encoded by
+# tools/app-manifest into /etc/apps/org.pnut.phone.manifest
+
+id = "org.pnut.phone"
+icon = "phone"
+name = "Phone"
+templates = [
+  "ui_template_list",
+  "ui_template_detail",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_busy",
+  "ui_template_form",
+  "ui_template_choice",
+]
+
+# Notification channels (RFC 0020): the level each starts at, which the
+# owner can change in Settings.  Contacts posts the missed call for the
+# app (RFC 0038, the owner's choice of 2026-12-01).
+
+[[channels]]
+id = "missed"
+name = "Missed calls"
+description = "Calls nobody answered"
+level = "notification_level_normal"

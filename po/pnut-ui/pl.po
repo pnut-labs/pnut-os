@@ -1,0 +1,983 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/ui/apps.c
+msgid "Clock"
+msgstr "Zegar"
+
+#: src/ui/apps.c
+msgid "Files"
+msgstr "Pliki"
+
+#: src/ui/apps.c
+msgid "Calculator"
+msgstr "Kalkulator"
+
+#: src/ui/apps.c
+msgid "Recorder"
+msgstr "Dyktafon"
+
+#: src/ui/apps.c
+msgid "Chess"
+msgstr "Szachy"
+
+#: src/ui/apps.c
+msgid "2048"
+msgstr "2048"
+
+#: src/ui/apps.c
+msgid "Tools"
+msgstr "Narzędzia"
+
+#: src/ui/apps.c
+msgid "Games"
+msgstr "Gry"
+
+#: src/ui/apps.c
+msgid "Messages"
+msgstr "Wiadomości"
+
+#: src/ui/apps.c
+msgid "Phone"
+msgstr "Telefon"
+
+#: src/ui/apps.c
+msgid "Contacts"
+msgstr "Kontakty"
+
+#: src/ui/apps.c
+msgid "Email"
+msgstr "E-mail"
+
+#: src/ui/apps.c
+msgid "Calendar"
+msgstr "Kalendarz"
+
+#: src/ui/apps.c
+msgid "Reminders"
+msgstr "Przypomnienia"
+
+#: src/ui/apps.c
+msgid "Notes"
+msgstr "Notatki"
+
+#: src/ui/apps.c
+msgid "Maps"
+msgstr "Mapy"
+
+#: src/ui/apps.c
+msgid "Weather"
+msgstr "Pogoda"
+
+#: src/ui/apps.c
+msgid "Reader"
+msgstr "Czytnik"
+
+#: src/ui/apps.c
+msgid "Read later"
+msgstr "Na później"
+
+#: src/ui/apps.c
+#: src/ui/text.h
+msgid "Settings"
+msgstr "Ustawienia"
+
+#: src/ui/apps.c
+msgid "Podcasts"
+msgstr "Podcasty"
+
+#: src/ui/apps.c
+msgid "Music"
+msgstr "Muzyka"
+
+#: src/ui/apps.c
+msgid "AI chat"
+msgstr "Czat AI"
+
+#: src/ui/apps.c
+msgid "Passwords"
+msgstr "Hasła"
+
+#: src/ui/apps.c
+msgid "Wallet"
+msgstr "Portfel"
+
+#: src/ui/apps.c
+#: src/ui/text.h
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/apps.c
+msgid "Home"
+msgstr "Start"
+
+#: src/ui/notif.c
+msgid "%u new"
+msgid_plural "%u new"
+msgstr[0] "%u nowe"
+msgstr[1] "%u nowe"
+msgstr[2] "%u nowych"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Silent"
+msgstr "Bez dźwięku"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Quiet"
+msgstr "Ciche"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Normal"
+msgstr "Zwykłe"
+
+#: src/ui/scr_notif_set.c
+msgctxt "importance"
+msgid "Urgent"
+msgstr "Pilne"
+
+#: src/ui/scr_notif_set.c
+msgid "In the list only"
+msgstr "Tylko na liście"
+
+#: src/ui/scr_notif_set.c
+msgid "Also the status bar, no sound"
+msgstr "Także pasek stanu, bez dźwięku"
+
+#: src/ui/scr_notif_set.c
+msgid "Also a banner, sound or vibration"
+msgstr "Także baner, dźwięk lub wibracja"
+
+#: src/ui/scr_notif_set.c
+msgid "Also wakes the screen at once"
+msgstr "Także od razu budzi ekran"
+
+#: src/ui/text.h
+msgid " · "
+msgstr " · "
+
+#: src/ui/text.h
+msgid "—"
+msgstr "—"
+
+#: src/ui/text.h
+msgid "Off"
+msgstr "Wyłączone"
+
+#: src/ui/text.h
+msgid "On"
+msgstr "Włączone"
+
+#: src/ui/text.h
+msgid "Joining"
+msgstr "Łączenie"
+
+#: src/ui/text.h
+msgid "Modem off"
+msgstr "Modem wyłączony"
+
+#: src/ui/text.h
+msgid "Modem failed"
+msgstr "Błąd modemu"
+
+#: src/ui/text.h
+msgid "No modem"
+msgstr "Brak modemu"
+
+#: src/ui/text.h
+msgid "Starting"
+msgstr "Uruchamianie"
+
+#: src/ui/text.h
+msgid "No SIM"
+msgstr "Brak karty SIM"
+
+#: src/ui/text.h
+msgid "SIM locked"
+msgstr "SIM wymaga PIN-u"
+
+#: src/ui/text.h
+msgid "SIM needs its PUK"
+msgstr "SIM wymaga PUK-u"
+
+#: src/ui/text.h
+msgid "SIM blocked"
+msgstr "SIM zablokowana"
+
+#: src/ui/text.h
+msgid "SIM failed"
+msgstr "Błąd karty SIM"
+
+#: src/ui/text.h
+msgid "Searching"
+msgstr "Wyszukiwanie"
+
+#: src/ui/text.h
+msgid "No network"
+msgstr "Brak sieci"
+
+#: src/ui/text.h
+msgid "Network refused"
+msgstr "Sieć odmówiła"
+
+#: src/ui/text.h
+msgid "LTE"
+msgstr "LTE"
+
+#: src/ui/text.h
+msgid "GSM"
+msgstr "GSM"
+
+#: src/ui/text.h
+msgid "Network"
+msgstr "Sieć"
+
+#: src/ui/text.h
+msgid "data on"
+msgstr "dane włączone"
+
+#: src/ui/text.h
+msgid "data off"
+msgstr "dane wyłączone"
+
+#: src/ui/text.h
+msgid "data connecting"
+msgstr "łączenie danych"
+
+#: src/ui/text.h
+msgid "data failed"
+msgstr "błąd danych"
+
+#: src/ui/text.h
+msgid "data on standby"
+msgstr "dane w gotowości"
+
+#: src/ui/text.h
+msgid "strong"
+msgstr "mocny"
+
+#: src/ui/text.h
+msgid "fair"
+msgstr "średni"
+
+#: src/ui/text.h
+msgid "weak"
+msgstr "słaby"
+
+#: src/ui/text.h
+msgctxt "date"
+msgid "%s, %d %s"
+msgstr "%s, %d %s"
+
+#: src/ui/text.h
+msgctxt "stamp-time"
+msgid "%d %s %02d:%02d"
+msgstr "%d %s %02d:%02d"
+
+#: src/ui/text.h
+msgctxt "stamp-year"
+msgid "%d %s %d"
+msgstr "%d %s %d"
+
+#: src/ui/text.h
+msgctxt "day"
+msgid "%d %s"
+msgstr "%d %s"
+
+#: src/ui/text.h
+msgctxt "day-year"
+msgid "%s, %d %s %d"
+msgstr "%s, %d %s %d"
+
+#: src/ui/text.h
+msgid "FOLDER · %u APP"
+msgid_plural "FOLDER · %u APPS"
+msgstr[0] "FOLDER · %u APLIKACJA"
+msgstr[1] "FOLDER · %u APLIKACJE"
+msgstr[2] "FOLDER · %u APLIKACJI"
+
+#: src/ui/text.h
+msgid "Not available yet"
+msgstr "Jeszcze niedostępne"
+
+#: src/ui/text.h
+#: src/ui/tpl_detail.c
+#: src/ui/tpl_list.c
+msgid "Open"
+msgstr "Otwórz"
+
+#: src/ui/text.h
+#: src/ui/tpl_conversation.c
+msgid "Send"
+msgstr "Wyślij"
+
+#: src/ui/text.h
+msgid "Back"
+msgstr "Wstecz"
+
+#: src/ui/text.h
+msgid "Options"
+msgstr "Opcje"
+
+#: src/ui/text.h
+msgid "Cancel"
+msgstr "Anuluj"
+
+#: src/ui/text.h
+msgid "Opening %s…"
+msgstr "Otwieranie: %s…"
+
+#: src/ui/text.h
+msgid "Waiting for %s…"
+msgstr "Oczekiwanie: %s…"
+
+#: src/ui/text.h
+msgid "%s isn’t responding"
+msgstr "%s nie odpowiada"
+
+#: src/ui/text.h
+msgid "Wait for it, or close it."
+msgstr "Poczekaj albo zamknij."
+
+#: src/ui/text.h
+msgid "Wait"
+msgstr "Czekaj"
+
+#: src/ui/text.h
+msgid "Close"
+msgstr "Zamknij"
+
+#: src/ui/text.h
+msgid "%s stopped working"
+msgstr "%s nie działa"
+
+#: src/ui/text.h
+msgid "Try again?"
+msgstr "Spróbować ponownie?"
+
+#: src/ui/text.h
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+#: src/ui/text.h
+msgid "Couldn’t open %s"
+msgstr "Nie udało się otworzyć: %s"
+
+#: src/ui/text.h
+msgid "OPTIONS"
+msgstr "OPCJE"
+
+#: src/ui/text.h
+msgid "CONFIRM"
+msgstr "POTWIERDŹ"
+
+#: src/ui/text.h
+msgid "CHOICE"
+msgstr "WYBÓR"
+
+#: src/ui/text.h
+msgid "SHOW"
+msgstr "POKAŻ"
+
+#: src/ui/text.h
+msgid "View"
+msgstr "Widok"
+
+#: src/ui/text.h
+msgid "NUMBER"
+msgstr "LICZBA"
+
+#: src/ui/text.h
+msgid "Set"
+msgstr "Ustaw"
+
+#: src/ui/text.h
+msgid "Whole number, %lld to %lld"
+msgstr "Liczba całkowita od %lld do %lld"
+
+#: src/ui/text.h
+msgid "letter keys type digits"
+msgstr "klawisze liter wpisują cyfry"
+
+#: src/ui/text.h
+msgid "W / S change · A / D switch\nor type the digits"
+msgstr "W / S zmienia · A / D przełącza\nlub wpisz cyfry"
+
+#: src/ui/text.h
+msgid "tap the month to jump"
+msgstr "stuknij miesiąc, by przeskoczyć"
+
+#: src/ui/text.h
+msgid "A / D, W / S move · Enter opens the month"
+msgstr "A / D, W / S przesuwa · Enter otwiera miesiąc"
+
+#: src/ui/text.h
+msgid "Or type the year · Enter opens its months"
+msgstr "Lub wpisz rok · Enter otwiera jego miesiące"
+
+#: src/ui/text.h
+msgctxt "month-year"
+msgid "%s %u"
+msgstr "%s %u"
+
+#: src/ui/text.h
+msgctxt "years"
+msgid "%u – %u"
+msgstr "%u – %u"
+
+#: src/ui/text.h
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#: src/ui/text.h
+msgid "Cellular"
+msgstr "Sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Language"
+msgstr "Język"
+
+#: src/ui/text.h
+#: src/ui/tpl_choice.c
+msgid "Select"
+msgstr "Wybierz"
+
+#: src/ui/text.h
+#: src/ui/tpl_form.c
+msgid "Change"
+msgstr "Zmień"
+
+#: src/ui/text.h
+msgid "Restart in %s"
+msgstr "Uruchom ponownie: %s"
+
+#: src/ui/text.h
+msgid "No other language installed"
+msgstr "Brak innych zainstalowanych języków"
+
+#: src/ui/text.h
+msgid "Restarting…"
+msgstr "Ponowne uruchamianie…"
+
+#: src/ui/text.h
+msgid "Could not restart: the language stays"
+msgstr "Nie udało się uruchomić ponownie: język bez zmian"
+
+#: src/ui/text.h
+msgid "Connected"
+msgstr "Połączono"
+
+#: src/ui/text.h
+msgid "Nearby"
+msgstr "W pobliżu"
+
+#: src/ui/text.h
+msgid "Nearby · scanning"
+msgstr "W pobliżu · skanowanie"
+
+#: src/ui/text.h
+msgid "Nearby · scanned %02d:%02d"
+msgstr "W pobliżu · skan %02d:%02d"
+
+#: src/ui/text.h
+msgid "Nearby · scan failed"
+msgstr "W pobliżu · błąd skanowania"
+
+#: src/ui/text.h
+msgid "Nearby · none in reach"
+msgstr "W pobliżu · brak w zasięgu"
+
+#: src/ui/text.h
+msgid "Secured"
+msgstr "Zabezpieczona"
+
+#: src/ui/text.h
+msgctxt "network"
+msgid "Open"
+msgstr "Otwarta"
+
+#: src/ui/text.h
+msgid "saved"
+msgstr "zapisana"
+
+#: src/ui/text.h
+msgid "Joining…"
+msgstr "Łączenie…"
+
+#: src/ui/text.h
+msgid "Scan again"
+msgstr "Skanuj ponownie"
+
+#: src/ui/text.h
+msgid "Leave"
+msgstr "Rozłącz"
+
+#: src/ui/text.h
+msgid "Forget"
+msgstr "Zapomnij"
+
+#: src/ui/text.h
+msgid "Yes, forget it"
+msgstr "Tak, zapomnij"
+
+#: src/ui/text.h
+msgid "No, keep it"
+msgstr "Nie, zachowaj"
+
+#: src/ui/text.h
+msgid "Security"
+msgstr "Zabezpieczenia"
+
+#: src/ui/text.h
+msgid "WPA2/WPA3-Personal"
+msgstr "WPA2/WPA3-Personal"
+
+#: src/ui/text.h
+msgid "Password"
+msgstr "Hasło"
+
+#: src/ui/text.h
+msgid "Show password"
+msgstr "Pokaż hasło"
+
+#: src/ui/text.h
+msgid "Join"
+msgstr "Połącz"
+
+#: src/ui/text.h
+msgid "The password: 8 to 63 characters"
+msgstr "Hasło: od 8 do 63 znaków"
+
+#: src/ui/text.h
+msgid "Wi-Fi is off"
+msgstr "Wi-Fi jest wyłączone"
+
+#: src/ui/text.h
+msgid "The radio would not start"
+msgstr "Nie udało się włączyć radia"
+
+#: src/ui/text.h
+msgid "Not in reach"
+msgstr "Poza zasięgiem"
+
+#: src/ui/text.h
+msgid "Wrong password, or out of reach"
+msgstr "Złe hasło lub poza zasięgiem"
+
+#: src/ui/text.h
+msgid "Joined, but no address given"
+msgstr "Połączono, ale bez adresu"
+
+#: src/ui/text.h
+msgid "Cancelled"
+msgstr "Anulowano"
+
+#: src/ui/text.h
+msgid "Wi-Fi did not answer"
+msgstr "Wi-Fi nie odpowiada"
+
+#: src/ui/text.h
+msgid "Wi-Fi failed"
+msgstr "Błąd Wi-Fi"
+
+#: src/ui/text.h
+msgid "Mobile data"
+msgstr "Dane komórkowe"
+
+#: src/ui/text.h
+msgid "Access point"
+msgstr "Punkt dostępu"
+
+#: src/ui/text.h
+msgid "Modem"
+msgstr "Modem"
+
+#: src/ui/text.h
+msgid "Signal"
+msgstr "Sygnał"
+
+#: src/ui/text.h
+msgid "SIM"
+msgstr "SIM"
+
+#: src/ui/text.h
+msgid "Ready"
+msgstr "Gotowa"
+
+#: src/ui/text.h
+msgid "home network"
+msgstr "sieć macierzysta"
+
+#: src/ui/text.h
+msgid "roaming"
+msgstr "roaming"
+
+#: src/ui/text.h
+msgid "%u of 4"
+msgstr "%u z 4"
+
+#: src/ui/text.h
+msgid "%d dBm"
+msgstr "%d dBm"
+
+#: src/ui/text.h
+msgid "Letters, digits, dots, hyphens and underscores only"
+msgstr "Tylko litery, cyfry, kropki, myślniki i podkreślenia"
+
+#: src/ui/text.h
+msgid "Not saved: Settings did not take it"
+msgstr "Nie zapisano: Ustawienia odrzuciły zmianę"
+
+#: src/ui/text.h
+msgid "SIM PIN"
+msgstr "PIN karty SIM"
+
+#: src/ui/text.h
+msgid "SIM · ENTER PIN"
+msgstr "SIM · WPISZ PIN"
+
+#: src/ui/text.h
+msgid "SIM · ENTER PUK"
+msgstr "SIM · WPISZ PUK"
+
+#: src/ui/text.h
+msgid "SIM · NEW PIN"
+msgstr "SIM · NOWY PIN"
+
+#: src/ui/text.h
+msgid "Tries left"
+msgstr "Pozostałe próby"
+
+#: src/ui/text.h
+msgid "%u of 3"
+msgstr "%u z 3"
+
+#: src/ui/text.h
+msgid "%u of 10"
+msgstr "%u z 10"
+
+#: src/ui/text.h
+msgid "Letter keys type digits"
+msgstr "Klawisze liter wpisują cyfry"
+
+#: src/ui/text.h
+msgid "W E R → 1 2 3"
+msgstr "W E R → 1 2 3"
+
+#: src/ui/text.h
+msgid "The PIN: 4 to 8 digits"
+msgstr "PIN: od 4 do 8 cyfr"
+
+#: src/ui/text.h
+msgid "The PUK: 8 digits"
+msgstr "PUK: 8 cyfr"
+
+#: src/ui/text.h
+msgid "Wrong PIN"
+msgstr "Zły PIN"
+
+#: src/ui/text.h
+msgid "Wrong PUK"
+msgstr "Zły PUK"
+
+#: src/ui/text.h
+msgid "Skip goes on without the SIM: no mobile network or data. Turning the modem off and on in Cellular asks again."
+msgstr "Pomiń: dalej bez karty SIM, bez sieci komórkowej i danych. Wyłączenie i włączenie modemu w Sieci komórkowej zapyta ponownie."
+
+#: src/ui/text.h
+#: src/ui/tpl_readout.c
+msgid "OK"
+msgstr "OK"
+
+#: src/ui/text.h
+msgid "Skip"
+msgstr "Pomiń"
+
+#: src/ui/text.h
+msgid "The modem is not on"
+msgstr "Modem nie jest włączony"
+
+#: src/ui/text.h
+msgid "Telephony is busy: try again"
+msgstr "Telefonia jest zajęta: spróbuj ponownie"
+
+#: src/ui/text.h
+msgid "Telephony did not answer"
+msgstr "Telefonia nie odpowiada"
+
+#: src/ui/text.h
+msgid "Telephony failed"
+msgstr "Błąd telefonii"
+
+#: src/ui/text.h
+msgid "Notifications"
+msgstr "Powiadomienia"
+
+#: src/ui/text.h
+msgid "No notifications"
+msgstr "Brak powiadomień"
+
+#: src/ui/text.h
+msgid "Private notification"
+msgstr "Prywatne powiadomienie"
+
+#: src/ui/text.h
+msgid "Clear all"
+msgstr "Wyczyść wszystko"
+
+#: src/ui/text.h
+msgid "History"
+msgstr "Historia"
+
+#: src/ui/text.h
+msgid "Clear history"
+msgstr "Wyczyść historię"
+
+#: src/ui/text.h
+msgid "Yes, clear it"
+msgstr "Tak, wyczyść"
+
+#: src/ui/text.h
+msgid "PERMISSION"
+msgstr "UPRAWNIENIE"
+
+#: src/ui/text.h
+msgid "%s wants to notify you"
+msgstr "%s chce wysyłać powiadomienia"
+
+#: src/ui/text.h
+msgid "About %s."
+msgstr "Dotyczy: %s."
+
+#: src/ui/text.h
+msgid "You can change each kind later in Settings."
+msgstr "Każdy rodzaj zmienisz później w Ustawieniach."
+
+#: src/ui/text.h
+msgid "Allow"
+msgstr "Zezwól"
+
+#: src/ui/text.h
+msgid "Allow quietly"
+msgstr "Zezwól po cichu"
+
+#: src/ui/text.h
+msgid "Don’t allow"
+msgstr "Nie zezwalaj"
+
+#: src/ui/text.h
+msgid "Permission"
+msgstr "Uprawnienie"
+
+#: src/ui/text.h
+msgid "Channels"
+msgstr "Kanały"
+
+#: src/ui/text.h
+msgid "Importance"
+msgstr "Ważność"
+
+#: src/ui/text.h
+msgid "Allowed"
+msgstr "Dozwolone"
+
+#: src/ui/text.h
+msgid "Allowed quietly"
+msgstr "Dozwolone po cichu"
+
+#: src/ui/text.h
+msgctxt "answer"
+msgid "Quietly"
+msgstr "Po cichu"
+
+#: src/ui/text.h
+msgid "Not asked"
+msgstr "Nie zapytano"
+
+#: src/ui/text.h
+msgid "Reset to the app’s level"
+msgstr "Przywróć poziom aplikacji"
+
+#: src/ui/text.h
+msgid "Focus modes"
+msgstr "Tryby skupienia"
+
+#: src/ui/text.h
+msgid "Do not disturb"
+msgstr "Nie przeszkadzać"
+
+#: src/ui/text.h
+msgid "Everything waits in the centre"
+msgstr "Wszystko czeka w centrum"
+
+#: src/ui/text.h
+msgid "Sym+W A S D move · Sym+E done"
+msgstr "Sym+W A S D przesuń · Sym+E gotowe"
+
+#: src/ui/text.h
+msgid "Full: 32 KB at most"
+msgstr "Pełne: najwyżej 32 KB"
+
+#: src/ui/tpl_editor.c
+msgid "Done"
+msgstr "Gotowe"
+
+#~ msgctxt "weekday-short"
+#~ msgid "Sun"
+#~ msgstr "niedz."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Mon"
+#~ msgstr "pon."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Tue"
+#~ msgstr "wt."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Wed"
+#~ msgstr "śr."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Thu"
+#~ msgstr "czw."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Fri"
+#~ msgstr "pt."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Sat"
+#~ msgstr "sob."
+
+#~ msgctxt "month-long"
+#~ msgid "January"
+#~ msgstr "Styczeń"
+
+#~ msgctxt "month-long"
+#~ msgid "February"
+#~ msgstr "Luty"
+
+#~ msgctxt "month-long"
+#~ msgid "March"
+#~ msgstr "Marzec"
+
+#~ msgctxt "month-long"
+#~ msgid "April"
+#~ msgstr "Kwiecień"
+
+#~ msgctxt "month-long"
+#~ msgid "May"
+#~ msgstr "Maj"
+
+#~ msgctxt "month-long"
+#~ msgid "June"
+#~ msgstr "Czerwiec"
+
+#~ msgctxt "month-long"
+#~ msgid "July"
+#~ msgstr "Lipiec"
+
+#~ msgctxt "month-long"
+#~ msgid "August"
+#~ msgstr "Sierpień"
+
+#~ msgctxt "month-long"
+#~ msgid "September"
+#~ msgstr "Wrzesień"
+
+#~ msgctxt "month-long"
+#~ msgid "October"
+#~ msgstr "Październik"
+
+#~ msgctxt "month-long"
+#~ msgid "November"
+#~ msgstr "Listopad"
+
+#~ msgctxt "month-long"
+#~ msgid "December"
+#~ msgstr "Grudzień"
+
+#~ msgctxt "initial-monday"
+#~ msgid "M"
+#~ msgstr "P"
+
+#~ msgctxt "initial-tuesday"
+#~ msgid "T"
+#~ msgstr "W"
+
+#~ msgctxt "initial-wednesday"
+#~ msgid "W"
+#~ msgstr "Ś"
+
+#~ msgctxt "initial-thursday"
+#~ msgid "T"
+#~ msgstr "C"
+
+#~ msgctxt "initial-friday"
+#~ msgid "F"
+#~ msgstr "P"
+
+#~ msgctxt "initial-saturday"
+#~ msgid "S"
+#~ msgstr "S"
+
+#~ msgctxt "initial-sunday"
+#~ msgid "S"
+#~ msgstr "N"
+
+#~ msgctxt "month-short"
+#~ msgid "Jan"
+#~ msgstr "sty"
+
+#~ msgctxt "month-short"
+#~ msgid "Feb"
+#~ msgstr "lut"
+
+#~ msgctxt "month-short"
+#~ msgid "Mar"
+#~ msgstr "mar"
+
+#~ msgctxt "month-short"
+#~ msgid "Apr"
+#~ msgstr "kwi"
+
+#~ msgctxt "month-short"
+#~ msgid "May"
+#~ msgstr "maj"
+
+#~ msgctxt "month-short"
+#~ msgid "Jun"
+#~ msgstr "cze"
+
+#~ msgctxt "month-short"
+#~ msgid "Jul"
+#~ msgstr "lip"
+
+#~ msgctxt "month-short"
+#~ msgid "Aug"
+#~ msgstr "sie"
+
+#~ msgctxt "month-short"
+#~ msgid "Sep"
+#~ msgstr "wrz"
+
+#~ msgctxt "month-short"
+#~ msgid "Oct"
+#~ msgstr "paź"
+
+#~ msgctxt "month-short"
+#~ msgid "Nov"
+#~ msgstr "lis"
+
+#~ msgctxt "month-short"
+#~ msgid "Dec"
+#~ msgstr "gru"
+
+#~ msgid "Choose"
+#~ msgstr "Wybierz"

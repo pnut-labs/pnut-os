@@ -8,7 +8,7 @@
 
 include $(APPDIR)/Make.defs
 
-# The data program, pnut_data (RFC 0007, RFC 0029)
+# The data program, pnut_data (RFC 0007, RFC 0029, RFC 0038)
 
 PROGNAME  = pnut_data
 PRIORITY  = SCHED_PRIORITY_DEFAULT
@@ -17,6 +17,8 @@ MODULE    = $(CONFIG_PNUT_DATA)
 
 MAINSRC   = main.c
 CSRCS     = messages.c store.c storage.c
+CSRCS    += contacts.c contacts_store.c contacts_calls.c
+CSRCS    += contacts_notify.c contacts_feed.c
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)

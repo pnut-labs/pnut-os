@@ -74,6 +74,38 @@ on property:svc.system.state=ready
    start network
 #endif
 
+#ifdef CONFIG_PNUT_RADIOS
+
+/* The radios program (RFC 0007): Radio (RFC 0034), once the system
+ * program is ready: it asks Board for the LoRa radio.
+ */
+
+service radios pnut_radios
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+
+on property:svc.system.state=ready
+   start radios
+#endif
+
+#ifdef CONFIG_PNUT_SENSORS
+
+/* The sensors program (RFC 0007): Location (RFC 0035), once the system
+ * program is ready: it asks Board for the GNSS receiver.
+ */
+
+service sensors pnut_sensors
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+
+on property:svc.system.state=ready
+   start sensors
+#endif
+
 #ifdef CONFIG_PNUT_MEDIA
 
 /* The media program (RFC 0007): Haptics (RFC 0033), once the system
@@ -104,4 +136,79 @@ service data pnut_data
 
 on property:svc.system.state=ready
    start data
+#endif
+
+#ifdef CONFIG_PNUT_UI
+
+/* The ui program (RFC 0007): the system UI and Input, once the system
+ * program is ready: it asks Board for the screen and the input devices.
+ */
+
+service ui pnut_ui
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+
+on property:svc.system.state=ready
+   start ui
+#endif
+
+#ifdef CONFIG_PNUT_APP_MESSAGES
+
+/* The Messages app (RFC 0037): a program of its own, started by the
+ * system UI through Service states when the owner opens it, never at
+ * boot; never restarted by NxInit, as the system UI decides an app's life
+ * (and counts its crashes).  Asked to stop, it saves its place and exits.
+ */
+
+service org.pnut.messages pnut_msgapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
+
+#ifdef CONFIG_PNUT_APP_PHONE
+
+/* The Phone and Contacts app (RFC 0037, RFC 0038): as Messages, started
+ * by the system UI when the owner opens its Phone or Contacts tile
+ */
+
+service org.pnut.phone pnut_phoneapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
+
+#ifdef CONFIG_PNUT_APP_CALENDAR
+
+/* The Calendar app (RFC 0037): as Messages, started by the system UI
+ * when the owner opens it or one of its reminders' notifications
+ */
+
+service org.pnut.calendar pnut_calapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
+
+#ifdef CONFIG_PNUT_APP_CLOCK
+
+/* The Clock app (RFC 0037): as Messages, started by the system UI when
+ * the owner opens its tile in Tools.  Its alarms ring without it: Time
+ * keeps them, in the system program.
+ */
+
+service org.pnut.clock pnut_clockapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
 #endif

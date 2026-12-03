@@ -1,0 +1,226 @@
+/****************************************************************************
+ * pnut-os/src/apps/messages/msgapp.h
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+#ifndef __PNUT_OS_APPS_MESSAGES_MSGAPP_H
+#define __PNUT_OS_APPS_MESSAGES_MSGAPP_H
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <pnut/language.h>
+#include <pnut/module.h>
+
+#include "pnut/messages.pnut.h"
+#include "pnut/messages.topics.h"
+#include "pnut/ui.pnut.h"
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT   /* The configuration: pnut/module.h's */
+#  include <libintl.h>
+#endif
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* The app's id (its service's name), and the services it uses */
+
+#define MSGAPP_ID        "org.pnut.messages"
+#define MSGAPP_UI        "ui"
+#define MSGAPP_MESSAGES  "messages"
+
+/* Its strings, English, translated in its own domain, its id (RFC 0037:
+ * an app translates its own; tools/i18n.py finds the marks): _() a text,
+ * NG_() a plural (what gettext finds checked as it is used: a pack may
+ * key a plural as a singular).  Without gettext (the tests), the
+ * English.
+ */
+
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+#  define _(s)          gettext(s)
+#else
+#  define _(s)          (s)
+#endif
+
+#define NG_(s, p, n)    pnut_language_ngettext(s, p, n)
+
+/* The inbox's conversations, at most: the rows the system UI keeps
+ * (RFC 0037); a page of bubbles; a bubble's text as sent to the system
+ * UI (ui.proto's UiBubble.text)
+ */
+
+#define MSGAPP_CONVS     200
+#define MSGAPP_ROWS      20
+#define MSGAPP_BUBBLES   6
+#define MSGAPP_TEXT      320
+
+/* The bubbles the system UI keeps of a thread (tpl_conversation.c's
+ * TPL_CONV_KEPT); a bubble's first words, kept for the Confirm that names
+ * it: 80 bytes, an ellipsis, the end
+ */
+
+#define MSGAPP_KEPT      30
+#define MSGAPP_GIST      84
+
+/* Its screens' ids */
+
+#define MSGAPP_INBOX     1
+#define MSGAPP_THREAD    2
+#define MSGAPP_SHEET     3        /* A Confirm over either */
+
+/* Options' ids */
+
+#define MSGAPP_OPT_READ    1      /* Inbox: mark the conversation read */
+#define MSGAPP_OPT_DELETE  2      /* Inbox: delete the conversation */
+#define MSGAPP_OPT_REMOVE  3      /* Thread: delete the message */
+
+/****************************************************************************
+ * Public Types
+ ****************************************************************************/
+
+/* A conversation as the inbox shows it */
+
+struct msgapp_conv_s
+{
+  uint64_t id;
+  char transport[sizeof(((FAR pnut_messages_conversation_t *)0)->transport)];
+  char peer[sizeof(((FAR pnut_messages_conversation_t *)0)->peer)];
+  char latest[sizeof(((FAR pnut_messages_conversation_t *)0)->latest)];
+  int64_t stored;
+  uint32_t count;
+  uint32_t unread;
+};
+
+/* A bubble on screen: its message's id, its first words */
+
+struct msgapp_seen_s
+{
+  uint64_t id;
+  char gist[MSGAPP_GIST];
+};
+
+/* The app: its connections, the screen shown, the inbox's conversations
+ * loaded, the thread open and a page of its messages being read, and the
+ * requests (large, so in this state, which main() takes from the heap)
+ */
+
+struct msgapp_s
+{
+  struct pnut_module_s module;    /* First */
+  struct pnut_ui_client_s ui;
+  struct pnut_messages_client_s msgs;
+  struct pnut_messages_change_reader_s changes;
+  bool ui_open;
+  bool msgs_open;
+  bool changes_open;
+  bool welcomed;                  /* Welcome came: the first screen owed */
+  bool hidden;                    /* Kept warm behind (Hidden): nothing
+                                   * marked read until Shown (R12) */
+  bool leaving;
+  uint16_t stream;
+  uint8_t screen;                 /* MSGAPP_INBOX, MSGAPP_THREAD, or 0 */
+  int ret;                        /* The program's exit */
+
+  /* What Welcome said: started again, its place */
+
+  bool resumed;
+  pnut_ui_welcome_t welcome;
+
+  /* The inbox */
+
+  struct msgapp_conv_s convs[MSGAPP_CONVS];
+  uint16_t nconvs;
+  bool loading;                   /* Conversations being read */
+  bool again;                     /* ... and read again once done */
+  FAR struct pnut_timer_s *retry; /* ... or once they could not be */
+  bool unreadable;                /* ... which is shown */
+  uint64_t focus;                 /* The conversation to focus, or 0 */
+
+  /* A notification's conversation (RFC 0020): opened once the inbox is
+   * read, or 0
+   */
+
+  uint64_t notified;
+
+  /* The thread open, and its messages loaded on screen */
+
+  struct msgapp_conv_s thread;
+  bool more;
+
+  /* Its bubbles the system UI holds, as it holds them (oldest first; the
+   * same rules as tpl_conversation.c's): the next older page reads after
+   * the oldest; a Confirm names one by its words.  Newer: the newest were
+   * dropped for older pages; none is added until the thread is shown
+   * again.
+   */
+
+  struct msgapp_seen_s seen[MSGAPP_KEPT];
+  uint8_t nseen;
+  bool newer;
+
+  /* The reply typed in a thread's composer, as its live echoes and its
+   * submit gave it, and that conversation (0: none): given back in the
+   * composer with every Show of that thread (R54)
+   */
+
+  uint64_t draft_of;
+  char draft[sizeof(((FAR pnut_ui_text_t *)0)->text)];
+  bool sending;                   /* A Send out: no other until answered */
+
+  /* A page of messages being read: for what, newest first.  One Read is
+   * out at a time: one for what went before (another thread, or the same
+   * shown again) is dropped as its answer comes, and the read that
+   * replaced it asked then, after the id in start
+   */
+
+  uint8_t reading;                /* MSGAPP_READ_*, 0: none */
+  bool dropping;                  /* The Read out is dropped */
+  uint64_t marking;               /* ... a Mark read's (Inbox > Options):
+                                   * its conversation, marked read from
+                                   * the answer all the same */
+  uint64_t start;
+  uint8_t ngot;
+  uint32_t first;                 /* An older page's, as asked */
+  pnut_messages_message_t got[MSGAPP_BUBBLES];
+
+  /* What the Confirm sheet open asks about */
+
+  uint32_t asking;                /* An option's id, 0: none */
+  uint64_t subject;               /* Its conversation's or message's id */
+
+  pnut_ui_show_request_t show;
+  pnut_ui_update_request_t update;
+  pnut_ui_rows_request_t rows;
+  pnut_ui_bubbles_request_t bubbles;
+  pnut_ui_resume_request_t resume;
+  pnut_messages_send_request_t send;
+};
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/* The app's module, to add to a loop: it connects to the system UI and
+ * Messages, opens, and shows the inbox or the thread it was in
+ */
+
+void msgapp_init(FAR struct msgapp_s *d);
+
+/* An SMS's length against its limit, as Msg-Editor-SMS's counter shows it
+ * ("54/70"): GSM 7-bit characters against 160, a text with any other
+ * letter UTF-16 units against 70; longer, against its parts' 153 or 67
+ * each (Msg-Spec)
+ */
+
+size_t msgapp_sms_count(FAR const char *text, FAR char *buf, size_t size);
+
+#endif /* __PNUT_OS_APPS_MESSAGES_MSGAPP_H */

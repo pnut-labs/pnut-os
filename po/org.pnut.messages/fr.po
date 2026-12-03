@@ -1,0 +1,94 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/messages/msgapp.c
+msgid "Messages"
+msgstr "Messages"
+
+#: src/apps/messages/msgapp.c
+msgid "No messages"
+msgstr "Aucun message"
+
+#: src/apps/messages/msgapp.c
+msgid "Messages that come by SMS show here."
+msgstr "Les messages reçus par SMS s’affichent ici."
+
+#: src/apps/messages/msgapp.c
+msgid "Mark read"
+msgstr "Marquer comme lu"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete conversation"
+msgstr "Supprimer la conversation"
+
+#: src/apps/messages/msgapp.c
+msgid "Couldn’t read messages"
+msgstr "Impossible de lire les messages"
+
+#: src/apps/messages/msgapp.c
+msgid "Trying again in a moment."
+msgstr "Nouvel essai dans un instant."
+
+#: src/apps/messages/msgapp.c
+msgid "Send"
+msgstr "Envoyer"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete message"
+msgstr "Supprimer le message"
+
+#: src/apps/messages/msgapp.c
+msgid "Message"
+msgstr "Message"
+
+#: src/apps/messages/msgapp.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/apps/messages/msgapp.c
+msgid "Not confirmed"
+msgstr "Non confirmé"
+
+#: src/apps/messages/msgapp.c
+msgid "Not sent"
+msgstr "Non envoyé"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete the conversation with %s?"
+msgstr "Supprimer la conversation avec %s ?"
+
+#: src/apps/messages/msgapp.c
+msgid "%lu message is removed from this phone."
+msgid_plural "All %lu messages are removed from this phone."
+msgstr[0] "%lu message est supprimé de ce téléphone."
+msgstr[1] "Les %lu messages sont supprimés de ce téléphone."
+
+#: src/apps/messages/msgapp.c
+msgid "Delete this message?"
+msgstr "Supprimer ce message ?"
+
+#: src/apps/messages/msgapp.c
+msgid "It is removed from this phone."
+msgstr "Il est supprimé de ce téléphone."
+
+#: src/apps/messages/msgapp.c
+msgid "“%s” is removed from this phone."
+msgstr "« %s » est supprimé de ce téléphone."
+
+#: src/data/messages.c
+msgid "Couldn’t send"
+msgstr "Échec de l’envoi"
+
+#: src/data/messages.c
+msgid "A message could not be kept"
+msgstr "Un message n’a pas pu être conservé"
+
+#~ msgid "Delete this conversation?"
+#~ msgstr "Supprimer cette conversation ?"

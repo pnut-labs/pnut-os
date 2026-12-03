@@ -4,8 +4,8 @@
 // Telephony (RFC 0030): the cellular modem, owned by the telephony
 // program.  It announces the modem's and the network's state on the
 // telephony topic, and the network's time on network_time (time.proto).
-// A SIM that needs its PIN waits for EnterPin.  SMS, calls and mobile data
-// come in the RFC's later steps.
+// A SIM that needs its PIN waits for EnterPin.  SMS go through Messages
+// (messages.proto).  Calls, one at a time, are on the call topic.
 
 syntax = "proto3";
 
@@ -39,6 +39,50 @@ service Telephony {
   rpc Command (TelephonyCommandRequest) returns (TelephonyCommandReply) {
     option (pnut.method) = 4;
   }
+
+  // Calls (RFC 0030, step 3), one at a time.  Each is done once the modem
+  // has the command; what follows shows on the call topic.  Only the
+  // system UI, the Phone app (org.pnut.phone) and the developer's shell
+  // may.
+
+  // Call a number.  Telephony refuses no number for the SIM's or the
+  // network's state, so that an emergency number always reaches the
+  // modem, which decides; holding a key for one is the system UI's.
+  // While another call is under way: IN_CALL, an emergency number's too;
+  // hang that call up, wait for ENDED on the call topic, and dial again.
+  rpc Dial (TelephonyDialRequest) returns (TelephonyCallReply) {
+    option (pnut.method) = 5;
+  }
+
+  // Answer the call ringing here
+  rpc Answer (TelephonyCallRequest) returns (TelephonyReply) {
+    option (pnut.method) = 6;
+  }
+
+  // End the call; one ringing here is declined.  Asked again while the
+  // call stays (the modem kept it), it is sent again; while one is on its
+  // way, nothing more is sent.
+  rpc HangUp (TelephonyCallRequest) returns (TelephonyReply) {
+    option (pnut.method) = 7;
+  }
+
+  // Mute the microphone for the other end, or not
+  rpc Mute (TelephonyMuteRequest) returns (TelephonyReply) {
+    option (pnut.method) = 8;
+  }
+
+  // Send tones (DTMF) in the call under way, one after another
+  rpc SendTones (TelephonyTonesRequest) returns (TelephonyReply) {
+    option (pnut.method) = 9;
+  }
+
+  // The other end's number: of the call under way, or else of the last
+  // one, until the next.  The system UI, the Phone app, Contacts (the data
+  // program, which keeps the call history, RFC 0038) and the developer's
+  // shell may.
+  rpc CallInfo (TelephonyCallInfoRequest) returns (TelephonyCallInfo) {
+    option (pnut.method) = 10;
+  }
 }
 
 // The detail of an error answer (pnut.Error's code)
@@ -50,6 +94,8 @@ message TelephonyError {
     REFUSED = 3;                  // The SIM refused it
     BUSY = 4;                     // Too many commands wait: try again
     DENIED = 5;                   // Not for this caller
+    NO_CALL = 6;                  // No such call, or not in that state
+    IN_CALL = 7;                  // A call is under way: one at a time
   }
 }
 
@@ -160,6 +206,91 @@ message TelephonyCommandReply {
   bool ok = 1;                    // The modem answered OK
   string reply = 2 [(nanopb).max_size = 1024];   // Its lines, the error's
                                                  // among them
+}
+
+// A call, on the call topic: the one under way, or else the last one,
+// until the next.  It names no number (RFC 0005): any native program
+// reads topics; CallInfo gives the number to those who may read it.
+message TelephonyCall {
+  option (pnut.topic) = "call";
+  option (pnut.depth) = 4;
+
+  enum State {
+    IDLE = 0;                     // No call since Telephony started
+    INCOMING = 1;                 // Ringing here
+    DIALING = 2;                  // Dialled; the other end not ringing yet
+    ALERTING = 3;                 // Ringing at the other end
+    ACTIVE = 4;                   // Answered
+    ENDED = 5;                    // Over: kept until the next call
+  }
+
+  // Why it ended
+  enum Reason {
+    NOT_ENDED = 0;                // Under way, or no call yet
+    HUNG_UP = 1;                  // Ended here, once answered or dialled
+    REMOTE = 2;                   // Ended by the other end, once answered
+    MISSED = 3;                   // Rang here; the caller gave up
+    DECLINED = 4;                 // Rang here; declined here
+    BUSY = 5;                     // The other end was busy, or declined
+    NO_ANSWER = 6;                // The other end rang; nobody answered
+    FAILED = 7;                   // Not placed: the modem or the network
+                                  // refused it
+    LOST = 8;                     // The modem went off the air, off, or
+                                  // restarted
+  }
+
+  uint32 id = 1;                  // From 1 since Telephony started; 0
+                                  // before the first call
+  State state = 2;                // Where the call is
+  bool incoming = 3;              // The other end called; false for a
+                                  // call dialled here
+  bool muted = 4;                 // The microphone, for the other end
+  int64 began = 5;                // When it rang or was dialled: seconds
+                                  // since 1970, UTC, by the device's clock
+  uint64 answered = 6;            // When it was answered: ms of the
+                                  // monotonic clock (CLOCK_MONOTONIC, as
+                                  // network_time's taken); 0 if never
+  uint64 ended = 7;               // When it ended, the same clock; 0
+                                  // while under way
+  Reason reason = 8;              // NOT_ENDED until ENDED
+}
+
+// The number to call: 1 to 32 of digits, '*' and '#', a '+' first
+// perhaps; not ending in '#', since codes (USSD, the network's services)
+// come later
+message TelephonyDialRequest {
+  string number = 1 [(nanopb).max_size = 33];  // As above; an emergency
+                                               // number as any
+}
+
+message TelephonyCallReply {
+  uint32 id = 1;                  // The call's, as on the topic
+}
+
+message TelephonyCallRequest {
+  uint32 id = 1;                  // The call's; 0 for the one under way
+}
+
+message TelephonyMuteRequest {
+  uint32 id = 1;                  // As TelephonyCallRequest's
+  bool muted = 2;                 // The microphone muted, or unmuted
+}
+
+message TelephonyTonesRequest {
+  uint32 id = 1;                  // As TelephonyCallRequest's
+  string tones = 2 [(nanopb).max_size = 33,   // 0-9, '*', '#', A-D; up
+                    (pnut.sensitive) = true];  // to 32.  May be a PIN
+}
+
+message TelephonyCallInfoRequest {
+}
+
+message TelephonyCallInfo {
+  uint32 id = 1;                  // The call's; 0 before the first
+  string number = 2 [(nanopb).max_size = 33];  // The other end's, as the
+                                               // network gave it or as
+                                               // dialled; empty when
+                                               // withheld or not known
 }
 
 // Telephony's settings (RFC 0030)

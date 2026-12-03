@@ -10,6 +10,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <dirent.h>
 #include <errno.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -33,6 +34,8 @@
 #include "board.h"
 #include "pnut_internal.h"
 #include "power.h"
+#include "pnut/power.pnut.h"
+#include "pnut/power.topics.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -67,6 +70,8 @@ struct battery_s
   int calls;
   int error;                      /* What a TEST_FAIL reading returns */
   int chargers;                   /* Readings given a charger */
+  FAR const int *level;           /* The gauge's percent; NULL: none */
+  FAR const bool *charging;
 };
 
 /* What the description has besides the battery's power-off voltage */
@@ -97,7 +102,7 @@ static FAR struct power_s *g_power;
  ****************************************************************************/
 
 static int measure(FAR void *arg, int gauge, int charger, FAR int *mv,
-                   FAR bool *external)
+                   FAR bool *external, FAR int *level, FAR bool *charging)
 {
   FAR struct battery_s *battery = arg;
   int i = battery->calls < battery->count ? battery->calls :
@@ -122,6 +127,8 @@ static int measure(FAR void *arg, int gauge, int charger, FAR int *mv,
 
   *mv       = battery->mv[i];
   *external = battery->external != NULL && battery->external[i];
+  *level    = battery->level != NULL ? battery->level[i] : -1;
+  *charging = battery->charging != NULL && battery->charging[i];
   return 0;
 }
 
@@ -145,6 +152,18 @@ static void stop_handler(FAR struct pnut_loop_s *loop,
     }
 
   pnut_loop_stop(loop, 0);
+}
+
+/* Power's battery topic, a directory on the computer, gone from dir */
+
+static void battery_topic_gone(FAR const char *dir)
+{
+  char path[96];
+
+  snprintf(path, sizeof(path), "%s/topic.battery/last", dir);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/topic.battery", dir);
+  rmdir(path);
 }
 
 /* Run the module until it stops the loop, or for ms at most */
@@ -302,6 +321,7 @@ static bool run_board(FAR struct battery_s *battery, int empty_mv,
   unlink(path);
   snprintf(path, sizeof(path), "%s/topic.settings", dir);
   rmdir(path);
+  battery_topic_gone(dir);
   assert_int_equal(rmdir(dir), 0);
   return off;
 }
@@ -441,6 +461,284 @@ static void test_power_halt(void **state)
   took = run_halt(&battery, &h);
   assert_int_equal(h.calls, 1);
   assert_true(took < TEST_INTERVAL * TEST_READS + 100);
+}
+
+/* Restart (RFC 0037): asked by the program the caller's identity names */
+
+struct restart_s
+{
+  struct pnut_module_s module;    /* First: the asking program */
+  FAR const char *program;        /* Who asks; NULL: who cannot tell */
+  int halt_ret;                   /* What halt returns */
+  struct pnut_power_client_s client;
+  bool asked;
+  int status;                     /* The answer's, -1 before it */
+  int halts;                      /* halt's calls */
+  bool restarts;                  /* The program stopped to restart */
+  FAR struct power_s *power;
+};
+
+static int restart_who(FAR void *arg, pid_t pid, FAR const char **programp)
+{
+  FAR struct restart_s *r = arg;
+
+  if (r->program == NULL)
+    {
+      return -EAGAIN;
+    }
+
+  *programp = r->program;
+  return 0;
+}
+
+static void restart_halted(FAR struct pnut_loop_s *loop,
+                           FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+
+  /* Not until this program stops for it */
+
+  assert_false(power_wants_restart(r->power));
+  power_halted(r->power, 0);
+}
+
+static int restart_halt(FAR void *arg, uint32_t wait,
+                        FAR struct power_s *power)
+{
+  FAR struct restart_s *r = arg;
+
+  r->halts++;
+  if (r->halt_ret < 0)
+    {
+      return r->halt_ret;
+    }
+
+  assert_int_equal(pnut_timer_start(power->module.loop, 100, 0,
+                                    restart_halted, r, NULL), 0);
+  return 0;
+}
+
+static void restart_done(FAR struct pnut_power_client_s *client,
+                         int status, FAR const pnut_power_reply_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+
+  r->status = status;
+}
+
+static void restart_connected(FAR struct pnut_power_client_s *client,
+                              bool connected, FAR void *arg)
+{
+  FAR struct restart_s *r = arg;
+  pnut_power_restart_request_t req;
+
+  if (connected && !r->asked)
+    {
+      memset(&req, 0, sizeof(req));
+      r->asked = true;
+      assert_int_equal(pnut_power_restart(&r->client, &req, 1000,
+                                          restart_done, r), 0);
+    }
+}
+
+static int restart_start(FAR struct pnut_module_s *module,
+                         FAR struct pnut_loop_s *loop)
+{
+  FAR struct restart_s *r = (FAR struct restart_s *)module;
+
+  pnut_module_ready(module);
+  return pnut_power_connect(loop, POWER_SERVICE, restart_connected, r,
+                            &r->client);
+}
+
+static void restart_stop(FAR struct pnut_module_s *module,
+                         FAR struct pnut_loop_s *loop)
+{
+  FAR struct restart_s *r = (FAR struct restart_s *)module;
+
+  pnut_power_disconnect(&r->client);
+}
+
+static void restart_timeout(FAR struct pnut_loop_s *loop,
+                            FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  pnut_loop_stop(loop, 0);
+}
+
+/* A directory the test made, and all it holds, gone: one entry at a time,
+ * the directory read again after each, as the simulator (where this test
+ * also runs) has no shell for "rm -rf" and need not keep a directory's
+ * reading steady while it changes
+ */
+
+static int tree_gone(FAR const char *dir)
+{
+  FAR struct dirent *d;
+  FAR DIR *dp;
+  struct stat st;
+  char path[384];
+  bool found;
+
+  do
+    {
+      dp = opendir(dir);
+      if (dp == NULL)
+        {
+          return -1;
+        }
+
+      found = false;
+      while ((d = readdir(dp)) != NULL)
+        {
+          if (strcmp(d->d_name, ".") != 0 && strcmp(d->d_name, "..") != 0)
+            {
+              found = snprintf(path, sizeof(path), "%s/%s", dir,
+                               d->d_name) < (int)sizeof(path);
+              break;
+            }
+        }
+
+      closedir(dp);
+      if (d != NULL && !found)
+        {
+          return -1;                      /* A name too long for path */
+        }
+
+      if (found)
+        {
+          if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+            {
+              if (tree_gone(path) < 0)
+                {
+                  return -1;
+                }
+            }
+          else if (unlink(path) < 0)
+            {
+              return -1;
+            }
+        }
+    }
+  while (found);
+
+  return rmdir(dir);
+}
+
+/* Run Power, which may restart, with a program asking it to: how long the
+ * loop ran, in ms; the loop given up after stop ms
+ */
+
+static uint64_t run_restart(FAR struct restart_s *r, bool can,
+                            uint32_t stop)
+{
+  FAR struct power_s *power = calloc(1, sizeof(*power));
+  struct pnut_loop_config_s lconfig;
+  struct power_config_s config;
+  FAR struct pnut_loop_s *loop;
+  char dir[64];
+  uint64_t start;
+
+  assert_non_null(power);
+  snprintf(dir, sizeof(dir), "/tmp/pnut-power-%d", (int)getpid());
+  assert_int_equal(mkdir(dir, 0700), 0);
+
+  memset(&config, 0, sizeof(config));
+  config.restart   = can;
+  config.who       = restart_who;
+  config.identity  = r;
+  config.halt      = restart_halt;
+  config.halt_arg  = r;
+  config.halt_wait = 1234;
+  power_init(power, &config);
+  r->power  = power;
+  r->status = -1;
+
+  memset(&r->module, 0, sizeof(r->module));
+  r->module.name  = "asker";
+  r->module.start = restart_start;
+  r->module.stop  = restart_stop;
+
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+  assert_int_equal(pnut_module_add(loop, &power->module), 0);
+  assert_int_equal(pnut_module_add(loop, &r->module), 0);
+  assert_int_equal(pnut_timer_start(loop, stop, 0, restart_timeout, NULL,
+                                    NULL), 0);
+  start = pnut_now();
+  assert_int_equal(pnut_loop_run(loop), 0);
+  start = pnut_now() - start;
+
+  assert_false(power_wants_off(power));
+  r->restarts = power_wants_restart(power);
+  pnut_loop_destroy(loop);
+  free(power);
+  r->power = NULL;
+  assert_int_equal(tree_gone(dir), 0);
+  return start;
+}
+
+static void test_power_restart(void **state)
+{
+  struct restart_s r;
+  uint64_t took;
+
+  /* The system UI asks: answered, then the others stop, then this
+   * program, to restart
+   */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "ui";
+  took = run_restart(&r, true, 2000);
+  assert_int_equal(r.status, PNUT_STATUS_OK);
+  assert_int_equal(r.halts, 1);
+  assert_true(r.restarts);
+  assert_true(took >= 100);
+  assert_true(took < 1500);
+
+  /* The others cannot be asked to stop: at once */
+
+  memset(&r, 0, sizeof(r));
+  r.program  = "ui";
+  r.halt_ret = -ENOTCONN;
+  took = run_restart(&r, true, 2000);
+  assert_int_equal(r.halts, 1);
+  assert_true(r.restarts);
+  assert_true(took < 1500);
+}
+
+static void test_power_restart_refused(void **state)
+{
+  struct restart_s r;
+  uint64_t took;
+
+  /* Another program: refused, and nothing stops */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "telephony";
+  took = run_restart(&r, true, 300);
+  assert_int_equal(r.status, PNUT_STATUS_DENIED);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
+  assert_true(took >= 300);
+
+  /* Who asked not known yet: try again later */
+
+  memset(&r, 0, sizeof(r));
+  run_restart(&r, true, 300);
+  assert_int_equal(r.status, PNUT_STATUS_UNAVAILABLE);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
+
+  /* A device that cannot restart serves no Restart */
+
+  memset(&r, 0, sizeof(r));
+  r.program = "ui";
+  run_restart(&r, false, 300);
+  assert_int_not_equal(r.status, PNUT_STATUS_OK);
+  assert_int_equal(r.halts, 0);
+  assert_false(r.restarts);
 }
 
 /* A reading over the cutoff starts the count again */
@@ -757,6 +1055,7 @@ static void rate_run(FAR struct rate_s *rate, int32_t ppb)
   unlink(path);
   snprintf(path, sizeof(path), "%s/topic.sleep_rate", dir);
   rmdir(path);
+  battery_topic_gone(dir);
   assert_int_equal(rmdir(dir), 0);
 }
 
@@ -776,6 +1075,91 @@ static void test_power_sleep_rate(void **state)
   assert_int_equal(rate.calls, 2);
 }
 
+/* test_power_battery_topic: the level and charging on the battery topic,
+ * at the first reading and then only when they change; a gauge with no
+ * level publishes nothing
+ */
+
+static pnut_battery_info_t g_infos[8];
+static int g_ninfos;
+
+static void battery_info(FAR struct pnut_battery_info_reader_s *reader,
+                         FAR const pnut_battery_info_t *msg, FAR void *arg)
+{
+  assert_true(g_ninfos < 8);
+  g_infos[g_ninfos++] = *msg;
+}
+
+static void test_power_battery_topic(void **state)
+{
+  static const int mv[] =
+  {
+    3900, 3900, 3890, 3890, 3890
+  };
+
+  static const int level[] =
+  {
+    84, 84, 83, 83, -1
+  };
+
+  static const bool charging[] =
+  {
+    false, false, false, true, true
+  };
+
+  struct battery_s battery =
+  {
+    mv, NULL, 5, 0, 0, 0, level, charging
+  };
+
+  struct pnut_battery_info_reader_s reader;
+  FAR struct power_s *power = calloc(1, sizeof(*power));
+  struct pnut_loop_config_s lconfig;
+  struct power_config_s config;
+  FAR struct pnut_loop_s *loop;
+  char dir[48];
+
+  assert_non_null(power);
+  snprintf(dir, sizeof(dir), "/tmp/pnut-battery-%d", (int)getpid());
+  assert_int_equal(mkdir(dir, 0700), 0);
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+  g_ninfos = 0;
+  assert_int_equal(pnut_battery_info_subscribe(loop, battery_info, NULL,
+                                               &reader), 0);
+
+  memset(&config, 0, sizeof(config));
+  config.interval = TEST_INTERVAL;
+  config.cutoff   = TEST_CUTOFF;
+  config.reads    = TEST_READS;
+  config.gauge    = TEST_DEVICE;
+  config.measure  = measure;
+  config.arg      = &battery;
+  power_init(power, &config);
+  assert_int_equal(pnut_module_add(loop, &power->module), 0);
+  assert_int_equal(pnut_timer_start(loop, 200, 0, stop_handler, power,
+                                    NULL), 0);
+  assert_int_equal(pnut_loop_run(loop), 0);
+
+  assert_int_equal(g_ninfos, 3);
+  assert_int_equal(g_infos[0].level, 84);
+  assert_false(g_infos[0].charging);
+  assert_int_equal(g_infos[1].level, 83);
+  assert_false(g_infos[1].charging);
+  assert_int_equal(g_infos[2].level, 83);
+  assert_true(g_infos[2].charging);
+
+  pnut_battery_info_unsubscribe(&reader);
+  pnut_loop_destroy(loop);
+  free(power);
+
+  /* No system() in NuttX's simulator, where this test runs too */
+
+  battery_topic_gone(dir);
+  assert_int_equal(rmdir(dir), 0);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -786,6 +1170,8 @@ int main(void)
   {
     cmocka_unit_test(test_power_cutoff),
     cmocka_unit_test(test_power_halt),
+    cmocka_unit_test(test_power_restart),
+    cmocka_unit_test(test_power_restart_refused),
     cmocka_unit_test(test_power_dip),
     cmocka_unit_test(test_power_external),
     cmocka_unit_test(test_power_external_arrives),
@@ -799,6 +1185,7 @@ int main(void)
     cmocka_unit_test(test_power_board_spare),
     cmocka_unit_test(test_power_board_none),
     cmocka_unit_test(test_power_sleep_rate),
+    cmocka_unit_test(test_power_battery_topic),
   };
 
   return cmocka_run_group_tests_name("power", tests, NULL, NULL);

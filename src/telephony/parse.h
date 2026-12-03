@@ -20,8 +20,38 @@
 #include <pnut/compiler.h>
 
 /****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define TEL_NUMBER  33              /* A number, 32 characters, its NUL */
+
+/****************************************************************************
  * Public Types
  ****************************************************************************/
+
+/* A call's state, as AT+CLCC lists it (3GPP 27.007) */
+
+enum tel_clcc_stat_e
+{
+  TEL_CLCC_ACTIVE = 0,
+  TEL_CLCC_HELD,
+  TEL_CLCC_DIALING,               /* Ours, the other end not ringing yet */
+  TEL_CLCC_ALERTING,              /* Ours, ringing at the other end */
+  TEL_CLCC_INCOMING,
+  TEL_CLCC_WAITING,               /* Incoming while another is on */
+  TEL_CLCC_DISCONNECT,            /* Ending (SIMCom's) */
+};
+
+/* A call AT+CLCC lists */
+
+struct tel_clcc_s
+{
+  uint8_t index;                  /* The modem's, from 1 */
+  uint8_t stat;                   /* enum tel_clcc_stat_e */
+  bool incoming;                  /* The other end called */
+  bool voice;
+  char number[TEL_NUMBER];        /* Empty when not given */
+};
 
 /* A reading of the time from the modem */
 
@@ -210,5 +240,46 @@ int tel_sms_length(FAR const char *line);
 
 int tel_sms_memory(FAR const char *line, FAR uint16_t *used,
                    FAR uint16_t *total);
+
+/****************************************************************************
+ * Name: tel_number
+ *
+ * Description:
+ *   Whether a number has a phone's characters only: 1 to 32 of digits,
+ *   '*' and '#', a '+' first perhaps.
+ *
+ ****************************************************************************/
+
+bool tel_number(FAR const char *number);
+
+/****************************************************************************
+ * Name: tel_clcc
+ *
+ * Description:
+ *   A call from AT+CLCC's answer: +CLCC: <index>,<dir>,<stat>,<mode>,
+ *   <mpty>[,<number>,<type>[,<alpha>]].  A number not of a phone's
+ *   characters is left out.
+ *
+ * Returned Value:
+ *   Zero (OK); -EINVAL.
+ *
+ ****************************************************************************/
+
+int tel_clcc(FAR const char *line, FAR struct tel_clcc_s *c);
+
+/****************************************************************************
+ * Name: tel_clip
+ *
+ * Description:
+ *   The caller's number from +CLIP: <number>,<type>[,<subaddr>,<satype>
+ *   [,<alpha>[,<validity>]]]: empty when withheld or not known, or not of
+ *   a phone's characters.
+ *
+ * Returned Value:
+ *   Zero (OK); -EINVAL.
+ *
+ ****************************************************************************/
+
+int tel_clip(FAR const char *line, FAR char *number, size_t size);
 
 #endif /* __PNUT_OS_TELEPHONY_PARSE_H */

@@ -1,0 +1,67 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_SENSORS
+	bool "The sensors program"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_SYSTEM && SENSORS_GNSS
+	---help---
+		The sensors program (RFC 0007): so far Location (RFC 0035),
+		which answers where the device is from the GNSS receiver
+		Board's description names, switched on only while asked, and
+		Motion (RFC 0036).  Sensors comes later.
+
+if PNUT_SENSORS
+
+config PNUT_SENSORS_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+config PNUT_SENSORS_WORKER_STACKSIZE
+	int "A worker's stack, in bytes"
+	default 4096
+	---help---
+		The worker reads and writes Location's saved state and
+		Motion's steps, and opens the motion sensors (the first
+		uploads the hub's firmware).
+
+config PNUT_LOCATION_DIR
+	string "Location's saved state"
+	default "/var/lib/location"
+	---help---
+		The last fix and the receiver's orbit data, kept across its
+		switch-offs (RFC 0035, RFC 0010).
+
+config PNUT_LOCATION_LINGER
+	int "The receiver kept on after the last caller, ms"
+	default 5000
+
+config PNUT_MOTION
+	bool "Motion"
+	default y
+	depends on SENSORS_BHI260AP
+	---help---
+		Motion (RFC 0036): still or moving, facing, today's steps,
+		activity and the wake gestures, from the BHI260AP sensor hub's
+		virtual sensors.
+
+if PNUT_MOTION
+
+config PNUT_MOTION_DIR
+	string "Today's steps, kept"
+	default "/var/lib/motion"
+
+config PNUT_MOTION_SAVE
+	int "Between saves of a changed step count, ms"
+	default 600000
+	---help---
+		A restart loses no steps (they are saved as Motion stops); a
+		power loss loses those since the last save.
+
+endif
+
+endif

@@ -1,0 +1,1074 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Notifications (RFC 0020), a module of the system program: it keeps the
+// notifications posted, asks the owner whether an app may post, decides
+// each one's level from its channel, the owner's answer and Do not
+// disturb, and alerts through Haptics.  A service posts for the app that
+// handles its events (RFC 0037), an app for itself.  The system UI shows
+// them; only it and the developer's shell read their text.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/options.proto";
+
+service Notifications {
+  option (pnut.iface) = 16;
+
+  // Post a notification, or replace one of the same app, channel and
+  // group (its id kept); quiet: without an alert (a service posting again
+  // what still holds, at its start).  A quiet replacement keeps its place,
+  // time and level; one that alerts becomes the newest.  A quiet post may
+  // carry its time, when what it tells happened: taken, never later than
+  // now, and the notification placed among the others by it, new or a
+  // replacement.  An app keeps 16 at most: past them its own oldest that
+  // is not ongoing goes to the history; past the 64, the oldest Silent,
+  // Quiet or any one that is not ongoing.  With none that can go (all of
+  // the app's 16, or all 64, ongoing), a new post is refused:
+  // UNAVAILABLE, FULL.  One that cannot be written to flash is posted all
+  // the same, for this run: gone at a restart.
+  rpc Post (NotificationsPostRequest) returns (NotificationsPostReply) {
+    option (pnut.method) = 1;
+  }
+
+  // Take one back: by its id, or every one of a group; with forget, the
+  // group's lines in the history go too (a group taken back for good, as
+  // a deleted conversation).  An app its own.
+  rpc Cancel (NotificationsCancelRequest) returns (NotificationsReply) {
+    option (pnut.method) = 2;
+  }
+
+  // The notifications posted, newest first, a page at a time
+  rpc List (NotificationsPageRequest) returns (NotificationsPage) {
+    option (pnut.method) = 3;
+  }
+
+  // The owner dismissed one (X): to the history, unless ongoing
+  rpc Dismiss (NotificationsIdRequest) returns (NotificationsReply) {
+    option (pnut.method) = 4;
+  }
+
+  // The owner cleared them all (Clear all), the ongoing ones aside
+  rpc Clear (NotificationsClearRequest) returns (NotificationsReply) {
+    option (pnut.method) = 5;
+  }
+
+  // The owner opened one: its app and its main action (or its button's),
+  // for the system UI to start the app with.  It stays posted: the system
+  // UI dismisses it once the app's screen is on top, unless ongoing
+  rpc Opened (NotificationsIdRequest) returns (NotificationOpened) {
+    option (pnut.method) = 6;
+  }
+
+  // The dismissed ones of the last 7 days, newest first.  A cursor whose
+  // line is no longer there (expired, cleared) gives an empty last page
+  rpc History (NotificationsPageRequest) returns (NotificationsPage) {
+    option (pnut.method) = 7;
+  }
+
+  // The apps waiting for the owner's answer, the first asked first
+  rpc Questions (NotificationsQuestionsRequest)
+      returns (NotificationsQuestions) {
+    option (pnut.method) = 8;
+  }
+
+  // The owner's answer for an app: its held notifications posted or
+  // dropped, and on Don't allow every one it posted taken back, ongoing
+  // ones too; also from Settings, any time
+  rpc Answer (NotificationsAnswerRequest) returns (NotificationsReply) {
+    option (pnut.method) = 9;
+  }
+
+  // The apps with a manifest, their answers and channels' levels
+  rpc Apps (NotificationsPageRequest) returns (NotificationsApps) {
+    option (pnut.method) = 10;
+  }
+
+  // The owner's level for a channel, or the manifest's again
+  rpc SetLevel (NotificationsLevelRequest) returns (NotificationsReply) {
+    option (pnut.method) = 11;
+  }
+
+  // The system UI: a text field has the keys, or no longer.  Meanwhile a
+  // post keeps its level and counts as arrived (the system UI holds its
+  // banner until the field is left), but nothing vibrates, then or after
+  rpc Typing (NotificationsTypingRequest) returns (NotificationsReply) {
+    option (pnut.method) = 12;
+  }
+
+  // The owner cleared the history (History's Options › Clear history).
+  // A history that cannot be written to flash is cleared for this run,
+  // and written as it is at the next history write that can be.
+  rpc ClearHistory (NotificationsClearRequest) returns (NotificationsReply) {
+    option (pnut.method) = 13;
+  }
+}
+
+message NotificationsError {
+  enum Code {
+    NONE = 0;
+    NOT_FOUND = 1;                // No such app, channel or notification
+    NOT_ALLOWED = 2;              // The owner's answer: Don't allow
+    FULL = 3;                     // No slot left for another app's
+                                  // answer; or no room for a post
+  }
+}
+
+// What appears, and how (RFC 0020); a channel's in its app's manifest
+enum NotificationLevel {
+  NOTIFICATION_LEVEL_SILENT = 0;  // In the list only
+  NOTIFICATION_LEVEL_QUIET = 1;   // Also the status bar, no sound
+  NOTIFICATION_LEVEL_NORMAL = 2;  // Also a banner, sound or vibration
+  NOTIFICATION_LEVEL_URGENT = 3;  // Also wakes the screen at once
+}
+
+// The owner's answer for an app
+enum NotificationAnswer {
+  NOTIFICATION_ANSWER_ASK = 0;    // Not asked yet
+  NOTIFICATION_ANSWER_ALLOW = 1;
+  NOTIFICATION_ANSWER_QUIETLY = 2;  // Every channel Quiet at most
+  NOTIFICATION_ANSWER_DENY = 3;
+}
+
+// One of the app's actions (RFC 0008), with its button's label and data
+message NotificationAction {
+  string name = 1 [(nanopb).max_size = 33];
+  string label = 2 [(nanopb).max_size = 33];
+  bytes data = 3 [(nanopb).max_size = 64];
+}
+
+// A notification, as posted (RFC 0020): text cut at a character's start
+message Notification {
+  uint32 id = 1;                  // The service's; 0 when posting
+  string app = 2 [(nanopb).max_size = 65];
+  string channel = 3 [(nanopb).max_size = 33];
+  string group = 4 [(nanopb).max_size = 65];   // One entry per group
+  string title = 5 [(nanopb).max_size = 401];  // 100 characters
+  string text = 6 [(nanopb).max_size = 1025];
+  string public_text = 7 [(nanopb).max_size = 129];
+  bool private = 8;               // Its public text shown instead
+  string lead = 9 [(nanopb).max_size = 5];     // Initials, or the app's icon
+  NotificationAction main = 10;   // Opened
+  NotificationAction extra = 11;  // A button
+  bool ongoing = 12;              // Not dismissed
+  int64 time = 13;                // Seconds since 1970, the service's;
+                                  // a quiet post's own, if it has one
+  NotificationLevel level = 14;   // As decided, the service's
+}
+
+// One line of the centre or the history: the text's start, and a
+// private one's public text only
+message NotificationLine {
+  uint32 id = 1;
+  string app = 2 [(nanopb).max_size = 65];
+  string channel = 3 [(nanopb).max_size = 33];
+  string title = 4 [(nanopb).max_size = 129];
+  string text = 5 [(nanopb).max_size = 129];
+  bool private = 6;
+  string lead = 7 [(nanopb).max_size = 5];
+  string extra = 8 [(nanopb).max_size = 33];   // The button's label
+  bool ongoing = 9;
+  int64 time = 10;
+  NotificationLevel level = 11;
+  string group = 12 [(nanopb).max_size = 65];
+}
+
+message NotificationsPostRequest {
+  Notification notification = 1;
+  bool quiet = 2;
+}
+
+message NotificationsPostReply {
+  uint32 id = 1;
+}
+
+message NotificationsCancelRequest {
+  string app = 1 [(nanopb).max_size = 65];
+  uint32 id = 2;                  // Or 0, and
+  string group = 3 [(nanopb).max_size = 65];
+  bool forget = 4;                // With a group: its lines in the history
+                                  // go too; else the history keeps them
+}
+
+message NotificationsPageRequest {
+  uint32 after = 1;               // The cursor a page gave; 0: the start
+}
+
+message NotificationsPage {
+  repeated NotificationLine lines = 1 [(nanopb).max_count = 4];
+  uint32 next = 2;                // 0: no more
+}
+
+message NotificationsIdRequest {
+  uint32 id = 1;
+  bool extra = 2;                 // Opened: its button, not its main action
+}
+
+message NotificationsClearRequest {
+}
+
+message NotificationOpened {
+  uint32 id = 1;
+  string app = 2 [(nanopb).max_size = 65];
+  NotificationAction action = 3;  // The main one, or the button's
+}
+
+message NotificationsQuestionsRequest {
+}
+
+// An app waiting for an answer, and the channel it first posted on
+message NotificationQuestion {
+  string app = 1 [(nanopb).max_size = 65];
+  string channel = 2 [(nanopb).max_size = 33];
+  uint32 held = 3;                // The topic's held at its latest post:
+                                  // moves only when this app posts again
+}
+
+message NotificationsQuestions {
+  repeated NotificationQuestion questions = 1 [(nanopb).max_count = 8];
+}
+
+message NotificationsAnswerRequest {
+  string app = 1 [(nanopb).max_size = 65];
+  NotificationAnswer answer = 2;
+}
+
+// A channel: its level as it stands, and whether the owner set it
+message NotificationChannelLevel {
+  string id = 1 [(nanopb).max_size = 33];
+  NotificationLevel level = 2;
+  bool owners = 3;
+}
+
+message NotificationApp {
+  string app = 1 [(nanopb).max_size = 65];
+  NotificationAnswer answer = 2;
+  repeated NotificationChannelLevel channels = 3 [(nanopb).max_count = 8];
+}
+
+message NotificationsApps {
+  repeated NotificationApp apps = 1 [(nanopb).max_count = 4];
+  uint32 next = 2;                // 0: no more
+}
+
+message NotificationsLevelRequest {
+  string app = 1 [(nanopb).max_size = 65];
+  string channel = 2 [(nanopb).max_size = 33];
+  NotificationLevel level = 3;
+  bool reset = 4;                 // The manifest's level again
+}
+
+message NotificationsTypingRequest {
+  bool typing = 1;
+}
+
+message NotificationsReply {
+}
+
+// The topic: counts, ids and the apps of the newest few, never a title
+// or a text.  Any native program can read a topic (RFC 0005), so any can
+// tell which apps have notifications and when they come.
+message NotificationsInfo {
+  option (pnut.topic) = "notifications";
+
+  uint32 version = 1;             // Moves at every change
+  uint32 count = 2;               // Posted
+  uint32 newest = 3;              // The newest's id
+  NotificationLevel newest_level = 4;
+  uint32 asking = 5;              // Apps waiting for an answer
+  bool dnd = 6;
+  uint32 held = 7;                // Posts held for an answer since the
+                                  // start: an app posting again while
+                                  // asked moves it
+
+  uint32 arrived = 8;             // Posts that alerted since the start,
+                                  // Normal and louder (a replacement too,
+                                  // one while the owner types too, never
+                                  // a quiet one): what the banner counts
+  NotificationLevel arrived_level = 9;  // The last one's
+
+  // The apps of the newest Quiet and louder notifications, newest first,
+  // each once: the system UI's indicator
+  repeated string noted = 10 [(nanopb).max_count = 3,
+                              (nanopb).max_size = 65];
+
+  uint32 arrived_id = 11;         // The last one's id: what the banner
+                                  // shows
+}
+
+// Notifications' settings: Do not disturb, and the owner's answers and
+// channels' levels in slots (as Wi-Fi's known networks), which only
+// Notifications writes: 64 apps, 63 channels (255 settings, the most an
+// owner may have beside its log level)
+message NotificationsSettings {
+  option (pnut.settings) = "notifications";
+
+  bool dnd = 1 [(pnut.setting) = { key: "dnd", default: "false",
+                                   label: "Do not disturb" }];
+
+  string app_0 = 2 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.0", group: "apps" }];
+  string app_1 = 3 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.1", group: "apps" }];
+  string app_2 = 4 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.2", group: "apps" }];
+  string app_3 = 5 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.3", group: "apps" }];
+  string app_4 = 6 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.4", group: "apps" }];
+  string app_5 = 7 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.5", group: "apps" }];
+  string app_6 = 8 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.6", group: "apps" }];
+  string app_7 = 9 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.7", group: "apps" }];
+  string app_8 = 10 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.8", group: "apps" }];
+  string app_9 = 11 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.9", group: "apps" }];
+  string app_10 = 12 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.10", group: "apps" }];
+  string app_11 = 13 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.11", group: "apps" }];
+  string app_12 = 14 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.12", group: "apps" }];
+  string app_13 = 15 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.13", group: "apps" }];
+  string app_14 = 16 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.14", group: "apps" }];
+  string app_15 = 17 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.15", group: "apps" }];
+  string app_16 = 18 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.16", group: "apps" }];
+  string app_17 = 19 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.17", group: "apps" }];
+  string app_18 = 20 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.18", group: "apps" }];
+  string app_19 = 21 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.19", group: "apps" }];
+  string app_20 = 22 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.20", group: "apps" }];
+  string app_21 = 23 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.21", group: "apps" }];
+  string app_22 = 24 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.22", group: "apps" }];
+  string app_23 = 25 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.23", group: "apps" }];
+  string app_24 = 26 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.24", group: "apps" }];
+  string app_25 = 27 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.25", group: "apps" }];
+  string app_26 = 28 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.26", group: "apps" }];
+  string app_27 = 29 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.27", group: "apps" }];
+  string app_28 = 30 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.28", group: "apps" }];
+  string app_29 = 31 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.29", group: "apps" }];
+  string app_30 = 32 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.30", group: "apps" }];
+  string app_31 = 33 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.31", group: "apps" }];
+  string app_32 = 34 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.32", group: "apps" }];
+  string app_33 = 35 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.33", group: "apps" }];
+  string app_34 = 36 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.34", group: "apps" }];
+  string app_35 = 37 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.35", group: "apps" }];
+  string app_36 = 38 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.36", group: "apps" }];
+  string app_37 = 39 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.37", group: "apps" }];
+  string app_38 = 40 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.38", group: "apps" }];
+  string app_39 = 41 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.39", group: "apps" }];
+  string app_40 = 42 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.40", group: "apps" }];
+  string app_41 = 43 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.41", group: "apps" }];
+  string app_42 = 44 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.42", group: "apps" }];
+  string app_43 = 45 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.43", group: "apps" }];
+  string app_44 = 46 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.44", group: "apps" }];
+  string app_45 = 47 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.45", group: "apps" }];
+  string app_46 = 48 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.46", group: "apps" }];
+  string app_47 = 49 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.47", group: "apps" }];
+  string app_48 = 50 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.48", group: "apps" }];
+  string app_49 = 51 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.49", group: "apps" }];
+  string app_50 = 52 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.50", group: "apps" }];
+  string app_51 = 53 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.51", group: "apps" }];
+  string app_52 = 54 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.52", group: "apps" }];
+  string app_53 = 55 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.53", group: "apps" }];
+  string app_54 = 56 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.54", group: "apps" }];
+  string app_55 = 57 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.55", group: "apps" }];
+  string app_56 = 58 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.56", group: "apps" }];
+  string app_57 = 59 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.57", group: "apps" }];
+  string app_58 = 60 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.58", group: "apps" }];
+  string app_59 = 61 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.59", group: "apps" }];
+  string app_60 = 62 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.60", group: "apps" }];
+  string app_61 = 63 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.61", group: "apps" }];
+  string app_62 = 64 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.62", group: "apps" }];
+  string app_63 = 65 [(nanopb).max_size = 65,
+      (pnut.setting) = { key: "app.63", group: "apps" }];
+  string answer_0 = 66 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.0", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_1 = 67 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.1", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_2 = 68 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.2", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_3 = 69 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.3", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_4 = 70 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.4", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_5 = 71 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.5", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_6 = 72 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.6", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_7 = 73 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.7", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_8 = 74 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.8", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_9 = 75 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.9", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_10 = 76 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.10", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_11 = 77 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.11", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_12 = 78 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.12", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_13 = 79 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.13", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_14 = 80 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.14", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_15 = 81 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.15", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_16 = 82 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.16", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_17 = 83 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.17", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_18 = 84 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.18", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_19 = 85 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.19", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_20 = 86 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.20", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_21 = 87 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.21", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_22 = 88 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.22", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_23 = 89 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.23", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_24 = 90 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.24", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_25 = 91 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.25", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_26 = 92 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.26", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_27 = 93 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.27", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_28 = 94 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.28", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_29 = 95 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.29", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_30 = 96 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.30", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_31 = 97 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.31", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_32 = 98 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.32", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_33 = 99 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.33", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_34 = 100 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.34", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_35 = 101 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.35", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_36 = 102 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.36", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_37 = 103 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.37", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_38 = 104 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.38", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_39 = 105 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.39", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_40 = 106 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.40", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_41 = 107 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.41", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_42 = 108 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.42", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_43 = 109 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.43", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_44 = 110 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.44", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_45 = 111 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.45", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_46 = 112 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.46", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_47 = 113 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.47", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_48 = 114 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.48", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_49 = 115 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.49", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_50 = 116 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.50", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_51 = 117 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.51", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_52 = 118 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.52", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_53 = 119 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.53", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_54 = 120 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.54", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_55 = 121 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.55", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_56 = 122 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.56", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_57 = 123 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.57", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_58 = 124 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.58", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_59 = 125 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.59", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_60 = 126 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.60", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_61 = 127 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.61", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_62 = 128 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.62", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string answer_63 = 129 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "answer.63", group: "apps",
+                         choices: ["ask", "allow", "quietly", "deny"],
+                         default: "ask" }];
+  string chan_0 = 130 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.0", group: "channels" }];
+  string chan_1 = 131 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.1", group: "channels" }];
+  string chan_2 = 132 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.2", group: "channels" }];
+  string chan_3 = 133 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.3", group: "channels" }];
+  string chan_4 = 134 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.4", group: "channels" }];
+  string chan_5 = 135 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.5", group: "channels" }];
+  string chan_6 = 136 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.6", group: "channels" }];
+  string chan_7 = 137 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.7", group: "channels" }];
+  string chan_8 = 138 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.8", group: "channels" }];
+  string chan_9 = 139 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.9", group: "channels" }];
+  string chan_10 = 140 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.10", group: "channels" }];
+  string chan_11 = 141 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.11", group: "channels" }];
+  string chan_12 = 142 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.12", group: "channels" }];
+  string chan_13 = 143 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.13", group: "channels" }];
+  string chan_14 = 144 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.14", group: "channels" }];
+  string chan_15 = 145 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.15", group: "channels" }];
+  string chan_16 = 146 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.16", group: "channels" }];
+  string chan_17 = 147 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.17", group: "channels" }];
+  string chan_18 = 148 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.18", group: "channels" }];
+  string chan_19 = 149 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.19", group: "channels" }];
+  string chan_20 = 150 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.20", group: "channels" }];
+  string chan_21 = 151 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.21", group: "channels" }];
+  string chan_22 = 152 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.22", group: "channels" }];
+  string chan_23 = 153 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.23", group: "channels" }];
+  string chan_24 = 154 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.24", group: "channels" }];
+  string chan_25 = 155 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.25", group: "channels" }];
+  string chan_26 = 156 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.26", group: "channels" }];
+  string chan_27 = 157 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.27", group: "channels" }];
+  string chan_28 = 158 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.28", group: "channels" }];
+  string chan_29 = 159 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.29", group: "channels" }];
+  string chan_30 = 160 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.30", group: "channels" }];
+  string chan_31 = 161 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.31", group: "channels" }];
+  string chan_32 = 162 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.32", group: "channels" }];
+  string chan_33 = 163 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.33", group: "channels" }];
+  string chan_34 = 164 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.34", group: "channels" }];
+  string chan_35 = 165 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.35", group: "channels" }];
+  string chan_36 = 166 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.36", group: "channels" }];
+  string chan_37 = 167 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.37", group: "channels" }];
+  string chan_38 = 168 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.38", group: "channels" }];
+  string chan_39 = 169 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.39", group: "channels" }];
+  string chan_40 = 170 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.40", group: "channels" }];
+  string chan_41 = 171 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.41", group: "channels" }];
+  string chan_42 = 172 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.42", group: "channels" }];
+  string chan_43 = 173 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.43", group: "channels" }];
+  string chan_44 = 174 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.44", group: "channels" }];
+  string chan_45 = 175 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.45", group: "channels" }];
+  string chan_46 = 176 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.46", group: "channels" }];
+  string chan_47 = 177 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.47", group: "channels" }];
+  string chan_48 = 178 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.48", group: "channels" }];
+  string chan_49 = 179 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.49", group: "channels" }];
+  string chan_50 = 180 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.50", group: "channels" }];
+  string chan_51 = 181 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.51", group: "channels" }];
+  string chan_52 = 182 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.52", group: "channels" }];
+  string chan_53 = 183 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.53", group: "channels" }];
+  string chan_54 = 184 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.54", group: "channels" }];
+  string chan_55 = 185 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.55", group: "channels" }];
+  string chan_56 = 186 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.56", group: "channels" }];
+  string chan_57 = 187 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.57", group: "channels" }];
+  string chan_58 = 188 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.58", group: "channels" }];
+  string chan_59 = 189 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.59", group: "channels" }];
+  string chan_60 = 190 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.60", group: "channels" }];
+  string chan_61 = 191 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.61", group: "channels" }];
+  string chan_62 = 192 [(nanopb).max_size = 98,
+      (pnut.setting) = { key: "chan.62", group: "channels" }];
+  string level_0 = 193 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.0", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_1 = 194 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.1", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_2 = 195 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.2", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_3 = 196 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.3", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_4 = 197 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.4", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_5 = 198 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.5", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_6 = 199 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.6", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_7 = 200 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.7", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_8 = 201 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.8", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_9 = 202 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.9", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_10 = 203 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.10", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_11 = 204 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.11", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_12 = 205 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.12", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_13 = 206 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.13", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_14 = 207 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.14", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_15 = 208 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.15", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_16 = 209 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.16", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_17 = 210 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.17", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_18 = 211 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.18", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_19 = 212 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.19", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_20 = 213 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.20", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_21 = 214 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.21", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_22 = 215 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.22", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_23 = 216 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.23", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_24 = 217 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.24", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_25 = 218 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.25", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_26 = 219 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.26", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_27 = 220 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.27", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_28 = 221 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.28", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_29 = 222 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.29", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_30 = 223 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.30", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_31 = 224 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.31", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_32 = 225 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.32", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_33 = 226 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.33", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_34 = 227 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.34", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_35 = 228 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.35", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_36 = 229 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.36", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_37 = 230 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.37", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_38 = 231 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.38", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_39 = 232 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.39", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_40 = 233 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.40", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_41 = 234 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.41", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_42 = 235 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.42", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_43 = 236 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.43", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_44 = 237 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.44", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_45 = 238 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.45", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_46 = 239 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.46", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_47 = 240 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.47", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_48 = 241 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.48", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_49 = 242 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.49", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_50 = 243 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.50", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_51 = 244 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.51", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_52 = 245 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.52", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_53 = 246 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.53", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_54 = 247 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.54", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_55 = 248 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.55", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_56 = 249 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.56", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_57 = 250 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.57", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_58 = 251 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.58", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_59 = 252 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.59", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_60 = 253 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.60", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_61 = 254 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.61", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+  string level_62 = 255 [(nanopb).max_size = 8,
+      (pnut.setting) = { key: "level.62", group: "channels",
+                         choices: ["silent", "quiet", "normal", "urgent"],
+                         default: "normal" }];
+}

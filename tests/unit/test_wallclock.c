@@ -117,6 +117,8 @@ struct wall_test_s
   uint32_t uncertainty;           /* The readings', in ms */
   uint8_t kind;                   /* The network readings' */
   int sets;                       /* Times it was set */
+  int told;                       /* Changes told to the alarms */
+  int64_t told_step;              /* The last one's step */
   FAR const char *program;        /* Who calls; NULL: nobody known */
   int who_ret;                    /* Or who cannot tell: -EAGAIN */
   wall_step_t steps;
@@ -172,6 +174,16 @@ static int wall_test_settime(FAR void *arg, FAR const struct timespec *ts)
   t->clock = ts->tv_sec;
   t->sets++;
   return 0;
+}
+
+/* Time's word to the alarms (alarms.h) */
+
+static void wall_test_changed(FAR void *arg, int64_t step)
+{
+  FAR struct wall_test_s *t = arg;
+
+  t->told++;
+  t->told_step = step;
 }
 
 static int wall_test_who(FAR void *arg, pid_t pid,
@@ -520,9 +532,7 @@ static void wall_test_run(FAR struct wall_test_s *t, wall_step_t steps)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 32,
-    .texts    = 8,
-    .choices  = 16,
+    .per_owner = 32,
   };
 
   struct pnut_loop_config_s config;
@@ -551,6 +561,8 @@ static void wall_test_run(FAR struct wall_test_s *t, wall_step_t steps)
   wconfig.gettime   = wall_test_gettime;
   wconfig.settime   = wall_test_settime;
   wconfig.clock     = t;
+  wconfig.changed   = wall_test_changed;
+  wconfig.changed_arg = t;
 #ifdef CONFIG_PNUT_TIME_NTP
   wconfig.ntp_port  = t->ntp_port;
   wconfig.ntp_every = t->ntp_every;
@@ -1039,12 +1051,18 @@ static bool wall_test_owner_steps(FAR struct wall_test_s *t)
       case 5:
         assert_int_equal(t->status, PNUT_STATUS_INVALID);
         assert_int_equal(t->sets, 0);
+        t->told = 0;
         wall_test_set(t, T0 + 3600);
         return true;
 
       case 6:
         assert_int_equal(t->status, PNUT_STATUS_OK);
         assert_true(t->clock == T0 + 3600);
+
+        /* The alarms told of the step, as the topic is */
+
+        assert_int_equal(t->told, 1);
+        assert_true(t->told_step == 3600);
         wall_test_get(t);
         return true;
 

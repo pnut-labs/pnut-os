@@ -24,13 +24,15 @@
  ****************************************************************************/
 
 /* The table's limits: its text, its programs, all their services
- * together, and the longest name, without its NUL
+ * together, and the longest name, without its NUL.  Each built-in app
+ * is a program of its own (RFC 0037), with a line of about 40 bytes; the
+ * table is in the system's heap, with States.
  */
 
-#define PROGRAMS_TEXT_MAX      1024
-#define PROGRAMS_MAX           16
-#define PROGRAMS_SERVICES_MAX  64
-#define PROGRAMS_NAME_MAX      31
+#define PROGRAMS_TEXT_MAX      4096
+#define PROGRAMS_MAX           48
+#define PROGRAMS_SERVICES_MAX  128
+#define PROGRAMS_NAME_MAX      63
 
 /****************************************************************************
  * Public Types

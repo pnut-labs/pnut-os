@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// An owner of more than 64 settings, for the settings cache's tests: a
+// change past the 64th is told for its own setting
+
+syntax = "proto3";
+
+package pnut.test;
+
+import "pnut/options.proto";
+
+message Wide {
+  option (pnut.settings) = "test.wide";
+
+  bool b0 = 1 [(pnut.setting) = { key: "b.0" }];
+  bool b1 = 2 [(pnut.setting) = { key: "b.1" }];
+  bool b2 = 3 [(pnut.setting) = { key: "b.2" }];
+  bool b3 = 4 [(pnut.setting) = { key: "b.3" }];
+  bool b4 = 5 [(pnut.setting) = { key: "b.4" }];
+  bool b5 = 6 [(pnut.setting) = { key: "b.5" }];
+  bool b6 = 7 [(pnut.setting) = { key: "b.6" }];
+  bool b7 = 8 [(pnut.setting) = { key: "b.7" }];
+  bool b8 = 9 [(pnut.setting) = { key: "b.8" }];
+  bool b9 = 10 [(pnut.setting) = { key: "b.9" }];
+  bool b10 = 11 [(pnut.setting) = { key: "b.10" }];
+  bool b11 = 12 [(pnut.setting) = { key: "b.11" }];
+  bool b12 = 13 [(pnut.setting) = { key: "b.12" }];
+  bool b13 = 14 [(pnut.setting) = { key: "b.13" }];
+  bool b14 = 15 [(pnut.setting) = { key: "b.14" }];
+  bool b15 = 16 [(pnut.setting) = { key: "b.15" }];
+  bool b16 = 17 [(pnut.setting) = { key: "b.16" }];
+  bool b17 = 18 [(pnut.setting) = { key: "b.17" }];
+  bool b18 = 19 [(pnut.setting) = { key: "b.18" }];
+  bool b19 = 20 [(pnut.setting) = { key: "b.19" }];
+  bool b20 = 21 [(pnut.setting) = { key: "b.20" }];
+  bool b21 = 22 [(pnut.setting) = { key: "b.21" }];
+  bool b22 = 23 [(pnut.setting) = { key: "b.22" }];
+  bool b23 = 24 [(pnut.setting) = { key: "b.23" }];
+  bool b24 = 25 [(pnut.setting) = { key: "b.24" }];
+  bool b25 = 26 [(pnut.setting) = { key: "b.25" }];
+  bool b26 = 27 [(pnut.setting) = { key: "b.26" }];
+  bool b27 = 28 [(pnut.setting) = { key: "b.27" }];
+  bool b28 = 29 [(pnut.setting) = { key: "b.28" }];
+  bool b29 = 30 [(pnut.setting) = { key: "b.29" }];
+  bool b30 = 31 [(pnut.setting) = { key: "b.30" }];
+  bool b31 = 32 [(pnut.setting) = { key: "b.31" }];
+  bool b32 = 33 [(pnut.setting) = { key: "b.32" }];
+  bool b33 = 34 [(pnut.setting) = { key: "b.33" }];
+  bool b34 = 35 [(pnut.setting) = { key: "b.34" }];
+  bool b35 = 36 [(pnut.setting) = { key: "b.35" }];
+  bool b36 = 37 [(pnut.setting) = { key: "b.36" }];
+  bool b37 = 38 [(pnut.setting) = { key: "b.37" }];
+  bool b38 = 39 [(pnut.setting) = { key: "b.38" }];
+  bool b39 = 40 [(pnut.setting) = { key: "b.39" }];
+  bool b40 = 41 [(pnut.setting) = { key: "b.40" }];
+  bool b41 = 42 [(pnut.setting) = { key: "b.41" }];
+  bool b42 = 43 [(pnut.setting) = { key: "b.42" }];
+  bool b43 = 44 [(pnut.setting) = { key: "b.43" }];
+  bool b44 = 45 [(pnut.setting) = { key: "b.44" }];
+  bool b45 = 46 [(pnut.setting) = { key: "b.45" }];
+  bool b46 = 47 [(pnut.setting) = { key: "b.46" }];
+  bool b47 = 48 [(pnut.setting) = { key: "b.47" }];
+  bool b48 = 49 [(pnut.setting) = { key: "b.48" }];
+  bool b49 = 50 [(pnut.setting) = { key: "b.49" }];
+  bool b50 = 51 [(pnut.setting) = { key: "b.50" }];
+  bool b51 = 52 [(pnut.setting) = { key: "b.51" }];
+  bool b52 = 53 [(pnut.setting) = { key: "b.52" }];
+  bool b53 = 54 [(pnut.setting) = { key: "b.53" }];
+  bool b54 = 55 [(pnut.setting) = { key: "b.54" }];
+  bool b55 = 56 [(pnut.setting) = { key: "b.55" }];
+  bool b56 = 57 [(pnut.setting) = { key: "b.56" }];
+  bool b57 = 58 [(pnut.setting) = { key: "b.57" }];
+  bool b58 = 59 [(pnut.setting) = { key: "b.58" }];
+  bool b59 = 60 [(pnut.setting) = { key: "b.59" }];
+  bool b60 = 61 [(pnut.setting) = { key: "b.60" }];
+  bool b61 = 62 [(pnut.setting) = { key: "b.61" }];
+  bool b62 = 63 [(pnut.setting) = { key: "b.62" }];
+  bool b63 = 64 [(pnut.setting) = { key: "b.63" }];
+  bool b64 = 65 [(pnut.setting) = { key: "b.64" }];
+  bool b65 = 66 [(pnut.setting) = { key: "b.65" }];
+  bool b66 = 67 [(pnut.setting) = { key: "b.66" }];
+  bool b67 = 68 [(pnut.setting) = { key: "b.67" }];
+  bool b68 = 69 [(pnut.setting) = { key: "b.68" }];
+  bool b69 = 70 [(pnut.setting) = { key: "b.69" }];
+}

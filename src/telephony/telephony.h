@@ -32,6 +32,7 @@
 #include "pnut/time.topics.h"
 
 #include "at.h"
+#include "call.h"
 #include "data.h"
 #include "mux.h"
 #include "transport.h"
@@ -118,13 +119,17 @@ struct telephony_ask_s
     pnut_telephony_pin_request_t pin;
     pnut_telephony_puk_request_t puk;
     pnut_telephony_command_request_t command;
+    pnut_telephony_dial_request_t dial;
+    pnut_telephony_call_request_t call;
+    pnut_telephony_mute_request_t mute;
+    pnut_telephony_tones_request_t tones;
   } in;
 };
 
 /* Telephony (RFC 0030): the modem powered, its UART multiplexed, its
  * state and the network's time announced, the SIM's PIN taken (step 1);
- * the SMS it receives delivered to Messages (step 2).  The telephony
- * program's one module.
+ * the SMS it receives delivered to Messages (step 2); calls (step 3);
+ * mobile data (step 4).  The telephony program's one module.
  */
 
 struct telephony_s
@@ -212,6 +217,11 @@ struct telephony_s
   /* The sms transport (RFC 0029) */
 
   struct transport_s transport;
+
+  /* Calls (RFC 0030, step 3), and their topic */
+
+  struct call_s call;
+  FAR struct pnut_publisher_s *calls;
 
   /* Mobile data (RFC 0030, step 4) */
 

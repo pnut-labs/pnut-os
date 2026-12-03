@@ -27,10 +27,115 @@
 
 static void power_board(FAR struct pnut_board_client_s *client,
                         bool connected, FAR void *arg);
+static void power_restart(FAR struct pnut_power_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_power_restart_request_t *in,
+                          FAR void *arg);
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static const struct pnut_power_handlers_s g_power_handlers =
+{
+  power_restart
+};
 
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/****************************************************************************
+ * Name: power_end
+ *
+ * Description:
+ *   End the device's run: power it off, or restart it.  The others first,
+ *   each finishing in order; then this program.  Off only once this
+ *   program stops for it: stopped meanwhile by NxInit, it starts again,
+ *   and powers off (at a low battery) in order then.
+ *
+ ****************************************************************************/
+
+static void power_end(FAR struct power_s *power, bool restart)
+{
+  FAR struct pnut_loop_s *loop = power->module.loop;
+  int ret;
+
+  if (power->timer != NULL)
+    {
+      pnut_timer_cancel(loop, power->timer);
+      power->timer = NULL;
+    }
+
+  power->restart = restart;
+  if (power->config.halt != NULL)
+    {
+      power->halting = true;
+      ret = power->config.halt(power->config.halt_arg,
+                               power->config.halt_wait, power);
+      if (ret >= 0)
+        {
+          return;
+        }
+
+      power->halting = false;
+      pnut_log(&power->module, PNUT_LOG_WARNING,
+               "Cannot stop the other programs: %d", ret);
+    }
+
+  power->off = true;
+  pnut_loop_stop(loop, 0);
+}
+
+/****************************************************************************
+ * Name: power_restart
+ *
+ * Description:
+ *   Restart, from the system UI alone (a change of language, RFC 0037):
+ *   answered first, then the device's run ends.  Asked again meanwhile,
+ *   it is answered again; asked while powering off, it is not.
+ *
+ ****************************************************************************/
+
+static void power_restart(FAR struct pnut_power_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_power_restart_request_t *in,
+                          FAR void *arg)
+{
+  FAR struct power_s *power = arg;
+  FAR const char *program;
+  pnut_power_reply_t out;
+  int ret;
+
+  ret = power->config.who(power->config.identity, req->pid, &program);
+  if (ret == -EAGAIN)
+    {
+      pnut_power_fail(server, req, PNUT_STATUS_UNAVAILABLE, 0, NULL);
+      return;
+    }
+
+  if (ret < 0 || strcmp(program, "ui") != 0)
+    {
+      pnut_power_fail(server, req, PNUT_STATUS_DENIED, 0, NULL);
+      return;
+    }
+
+  if ((power->halting || power->off) && !power->restart)
+    {
+      pnut_power_fail(server, req, PNUT_STATUS_UNAVAILABLE, 0, NULL);
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  pnut_power_restart_reply(server, req, PNUT_STATUS_OK, &out);
+  if (power->halting || power->off)
+    {
+      return;
+    }
+
+  pnut_log(&power->module, PNUT_LOG_INFO, "Restarting, as asked");
+  power_end(power, true);
+}
 
 /****************************************************************************
  * Name: power_close
@@ -65,16 +170,45 @@ static void power_close(FAR struct power_s *power)
  *
  ****************************************************************************/
 
+static void power_publish(FAR struct power_s *power, int level,
+                          bool charging)
+{
+  pnut_battery_info_t info;
+
+  if (power->battery == NULL || level < 0)
+    {
+      return;
+    }
+
+  memset(&info, 0, sizeof(info));
+  info.level    = level > 100 ? 100 : level;
+  info.charging = charging;
+  if (power->published && info.level == power->shown.level &&
+      info.charging == power->shown.charging)
+    {
+      return;
+    }
+
+  if (pnut_battery_info_publish(power->battery, &info) >= 0)
+    {
+      power->shown     = info;
+      power->published = true;
+    }
+}
+
 static void power_read(FAR struct pnut_loop_s *loop,
                        FAR struct pnut_timer_s *timer, FAR void *arg)
 {
   FAR struct power_s *power = arg;
   bool external = false;
+  bool charging = false;
+  int level = -1;
   int mv = 0;
   int ret;
 
   ret = power->config.measure(power->config.arg, power->gauge,
-                              power->charger, &mv, &external);
+                              power->charger, &mv, &external, &level,
+                              &charging);
   if (ret == -ENODEV)
     {
       pnut_log(&power->module, PNUT_LOG_WARNING,
@@ -98,6 +232,7 @@ static void power_read(FAR struct pnut_loop_s *loop,
     }
 
   power->failing = false;
+  power_publish(power, level, charging);
 
   if (external || mv > power->config.cutoff)
     {
@@ -117,32 +252,7 @@ static void power_read(FAR struct pnut_loop_s *loop,
   pnut_log(&power->module, PNUT_LOG_ERROR,
            "Battery at %d mV, at or under %d mV: powering off", mv,
            power->config.cutoff);
-
-  pnut_timer_cancel(loop, power->timer);
-  power->timer = NULL;
-
-  /* The others first, each finishing in order; then this program.  Off
-   * only once this program stops for it: stopped meanwhile by NxInit, it
-   * starts again, and powers off in order then.
-   */
-
-  if (power->config.halt != NULL)
-    {
-      power->halting = true;
-      ret = power->config.halt(power->config.halt_arg,
-                               power->config.halt_wait, power);
-      if (ret >= 0)
-        {
-          return;
-        }
-
-      power->halting = false;
-      pnut_log(&power->module, PNUT_LOG_WARNING,
-               "Cannot stop the other programs: %d", ret);
-    }
-
-  power->off = true;
-  pnut_loop_stop(loop, 0);
+  power_end(power, false);
 }
 
 /****************************************************************************
@@ -188,8 +298,10 @@ static bool power_watch(FAR struct power_s *power,
                         FAR struct pnut_loop_s *loop,
                         FAR const char *gauge, FAR const char *charger)
 {
-  bool external;
-  int mv;
+  bool external = false;
+  bool charging = false;
+  int level = -1;
+  int mv = 0;
   int ret;
 
   if (power->config.cutoff <= 0)
@@ -225,13 +337,19 @@ static bool power_watch(FAR struct power_s *power,
     }
 
   ret = power->config.measure(power->config.arg, power->gauge,
-                              power->charger, &mv, &external);
+                              power->charger, &mv, &external, &level,
+                              &charging);
   if (ret == -ENODEV)
     {
       pnut_log(&power->module, PNUT_LOG_INFO,
                "No battery: no power-off at a low battery");
       power_close(power);
       return false;
+    }
+
+  if (ret >= 0)
+    {
+      power_publish(power, level, charging);
     }
 
   ret = pnut_timer_start(loop, power->config.interval,
@@ -391,9 +509,34 @@ static int power_start(FAR struct pnut_module_s *module,
   FAR struct power_s *power = (FAR struct power_s *)module;
   int ret;
 
-  /* Nothing more to do here yet: Power serves nothing so far */
+  /* Restart only where the device can, and not without its interface:
+   * the battery's guard goes on either way
+   */
+
+  if (power->config.restart && power->config.who != NULL)
+    {
+      ret = pnut_power_serve(loop, POWER_SERVICE, 0, &g_power_handlers,
+                             power, &power->server);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "Cannot serve: %d; no restart", ret);
+        }
+      else
+        {
+          power->serving = true;
+        }
+    }
 
   pnut_module_ready(module);
+
+  ret = pnut_battery_info_advertise(loop, &power->battery);
+  if (ret < 0)
+    {
+      pnut_log(module, PNUT_LOG_WARNING,
+               "No battery topic: %d; the battery goes unshown", ret);
+      power->battery = NULL;
+    }
 
   if (power->config.sleep_rate != NULL)
     {
@@ -465,9 +608,22 @@ static void power_stop(FAR struct pnut_module_s *module,
       power->rates_open = false;
     }
 
+  if (power->battery != NULL)
+    {
+      pnut_topic_unadvertise(power->battery);
+      power->battery = NULL;
+    }
+
+  if (power->serving)
+    {
+      pnut_power_close(&power->server);
+      power->serving = false;
+    }
+
   power_close(power);
-  power->low     = 0;
-  power->failing = false;
+  power->low       = 0;
+  power->failing   = false;
+  power->published = false;
 }
 
 /****************************************************************************
@@ -501,7 +657,16 @@ void power_init(FAR struct power_s *power,
 
 bool power_wants_off(FAR const struct power_s *power)
 {
-  return power->off;
+  return power->off && !power->restart;
+}
+
+/****************************************************************************
+ * Name: power_wants_restart
+ ****************************************************************************/
+
+bool power_wants_restart(FAR const struct power_s *power)
+{
+  return power->off && power->restart;
 }
 
 /****************************************************************************
@@ -519,7 +684,8 @@ void power_halted(FAR struct power_s *power, int running)
   if (running > 0)
     {
       pnut_log(&power->module, PNUT_LOG_WARNING,
-               "%d programs still run: powering off", running);
+               "%d programs still run: %s", running,
+               power->restart ? "restarting" : "powering off");
     }
 
   power->off = true;

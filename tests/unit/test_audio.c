@@ -627,9 +627,7 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
   static const struct settings_limits_s limits =
   {
     .owners   = 4,
-    .settings = 16,
-    .texts    = 8,
-    .choices  = 16,
+    .per_owner = 16,
     .secrets  = 2,
   };
 

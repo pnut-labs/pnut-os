@@ -6,8 +6,8 @@
  *
  ****************************************************************************/
 
-/* The media program (RFC 0007): so far Haptics (RFC 0033).  NxInit starts
- * it once the system program is ready.
+/* The media program (RFC 0007): so far Haptics (RFC 0033) and Audio
+ * (RFC 0032).  NxInit starts it once the system program is ready.
  */
 
 /****************************************************************************
@@ -37,6 +37,20 @@
 #define MEDIA_BOARD  "board"
 
 /****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* The program's modules, on its heap */
+
+struct media_s
+{
+  struct haptics_s haptics;
+#ifdef CONFIG_PNUT_AUDIO
+  struct audio_s audio;
+#endif
+};
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -45,12 +59,23 @@ int main(int argc, FAR char *argv[])
   struct pnut_loop_config_s config;
   struct haptics_config_s hconfig;
   FAR struct pnut_loop_s *loop;
-  static struct haptics_s haptics;
+  FAR struct media_s *m;
 #ifdef CONFIG_PNUT_AUDIO
   struct audio_config_s aconfig;
-  static struct audio_s audio;
 #endif
   int ret;
+
+  /* The modules' state (Haptics' 5 KB, Audio's 2 KB) from the heap, in
+   * external memory: statics would keep it in the internal memory, the
+   * kernel's (#180)
+   */
+
+  m = calloc(1, sizeof(*m));
+  if (m == NULL)
+    {
+      fprintf(stderr, "pnut_media: no memory\n");
+      return EXIT_FAILURE;
+    }
 
   pnut_loop_defaults(&config);
   config.name    = "media";
@@ -62,6 +87,7 @@ int main(int argc, FAR char *argv[])
   if (ret < 0)
     {
       fprintf(stderr, "pnut_media: no loop: %d\n", ret);
+      free(m);
       return EXIT_FAILURE;
     }
 
@@ -73,9 +99,9 @@ int main(int argc, FAR char *argv[])
       hconfig.device = CONFIG_PNUT_HAPTICS_DEVICE;
     }
 
-  haptics_init(&haptics, &hconfig);
+  haptics_init(&m->haptics, &hconfig);
 
-  ret = pnut_module_add(loop, &haptics.module);
+  ret = pnut_module_add(loop, &m->haptics.module);
 
 #ifdef CONFIG_PNUT_AUDIO
   if (ret >= 0)
@@ -90,8 +116,8 @@ int main(int argc, FAR char *argv[])
           aconfig.device = CONFIG_PNUT_AUDIO_DEVICE;
         }
 
-      audio_init(&audio, &aconfig);
-      ret = pnut_module_add(loop, &audio.module);
+      audio_init(&m->audio, &aconfig);
+      ret = pnut_module_add(loop, &m->audio.module);
     }
 #endif
 
@@ -101,5 +127,6 @@ int main(int argc, FAR char *argv[])
     }
 
   pnut_loop_destroy(loop);
+  free(m);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }

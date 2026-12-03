@@ -147,25 +147,22 @@ static int programs_line(FAR struct programs_s *programs, FAR char *line)
 }
 
 /****************************************************************************
- * Public Functions
+ * Name: programs_text
+ *
+ * Description:
+ *   Read the table from its own text, len bytes already in
+ *   programs->text: a file is read there, with no copy on the stack.
+ *
  ****************************************************************************/
 
-int programs_parse(FAR struct programs_s *programs, FAR const char *text,
-                   size_t len, FAR int *linep)
+static int programs_text(FAR struct programs_s *programs, size_t len,
+                         FAR int *linep)
 {
   FAR char *line;
   FAR char *next;
   int number = 0;
   int ret = OK;
 
-  memset(programs, 0, sizeof(*programs));
-
-  if (len >= sizeof(programs->text))
-    {
-      return -E2BIG;
-    }
-
-  memcpy(programs->text, text, len);
   programs->text[len] = '\0';
 
   for (line = programs->text; line != NULL && ret == OK; line = next)
@@ -193,10 +190,28 @@ int programs_parse(FAR struct programs_s *programs, FAR const char *text,
   return ret;
 }
 
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int programs_parse(FAR struct programs_s *programs, FAR const char *text,
+                   size_t len, FAR int *linep)
+{
+  memset(programs, 0, sizeof(*programs));
+
+  if (len >= sizeof(programs->text))
+    {
+      return -E2BIG;
+    }
+
+  memcpy(programs->text, text, len);
+  return programs_text(programs, len, linep);
+}
+
 int programs_load(FAR struct programs_s *programs, FAR const char *path,
                   FAR int *linep)
 {
-  char text[PROGRAMS_TEXT_MAX];
+  FAR char *text = programs->text;
   ssize_t n;
   size_t len = 0;
   int fd;
@@ -209,11 +224,13 @@ int programs_load(FAR struct programs_s *programs, FAR const char *path,
       return -errno;
     }
 
-  /* One byte more than the table takes tells a text too long */
+  /* Read into the table's own text; filling it whole, with no room for
+   * the NUL, tells a text too long
+   */
 
-  while (len < sizeof(text))
+  while (len < sizeof(programs->text))
     {
-      n = read(fd, text + len, sizeof(text) - len);
+      n = read(fd, text + len, sizeof(programs->text) - len);
       if (n < 0 && errno == EINTR)
         {
           continue;
@@ -223,6 +240,7 @@ int programs_load(FAR struct programs_s *programs, FAR const char *path,
         {
           n = -errno;
           close(fd);
+          memset(programs, 0, sizeof(*programs));
           return n;
         }
 
@@ -235,7 +253,13 @@ int programs_load(FAR struct programs_s *programs, FAR const char *path,
     }
 
   close(fd);
-  return programs_parse(programs, text, len, linep);
+  if (len >= sizeof(programs->text))
+    {
+      memset(programs, 0, sizeof(*programs));
+      return -E2BIG;
+    }
+
+  return programs_text(programs, len, linep);
 }
 
 bool programs_runs(FAR const struct programs_s *programs,

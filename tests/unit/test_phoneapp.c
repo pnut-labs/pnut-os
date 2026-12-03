@@ -1,0 +1,2440 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_phoneapp.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The Phone and Contacts app (RFC 0037, RFC 0038) against a fake system
+ * UI, a fake Contacts and a fake Telephony: what it shows, saves, deletes
+ * and asks to call for what the owner does.  Nothing here reaches a
+ * modem: a call goes to the fake Telephony on the test's own socket.
+ * Made-up contacts and numbers only.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#include <cmocka.h>
+
+#include <pnut/loop.h>
+#include <pnut/timer.h>
+
+#include "phoneapp.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define FAKE_CONTACTS 40
+#define FAKE_CALLS    40
+#define FAKE_UPDATES  16
+#define FAKE_SHOWS    32
+#define NOW           1790078820  /* 2026-09-22 14:07 in Warsaw */
+#define WARSAW        "CET-1CEST,M3.5.0,M10.5.0/3"
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+struct step_s
+{
+  uint32_t at;
+  CODE void (*run)(void);
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static char g_dir[] = "/tmp/pnut-phoneapp-XXXXXX";
+static FAR struct pnut_loop_s *g_loop;
+static struct phoneapp_s *g_app;
+
+/* The fake system UI: what the app sent */
+
+static struct pnut_ui_server_s g_ui;
+static struct pnut_stream_s g_stream;
+static bool g_streaming;
+static int g_reason;
+static char g_view[17];
+static pnut_ui_welcome_token_t g_token;
+static uint32_t g_action_call;            /* NOTIFIED's */
+static pnut_ui_show_request_t g_shows[FAKE_SHOWS];
+static int g_nshows;
+static pnut_ui_show_request_t g_show;     /* The last Show */
+static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
+static int g_nupdates;
+static pnut_ui_rows_request_t g_rows;
+static int g_nrows;
+static pnut_ui_resume_request_t g_resume;
+static int g_resumes;
+static int g_leaves;
+static int g_leave_puts;                  /* Puts asked before Leave */
+static int g_stop_shows;                  /* Shows before Stop */
+
+/* The fake Contacts: its contacts in the list's order, its calls newest
+ * first, what the app asked
+ */
+
+static struct pnut_contacts_server_s g_contacts;
+static pnut_contacts_contact_t g_book[FAKE_CONTACTS];
+static int g_nbook;
+static uint32_t g_next_id;
+static int g_lists;
+static int g_gets;
+static pnut_contacts_contact_t g_put;
+static int g_puts;
+static int g_put_fail;                    /* The next Put's error code */
+static int g_put_status;
+static uint32_t g_deleted;
+static int g_deletes;
+static pnut_contacts_call_t g_calls[FAKE_CALLS];
+static int g_ncalls;
+static pnut_contacts_calls_request_t g_calls_in;
+static char g_calls_number[33];           /* The last asked by number */
+static pnut_contacts_forget_request_t g_forget;
+static int g_forgets;
+static FAR struct pnut_publisher_s *g_change;
+static FAR struct pnut_publisher_s *g_time;
+
+/* The fake Telephony: the numbers it was asked to call */
+
+static struct pnut_telephony_server_s g_tel;
+static char g_dialed[33];
+static int g_dials;
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/* The fake system UI */
+
+static void ui_ready(FAR struct pnut_stream_s *stream, FAR void *arg)
+{
+}
+
+static void ui_closed(FAR struct pnut_stream_s *stream, int status,
+                      FAR void *arg)
+{
+  g_streaming = false;
+}
+
+static void push(FAR const pnut_ui_event_t *ev)
+{
+  assert_true(g_streaming);
+  assert_int_equal(pnut_ui_open_push(&g_ui, &g_stream, ev), 0);
+}
+
+static void ui_open(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_open_request_t *in, FAR void *arg)
+{
+  pnut_ui_event_t ev;
+
+  assert_int_equal(pnut_ui_open_accept(server, req, &g_stream, ui_ready,
+                                       ui_closed, NULL), 0);
+  g_streaming = true;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev.kind.welcome.level = 3;
+  ev.kind.welcome.reason = g_reason;
+  ev.kind.welcome.token = g_token;
+  strcpy(ev.kind.welcome.view, g_view);
+  if (g_reason == PNUT_UI_WELCOME_REASON_NOTIFIED)
+    {
+      strcpy(ev.kind.welcome.action, "recent");
+      memcpy(ev.kind.welcome.action_data.bytes, &g_action_call, 4);
+      ev.kind.welcome.action_data.size = 4;
+      ev.kind.welcome.notification = 77;
+    }
+
+  push(&ev);
+}
+
+static void ui_ok(FAR const struct pnut_request_s *req,
+                  CODE int (*reply)(FAR struct pnut_ui_server_s *,
+                                    FAR const struct pnut_request_s *, int,
+                                    FAR const pnut_ui_reply_t *))
+{
+  pnut_ui_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  reply(&g_ui, req, PNUT_STATUS_OK, &out);
+}
+
+static void ui_show(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_show_request_t *in, FAR void *arg)
+{
+  g_show = *in;
+  if (g_nshows < FAKE_SHOWS)
+    {
+      g_shows[g_nshows] = *in;
+    }
+
+  g_nshows++;
+  ui_ok(req, pnut_ui_show_reply);
+}
+
+static void ui_update(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_update_request_t *in,
+                      FAR void *arg)
+{
+  assert_true(g_nupdates < FAKE_UPDATES);
+  g_updates[g_nupdates++] = *in;
+  ui_ok(req, pnut_ui_update_reply);
+}
+
+static void ui_rows(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_rows_request_t *in, FAR void *arg)
+{
+  g_rows = *in;
+  g_nrows++;
+  ui_ok(req, pnut_ui_rows_reply);
+}
+
+static void ui_resume(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_resume_request_t *in, FAR void *arg)
+{
+  g_resume = *in;
+  g_resumes++;
+  ui_ok(req, pnut_ui_resume_reply);
+}
+
+static void ui_leave(FAR struct pnut_ui_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_ui_leave_request_t *in, FAR void *arg)
+{
+  g_leaves++;
+  g_leave_puts = g_puts;
+  ui_ok(req, pnut_ui_leave_reply);
+}
+
+static const struct pnut_ui_handlers_s g_ui_handlers =
+{
+  .open    = ui_open,
+  .show    = ui_show,
+  .update  = ui_update,
+  .rows    = ui_rows,
+  .leave   = ui_leave,
+  .resume  = ui_resume,
+};
+
+/* The fake Contacts */
+
+static int book_find(uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < g_nbook; i++)
+    {
+      if (g_book[i].id == id)
+        {
+          return i;
+        }
+    }
+
+  return -1;
+}
+
+static void book_name(FAR const pnut_contacts_contact_t *c, FAR char *out,
+                      size_t size)
+{
+  phoneapp_name(c, out, size);
+}
+
+static FAR pnut_contacts_contact_t *add_contact(FAR const char *first,
+                                                FAR const char *last,
+                                                FAR const char *number)
+{
+  FAR pnut_contacts_contact_t *c = &g_book[g_nbook++];
+
+  memset(c, 0, sizeof(*c));
+  c->id = ++g_next_id;
+  strcpy(c->first, first);
+  strcpy(c->last, last);
+  if (number != NULL)
+    {
+      strcpy(c->numbers[0].number, number);
+      c->numbers_count = 1;
+    }
+
+  c->revision = 1000;
+  return c;
+}
+
+static void contacts_list(FAR struct pnut_contacts_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_contacts_list_request_t *in,
+                          FAR void *arg)
+{
+  pnut_contacts_page_t out;
+  FAR pnut_contacts_row_t *r;
+  FAR pnut_contacts_contact_t *c;
+  int i = in->after == 0 ? 0 : book_find(in->after) + 1;
+
+  g_lists++;
+  memset(&out, 0, sizeof(out));
+  for (; i < g_nbook && out.rows_count < 16; i++)
+    {
+      c = &g_book[i];
+      r = &out.rows[out.rows_count++];
+      r->id = c->id;
+      r->favourite = c->favourite;
+      book_name(c, r->name, sizeof(r->name));
+      if (c->numbers_count > 0)
+        {
+          strcpy(r->number, c->numbers[c->default_number].number);
+        }
+    }
+
+  out.more  = i < g_nbook;
+  out.count = g_nbook;
+  pnut_contacts_list_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void contacts_get(FAR struct pnut_contacts_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_contacts_get_request_t *in,
+                         FAR void *arg)
+{
+  int i = book_find(in->id);
+
+  g_gets++;
+  if (i < 0)
+    {
+      pnut_contacts_fail(server, req, PNUT_STATUS_NOTFOUND,
+                         PNUT_CONTACTS_ERROR_CODE_NOT_FOUND, NULL);
+      return;
+    }
+
+  pnut_contacts_get_reply(server, req, PNUT_STATUS_OK, &g_book[i]);
+}
+
+static void contacts_put(FAR struct pnut_contacts_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_contacts_contact_t *in,
+                         FAR void *arg)
+{
+  pnut_contacts_put_t out;
+  int i;
+
+  g_put = *in;
+  g_puts++;
+  if (g_put_fail != 0)
+    {
+      pnut_contacts_fail(server, req, g_put_status, g_put_fail, NULL);
+      g_put_fail = 0;
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  if (in->id == 0)
+    {
+      i = g_nbook++;
+      g_book[i] = *in;
+      g_book[i].id = ++g_next_id;
+      g_book[i].revision = 2000;
+    }
+  else
+    {
+      i = book_find(in->id);
+      assert_true(i >= 0);
+      if (g_book[i].revision != in->revision)
+        {
+          pnut_contacts_fail(server, req, PNUT_STATUS_INVALID,
+                             PNUT_CONTACTS_ERROR_CODE_CHANGED, NULL);
+          return;
+        }
+
+      g_book[i] = *in;
+      g_book[i].revision++;
+    }
+
+  out.id = g_book[i].id;
+  out.revision = g_book[i].revision;
+  pnut_contacts_put_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void contacts_delete(FAR struct pnut_contacts_server_s *server,
+                            FAR const struct pnut_request_s *req,
+                            FAR const pnut_contacts_delete_request_t *in,
+                            FAR void *arg)
+{
+  pnut_contacts_reply_t out;
+  int i = book_find(in->id);
+
+  g_deleted = in->id;
+  g_deletes++;
+  if (i >= 0)
+    {
+      memmove(&g_book[i], &g_book[i + 1],
+              (g_nbook - i - 1) * sizeof(g_book[0]));
+      g_nbook--;
+    }
+
+  memset(&out, 0, sizeof(out));
+  pnut_contacts_delete_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void contacts_calls(FAR struct pnut_contacts_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_contacts_calls_request_t *in,
+                           FAR void *arg)
+{
+  pnut_contacts_calls_t out;
+  FAR const pnut_contacts_call_t *c;
+  bool started = in->after == 0;
+  int i;
+
+  g_calls_in = *in;
+  if (in->number[0] != '\0')
+    {
+      strcpy(g_calls_number, in->number);
+    }
+
+  memset(&out, 0, sizeof(out));
+  for (i = 0; i < g_ncalls; i++)
+    {
+      c = &g_calls[i];
+      if (!started)
+        {
+          started = c->id == in->after;
+          continue;
+        }
+
+      if ((in->number[0] != '\0' && strcmp(c->number, in->number) != 0) ||
+          (in->hidden && c->number[0] != '\0'))
+        {
+          continue;
+        }
+
+      if (out.calls_count == 8)
+        {
+          out.more = true;
+          break;
+        }
+
+      out.calls[out.calls_count++] = *c;
+    }
+
+  pnut_contacts_calls_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void contacts_forget(FAR struct pnut_contacts_server_s *server,
+                            FAR const struct pnut_request_s *req,
+                            FAR const pnut_contacts_forget_request_t *in,
+                            FAR void *arg)
+{
+  pnut_contacts_reply_t out;
+  int i;
+
+  g_forget = *in;
+  g_forgets++;
+  for (i = 0; i < g_ncalls; i++)
+    {
+      if (in->all || g_calls[i].id == in->call)
+        {
+          memmove(&g_calls[i], &g_calls[i + 1],
+                  (g_ncalls - i - 1) * sizeof(g_calls[0]));
+          g_ncalls--;
+          i--;
+        }
+    }
+
+  memset(&out, 0, sizeof(out));
+  pnut_contacts_forget_call_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_contacts_handlers_s g_contacts_handlers =
+{
+  .list        = contacts_list,
+  .get         = contacts_get,
+  .put         = contacts_put,
+  .delete      = contacts_delete,
+  .calls       = contacts_calls,
+  .forget_call = contacts_forget,
+};
+
+/* A call of the history: newest first as added */
+
+static FAR pnut_contacts_call_t *add_call(FAR const char *number,
+                                          uint32_t contact,
+                                          FAR const char *name, int dir,
+                                          int result, uint32_t seconds,
+                                          int64_t began)
+{
+  FAR pnut_contacts_call_t *c = &g_calls[g_ncalls++];
+
+  memset(c, 0, sizeof(*c));
+  c->id = 100 + g_ncalls;
+  strcpy(c->number, number);
+  c->contact = contact;
+  strcpy(c->name, name);
+  c->direction = dir;
+  c->result = result;
+  c->seconds = seconds;
+  c->began = began;
+  return c;
+}
+
+/* The fake Telephony: a call asked, never placed */
+
+static void tel_dial(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_dial_request_t *in,
+                     FAR void *arg)
+{
+  pnut_telephony_call_reply_t out;
+
+  strlcpy(g_dialed, in->number, sizeof(g_dialed));
+  g_dials++;
+  memset(&out, 0, sizeof(out));
+  out.id = 1;
+  pnut_telephony_dial_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_telephony_handlers_s g_tel_handlers =
+{
+  .dial = tel_dial,
+};
+
+/* Events the fake system UI sends */
+
+static void input(uint32_t screen, int action, uint32_t row,
+                  uint32_t option)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = screen;
+  ev.kind.input.action = action;
+  ev.kind.input.row = row;
+  ev.kind.input.option = option;
+  push(&ev);
+}
+
+static void option(uint32_t screen, uint32_t row, uint32_t id)
+{
+  input(screen, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, row, id);
+}
+
+static void back(uint32_t screen)
+{
+  input(screen, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static void text(uint32_t row, FAR const char *t)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = PHONEAPP_EDIT;
+  ev.kind.text.row = row;
+  strcpy(ev.kind.text.text, t);
+  push(&ev);
+}
+
+static void event(pb_size_t kind)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = kind;
+  push(&ev);
+}
+
+static void page(uint32_t screen, uint32_t first)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_PAGE_TAG;
+  ev.kind.page.screen = screen;
+  ev.kind.page.first = first;
+  push(&ev);
+}
+
+static void step_timer(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR const struct step_s *s = arg;
+
+  if (s->run != NULL)
+    {
+      s->run();
+    }
+  else
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
+static time_t fake_now(void)
+{
+  return NOW;
+}
+
+static void publish_time(void)
+{
+  pnut_time_change_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  strcpy(msg.zone, "Europe/Warsaw");
+  strcpy(msg.rule, WARSAW);
+  msg.seq = 1;
+  assert_int_equal(pnut_time_change_publish(g_time, &msg), 0);
+}
+
+static void publish_change(uint32_t contacts, uint32_t calls)
+{
+  pnut_contacts_change_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.contacts = contacts;
+  msg.calls = calls;
+  assert_int_equal(pnut_contacts_change_publish(g_change, &msg), 0);
+}
+
+static void run(FAR const struct step_s *steps, int nsteps)
+{
+  struct pnut_loop_config_s config;
+  int i;
+
+  pnut_loop_defaults(&config);
+  config.rundir = g_dir;
+  config.timers = 64;
+  assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+  assert_int_equal(pnut_ui_serve(g_loop, PHONEAPP_UI, 0, &g_ui_handlers,
+                                 NULL, &g_ui), 0);
+  assert_int_equal(pnut_contacts_serve(g_loop, PHONEAPP_CONTACTS, 0,
+                                       &g_contacts_handlers, NULL,
+                                       &g_contacts), 0);
+  assert_int_equal(pnut_telephony_serve(g_loop, PHONEAPP_TELEPHONY, 0,
+                                        &g_tel_handlers, NULL, &g_tel), 0);
+  assert_int_equal(pnut_contacts_change_advertise(g_loop, &g_change), 0);
+  assert_int_equal(pnut_time_change_advertise(g_loop, &g_time), 0);
+  publish_time();
+  publish_change(1, 1);
+
+  phoneapp_init(g_app);
+  g_app->now = fake_now;
+  assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
+  for (i = 0; i < nsteps; i++)
+    {
+      assert_int_equal(pnut_timer_start(g_loop, steps[i].at, 0,
+                                        step_timer, (FAR void *)&steps[i],
+                                        NULL), 0);
+    }
+
+  pnut_loop_run(g_loop);
+  pnut_topic_unadvertise(g_change);
+  pnut_topic_unadvertise(g_time);
+  pnut_ui_close(&g_ui);
+  pnut_contacts_close(&g_contacts);
+  pnut_telephony_close(&g_tel);
+  pnut_loop_destroy(g_loop);
+}
+
+static int setup(void **state)
+{
+  strcpy(g_dir, "/tmp/pnut-phoneapp-XXXXXX");
+  assert_non_null(mkdtemp(g_dir));
+  g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  g_streaming = false;
+  g_reason = PNUT_UI_WELCOME_REASON_OPENED;
+  strcpy(g_view, "contacts");
+  memset(&g_token, 0, sizeof(g_token));
+  g_action_call = 0;
+  g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
+  g_leave_puts = g_stop_shows = 0;
+  memset(&g_show, 0, sizeof(g_show));
+  g_nbook = 0;
+  g_next_id = 0;
+  g_lists = g_gets = g_puts = g_deletes = g_forgets = 0;
+  g_put_fail = 0;
+  g_deleted = 0;
+  g_ncalls = 0;
+  g_calls_number[0] = '\0';
+  g_dials = 0;
+  g_dialed[0] = '\0';
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  char cmd[64];
+
+  free(g_app);
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", g_dir);
+  assert_int_equal(system(cmd), 0);
+  return 0;
+}
+
+/* The last Show of a screen, or NULL */
+
+static FAR const pnut_ui_show_request_t *shown(uint32_t screen)
+{
+  int i;
+
+  for (i = (g_nshows < FAKE_SHOWS ? g_nshows : FAKE_SHOWS) - 1; i >= 0;
+       i--)
+    {
+      if (g_shows[i].screen == screen)
+        {
+          return &g_shows[i];
+        }
+    }
+
+  return NULL;
+}
+
+/* A Form's row of that id, or NULL */
+
+static FAR const pnut_ui_form_row_t *
+form_row(FAR const pnut_ui_show_request_t *s, uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < s->content.form.rows_count; i++)
+    {
+      if (s->content.form.rows[i].id == id)
+        {
+          return &s->content.form.rows[i];
+        }
+    }
+
+  return NULL;
+}
+
+static bool has_option(FAR const pnut_ui_show_request_t *s, uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < s->options_count; i++)
+    {
+      if (s->options[i].id == id)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/* Three made-up contacts, the second with two numbers, an address, a
+ * LoRa node and Show as
+ */
+
+static void three_contacts(void)
+{
+  FAR pnut_contacts_contact_t *c;
+
+  add_contact("Ada", "Example", "+10005550100");
+  c = add_contact("Ewa", "Example", "+10005550101");
+  strcpy(c->show_as, "Mama");
+  strcpy(c->numbers[1].number, "+10005550102");
+  c->numbers[1].kind = PNUT_CONTACTS_NUMBER_KIND_HOME;
+  c->numbers_count = 2;
+  c->default_number = 1;
+  strcpy(c->emails[0].address, "ewa@example.com");
+  c->emails_count = 1;
+  strcpy(c->nodes[0].id, "7F3A");
+  c->nodes_count = 1;
+  add_contact("\xc5\x81ucja", "\xc5\xbb" "ak", "601 234 567");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_words
+ *
+ * Description:
+ *   Initials by character, numbers grouped and dialled, a call's words, a
+ *   time on a number's screen, a contact's name.
+ ****************************************************************************/
+
+static void test_phoneapp_words(void **state)
+{
+  pnut_contacts_contact_t c;
+  pnut_contacts_call_t call;
+  struct pnut_tz_s tz;
+  char buf[64];
+
+  phoneapp_initials("Ada Example", buf, sizeof(buf));
+  assert_string_equal(buf, "AE");
+  phoneapp_initials("Mama", buf, sizeof(buf));
+  assert_string_equal(buf, "MA");
+  phoneapp_initials("piotr w.", buf, sizeof(buf));
+  assert_string_equal(buf, "PW");
+  phoneapp_initials("\xc5\x81ucja \xc5\xbb" "ak", buf, sizeof(buf));
+  assert_string_equal(buf, "\xc5\x81\xc5\xbb");
+  phoneapp_initials("\xc5\x82\xc4\x85", buf, sizeof(buf));
+  assert_string_equal(buf, "\xc5\x82\xc4\x85");
+  assert_int_equal(phoneapp_initials("+10005550100", buf, sizeof(buf)), 0);
+  assert_string_equal(buf, "");
+  assert_int_equal(phoneapp_initials("", buf, sizeof(buf)), 0);
+  phoneapp_initials("Ada Example", buf, 2);
+  assert_string_equal(buf, "A");
+
+  phoneapp_group("+48221234567", buf, sizeof(buf));
+  assert_string_equal(buf, "+48 221 234 567");
+  phoneapp_group("601234567", buf, sizeof(buf));
+  assert_string_equal(buf, "601 234 567");
+  phoneapp_group("0221234567", buf, sizeof(buf));
+  assert_string_equal(buf, "0 221 234 567");
+  phoneapp_group("601 234 567", buf, sizeof(buf));
+  assert_string_equal(buf, "601 234 567");
+  phoneapp_group("112", buf, sizeof(buf));
+  assert_string_equal(buf, "112");
+  phoneapp_group("*100#", buf, sizeof(buf));
+  assert_string_equal(buf, "*100#");
+
+  phoneapp_dialable("601 234 567", buf, sizeof(buf));
+  assert_string_equal(buf, "601234567");
+  phoneapp_dialable("+48 (22) 123-45", buf, sizeof(buf));
+  assert_string_equal(buf, "+482212345");
+  assert_int_equal(phoneapp_dialable("abc", buf, sizeof(buf)), 0);
+  assert_string_equal(buf, "");
+  assert_int_equal(phoneapp_dialable("1+2", buf, sizeof(buf)), 2);
+  assert_string_equal(buf, "12");
+
+  memset(&call, 0, sizeof(call));
+  call.direction = PNUT_CONTACTS_CALL_DIRECTION_IN;
+  call.result = PNUT_CONTACTS_CALL_RESULT_MISSED;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Missed");
+  call.result = PNUT_CONTACTS_CALL_RESULT_ANSWERED;
+  call.seconds = 250;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Incoming \xc2\xb7 4 min");
+  call.seconds = 40;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Incoming \xc2\xb7 40 s");
+  call.direction = PNUT_CONTACTS_CALL_DIRECTION_OUT;
+  call.seconds = 720;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Outgoing \xc2\xb7 12 min");
+  call.result = PNUT_CONTACTS_CALL_RESULT_UNANSWERED;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Outgoing \xc2\xb7 no answer");
+  call.result = PNUT_CONTACTS_CALL_RESULT_DECLINED;
+  phoneapp_describe(&call, buf, sizeof(buf));
+  assert_string_equal(buf, "Declined");
+
+  /* NOW is 14:07 in Warsaw (summer time), 12:07 UTC */
+
+  assert_int_equal(pnut_tz_parse(WARSAW, &tz), 0);
+  phoneapp_stamp(&tz, NOW, NOW - 3600, buf, sizeof(buf));
+  assert_string_equal(buf, "13:07");
+  phoneapp_stamp(&tz, NOW, NOW - 2 * 86400, buf, sizeof(buf));
+  assert_string_equal(buf, "20.09 14:07");
+  phoneapp_stamp(&tz, NOW, NOW - 300 * 86400, buf, sizeof(buf));
+  assert_string_equal(buf, "26.11.2025");
+
+  memset(&c, 0, sizeof(c));
+  strcpy(c.numbers[0].number, "+10005550100");
+  c.numbers_count = 1;
+  phoneapp_name(&c, buf, sizeof(buf));
+  assert_string_equal(buf, "+10005550100");
+  strcpy(c.last, "Example");
+  phoneapp_name(&c, buf, sizeof(buf));
+  assert_string_equal(buf, "Example");
+  strcpy(c.first, "Ada");
+  phoneapp_name(&c, buf, sizeof(buf));
+  assert_string_equal(buf, "Ada Example");
+  strcpy(c.show_as, "Ada E.");
+  phoneapp_name(&c, buf, sizeof(buf));
+  assert_string_equal(buf, "Ada E.");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_contacts
+ *
+ * Description:
+ *   The Contacts tile: the list, a row each (initials, name, default
+ *   number), Options; its place kept; the Phone tile: Recent, empty.
+ ****************************************************************************/
+
+static void test_phoneapp_contacts(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  run(steps, 1);
+  s = shown(PHONEAPP_LIST);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Contacts");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(s->content.list.count, 3);
+  assert_int_equal(s->content.list.rows_count, 3);
+  assert_string_equal(s->content.list.rows[0].title, "Ada Example");
+  assert_string_equal(s->content.list.rows[0].lead, "AE");
+  assert_true(s->content.list.rows[0].initials);
+  assert_string_equal(s->content.list.rows[0].detail, "+10005550100");
+  assert_string_equal(s->content.list.rows[1].title, "Mama");
+  assert_string_equal(s->content.list.rows[1].lead, "MA");
+  assert_string_equal(s->content.list.rows[1].detail, "+10005550102");
+  assert_string_equal(s->content.list.rows[2].lead, "\xc5\x81\xc5\xbb");
+  assert_true(has_option(s, PHONEAPP_OPT_NEW));
+  assert_true(has_option(s, PHONEAPP_OPT_RECENT));
+  assert_int_equal(g_resumes, 1);
+  assert_int_equal(g_resume.token.bytes[1], PHONEAPP_VIEW_CONTACTS);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_LIST);
+}
+
+static void test_phoneapp_dial_tile(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  strcpy(g_view, "dial");
+  run(steps, 1);
+  s = shown(PHONEAPP_RECENT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Recent");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(s->content.empty.heading, "No calls");
+  assert_string_equal(s->content.empty.text, "Calls stay here for 90 days.");
+  assert_true(s->middle_off);
+  assert_true(has_option(s, PHONEAPP_OPT_CONTACTS));
+  assert_null(shown(PHONEAPP_LIST));
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_empty
+ *
+ * Description:
+ *   No contacts: Empty, its middle New, which opens New contact.
+ ****************************************************************************/
+
+static void press_new(void)
+{
+  input(PHONEAPP_LIST, PNUT_UI_INPUT_ACTION_MIDDLE, 0, 0);
+}
+
+static void test_phoneapp_empty(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, press_new },
+    { 400, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  run(steps, 2);
+  s = shown(PHONEAPP_LIST);
+  assert_non_null(s);
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(s->content.empty.heading, "No contacts");
+  assert_string_equal(s->middle, "New");
+  assert_false(s->middle_off);
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "New contact");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_FORM_TAG);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_contact
+ *
+ * Description:
+ *   A contact opened: its numbers, the default first, each to call (its
+ *   icon), its address, node and names; the middle Call; E on a number
+ *   asks Telephony (the fake) to call it, digits only; Back: the list.
+ ****************************************************************************/
+
+static void open_mama(void)
+{
+  input(PHONEAPP_LIST, PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void call_home(void)
+{
+  input(PHONEAPP_CONTACT, PNUT_UI_INPUT_ACTION_ROW_OPENED,
+        PHONEAPP_ITEM_NUMBER + 0, 0);
+}
+
+static void contact_back(void)
+{
+  back(PHONEAPP_CONTACT);
+}
+
+static void test_phoneapp_contact(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, call_home },
+    { 400, contact_back },
+    { 600, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  FAR const pnut_ui_detail_t *d;
+
+  three_contacts();
+  run(steps, 4);
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Mama");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+  d = &s->content.detail;
+  assert_int_equal(d->items_count, 6);
+  assert_int_equal(d->items[0].id, PHONEAPP_ITEM_NUMBER + 1);
+  assert_string_equal(d->items[0].label, "Home");
+  assert_string_equal(d->items[0].value.text, "+10005550102");
+  assert_string_equal(d->items[0].icon, "phone");
+  assert_int_equal(d->items[1].id, PHONEAPP_ITEM_NUMBER + 0);
+  assert_string_equal(d->items[1].label, "Mobile");
+  assert_string_equal(d->items[2].label, "Email");
+  assert_int_equal(d->items[2].id, 0);
+  assert_string_equal(d->items[3].label, "LoRa node");
+  assert_string_equal(d->items[3].value.text, "7F3A");
+  assert_string_equal(d->items[4].label, "Full name");
+  assert_string_equal(d->items[4].value.text, "Ewa Example");
+  assert_string_equal(d->items[5].label, "Show as");
+  assert_string_equal(s->middle, "Call");
+  assert_true(has_option(s, PHONEAPP_OPT_CALL));
+  assert_true(has_option(s, PHONEAPP_OPT_EDIT));
+  assert_true(has_option(s, PHONEAPP_OPT_FAVOURITE));
+  assert_true(has_option(s, PHONEAPP_OPT_DELETE));
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+10005550101");
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);   /* Back */
+  assert_int_equal(g_show.focus, 2);
+  assert_int_equal(g_leaves, 0);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_no_number
+ *
+ * Description:
+ *   A contact with an address only: nothing to call, the middle off.
+ ****************************************************************************/
+
+static void open_first(void)
+{
+  input(PHONEAPP_LIST, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void test_phoneapp_no_number(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_first },
+    { 400, NULL },
+  };
+
+  FAR pnut_contacts_contact_t *c;
+  FAR const pnut_ui_show_request_t *s;
+
+  c = add_contact("Base", "camp", NULL);
+  strcpy(c->emails[0].address, "camp@example.com");
+  c->emails_count = 1;
+  run(steps, 2);
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_true(s->middle_off);
+  assert_false(has_option(s, PHONEAPP_OPT_CALL));
+  assert_int_equal(s->content.detail.items[0].id, 0);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_delete
+ *
+ * Description:
+ *   Delete contact asks first, naming the contact; Cancel deletes
+ *   nothing; Delete deletes it and shows the list again.
+ ****************************************************************************/
+
+static void ask_delete(void)
+{
+  option(PHONEAPP_CONTACT, PHONEAPP_ITEM_NUMBER, PHONEAPP_OPT_DELETE);
+}
+
+static void cancel(void)
+{
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CANCELLED, 0, 0);
+}
+
+static void confirm(void)
+{
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+}
+
+static void test_phoneapp_delete(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, ask_delete },
+    { 350, cancel },
+    { 400, ask_delete },
+    { 450, confirm },
+    { 700, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  run(steps, 6);
+  s = shown(PHONEAPP_SHEET);
+  assert_non_null(s);
+  assert_true(s->sheet);
+  assert_string_equal(s->content.confirm.question, "Delete Mama?");
+  assert_string_equal(s->content.confirm.detail,
+                      "Numbers and addresses go from this phone. Calls "
+                      "stay in Recent.");
+  assert_string_equal(s->content.confirm.confirm, "Delete");
+  assert_int_equal(g_deletes, 1);
+  assert_int_equal(g_deleted, 2);
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+  assert_int_equal(g_show.content.list.count, 2);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_favourite
+ *
+ * Description:
+ *   Options › Add to favourites: the contact put whole, a favourite; its
+ *   screen offers Remove from favourites then.
+ ****************************************************************************/
+
+static void favour(void)
+{
+  option(PHONEAPP_CONTACT, PHONEAPP_ITEM_NUMBER, PHONEAPP_OPT_FAVOURITE);
+}
+
+static void test_phoneapp_favourite(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, favour },
+    { 500, NULL },
+  };
+
+  int i;
+
+  three_contacts();
+  run(steps, 3);
+  assert_int_equal(g_puts, 1);
+  assert_true(g_put.favourite);
+  assert_int_equal(g_put.numbers_count, 2);
+  assert_int_equal(g_put.nodes_count, 1);
+  assert_int_equal(g_put.default_number, 1);
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
+  for (i = 0; i < g_show.options_count; i++)
+    {
+      if (g_show.options[i].id == PHONEAPP_OPT_FAVOURITE)
+        {
+          assert_string_equal(g_show.options[i].label,
+                              "Remove from favourites");
+        }
+    }
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_edit_whole
+ *
+ * Description:
+ *   Edit shows four numbers and two addresses; what it does not show (two
+ *   numbers more, a node, an address's end past 64 bytes) is put back
+ *   whole when the first name changes; an address committed as shown
+ *   (cut) stays whole.
+ ****************************************************************************/
+
+static void edit_it(void)
+{
+  option(PHONEAPP_CONTACT, PHONEAPP_ITEM_NUMBER, PHONEAPP_OPT_EDIT);
+}
+
+static void type_first(void)
+{
+  text(PHONEAPP_ROW_FIRST, "Adela");
+}
+
+static void type_email_as_shown(void)
+{
+  char shown_text[65];
+
+  memset(shown_text, 'a', 64);
+  shown_text[64] = '\0';
+  text(PHONEAPP_ROW_EMAIL, shown_text);
+}
+
+static void edit_back(void)
+{
+  back(PHONEAPP_EDIT);
+}
+
+static void test_phoneapp_edit_whole(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_first },
+    { 300, edit_it },
+    { 400, type_first },
+    { 450, type_email_as_shown },
+    { 500, edit_back },
+    { 800, NULL },
+  };
+
+  FAR pnut_contacts_contact_t *c;
+  FAR const pnut_ui_show_request_t *s;
+  int i;
+
+  c = add_contact("Ada", "Example", "+10005550100");
+  for (i = 1; i < 6; i++)
+    {
+      snprintf(c->numbers[i].number, sizeof(c->numbers[i].number),
+               "+1000555010%d", i);
+      c->numbers[i].kind = PNUT_CONTACTS_NUMBER_KIND_WORK;
+    }
+
+  c->numbers_count = 6;
+  c->default_number = 5;
+  memset(c->emails[0].address, 'a', 100);
+  c->emails_count = 1;
+  strcpy(c->nodes[0].id, "2B91");
+  c->nodes_count = 1;
+  run(steps, 6);
+
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Edit contact");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_FORM_TAG);
+  assert_int_equal(s->content.form.rows_count, 10);
+  assert_string_equal(form_row(s, PHONEAPP_ROW_FIRST)->value.text, "Ada");
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->label, "Mobile");
+  assert_non_null(form_row(s, PHONEAPP_ROW_NUMBER + 3));
+  assert_null(form_row(s, PHONEAPP_ROW_NUMBER + 4));
+  assert_null(form_row(s, PHONEAPP_ROW_ADD_NUMBER));
+  assert_int_equal(strlen(form_row(s, PHONEAPP_ROW_EMAIL)->value.text), 64);
+  assert_non_null(form_row(s, PHONEAPP_ROW_ADD_EMAIL));
+  assert_int_equal(form_row(s, PHONEAPP_ROW_FAVOURITE)->kind,
+                   PNUT_UI_FORM_ROW_KIND_SWITCH);
+
+  assert_int_equal(g_puts, 1);
+  assert_string_equal(g_put.first, "Adela");
+  assert_int_equal(g_put.numbers_count, 6);
+  assert_string_equal(g_put.numbers[5].number, "+10005550105");
+  assert_int_equal(g_put.default_number, 5);
+  assert_int_equal(g_put.nodes_count, 1);
+  assert_int_equal(strlen(g_put.emails[0].address), 100);
+  assert_int_equal(g_put.revision, 1000);
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
+  assert_string_equal(g_show.title, "Adela Example");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_new
+ *
+ * Description:
+ *   New contact: a name, a number typed into Add number (Mobile, the row
+ *   moved down), an address; Back saves it (id 0) and shows it; its Back
+ *   goes to the list.
+ ****************************************************************************/
+
+static void list_new(void)
+{
+  option(PHONEAPP_LIST, 1, PHONEAPP_OPT_NEW);
+}
+
+static void type_name(void)
+{
+  text(PHONEAPP_ROW_FIRST, "Ola");
+}
+
+static void type_number(void)
+{
+  text(PHONEAPP_ROW_ADD_NUMBER, "+10005550109");
+}
+
+static void type_email(void)
+{
+  text(PHONEAPP_ROW_ADD_EMAIL, "ola@example.com");
+}
+
+static void test_phoneapp_new(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_new },
+    { 300, type_name },
+    { 350, type_number },
+    { 400, type_email },
+    { 450, edit_back },
+    { 650, contact_back },
+    { 850, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  run(steps, 7);
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "New contact");
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->label, "Mobile");
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->value.text,
+                      "+10005550109");
+  assert_non_null(form_row(s, PHONEAPP_ROW_ADD_NUMBER));
+  assert_non_null(form_row(s, PHONEAPP_ROW_EMAIL));
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.id, 0);
+  assert_string_equal(g_put.first, "Ola");
+  assert_int_equal(g_put.numbers_count, 1);
+  assert_int_equal(g_put.emails_count, 1);
+  assert_string_equal(g_put.emails[0].address, "ola@example.com");
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Ola");
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+  assert_int_equal(g_show.content.list.count, 4);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_new_nothing
+ *
+ * Description:
+ *   New with nothing typed: Back saves nothing, the list again.  A number
+ *   with no digit is put back as it was.
+ ****************************************************************************/
+
+static void type_letters(void)
+{
+  text(PHONEAPP_ROW_ADD_NUMBER, "call me");
+}
+
+static void test_phoneapp_new_nothing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_new },
+    { 300, type_letters },
+    { 400, edit_back },
+    { 600, NULL },
+  };
+
+  three_contacts();
+  run(steps, 4);
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_nupdates, 1);
+  assert_int_equal(g_updates[0].which_change,
+                   PNUT_UI_UPDATE_REQUEST_FORM_ROW_TAG);
+  assert_int_equal(g_updates[0].change.form_row.id,
+                   PHONEAPP_ROW_ADD_NUMBER);
+  assert_string_equal(g_updates[0].change.form_row.value.text, "");
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_discard
+ *
+ * Description:
+ *   Edit with a change: Discard changes asks first ("Discard your
+ *   changes?"); Discard saves nothing and shows the contact.  With no
+ *   change, it leaves at once.
+ ****************************************************************************/
+
+static void discard(void)
+{
+  option(PHONEAPP_EDIT, PHONEAPP_ROW_FIRST, PHONEAPP_OPT_DISCARD);
+}
+
+static void test_phoneapp_discard(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 450, discard },
+    { 500, confirm },
+    { 700, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  run(steps, 6);
+  s = shown(PHONEAPP_SHEET);
+  assert_non_null(s);
+  assert_string_equal(s->content.confirm.question, "Discard your changes?");
+  assert_string_equal(s->content.confirm.confirm, "Discard");
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
+  assert_string_equal(g_show.title, "Mama");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_kinds
+ *
+ * Description:
+ *   On a number: Change kind (a Choice of four, the current chosen), Make
+ *   default (its label says so), Remove; saved as changed, the default
+ *   kept on the same number.
+ ****************************************************************************/
+
+static void ask_kind(void)
+{
+  option(PHONEAPP_EDIT, PHONEAPP_ROW_NUMBER, PHONEAPP_OPT_KIND);
+}
+
+static void choose_work(void)
+{
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CHOICE_MADE,
+        PNUT_CONTACTS_NUMBER_KIND_WORK + 1, 0);
+}
+
+static void make_default(void)
+{
+  option(PHONEAPP_EDIT, PHONEAPP_ROW_NUMBER, PHONEAPP_OPT_DEFAULT);
+}
+
+static void remove_second(void)
+{
+  option(PHONEAPP_EDIT, PHONEAPP_ROW_NUMBER + 1, PHONEAPP_OPT_REMOVE);
+}
+
+static void test_phoneapp_kinds(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, ask_kind },
+    { 450, choose_work },
+    { 500, make_default },
+    { 550, remove_second },
+    { 600, edit_back },
+    { 800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  int i;
+  bool found = false;
+
+  three_contacts();
+  run(steps, 8);
+  s = shown(PHONEAPP_SHEET);
+  assert_non_null(s);
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_CHOICE_TAG);
+  assert_int_equal(s->content.choice.items_count, 4);
+  assert_int_equal(s->content.choice.chosen, 1);    /* Mobile */
+  assert_string_equal(s->content.choice.items[3].title, "Other");
+
+  /* The Form after Make default: "Work · default" */
+
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      s = &g_shows[i];
+      if (s->screen == PHONEAPP_EDIT && form_row(s, PHONEAPP_ROW_NUMBER) &&
+          strcmp(form_row(s, PHONEAPP_ROW_NUMBER)->label,
+                 "Work \xc2\xb7 default") == 0)
+        {
+          found = true;
+        }
+    }
+
+  assert_true(found);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.numbers_count, 1);
+  assert_int_equal(g_put.numbers[0].kind, PNUT_CONTACTS_NUMBER_KIND_WORK);
+  assert_string_equal(g_put.numbers[0].number, "+10005550101");
+  assert_int_equal(g_put.default_number, 0);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_put_changed
+ *
+ * Description:
+ *   A Put refused CHANGED (changed elsewhere): the revision read again,
+ *   and the contact saved over it once.  Refused otherwise: the Form shown
+ *   again as typed, "Couldn't save".
+ ****************************************************************************/
+
+static void changed_elsewhere(void)
+{
+  g_book[1].revision = 1500;
+}
+
+static void test_phoneapp_put_changed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 350, changed_elsewhere },
+    { 400, type_first },
+    { 500, edit_back },
+    { 800, NULL },
+  };
+
+  three_contacts();
+  run(steps, 6);
+  assert_int_equal(g_puts, 2);
+  assert_int_equal(g_put.revision, 1500);
+  assert_string_equal(g_book[1].first, "Adela");
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
+}
+
+static void test_phoneapp_put_fails(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 500, edit_back },
+    { 800, NULL },
+  };
+
+  three_contacts();
+  g_put_fail = PNUT_CONTACTS_ERROR_CODE_STORE;
+  g_put_status = PNUT_STATUS_UNAVAILABLE;
+  run(steps, 5);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_show.screen, PHONEAPP_EDIT);
+  assert_string_equal(g_show.title, "Couldn\xe2\x80\x99t save");
+  assert_string_equal(form_row(&g_show, PHONEAPP_ROW_FIRST)->value.text,
+                      "Adela");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_recent
+ *
+ * Description:
+ *   Recent: newest first, a missed call bold with the contact's initials,
+ *   an unknown number grouped with the phone's icon, a hidden one
+ *   "Unknown caller"; the middle softkey the List's Open; Options › Call
+ *   back calls back (the fake Telephony); E on a hidden number, its
+ *   screen.
+ ****************************************************************************/
+
+static void call_back(void)
+{
+  option(PHONEAPP_RECENT, 102, PHONEAPP_OPT_CALL);
+}
+
+static void open_hidden(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_ROW_OPENED, 104, 0);
+}
+
+static void four_calls(void)
+{
+  add_call("+10005550101", 2, "Mama", PNUT_CONTACTS_CALL_DIRECTION_IN,
+           PNUT_CONTACTS_CALL_RESULT_MISSED, 0, NOW - 60);
+  add_call("+48221234567", 0, "", PNUT_CONTACTS_CALL_DIRECTION_IN,
+           PNUT_CONTACTS_CALL_RESULT_ANSWERED, 70, NOW - 3600);
+  add_call("+10005550100", 1, "Ada Example",
+           PNUT_CONTACTS_CALL_DIRECTION_OUT,
+           PNUT_CONTACTS_CALL_RESULT_ANSWERED, 250, NOW - 7200);
+  add_call("", 0, "", PNUT_CONTACTS_CALL_DIRECTION_IN,
+           PNUT_CONTACTS_CALL_RESULT_MISSED, 0, NOW - 86400);
+}
+
+static void test_phoneapp_recent(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, call_back },
+    { 300, open_hidden },
+    { 500, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  FAR const pnut_ui_row_t *r;
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 3);
+  s = shown(PHONEAPP_RECENT);
+  assert_non_null(s);
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(s->content.list.count, 4);
+  assert_string_equal(s->middle, "");
+  assert_false(s->middle_off);
+  r = s->content.list.rows;
+  assert_string_equal(r[0].title, "Mama");
+  assert_string_equal(r[0].lead, "MA");
+  assert_true(r[0].initials);
+  assert_string_equal(r[0].detail, "Missed");
+  assert_true(r[0].unread);
+  assert_int_equal(r[0].which_value, PNUT_UI_ROW_AT_TAG);
+  assert_int_equal(r[0].value.at, NOW - 60);
+  assert_string_equal(r[1].title, "+48 221 234 567");
+  assert_string_equal(r[1].lead, "phone");
+  assert_false(r[1].initials);
+  assert_string_equal(r[1].detail, "Incoming \xc2\xb7 1 min");
+  assert_false(r[1].unread);
+  assert_string_equal(r[2].detail, "Outgoing \xc2\xb7 4 min");
+  assert_string_equal(r[3].title, "Unknown caller");
+  assert_true(has_option(s, PHONEAPP_OPT_CLEAR));
+  assert_true(has_option(s, PHONEAPP_OPT_FORGET));
+  assert_true(has_option(s, PHONEAPP_OPT_CONTACTS));
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+48221234567");
+  s = shown(PHONEAPP_NUMBER);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Unknown caller");
+  assert_true(s->middle_off);
+  assert_false(has_option(s, PHONEAPP_OPT_ADD));
+  assert_true(g_calls_in.hidden);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_recent_open
+ *
+ * Description:
+ *   A tap or E on a call of Recent (Enter too, until a List tells them
+ *   apart, U-E) opens it and calls no one: a contact's call its contact,
+ *   Back to Recent; a number not in contacts its screen.
+ ****************************************************************************/
+
+static void open_call_mama(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_ROW_OPENED, 101, 0);
+}
+
+static void open_call_number(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_ROW_OPENED, 102, 0);
+}
+
+static void test_phoneapp_recent_open(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_call_mama },
+    { 400, contact_back },
+    { 600, open_call_number },
+    { 800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 4);
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Mama");
+  assert_int_equal(g_show.screen, PHONEAPP_NUMBER);
+  assert_string_equal(g_show.title, "+48 221 234 567");
+  assert_int_equal(g_dials, 0);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_recent_middle
+ *
+ * Description:
+ *   A call's own action (U-E's MIDDLE with the row: Enter, the middle
+ *   softkey): calls back; on a hidden number, its screen.
+ ****************************************************************************/
+
+static void middle_call(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_MIDDLE, 102, 0);
+}
+
+static void middle_hidden(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_MIDDLE, 104, 0);
+}
+
+static void test_phoneapp_recent_middle(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, middle_call },
+    { 300, middle_hidden },
+    { 500, NULL },
+  };
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 3);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+48221234567");
+  assert_int_equal(g_show.screen, PHONEAPP_NUMBER);
+  assert_string_equal(g_show.title, "Unknown caller");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_number
+ *
+ * Description:
+ *   Options › Open on a number not in contacts: its screen, titled with
+ *   the number grouped, the number to call, its last calls with their
+ *   times in the owner's zone; Add to contacts: New, the number in it as
+ *   Mobile; saved; the contact shown; its Back: Recent.
+ ****************************************************************************/
+
+static void open_number(void)
+{
+  option(PHONEAPP_RECENT, 102, PHONEAPP_OPT_OPEN);
+}
+
+static void add_it(void)
+{
+  option(PHONEAPP_NUMBER, PHONEAPP_ITEM_DIAL, PHONEAPP_OPT_ADD);
+}
+
+static void test_phoneapp_number(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_number },
+    { 300, add_it },
+    { 400, type_name },
+    { 450, edit_back },
+    { 650, contact_back },
+    { 850, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  FAR const pnut_ui_detail_t *d;
+  char when[32];
+
+  three_contacts();
+  four_calls();
+  add_call("+48221234567", 0, "", PNUT_CONTACTS_CALL_DIRECTION_OUT,
+           PNUT_CONTACTS_CALL_RESULT_UNANSWERED, 0, NOW - 3 * 86400);
+  strcpy(g_view, "dial");
+  run(steps, 6);
+  s = shown(PHONEAPP_NUMBER);
+  assert_non_null(s);
+  assert_string_equal(s->title, "+48 221 234 567");
+  assert_string_equal(s->middle, "Call");
+  d = &s->content.detail;
+  assert_int_equal(d->items_count, 3);
+  assert_int_equal(d->items[0].id, PHONEAPP_ITEM_DIAL);
+  assert_string_equal(d->items[0].label, "Number");
+  assert_string_equal(d->items[0].icon, "phone");
+  assert_string_equal(d->items[1].label, "Incoming \xc2\xb7 1 min");
+  assert_string_equal(d->items[1].value.text, "13:07");
+  assert_string_equal(d->items[2].label, "Outgoing \xc2\xb7 no answer");
+  snprintf(when, sizeof(when), "19.09 14:07");
+  assert_string_equal(d->items[2].value.text, when);
+  assert_string_equal(g_calls_number, "+48221234567");
+  assert_true(has_option(s, PHONEAPP_OPT_ADD));
+
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->value.text,
+                      "+48221234567");
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->label, "Mobile");
+  assert_int_equal(g_puts, 1);
+  assert_string_equal(g_put.first, "Ola");
+  assert_string_equal(g_put.numbers[0].number, "+48221234567");
+  assert_int_equal(g_show.screen, PHONEAPP_RECENT);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_add_back
+ *
+ * Description:
+ *   Add to contacts on Recent, then Back with nothing typed (contacts.md
+ *   6: "Done with nothing typed saves nothing"): nothing saved, though the
+ *   number is filled in; Recent again.
+ ****************************************************************************/
+
+static void add_recent(void)
+{
+  option(PHONEAPP_RECENT, 102, PHONEAPP_OPT_ADD);
+}
+
+static void test_phoneapp_add_back(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, add_recent },
+    { 300, edit_back },
+    { 500, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 3);
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->value.text,
+                      "+48221234567");
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_show.screen, PHONEAPP_RECENT);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_add_back_number
+ *
+ * Description:
+ *   The same from a number's screen: nothing saved, that screen again.
+ ****************************************************************************/
+
+static void test_phoneapp_add_back_number(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_number },
+    { 300, add_it },
+    { 400, edit_back },
+    { 600, NULL },
+  };
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 4);
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_show.screen, PHONEAPP_NUMBER);
+  assert_string_equal(g_show.title, "+48 221 234 567");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_forget
+ *
+ * Description:
+ *   Remove from Recent forgets the call at once; Clear all asks first,
+ *   then forgets all; Recent read again each time.
+ ****************************************************************************/
+
+static void forget_one(void)
+{
+  option(PHONEAPP_RECENT, 102, PHONEAPP_OPT_FORGET);
+}
+
+static void clear_all(void)
+{
+  option(PHONEAPP_RECENT, 101, PHONEAPP_OPT_CLEAR);
+}
+
+static void test_phoneapp_forget(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, forget_one },
+    { 400, clear_all },
+    { 450, confirm },
+    { 700, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 4);
+  assert_int_equal(g_forgets, 2);
+  assert_true(g_forget.all);
+  s = shown(PHONEAPP_SHEET);
+  assert_non_null(s);
+  assert_string_equal(s->content.confirm.question, "Clear all calls?");
+  assert_string_equal(s->content.confirm.confirm, "Clear");
+  assert_int_equal(g_show.screen, PHONEAPP_RECENT);
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_views
+ *
+ * Description:
+ *   Options › Recent on the list, › Contacts on Recent; the page of rows
+ *   past the first 20 answered from memory (30 contacts, two Lists).
+ ****************************************************************************/
+
+static void to_recent(void)
+{
+  option(PHONEAPP_LIST, 1, PHONEAPP_OPT_RECENT);
+}
+
+static void to_contacts(void)
+{
+  option(PHONEAPP_RECENT, 0, PHONEAPP_OPT_CONTACTS);
+}
+
+static void ask_page(void)
+{
+  page(PHONEAPP_LIST, 20);
+}
+
+static void test_phoneapp_views(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, to_recent },
+    { 300, to_contacts },
+    { 400, ask_page },
+    { 600, NULL },
+  };
+
+  char first[16];
+  int i;
+
+  for (i = 0; i < 30; i++)
+    {
+      snprintf(first, sizeof(first), "Person%02d", i);
+      add_contact(first, "Example", "+10005550100");
+    }
+
+  run(steps, 4);
+  assert_non_null(shown(PHONEAPP_RECENT));
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+  assert_int_equal(g_show.content.list.count, 30);
+  assert_int_equal(g_show.content.list.rows_count, 20);
+  assert_int_equal(g_nrows, 1);
+  assert_int_equal(g_rows.first, 20);
+  assert_int_equal(g_rows.rows_count, 10);
+  assert_string_equal(g_rows.rows[9].title, "Person29 Example");
+  assert_true(g_lists >= 4);              /* Two pages, twice */
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_resumed
+ *
+ * Description:
+ *   Started again with its token: the contact it was on; with a tile
+ *   naming the other view, that view's first screen instead.
+ ****************************************************************************/
+
+static void place_mama(void)
+{
+  memset(&g_token, 0, sizeof(g_token));
+  g_token.bytes[0] = 1;
+  g_token.bytes[1] = PHONEAPP_VIEW_CONTACTS;
+  g_token.bytes[2] = PHONEAPP_CONTACT;
+  g_token.bytes[3] = PHONEAPP_LIST;
+  g_token.bytes[4] = 2;
+  g_token.size = 13;
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+}
+
+static void test_phoneapp_resumed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, contact_back },
+    { 500, NULL },
+  };
+
+  three_contacts();
+  place_mama();
+  run(steps, 2);
+  assert_int_equal(g_shows[0].screen, PHONEAPP_CONTACT);
+  assert_string_equal(g_shows[0].title, "Mama");
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+}
+
+static void test_phoneapp_resumed_other(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, NULL },
+  };
+
+  three_contacts();
+  place_mama();
+  strcpy(g_view, "dial");
+  run(steps, 1);
+  assert_int_equal(g_shows[0].screen, PHONEAPP_RECENT);
+  assert_null(shown(PHONEAPP_CONTACT));
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_warm_view
+ *
+ * Description:
+ *   Warm on the list, brought back by the Phone tile: Welcome again with
+ *   "dial", then Shown: Recent.  By the tile of the view it is in: its
+ *   place (a contact).  In Edit with a change: the Form stays.
+ ****************************************************************************/
+
+static void hide(void)
+{
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+}
+
+static void welcome_dial(void)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev.kind.welcome.level = 3;
+  ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+  strcpy(ev.kind.welcome.view, "dial");
+  push(&ev);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void test_phoneapp_warm_view(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, hide },
+    { 250, welcome_dial },
+    { 450, NULL },
+  };
+
+  three_contacts();
+  run(steps, 3);
+  assert_int_equal(g_shows[0].screen, PHONEAPP_LIST);
+  assert_int_equal(g_show.screen, PHONEAPP_RECENT);
+}
+
+static void welcome_contacts(void)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev.kind.welcome.level = 3;
+  ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+  strcpy(ev.kind.welcome.view, "contacts");
+  push(&ev);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void test_phoneapp_warm_same(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, hide },
+    { 350, welcome_contacts },
+    { 550, NULL },
+  };
+
+  three_contacts();
+  run(steps, 4);
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
+  assert_string_equal(g_show.title, "Mama");
+}
+
+static void test_phoneapp_warm_editing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 450, hide },
+    { 500, welcome_dial },
+    { 700, NULL },
+  };
+
+  three_contacts();
+  run(steps, 6);
+  assert_int_equal(g_show.screen, PHONEAPP_EDIT);
+  assert_string_equal(form_row(&g_show, PHONEAPP_ROW_FIRST)->value.text,
+                      "Adela");
+  assert_null(shown(PHONEAPP_RECENT));
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_notified
+ *
+ * Description:
+ *   Started for a missed call's notification: Recent, on that call.
+ ****************************************************************************/
+
+static void test_phoneapp_notified(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, NULL },
+  };
+
+  four_calls();
+  g_reason = PNUT_UI_WELCOME_REASON_NOTIFIED;
+  g_action_call = 103;
+  run(steps, 1);
+  assert_int_equal(g_shows[0].screen, PHONEAPP_RECENT);
+  assert_int_equal(g_shows[0].focus, 103);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_changed
+ *
+ * Description:
+ *   A contact changed elsewhere (the topic's count moves): the list read
+ *   again and shown; behind, not until Shown.
+ ****************************************************************************/
+
+static void someone_added(void)
+{
+  add_contact("Kasia", "Example", "+10005550108");
+  publish_change(2, 1);
+}
+
+static void test_phoneapp_changed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, someone_added },
+    { 400, NULL },
+  };
+
+  three_contacts();
+  run(steps, 2);
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+  assert_int_equal(g_show.content.list.count, 4);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_back_leaves
+ *
+ * Description:
+ *   Back on a view's first screen: the app leaves.
+ ****************************************************************************/
+
+static void list_back(void)
+{
+  back(PHONEAPP_LIST);
+}
+
+static void test_phoneapp_back_leaves(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_back },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 2);
+  assert_int_equal(g_leaves, 1);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_edit
+ *
+ * Description:
+ *   Edit with a change, the app stopped behind (another warm): what was
+ *   typed is saved first, as Back would, then it leaves, its place the
+ *   contact's screen.  With no change, it leaves at once, nothing put.
+ ****************************************************************************/
+
+static void stop(void)
+{
+  g_stop_shows = g_nshows;
+  event(PNUT_UI_EVENT_STOP_TAG);
+}
+
+static uint32_t token_contact(void)
+{
+  FAR const uint8_t *p = g_resume.token.bytes + 4;
+
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+         (uint32_t)p[3] << 24;
+}
+
+static void test_phoneapp_stop_edit(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 450, hide },
+    { 500, stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 6);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.id, 2);
+  assert_string_equal(g_put.first, "Adela");
+  assert_string_equal(g_book[1].first, "Adela");
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 1);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_CONTACT);
+  assert_int_equal(token_contact(), 2);
+}
+
+static void test_phoneapp_stop_unchanged(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 450, hide },
+    { 500, stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 5);
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_leaves, 1);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_new
+ *
+ * Description:
+ *   New contact with a name, the app stopped: saved, and its place the
+ *   new contact's screen, by the id Contacts gave it.
+ ****************************************************************************/
+
+static void test_phoneapp_stop_new(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_new },
+    { 300, type_name },
+    { 450, hide },
+    { 500, stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 5);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.id, 0);
+  assert_string_equal(g_put.first, "Ola");
+  assert_int_equal(g_nbook, 4);
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 1);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_CONTACT);
+  assert_int_equal(g_resume.token.bytes[3], PHONEAPP_LIST);
+  assert_int_equal(token_contact(), 4);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_fails
+ *
+ * Description:
+ *   Saving refused as the app is stopped: it leaves all the same, its
+ *   place the contact's screen; nothing shown.
+ ****************************************************************************/
+
+static void test_phoneapp_stop_fails(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 450, hide },
+    { 500, stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  g_put_fail = PNUT_CONTACTS_ERROR_CODE_STORE;
+  g_put_status = PNUT_STATUS_UNAVAILABLE;
+  run(steps, 6);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 1);
+  assert_int_equal(g_nshows, g_stop_shows);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_CONTACT);
+  assert_int_equal(token_contact(), 2);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_saving
+ *
+ * Description:
+ *   Back (saving) and Stop at once: one Put, then one Leave.
+ ****************************************************************************/
+
+static void back_stop(void)
+{
+  back(PHONEAPP_EDIT);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  event(PNUT_UI_EVENT_STOP_TAG);
+}
+
+static void test_phoneapp_stop_saving(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 400, type_first },
+    { 500, back_stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 5);
+  assert_int_equal(g_puts, 1);
+  assert_string_equal(g_book[1].first, "Adela");
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 1);
+  assert_int_equal(token_contact(), 2);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_changed
+ *
+ * Description:
+ *   Saving as the app is stopped refused CHANGED (changed elsewhere): its
+ *   revision read again, saved over it once, then the app leaves.
+ ****************************************************************************/
+
+static void test_phoneapp_stop_changed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 300, edit_it },
+    { 350, changed_elsewhere },
+    { 400, type_first },
+    { 450, hide },
+    { 500, stop },
+    { 1000, NULL },
+  };
+
+  three_contacts();
+  run(steps, 7);
+  assert_int_equal(g_puts, 2);
+  assert_int_equal(g_put.revision, 1500);
+  assert_string_equal(g_book[1].first, "Adela");
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 2);
+  assert_int_equal(g_nshows, g_stop_shows);
+  assert_int_equal(token_contact(), 2);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_stop_add
+ *
+ * Description:
+ *   Add to contacts with nothing typed, the app stopped behind: nothing
+ *   saved, it leaves at once showing nothing, its place Recent.
+ ****************************************************************************/
+
+static void test_phoneapp_stop_add(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, add_recent },
+    { 300, hide },
+    { 400, stop },
+    { 900, NULL },
+  };
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "dial");
+  run(steps, 4);
+  assert_int_equal(g_puts, 0);
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_nshows, g_stop_shows);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_RECENT);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test(test_phoneapp_words),
+    cmocka_unit_test_setup_teardown(test_phoneapp_contacts, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_dial_tile, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_empty, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_contact, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_no_number, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_delete, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_favourite, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_edit_whole, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_new, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_new_nothing, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_discard, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_kinds, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_put_changed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_put_fails, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_recent, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_recent_open, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_recent_middle, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_number, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_add_back, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_add_back_number, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_forget, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_views, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_resumed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_resumed_other, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_warm_view, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_warm_same, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_warm_editing, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_notified, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_changed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_back_leaves, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_edit, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_unchanged, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_new, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_fails, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_saving, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_changed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_stop_add, setup,
+                                    teardown),
+  };
+
+  return cmocka_run_group_tests_name("phoneapp", tests, NULL, NULL);
+}

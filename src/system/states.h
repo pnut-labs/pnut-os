@@ -36,10 +36,12 @@
 
 #define STATES_SERVICE    "services"
 
-/* NxInit's names, without their NUL, and its lines (control.h) */
+/* NxInit's names, without their NUL (NXINIT_SERVICE_NAME_MAX less one), and
+ * its lines (NXINIT_CONTROL_LINE_MAX, in its control.h)
+ */
 
-#define STATES_NAME_MAX   31
-#define STATES_LINE_MAX   80
+#define STATES_NAME_MAX   63
+#define STATES_LINE_MAX   128
 
 /* Commands sent to NxInit and not answered yet; pids NxInit said are no
  * service's, remembered so as not to ask again
@@ -118,7 +120,40 @@ struct states_service_s
   char name[STATES_NAME_MAX + 1];
   uint8_t state;                  /* pnut_service_state_state_t */
   bool seen;                      /* In the list being read */
+
+  /* Changed by Who, not yet published: NxInit's next line about the
+   * service publishes it, though that line is the same.  A start held on
+   * a whole watch waits for the line with its task: one with another
+   * task, or none, is older, and is published unless it is the same as
+   * the last NxInit showed
+   */
+
+  bool held;
+
+  /* A start held when a whole watch was lost: NxInit's lines from then on
+   * are newer than what Who found, which is published before one that
+   * has the service stopped, restarting or with another task, and before
+   * a whole list that does not name it
+   */
+
+  bool early;
   pid_t pid;                      /* 0 when not running */
+
+  /* While held: the state and task NxInit showed last, as the table had
+   * them when Who changed it, then as each older line published has them
+   */
+
+  uint8_t shown;                  /* pnut_service_state_state_t */
+  pid_t shown_pid;
+
+  /* The state and task the services topic carried last about the
+   * service, once it has: not the table, which may hold what Who found,
+   * unpublished, or what the first list showed, never published
+   */
+
+  bool told;
+  uint8_t told_state;             /* pnut_service_state_state_t */
+  pid_t told_pid;
 };
 
 enum states_command_e

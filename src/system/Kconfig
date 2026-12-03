@@ -150,6 +150,15 @@ config PNUT_LOG_BATCH
 		takes a copy of the whole RAM log too, until the crash report is
 		written.
 
+config PNUT_NOTIFICATIONS_DIR
+	string "Where the notifications are kept"
+	default "/tmp/notifications"
+	---help---
+		The notifications posted, one file each, the history of the
+		dismissed ones and the next ids (RFC 0020):
+		/var/lib/notifications on a device with a file system in flash
+		there (RFC 0010).  In /tmp, they are lost at a restart.
+
 config PNUT_SETTINGS_DIR
 	string "Where the settings' files are"
 	default "/tmp/settings"
@@ -166,38 +175,42 @@ config PNUT_SETTINGS_DEFAULTS
 		(RFC 0025): the build writes it from configs/<target>/defaults.toml.
 		Empty for none.
 
+config PNUT_SETTINGS_CONNS
+	int "Connections Settings accepts at once"
+	default 16
+	range 1 255
+	---help---
+		Every program holds one for all its settings (its modules' log
+		levels at least): eight so far.  The system UI holds one more while
+		a screen of settings is open, and so does each settings command
+		typed in a shell; one over the count is closed as it comes, and
+		its caller finds Settings unavailable.  A connection's buffers
+		(about 12 KB) are taken only while it is open.
+
 config PNUT_SETTINGS_OWNERS
 	int "Owners of settings"
-	default 16
+	default 32
 	range 1 255
 	---help---
 		Every module of a program whose loop has levels on holds an
 		owner, if only for its log level (RFC 0026): six in the system
-		program.  An owner that finds no room is refused, and its
-		program tries again, logging only at debug.
+		program, 19 on the T-Deck Max (2026-11); with 16, Telephony's
+		and Audio's found no room once the system UI's came.  An owner
+		that finds no room is refused, and its program tries again,
+		logging only at debug.  About 50 bytes each.
 
-config PNUT_SETTINGS_MAX
-	int "Settings, all owners' together"
+config PNUT_SETTINGS_PER_OWNER
+	int "Settings in each owner"
 	default 256
-	range 1 65535
+	range 1 256
 	---help---
-		About 240 bytes each, with its key, label, group, unit, range and
-		value.
-
-config PNUT_SETTINGS_TEXTS
-	int "Strings, values and defaults together"
-	default 64
-	range 2 65535
-	---help---
-		About 270 bytes each; a string setting takes two, its value and
-		its default.
-
-config PNUT_SETTINGS_CHOICES
-	int "Choices' names, all settings' together"
-	default 128
-	range 1 65535
-	---help---
-		About 40 bytes each.
+		Each owner (a section of Settings: a service's, an app's) holds
+		up to so many settings, and all of them together have no limit
+		but memory: an owner's settings, strings and choices are taken
+		from the heap as it registers, about 240 bytes a setting and 270
+		a string (two for a string setting, its value and its default).
+		The file buffer is sized for one owner at the limit, every
+		setting a string: about 112 KB at 256.
 
 config PNUT_SETTINGS_SECRETS
 	int "Secrets holding a value, all owners' together"
@@ -258,13 +271,13 @@ config PNUT_POWER_HALT_WAIT
 	int "The wait for the other programs to stop, in ms"
 	default 12000
 	range 1000 60000
-	depends on BOARDCTL_POWEROFF
+	depends on BOARDCTL_POWEROFF || BOARDCTL_RESET
 	---help---
-		Before the device powers off, Power asks NxInit to stop the other
-		programs, so that each finishes what has to end in order: the
-		telephony program powers the modem down (RFC 0030).  Longer than
-		CONFIG_SYSTEM_NXINIT_SERVICE_GENTLE_KILL_TIMEOUT, after which
-		NxInit kills a program that has not stopped.
+		Before the device powers off or restarts, Power asks NxInit to
+		stop the other programs, so that each finishes what has to end in
+		order: the telephony program powers the modem down (RFC 0030).
+		Longer than CONFIG_SYSTEM_NXINIT_SERVICE_GENTLE_KILL_TIMEOUT,
+		after which NxInit kills a program that has not stopped.
 
 config PNUT_TIME_NTP
 	bool "Time asks NTP"
@@ -291,5 +304,22 @@ config PNUT_TIME_TOLERANCE
 		Once the clock has been set from a source, a reading further from
 		it than this, plus the drift since the last reading allows, is
 		held until a reading from another source agrees with it.
+
+config PNUT_TIME_ALARMS
+	string "Time's alarms' file"
+	default "/tmp/alarms"
+	---help---
+		Where Time keeps the apps' alarms (proto/pnut/alarms.proto), 32
+		per app, so that they ring after a restart: on persistent
+		storage, /var/lib/alarms.  Empty keeps them until a restart only.
+
+config PNUT_TIME_ALARMS_MAX
+	int "Time's alarms, every app's together"
+	default 96
+	range 32 1024
+	---help---
+		Each takes about 260 bytes of the system program's memory, and as
+		much of the file at most.  96: Clock's, Calendar's and Reminders'
+		32 each.
 
 endif # PNUT_SYSTEM

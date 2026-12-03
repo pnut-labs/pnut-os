@@ -10,8 +10,10 @@ include $(APPDIR)/Make.defs
 
 # libpnut, built into nuttx-apps' library with the programs
 
-CSRCS  = client.c clock.c conn.c log.c loop.c module.c msg.c pool.c
+CSRCS  = client.c clock.c conn.c language.c log.c loop.c module.c msg.c
+CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
+CSRCS += daynames.c
 
 # The interfaces' generated code (proto/pnut), once for every program that
 # serves or calls them, which needs nanopb; the top-level Makefile

@@ -416,7 +416,7 @@ static void cache_listed(FAR struct pnut_settings_client_s *client,
 {
   FAR struct pnut_settings_cache_s *cache = arg;
   FAR const struct pnut_settings_desc_s *desc;
-  uint64_t touched;
+  uint8_t touched[sizeof(cache->touched)];
   bool first;
   pb_size_t i;
   int j;
@@ -453,7 +453,7 @@ static void cache_listed(FAR struct pnut_settings_client_s *client,
                   cache_store(cache, &desc->decls[j],
                               &out->entries[i].value))
                 {
-                  cache->touched |= (uint64_t)1 << j;
+                  cache->touched[j / 8] |= 1u << (j % 8);
                 }
 
               break;
@@ -483,8 +483,8 @@ static void cache_listed(FAR struct pnut_settings_client_s *client,
   cache->backoff = CACHE_BACKOFF_MIN;
   first          = !cache->ready;
   cache->ready   = true;
-  touched        = cache->touched;
-  cache->touched = 0;
+  memcpy(touched, cache->touched, sizeof(touched));
+  memset(cache->touched, 0, sizeof(cache->touched));
 
   if (cache->changed == NULL)
     {
@@ -506,7 +506,7 @@ static void cache_listed(FAR struct pnut_settings_client_s *client,
           break;
         }
 
-      if ((touched & ((uint64_t)1 << j)) != 0)
+      if ((touched[j / 8] & (1u << (j % 8))) != 0)
         {
           cache->changed(cache, j, cache->arg);
         }
@@ -726,7 +726,7 @@ static void cache_reset(FAR struct pnut_settings_cache_s *cache,
 
   cache->state   = CACHE_IDLE;
   cache->again   = false;
-  cache->touched = 0;
+  memset(cache->touched, 0, sizeof(cache->touched));
 
   if (connected)
     {

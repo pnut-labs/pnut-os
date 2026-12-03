@@ -17,6 +17,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cmocka.h>
@@ -36,6 +38,8 @@
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
+#include "pnut/notifications.pnut.h"
+
 #include "messages.h"
 
 /****************************************************************************
@@ -44,6 +48,22 @@
 
 struct msgt_s;
 typedef void (*msgt_step_t)(FAR struct msgt_s *t);
+
+/* A call to the fake Notifications, as it came */
+
+struct msgt_call_s
+{
+  bool post;                      /* Else a cancel */
+  bool quiet;
+  bool forget;                    /* A cancel's: the history's lines too */
+  char channel[33];
+  char group[65];
+  char title[33];
+  char text[65];
+  int64_t time;
+};
+
+#define MSGT_CALLS 256
 
 struct msgt_s
 {
@@ -87,6 +107,29 @@ struct msgt_s
   int take_end;
   int taken;
   pnut_messages_queued_t items[4];
+
+  /* A fake Notifications: what Messages posted and took back */
+
+  bool notify;
+  bool serving;
+  struct pnut_notifications_server_s nserver;
+  int posts;
+  int cancels;
+  bool last_quiet;
+  pnut_notification_t last_post;
+  char last_cancel[65];
+  struct msgt_call_s calls[MSGT_CALLS];   /* Each, the first ones */
+  int ncalls;
+  bool hold;                      /* Answers held, until let go */
+  struct pnut_request_s held[16];
+  bool held_post[16];
+  int nheld;
+
+  /* A loop of steps: where it is, the conversations and their newest */
+
+  int k;
+  uint64_t rs_convs[24];
+  uint64_t rs_newest[24];
 };
 
 /****************************************************************************
@@ -1209,11 +1252,211 @@ static void msgt_state(FAR struct pnut_messages_client_s *client,
     }
 }
 
+/* Notifications, faked: what Messages posts and takes back, kept */
+
+static void fake_log(FAR struct msgt_s *t, bool post,
+                     FAR const pnut_notification_t *n, bool quiet,
+                     bool forget, FAR const char *group)
+{
+  FAR struct msgt_call_s *c;
+
+  if (t->ncalls == MSGT_CALLS)
+    {
+      return;
+    }
+
+  c = &t->calls[t->ncalls++];
+  memset(c, 0, sizeof(*c));
+  c->post   = post;
+  c->quiet  = quiet;
+  c->forget = forget;
+  strlcpy(c->group, group, sizeof(c->group));
+  if (n != NULL)
+    {
+      strlcpy(c->channel, n->channel, sizeof(c->channel));
+      strlcpy(c->title, n->title, sizeof(c->title));
+      strlcpy(c->text, n->text, sizeof(c->text));
+      c->time = n->time;
+    }
+}
+
+/* The calls about a group, posts or cancels, from the call first on */
+
+static int fake_count(FAR struct msgt_s *t, int first, bool post,
+                      FAR const char *group)
+{
+  int n = 0;
+  int i;
+
+  for (i = first; i < t->ncalls; i++)
+    {
+      n += t->calls[i].post == post &&
+           strcmp(t->calls[i].group, group) == 0;
+    }
+
+  return n;
+}
+
+/* The last call about a group, or NULL */
+
+static FAR const struct msgt_call_s *fake_last(FAR struct msgt_s *t,
+                                               FAR const char *group)
+{
+  int i;
+
+  for (i = t->ncalls - 1; i >= 0; i--)
+    {
+      if (strcmp(t->calls[i].group, group) == 0)
+        {
+          return &t->calls[i];
+        }
+    }
+
+  return NULL;
+}
+
+/* Cancels with forget, from the call first on: of a group, or of any
+ * (NULL)
+ */
+
+static int fake_forgot(FAR struct msgt_s *t, int first,
+                       FAR const char *group)
+{
+  int n = 0;
+  int i;
+
+  for (i = first; i < t->ncalls; i++)
+    {
+      n += !t->calls[i].post && t->calls[i].forget &&
+           (group == NULL || strcmp(t->calls[i].group, group) == 0);
+    }
+
+  return n;
+}
+
+static void fake_post(FAR struct pnut_notifications_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_notifications_post_request_t *in,
+                      FAR void *arg)
+{
+  FAR struct msgt_s *t = arg;
+  pnut_notifications_post_reply_t out;
+
+  t->posts++;
+  t->last_post  = in->notification;
+  t->last_quiet = in->quiet;
+  fake_log(t, true, &in->notification, in->quiet, false,
+           in->notification.group);
+  if (t->hold)
+    {
+      assert_true(t->nheld < 16);
+      t->held[t->nheld]      = *req;
+      t->held_post[t->nheld] = true;
+      t->nheld++;
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  out.id = t->posts;
+  pnut_notifications_post_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void fake_cancel(FAR struct pnut_notifications_server_s *server,
+                        FAR const struct pnut_request_s *req,
+                        FAR const pnut_notifications_cancel_request_t *in,
+                        FAR void *arg)
+{
+  FAR struct msgt_s *t = arg;
+  pnut_notifications_reply_t out;
+
+  t->cancels++;
+  strlcpy(t->last_cancel, in->group, sizeof(t->last_cancel));
+  fake_log(t, false, NULL, false, in->forget, in->group);
+  if (t->hold)
+    {
+      assert_true(t->nheld < 16);
+      t->held[t->nheld]      = *req;
+      t->held_post[t->nheld] = false;
+      t->nheld++;
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  pnut_notifications_cancel_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_notifications_handlers_s g_fake_notifications =
+{
+  fake_post, fake_cancel
+};
+
+/* The answers held, given now, and those after at once */
+
+static void fake_let_go(FAR struct msgt_s *t)
+{
+  pnut_notifications_post_reply_t posted;
+  pnut_notifications_reply_t out;
+  int i;
+
+  t->hold = false;
+  for (i = 0; i < t->nheld; i++)
+    {
+      if (t->held_post[i])
+        {
+          memset(&posted, 0, sizeof(posted));
+          posted.id = i + 1;
+          pnut_notifications_post_reply(&t->nserver, &t->held[i],
+                                        PNUT_STATUS_OK, &posted);
+        }
+      else
+        {
+          memset(&out, 0, sizeof(out));
+          pnut_notifications_cancel_reply(&t->nserver, &t->held[i],
+                                          PNUT_STATUS_OK, &out);
+        }
+    }
+
+  t->nheld = 0;
+}
+
+/* Notifications away and back while Messages runs: its server closed,
+ * then served again, a moment for the client to reach it
+ */
+
+static void nt_away(FAR struct msgt_s *t)
+{
+  pnut_notifications_close(&t->nserver);
+  t->serving = false;
+  t->hold    = false;             /* Answers held go with it */
+  t->nheld   = 0;
+  t->k = t->ncalls;
+  assert_int_equal(pnut_timer_start(t->loop, 300, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static void nt_back(FAR struct msgt_s *t)
+{
+  assert_int_equal(pnut_notifications_serve(t->loop, "notifications", 4,
+                                            &g_fake_notifications, t,
+                                            &t->nserver), 0);
+  t->serving = true;
+  assert_int_equal(pnut_timer_start(t->loop, 1000, 0, msgt_later, t, NULL),
+                   0);
+}
+
 static int msgt_start(FAR struct pnut_module_s *module,
                       FAR struct pnut_loop_s *loop)
 {
   FAR struct msgt_s *t = (FAR struct msgt_s *)
     ((FAR uint8_t *)module - offsetof(struct msgt_s, module));
+
+  if (t->notify)
+    {
+      assert_int_equal(pnut_notifications_serve(loop, "notifications", 4,
+                                                &g_fake_notifications, t,
+                                                &t->nserver), 0);
+      t->serving = true;
+    }
 
   assert_int_equal(pnut_messages_change_subscribe(loop, msgt_change, t,
                                                   &t->changes), 0);
@@ -1234,6 +1477,11 @@ static void msgt_stop(FAR struct pnut_module_s *module,
   pnut_messages_disconnect(&t->client);
   pnut_messages_disconnect(&t->other);
   pnut_messages_change_unsubscribe(&t->changes);
+  if (t->serving)
+    {
+      pnut_notifications_close(&t->nserver);
+      t->serving = false;
+    }
 }
 
 static void msgt_timeout(FAR struct pnut_loop_s *loop,
@@ -1259,6 +1507,7 @@ static int msgt_run(FAR struct msgt_s *t, FAR const msgt_step_t *steps)
   mconfig.limit  = t->limit;
   mconfig.segmax = t->segmax;
   mconfig.retry  = 100;
+  mconfig.notifications = t->notify ? "notifications" : NULL;
   messages_init(&t->messages, &mconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->messages.module), 0);
 
@@ -1297,6 +1546,1804 @@ static void msgt_free(FAR struct msgt_s *t)
 {
   msgt_clean(t->dir);
   free(t);
+}
+
+/****************************************************************************
+ * Name: test_messages_notify
+ *
+ * Description:
+ *   A message delivered: a notification for its conversation, for the
+ *   Messages app, its peer and text, with nothing of either logged; the
+ *   conversation read: taken back.  Restarted with a conversation unread:
+ *   posted again quietly (RFC 0029, RFC 0020).
+ *
+ ****************************************************************************/
+
+static void nt_later_timer(FAR struct pnut_loop_s *loop,
+                             FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  msgt_next(arg);
+}
+
+static void nt_later(FAR struct msgt_s *t)
+{
+  pnut_timer_start(t->loop, 200, 0, nt_later_timer, t, NULL);
+}
+
+static void nt_register(FAR struct msgt_s *t)
+{
+  msgt_register(t, &t->client, "test");
+}
+
+static void nt_deliver(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_deliver(t, &t->client, "+48600100200", "hello there", "k1");
+}
+
+static void nt_delivered(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a      = t->delivered.conversation;
+  t->second = t->delivered.message;
+  nt_later(t);
+}
+
+static void nt_posted(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+  char group[24];
+
+  snprintf(group, sizeof(group), "%llu", (unsigned long long)t->a);
+  assert_int_equal(t->posts, 1);
+  assert_string_equal(t->last_post.app, "org.pnut.messages");
+  assert_string_equal(t->last_post.channel, "new");
+  assert_string_equal(t->last_post.group, group);
+  assert_string_equal(t->last_post.title, "+48600100200");
+  assert_string_equal(t->last_post.text, "hello there");
+  assert_string_equal(t->last_post.main.name, "open");
+  assert_false(t->last_quiet);
+
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->a;
+  in.upto         = t->second;
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void nt_read(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  nt_later(t);
+}
+
+static void nt_cancelled(FAR struct msgt_s *t)
+{
+  char group[24];
+
+  snprintf(group, sizeof(group), "%llu", (unsigned long long)t->a);
+  assert_int_equal(fake_count(t, 0, false, group), 1);
+  assert_false(fake_last(t, group)->post);
+  assert_int_equal(fake_forgot(t, 0, NULL), 0);   /* Read: history kept */
+  msgt_next(t);
+}
+
+static const msgt_step_t g_notify[] =
+{
+  nt_register, nt_deliver, nt_delivered, nt_posted, nt_read, nt_cancelled,
+  NULL
+};
+
+static void nt_unread(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_deliver(t, &t->client, "+48600100200", "still unread", "k2");
+}
+
+static void nt_end(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_notify_unread[] =
+{
+  nt_register, nt_unread, nt_end, NULL
+};
+
+static void nt_wait(FAR struct msgt_s *t)
+{
+  nt_later(t);
+}
+
+static void nt_list(FAR struct msgt_s *t)
+{
+  msgt_convs(t);
+}
+
+/* Posted again quietly, with its conversation's newest message's time
+ * (D11)
+ */
+
+static void nt_reposted(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->posts, 1);
+  assert_string_equal(t->last_post.text, "still unread");
+  assert_true(t->last_quiet);
+  assert_true(t->convs.conversations[0].stored > 0);
+  assert_int_equal(t->last_post.time, t->convs.conversations[0].stored);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_notify_again[] =
+{
+  nt_wait, nt_list, nt_reposted, NULL
+};
+
+/* test_messages_notify_resync: Notifications back after conversations
+ * were read while it was away: the unread one posted again quietly, every
+ * read one taken back, more than a client's calls in flight at once
+ */
+
+#define RS_CONVS  12
+
+static void rs_deliver(FAR struct msgt_s *t)
+{
+  char peer[16];
+
+  if (t->k > 0)
+    {
+      assert_int_equal(t->status, PNUT_STATUS_OK);
+      t->rs_convs[t->k - 1]  = t->delivered.conversation;
+      t->rs_newest[t->k - 1] = t->delivered.message;
+    }
+
+  if (t->k == RS_CONVS)
+    {
+      t->k = 0;
+      msgt_next(t);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "+4860010%04d", t->k);
+  t->step--;                              /* This step again, next */
+  msgt_deliver(t, &t->client, peer, "hi", peer);
+  t->k++;
+}
+
+static void rs_read(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  if (t->k > 0)
+    {
+      assert_int_equal(t->status, PNUT_STATUS_OK);
+    }
+
+  if (t->k == RS_CONVS - 1)               /* The last one stays unread */
+    {
+      msgt_next(t);
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->rs_convs[t->k];
+  in.upto         = t->rs_newest[t->k];
+  t->step--;
+  t->k++;
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static const msgt_step_t g_resync_away[] =
+{
+  nt_register, rs_deliver, rs_read, NULL
+};
+
+static const msgt_step_t g_resync_unread[] =
+{
+  nt_register, rs_deliver, NULL
+};
+
+static void rs_synced(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->posts, 1);
+  assert_true(t->last_quiet);
+  assert_int_equal(t->cancels - fake_count(t, 0, false, "full"),
+                   RS_CONVS - 1);
+  assert_int_equal(fake_forgot(t, 0, NULL), 0);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_resync_back[] =
+{
+  nt_wait, rs_synced, NULL
+};
+
+static void test_messages_notify_resync(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_away), 0);
+  t->notify  = true;
+  t->posts   = 0;
+  t->cancels = 0;
+  assert_int_equal(msgt_run(t, g_resync_back), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_busy: Notifications back with twelve unread
+ * conversations, its answers slow: the re-sync goes through them the
+ * oldest first (the newest is listed first, its time each one's own),
+ * eight calls out; a message delivered meanwhile is posted with its
+ * alert once a call comes back, and a conversation deleted meanwhile,
+ * one the re-sync went through, makes it miss none
+ */
+
+static void sy_wait(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  nt_later(t);
+}
+
+/* The conversations' calls (the store's "full" taken back aside), in
+ * the order sent
+ */
+
+static void sy_order(FAR struct msgt_s *t)
+{
+  char group[24];
+  int n = 0;
+  int i;
+
+  assert_int_equal(t->nheld, 8);
+  for (i = 0; i < t->ncalls; i++)
+    {
+      if (strcmp(t->calls[i].group, "full") == 0)
+        {
+          continue;
+        }
+
+      if (n == 0)
+        {
+          t->a = strtoull(t->calls[i].group, NULL, 10);
+        }
+
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[n++]);
+      assert_true(t->calls[i].post);
+      assert_true(t->calls[i].quiet);
+      assert_string_equal(t->calls[i].group, group);
+    }
+
+  assert_true(n >= 7);
+  t->k = t->ncalls;
+  msgt_deliver(t, &t->client, "+48600999999", "while busy", "busy");
+}
+
+/* A message delivered, then the conversation the re-sync went through
+ * first deleted
+ */
+
+static void sy_delivered(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->b = t->delivered.conversation;
+  msgt_delete(t, t->a, 0);
+}
+
+static void sy_deleted(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  fake_let_go(t);
+  assert_int_equal(pnut_timer_start(t->loop, 500, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static void sy_check(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[24];
+  int loud = 0;
+  int i;
+
+  snprintf(group, sizeof(group), "%llu", (unsigned long long)t->b);
+  for (i = t->k; i < t->ncalls; i++)
+    {
+      loud += t->calls[i].post && !t->calls[i].quiet &&
+              strcmp(t->calls[i].group, group) == 0;
+    }
+
+  assert_int_equal(loud, 1);
+
+  for (i = 0; i < RS_CONVS; i++)
+    {
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[i]);
+      c = fake_last(t, group);
+      assert_non_null(c);
+      if (t->rs_convs[i] == t->a)
+        {
+          assert_false(c->post);
+        }
+      else
+        {
+          assert_true(fake_count(t, 0, true, group) >= 1);
+        }
+    }
+
+  msgt_next(t);
+}
+
+static const msgt_step_t g_busy_back[] =
+{
+  nt_register, sy_wait, sy_order, sy_delivered, sy_deleted, sy_check, NULL
+};
+
+/* Notifications going away while a delivery's call waits for room: back,
+ * its conversation is posted again quietly, as every other (A26)
+ */
+
+static void bw_deliver(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->nheld, 8);
+  msgt_deliver(t, &t->client, "+48600999999", "while busy", "busy");
+}
+
+static void bw_delivered(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->b = t->delivered.conversation;
+  msgt_next(t);
+}
+
+static void bw_check(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[24];
+
+  snprintf(group, sizeof(group), "%llu", (unsigned long long)t->b);
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_int_equal(fake_count(t, t->k, true, group), 1);
+  assert_true(c->post);
+  assert_true(c->quiet);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_busy_away[] =
+{
+  nt_register, sy_wait, bw_deliver, bw_delivered, nt_away, nt_back,
+  bw_check, NULL
+};
+
+static void test_messages_notify_busy_away(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_busy_away), 0);
+  msgt_free(t);
+}
+
+static void test_messages_notify_busy(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_busy_back), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_away: Notifications away and back while Messages
+ * runs (A26): of three conversations unread, one read and one deleted
+ * meanwhile; back, the unread one posted again quietly, the read one
+ * taken back (its history kept), the deleted one taken back with its
+ * "Couldn't send" (D10), their history lines too (R2)
+ */
+
+static void aw_deliver(FAR struct msgt_s *t)
+{
+  char peer[16];
+
+  if (t->k > 0)
+    {
+      assert_int_equal(t->status, PNUT_STATUS_OK);
+      t->rs_convs[t->k - 1]  = t->delivered.conversation;
+      t->rs_newest[t->k - 1] = t->delivered.message;
+    }
+
+  if (t->k == 3)
+    {
+      t->k = 0;
+      nt_later(t);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "+4860020%04d", t->k);
+  t->step--;
+  msgt_deliver(t, &t->client, peer, "hi", peer);
+  t->k++;
+}
+
+static void aw_read(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  assert_int_equal(fake_count(t, 0, true, "full"), 0);
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->rs_convs[1];
+  in.upto         = t->rs_newest[1];
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void aw_delete(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_delete(t, t->rs_convs[2], 0);
+}
+
+static void aw_deleted(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->ncalls, t->k);      /* Nothing told while away */
+  msgt_next(t);
+}
+
+static void aw_check(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[0]);
+  c = fake_last(t, group);
+  assert_int_equal(fake_count(t, t->k, true, group), 1);
+  assert_true(c->post);
+  assert_true(c->quiet);
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[1]);
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  assert_false(fake_last(t, group)->forget);      /* Read */
+
+  /* Deleted: both taken back with their history lines */
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[2]);
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  assert_int_equal(fake_forgot(t, t->k, group), 1);
+  snprintf(group, sizeof(group), "failed-%llu",
+           (unsigned long long)t->rs_convs[2]);
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  assert_int_equal(fake_forgot(t, t->k, group), 1);
+  assert_int_equal(fake_forgot(t, t->k, NULL), 2);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_away[] =
+{
+  nt_register, aw_deliver, nt_away, aw_read, aw_delete, aw_deleted,
+  nt_back, aw_check, NULL
+};
+
+static void test_messages_notify_away(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_away), 0);
+  msgt_free(t);
+}
+
+static void test_messages_notify(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  char path[96];
+  char log[4096];
+  ssize_t n;
+  int saved;
+  int fd;
+
+  /* What is logged: neither the text nor the number */
+
+  snprintf(path, sizeof(path), "%s.log", t->dir);
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  assert_true(fd >= 0);
+  fflush(stderr);
+  saved = dup(2);
+  dup2(fd, 2);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_notify), 0);
+
+  fflush(stderr);
+  dup2(saved, 2);
+  close(saved);
+  close(fd);
+  fd = open(path, O_RDONLY);
+  n  = read(fd, log, sizeof(log) - 1);
+  close(fd);
+  unlink(path);
+  log[n > 0 ? n : 0] = '\0';
+  assert_null(strstr(log, "hello there"));
+  assert_null(strstr(log, "600100200"));
+
+  /* Unread at a restart: posted again, quietly */
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_notify_unread), 0);
+  t->notify = true;
+  t->posts  = 0;
+  assert_int_equal(msgt_run(t, g_notify_again), 0);
+  msgt_free(t);
+}
+
+/****************************************************************************
+ * Name: test_messages_notify_full
+ *
+ * Description:
+ *   The store full: "A message could not be kept", once, with an alert;
+ *   Notifications back while it is still full: posted again quietly; room
+ *   made: taken back; full again later: posted again.  Started again
+ *   still full: posted again quietly, not taken back.  Room made while
+ *   Notifications was away, and Messages started again: taken back as
+ *   Notifications is reached, which may have kept it (D10).
+ *
+ ****************************************************************************/
+
+static void nf_loud(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_int_equal(fake_count(t, t->k, true, "full"), 1);
+  assert_non_null(c);
+  assert_true(c->post);
+  assert_false(c->quiet);
+  assert_string_equal(c->channel, "full");
+  assert_string_equal(c->title, "Messages");
+  assert_string_equal(c->text, "A message could not be kept");
+  msgt_next(t);
+}
+
+static void nf_quiet(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_int_equal(fake_count(t, t->k, true, "full"), 1);
+  assert_true(c->post);
+  assert_true(c->quiet);
+  msgt_next(t);
+}
+
+static void nf_room(FAR struct msgt_s *t)
+{
+  t->second++;
+  msgt_delete(t, 1, t->second);
+}
+
+static void nf_room_more(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  if (t->second < 6)
+    {
+      t->step -= 2;               /* nf_room again */
+    }
+
+  msgt_wait(t);
+}
+
+static void nf_taken(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_false(t->change.full);
+  assert_false(c->post);
+  assert_false(c->forget);
+  t->k = t->ncalls;
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfull[] =
+{
+  full_send, full_end, full_told, nf_loud, nt_away, nt_back, nf_quiet,
+  nf_room, nf_room_more, nf_taken, full_send, full_end, full_told, nf_loud,
+  NULL
+};
+
+/* Started again still full, found full as room cannot be made: told
+ * again quietly (it may be kept from before, or dismissed), never taken
+ * back first
+ */
+
+static void nf_none(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_non_null(c);
+  assert_int_equal(fake_count(t, 0, false, "full"), 0);
+  assert_int_equal(fake_count(t, 0, true, "full"), 1);
+  assert_true(c->quiet);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfull_still[] =
+{
+  nt_wait, nf_none, NULL
+};
+
+/* Room made while Notifications is away: the conversation deleted */
+
+static void nf_clear(FAR struct msgt_s *t)
+{
+  msgt_delete(t, 1, 0);
+}
+
+static void nf_cleared(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_wait(t);
+}
+
+static void nf_unfull(FAR struct msgt_s *t)
+{
+  assert_false(t->change.full);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfull_away[] =
+{
+  nf_clear, nf_cleared, nf_unfull, NULL
+};
+
+static void nf_taken_start(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_non_null(c);
+  assert_false(c->post);
+  assert_false(c->forget);
+  assert_int_equal(fake_count(t, 0, true, "full"), 0);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfull_back[] =
+{
+  nt_wait, nf_taken_start, NULL
+};
+
+static void test_messages_notify_full(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(600, 300);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_nfull), 0);
+
+  t->ncalls = 0;
+  assert_int_equal(msgt_run(t, g_nfull_still), 0);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_nfull_away), 0);
+
+  t->notify = true;
+  t->ncalls = 0;
+  assert_int_equal(msgt_run(t, g_nfull_back), 0);
+  msgt_free(t);
+}
+
+/****************************************************************************
+ * Name: test_messages_notify_failed
+ *
+ * Description:
+ *   A message that could not be sent: "Couldn't send", with an alert, its
+ *   title the peer, opening the conversation; taken back when the
+ *   conversation is opened (marked read), when a message is sent into it
+ *   again, and, with the conversation's own, when it is deleted (D10); only
+ *   then are its history lines taken too (R2).
+ *
+ ****************************************************************************/
+
+static void nfl_failed_group(FAR struct msgt_s *t, FAR char *group,
+                             size_t size)
+{
+  snprintf(group, size, "failed-%llu", (unsigned long long)t->a);
+}
+
+static void nfl_reg(FAR struct msgt_s *t)
+{
+  t->take_open = -1;
+  t->take_end  = -1;
+  msgt_register(t, &t->client, "sms");
+}
+
+static void nfl_send(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_send(t, "+7", "first");
+}
+
+static void nfl_take(FAR struct msgt_s *t)
+{
+  pnut_messages_take_request_t in;
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  memset(&in, 0, sizeof(in));
+  t->waits = 1;
+  assert_int_equal(pnut_messages_take(&t->client, &in, 1, 0,
+                                      msgt_take_opened, msgt_taken, t,
+                                      &t->sno), 0);
+}
+
+/* The item taken last: reported failed */
+
+static void nfl_fail(FAR struct msgt_s *t)
+{
+  t->a = t->items[(t->taken - 1) % 4].conversation;
+  msgt_report(t, &t->client, t->items[(t->taken - 1) % 4].message,
+              PNUT_MESSAGES_MESSAGE_STATUS_FAILED, "no network");
+}
+
+static void nfl_reported(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_wait(t);
+}
+
+static void nfl_posted(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+  uint64_t conv = 0;
+  int i;
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_true(c->post);
+  assert_false(c->quiet);
+  assert_string_equal(c->channel, "failed");
+  assert_string_equal(c->title, "+7");
+  assert_string_equal(c->text, "Couldn\xe2\x80\x99t send");
+  assert_string_equal(t->last_post.main.name, "open");
+  for (i = 0; i < 8; i++)
+    {
+      conv |= (uint64_t)t->last_post.main.data.bytes[i] << (8 * i);
+    }
+
+  assert_int_equal(conv, t->a);
+  msgt_next(t);
+}
+
+/* Opened: the app marks the conversation read, nothing unread in it */
+
+static void nfl_open(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->a;
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void nfl_taken(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_false(c->post);
+  assert_false(c->forget);        /* Opened, sent again: history kept */
+  msgt_next(t);
+}
+
+/* Another failed, the Take's credit given: then one sent again */
+
+static void nfl_second(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->waits = 2;
+  assert_int_equal(pnut_messages_take_credit(&t->client, t->sno, 1), 0);
+  msgt_send(t, "+7", "second");
+}
+
+static void nfl_again(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_send(t, "+7", "third");
+}
+
+/* The third failed too: the conversation deleted */
+
+static void nfl_third(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->waits = 1;
+  assert_int_equal(pnut_messages_take_credit(&t->client, t->sno, 1), 0);
+}
+
+static void nfl_delete(FAR struct msgt_s *t)
+{
+  msgt_delete(t, t->a, 0);
+}
+
+static void nfl_gone(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_false(c->post);
+  assert_true(c->forget);         /* Deleted: its history lines go too */
+  snprintf(group, sizeof(group), "%llu", (unsigned long long)t->a);
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_false(c->post);
+  assert_true(c->forget);
+  assert_int_equal(fake_forgot(t, 0, NULL), 2);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfailed[] =
+{
+  nfl_reg, nfl_send, nfl_take, nfl_fail, nfl_reported, nfl_posted,
+  nfl_open, nfl_reported, nfl_taken,
+  nfl_second, nfl_fail, nfl_reported, nfl_posted, nfl_again, nfl_reported,
+  nfl_taken,
+  nfl_third, nfl_fail, nfl_reported, nfl_posted, nfl_delete, nfl_reported,
+  nfl_gone, NULL
+};
+
+static void test_messages_notify_failed(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_nfailed), 0);
+  msgt_free(t);
+}
+
+/****************************************************************************
+ * Name: test_messages_notify_unreadable
+ *
+ * Description:
+ *   A queued message that cannot be read back as its transport takes it
+ *   (its record damaged): failed, and "Couldn't send" posted for it as
+ *   for one its transport reported failed.
+ *
+ ****************************************************************************/
+
+static void ur_send(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  msgt_send(t, "+7", "queued, then damaged");
+}
+
+/* Its record's last byte (its check's) changed on flash; then taken */
+
+static void ur_break(FAR struct msgt_s *t)
+{
+  pnut_messages_take_request_t in;
+  char path[160];
+  uint8_t b;
+  off_t end;
+  int fd;
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a = t->sent.conversation;
+  snprintf(path, sizeof(path), "%s/%016llx-%08x.log", t->store,
+           (unsigned long long)t->a, 1);
+  fd = open(path, O_RDWR);
+  assert_true(fd >= 0);
+  end = lseek(fd, -1, SEEK_END);
+  assert_true(end > 0);
+  assert_int_equal(read(fd, &b, 1), 1);
+  b ^= 0xff;
+  assert_int_equal(pwrite(fd, &b, 1, end), 1);
+  close(fd);
+
+  memset(&in, 0, sizeof(in));
+  assert_int_equal(pnut_messages_take(&t->client, &in, 1, 0,
+                                      msgt_take_opened, msgt_taken, t,
+                                      &t->sno), 0);
+  assert_int_equal(pnut_timer_start(t->loop, 500, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static void ur_failed(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  assert_int_equal(t->taken, 0);
+  snprintf(group, sizeof(group), "failed-%llu", (unsigned long long)t->a);
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_true(c->post);
+  assert_false(c->quiet);
+  assert_string_equal(c->channel, "failed");
+  assert_string_equal(c->title, "+7");
+  msgt_next(t);
+}
+
+static const msgt_step_t g_unreadable[] =
+{
+  nfl_reg, ur_send, ur_break, ur_failed, NULL
+};
+
+/* test_messages_notify_busy_failed: while the re-sync's calls are out, a
+ * message sent, failed, then its conversation opened: its calls wait,
+ * and go in that order; "Couldn't send" is taken back at the end.  One
+ * failed while they are out, not opened: posted once there is room, its
+ * alert kept by the wait.
+ */
+
+static void bf_reg(FAR struct msgt_s *t)
+{
+  t->take_open = -1;
+  t->take_end  = -1;
+  msgt_register(t, &t->client, "sms");
+}
+
+static void bf_send(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->nheld, 8);
+  msgt_send(t, "+7", "while busy");
+}
+
+static void bf_let_go(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  fake_let_go(t);
+  assert_int_equal(pnut_timer_start(t->loop, 500, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static const msgt_step_t g_busy_failed[] =
+{
+  bf_reg, sy_wait, bf_send, nfl_take, nfl_fail, nfl_open, bf_let_go,
+  nfl_taken, NULL
+};
+
+static void bf_loud(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_int_equal(fake_count(t, 0, true, group), 1);
+  assert_true(c->post);
+  assert_false(c->quiet);
+  assert_string_equal(c->channel, "failed");
+  msgt_next(t);
+}
+
+static const msgt_step_t g_busy_failed_loud[] =
+{
+  bf_reg, sy_wait, bf_send, nfl_take, nfl_fail, bf_let_go, bf_loud, NULL
+};
+
+static void test_messages_notify_busy_failed(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_busy_failed), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_busy_failed_loud), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_full_busy: started again over its limit with
+ * twelve conversations unread, which may not go to make room: found full
+ * while the re-sync's calls are out, "A message could not be kept" waits
+ * with the other calls and is posted, quietly, once there is room (its
+ * answers held, or given at once); room made by a deletion while the
+ * calls are out: taken back once there is room, the post waiting for it
+ * no longer sent.  Started within its limit, found full by a send while
+ * the calls are out: posted once there is room, its alert kept by the
+ * wait.
+ */
+
+static void fb_posted(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_true(t->change.full);
+  assert_non_null(c);
+  assert_int_equal(fake_count(t, 0, true, "full"), 1);
+  assert_int_equal(fake_count(t, 0, false, "full"), 0);
+  assert_true(c->post);
+  assert_true(c->quiet);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_full_busy[] =
+{
+  nt_register, sy_wait, bf_let_go, fb_posted, NULL
+};
+
+static const msgt_step_t g_full_busy_now[] =
+{
+  nt_register, sy_wait, fb_posted, NULL
+};
+
+/* The oldest conversation deleted while the re-sync's calls are out */
+
+static void fb_delete(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->nheld, 8);
+  msgt_delete(t, t->rs_convs[0], 0);
+}
+
+static void fb_taken(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_false(t->change.full);
+  assert_non_null(c);
+  assert_false(c->post);
+  assert_int_equal(fake_count(t, 0, false, "full"), 1);
+  assert_int_equal(fake_count(t, 0, true, "full"), 0);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_full_busy_room[] =
+{
+  nt_register, sy_wait, fb_delete, bf_let_go, fb_taken, NULL
+};
+
+/* Found full while the calls are out: their answers given */
+
+static void fb_let_go(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->nheld, 8);
+  fake_let_go(t);
+  assert_int_equal(pnut_timer_start(t->loop, 500, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static const msgt_step_t g_full_busy_loud[] =
+{
+  nt_register, sy_wait, full_send, full_end, full_told, fb_let_go, nf_loud,
+  NULL
+};
+
+static void test_messages_notify_full_busy(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+
+  /* 852 bytes: over 800, within it once one conversation goes */
+
+  t->limit  = 800;
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_full_busy), 0);
+
+  t->ncalls = 0;
+  t->hold   = false;
+  assert_int_equal(msgt_run(t, g_full_busy_now), 0);
+
+  t->ncalls = 0;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_full_busy_room), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->limit  = 1000;
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_full_busy_loud), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_failed_away: a message that fails while
+ * Notifications is away: nothing told then; once it is back, "Couldn't
+ * send" is posted, quietly (R8).  One that failed while every call was
+ * out, its post waiting for room with an alert, and Notifications went
+ * away: posted quietly once it is back, as every other (A26).  One that
+ * failed while away, its conversation opened, or sent into again, before
+ * Notifications is back: never posted, only taken back (R9, R10).
+ */
+
+static void fa_none(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->ncalls, t->k);      /* Nothing told while away */
+  msgt_next(t);
+}
+
+static void fa_quiet(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  assert_int_equal(fake_count(t, t->k, true, group), 1);
+  assert_true(c->post);
+  assert_true(c->quiet);
+  assert_string_equal(c->channel, "failed");
+  assert_string_equal(c->title, "+7");
+  assert_string_equal(c->text, "Couldn\xe2\x80\x99t send");
+  msgt_next(t);
+}
+
+static const msgt_step_t g_failed_away[] =
+{
+  nfl_reg, nfl_send, nfl_take, nt_away, nfl_fail, nfl_reported, fa_none,
+  nt_back, fa_quiet, NULL
+};
+
+static const msgt_step_t g_failed_busy_away[] =
+{
+  bf_reg, sy_wait, bf_send, nfl_take, nfl_fail, nfl_reported, nt_away,
+  nt_back, fa_quiet, NULL
+};
+
+/* Taken back before Notifications is back: never posted, only taken
+ * back, its history kept (R9, R10)
+ */
+
+static void fa_not_posted(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  assert_int_equal(fake_count(t, t->k, true, group), 0);
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  c = fake_last(t, group);
+  assert_false(c->post);
+  assert_false(c->forget);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_failed_away_opened[] =
+{
+  nfl_reg, nfl_send, nfl_take, nt_away, nfl_fail, nfl_reported, fa_none,
+  nfl_open, nfl_reported, fa_none, nt_back, fa_not_posted, NULL
+};
+
+static const msgt_step_t g_failed_away_sent[] =
+{
+  nfl_reg, nfl_send, nfl_take, nt_away, nfl_fail, nfl_reported, fa_none,
+  nfl_again, nfl_reported, fa_none, nt_back, fa_not_posted, NULL
+};
+
+/* Posted late, it carries the time the send failed, not the time it is
+ * posted, so that Notifications places it by that time (R51, R6): more
+ * than a second between the failure and Notifications back
+ */
+
+static int64_t g_failed_from;           /* Around the failure, s */
+static int64_t g_failed_to;
+static int g_failed_tries;
+
+static void fa_fail_timed(FAR struct msgt_s *t)
+{
+  g_failed_tries = 0;
+  g_failed_from  = (int64_t)time(NULL);
+  nfl_fail(t);
+}
+
+static void fa_failed(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  g_failed_to = (int64_t)time(NULL);
+  assert_int_equal(t->ncalls, t->k);      /* Nothing told while away */
+  assert_int_equal(pnut_timer_start(t->loop, 1200, 0, msgt_later, t,
+                                    NULL), 0);
+}
+
+static void fa_quiet_timed(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  c = fake_last(t, group);
+  assert_non_null(c);
+  if (!c->post && g_failed_tries++ < 20)
+    {
+      /* Messages' connection back after its retry: looked at again */
+
+      t->step--;
+      assert_int_equal(pnut_timer_start(t->loop, 200, 0, msgt_later, t,
+                                        NULL), 0);
+      return;
+    }
+
+  assert_true(c->post);
+  assert_true(c->quiet);
+  assert_true(c->time >= g_failed_from);
+  assert_true(c->time <= g_failed_to);
+  assert_true(c->time < (int64_t)time(NULL));
+  msgt_next(t);
+}
+
+static const msgt_step_t g_failed_away_time[] =
+{
+  nfl_reg, nfl_send, nfl_take, nt_away, fa_fail_timed, fa_failed, nt_back,
+  fa_quiet_timed, NULL
+};
+
+static void test_messages_notify_failed_away(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_away), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_away_opened), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_away_sent), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_away_time), 0);
+  msgt_free(t);
+
+  t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_failed_busy_away), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_resync_cap: Notifications reached with twenty
+ * conversations unread: only the newest are posted again, oldest first,
+ * as many as Notifications keeps of an app (16) less the notices
+ * Messages has up (R7, R20); the older ones get no call.  None up: 16.
+ * The store over its limit, its full up: 15.  A "Couldn't send" up,
+ * Notifications away and back: 15; taken back, away and back again: 16.
+ * The oldest read while Notifications is away: taken back all the same.
+ */
+
+#define CP_CONVS  20
+
+static void cp_deliver(FAR struct msgt_s *t)
+{
+  char peer[16];
+
+  if (t->k > 0)
+    {
+      assert_int_equal(t->status, PNUT_STATUS_OK);
+      t->rs_convs[t->k - 1]  = t->delivered.conversation;
+      t->rs_newest[t->k - 1] = t->delivered.message;
+    }
+
+  if (t->k == CP_CONVS)
+    {
+      t->k = 0;
+      msgt_next(t);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "+4860030%04d", t->k);
+  t->step--;                              /* This step again, next */
+  msgt_deliver(t, &t->client, peer, "hi", peer);
+  t->k++;
+}
+
+static const msgt_step_t g_cap_unread[] =
+{
+  nt_register, cp_deliver, NULL
+};
+
+/* The conversations' posts from the call first on: the newest n, in
+ * the order delivered (the oldest first); no call for the older ones
+ * from the one older on
+ */
+
+static void cp_check_from(FAR struct msgt_s *t, int first, int n,
+                          int older)
+{
+  char group[24];
+  int posted = 0;
+  int i;
+
+  for (i = first; i < t->ncalls; i++)
+    {
+      if (!t->calls[i].post || strcmp(t->calls[i].group, "full") == 0 ||
+          strncmp(t->calls[i].group, "failed-", 7) == 0)
+        {
+          continue;
+        }
+
+      assert_true(posted < n);
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[CP_CONVS - n + posted]);
+      assert_string_equal(t->calls[i].group, group);
+      assert_true(t->calls[i].quiet);
+      posted++;
+    }
+
+  assert_int_equal(posted, n);
+  for (i = older; i < CP_CONVS - n; i++)
+    {
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[i]);
+      assert_int_equal(fake_count(t, first, true, group), 0);
+      assert_int_equal(fake_count(t, first, false, group), 0);
+    }
+}
+
+static void cp_check(FAR struct msgt_s *t, int first, int n)
+{
+  cp_check_from(t, first, n, 0);
+}
+
+static void cp_none_up(FAR struct msgt_s *t)
+{
+  cp_check(t, 0, 16);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_cap_none[] =
+{
+  nt_wait, cp_none_up, NULL
+};
+
+static void cp_full_up(FAR struct msgt_s *t)
+{
+  assert_true(t->change.full);
+  assert_int_equal(fake_count(t, 0, true, "full"), 1);
+  cp_check(t, 0, 15);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_cap_full[] =
+{
+  nt_wait, cp_full_up, NULL
+};
+
+static void cp_failed_up(FAR struct msgt_s *t)
+{
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  assert_int_equal(fake_count(t, 0, true, group), 1);
+  assert_int_equal(fake_count(t, 0, false, group), 1);    /* Its Send's */
+  assert_true(fake_last(t, group)->post);
+  cp_check(t, t->k, 15);
+  msgt_next(t);
+}
+
+static void cp_unfailed(FAR struct msgt_s *t)
+{
+  cp_check(t, t->k, 16);
+  msgt_next(t);
+}
+
+static void cp_read_oldest(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->rs_convs[0];
+  in.upto         = t->rs_newest[0];
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void cp_oldest_taken(FAR struct msgt_s *t)
+{
+  char group[24];
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[0]);
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  assert_int_equal(fake_count(t, t->k, true, group), 0);
+  cp_check_from(t, t->k, 16, 1);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_cap_failed[] =
+{
+  nfl_reg, nfl_send, nfl_take, nfl_fail, nfl_reported, nt_away, nt_back,
+  cp_failed_up, nfl_open, nfl_reported, nt_away, nt_back, cp_unfailed,
+  nt_away, cp_read_oldest, nfl_reported, nt_back, cp_oldest_taken, NULL
+};
+
+static void test_messages_notify_resync_cap(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_cap_unread), 0);
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_cap_none), 0);
+
+  /* 1420 bytes: over 1400, and no unread message may go */
+
+  t->ncalls = 0;
+  t->limit  = 1400;
+  assert_int_equal(msgt_run(t, g_cap_full), 0);
+
+  t->ncalls = 0;
+  t->limit  = 64 * 1024;
+  assert_int_equal(msgt_run(t, g_cap_failed), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_resync_newest: twenty conversations unread, then,
+ * a second later, a message into the oldest of them: it is the newest by
+ * its time, so Notifications reached posts it, the last, with the fifteen
+ * delivered last; the four delivered after it at first get no call (R7,
+ * R20)
+ */
+
+static void nn_later(FAR struct msgt_s *t)
+{
+  /* The store keeps a message's time in seconds: one is past */
+
+  assert_int_equal(pnut_timer_start(t->loop, 1100, 0, msgt_later, t, NULL),
+                   0);
+}
+
+static void nn_deliver(FAR struct msgt_s *t)
+{
+  msgt_deliver(t, &t->client, "+48600300000", "later", "later");
+}
+
+static void nn_delivered(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->delivered.conversation, t->rs_convs[0]);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_newest_unread[] =
+{
+  nt_register, cp_deliver, nn_later, nn_deliver, nn_delivered, NULL
+};
+
+/* The conversations' posts: rs_convs[5] to [19], then rs_convs[0] */
+
+static void nn_check(FAR struct msgt_s *t)
+{
+  char group[24];
+  int posted = 0;
+  int want;
+  int i;
+
+  for (i = 0; i < t->ncalls; i++)
+    {
+      if (!t->calls[i].post || strcmp(t->calls[i].group, "full") == 0 ||
+          strncmp(t->calls[i].group, "failed-", 7) == 0)
+        {
+          continue;
+        }
+
+      assert_true(posted < 16);
+      want = posted < 15 ? CP_CONVS - 15 + posted : 0;
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[want]);
+      assert_string_equal(t->calls[i].group, group);
+      assert_true(t->calls[i].quiet);
+      posted++;
+    }
+
+  assert_int_equal(posted, 16);
+  for (i = 1; i < CP_CONVS - 15; i++)
+    {
+      snprintf(group, sizeof(group), "%llu",
+               (unsigned long long)t->rs_convs[i]);
+      assert_int_equal(fake_count(t, 0, true, group), 0);
+      assert_int_equal(fake_count(t, 0, false, group), 0);
+    }
+
+  msgt_next(t);
+}
+
+static const msgt_step_t g_newest_back[] =
+{
+  nt_wait, nn_check, NULL
+};
+
+static void test_messages_notify_resync_newest(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_newest_unread), 0);
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_newest_back), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_failed_many: two conversations unread, then a
+ * message that could not be sent in each of seventeen others: Messages
+ * counts sixteen "Couldn't send" up at most, the oldest forgotten, as
+ * Notifications keeps an app's sixteen (D8); the newest of them opened,
+ * Notifications away and back: fifteen up, so only the newer unread
+ * conversation is posted again, the older gets no call (R20)
+ */
+
+#define FM_FAILED (MESSAGES_NOTICES + 1)
+
+/* rs_convs: the seventeen failed, then the two unread, the older first */
+
+static void fm_deliver(FAR struct msgt_s *t)
+{
+  char peer[16];
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  if (t->k > 0)
+    {
+      t->rs_convs[FM_FAILED + t->k - 1] = t->delivered.conversation;
+    }
+
+  if (t->k == 2)
+    {
+      t->k = 0;
+      msgt_next(t);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "+4860050%04d", t->k);
+  t->step--;                              /* This step again, next */
+  t->k++;
+  msgt_deliver(t, &t->client, peer, "unread", peer);
+}
+
+/* One message into each conversation; then the first taken */
+
+static void fm_send(FAR struct msgt_s *t)
+{
+  pnut_messages_take_request_t in;
+  char peer[16];
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  if (t->k == FM_FAILED)
+    {
+      t->k = 0;
+      memset(&in, 0, sizeof(in));
+      t->waits = 1;
+      assert_int_equal(pnut_messages_take(&t->client, &in, 1, 0,
+                                          msgt_take_opened, msgt_taken, t,
+                                          &t->sno), 0);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "+4860040%04d", t->k);
+  t->step--;                              /* This step again, next */
+  t->k++;
+  msgt_send(t, peer, "may not go");
+}
+
+/* Each taken reported failed; the next taken once it is answered */
+
+static void fm_failed(FAR struct msgt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->rs_convs[t->k++] = t->a;
+  if (t->k < FM_FAILED)
+    {
+      t->step -= 2;                       /* nfl_fail, once taken */
+      t->waits = 1;
+      assert_int_equal(pnut_messages_take_credit(&t->client, t->sno, 1),
+                       0);
+      return;
+    }
+
+  msgt_wait(t);
+}
+
+/* Each posted with its alert; then the newest opened */
+
+static void fm_posted(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+  char group[32];
+  int i;
+
+  for (i = 0; i < FM_FAILED; i++)
+    {
+      snprintf(group, sizeof(group), "failed-%llu",
+               (unsigned long long)t->rs_convs[i]);
+      assert_int_equal(fake_count(t, 0, true, group), 1);
+      assert_false(fake_last(t, group)->quiet);
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->rs_convs[FM_FAILED - 1];
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void fm_resynced(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c;
+  char group[24];
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[FM_FAILED + 1]);
+  assert_int_equal(fake_count(t, t->k, true, group), 1);
+  c = fake_last(t, group);
+  assert_true(c->post);
+  assert_true(c->quiet);
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[FM_FAILED]);
+  assert_int_equal(fake_count(t, t->k, true, group), 0);
+  assert_int_equal(fake_count(t, t->k, false, group), 0);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_failed_many[] =
+{
+  bf_reg, fm_deliver, fm_send, nfl_fail, fm_failed, fm_posted,
+  nfl_reported, nt_away, nt_back, fm_resynced, NULL
+};
+
+static void test_messages_notify_failed_many(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_many), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_failed_read: a message that could not be sent,
+ * then a reply in its conversation: marked read (a change made), its
+ * "Couldn't send" is taken back (R9)
+ */
+
+static void fr_reply(FAR struct msgt_s *t)
+{
+  msgt_deliver(t, &t->client, "+7", "a reply", "r1");
+}
+
+static void fr_mark(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->delivered.conversation, t->a);
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->a;
+  in.upto         = t->delivered.message;
+  t->k = t->ncalls;
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void fr_taken(FAR struct msgt_s *t)
+{
+  char group[32];
+
+  nfl_failed_group(t, group, sizeof(group));
+  assert_int_equal(fake_count(t, t->k, false, group), 1);
+  assert_int_equal(t->change.unread, 0);  /* The Mark read changed it */
+  nfl_taken(t);
+}
+
+static const msgt_step_t g_failed_read[] =
+{
+  nfl_reg, nfl_send, nfl_take, nfl_fail, nfl_reported, nfl_posted,
+  fr_reply, fr_mark, nfl_reported, fr_taken, NULL
+};
+
+static void test_messages_notify_failed_read(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_failed_read), 0);
+  msgt_free(t);
+}
+
+/* test_messages_notify_busy_join: while the re-sync's calls are out, the
+ * newest conversation read (its call waits, quiet), then a message
+ * delivered into it: the waiting call takes its alert, posted loudly once
+ * there is room
+ */
+
+static void jn_read(FAR struct msgt_s *t)
+{
+  pnut_messages_mark_read_request_t in;
+
+  assert_int_equal(t->nheld, 8);
+  memset(&in, 0, sizeof(in));
+  in.conversation = t->rs_convs[RS_CONVS - 1];
+  in.upto         = t->rs_newest[RS_CONVS - 1];
+  assert_int_equal(pnut_messages_mark_read(&t->client, &in, 0, msgt_done,
+                                           t), 0);
+}
+
+static void jn_deliver(FAR struct msgt_s *t)
+{
+  char peer[16];
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->nheld, 8);          /* Its call waits */
+  snprintf(peer, sizeof(peer), "+4860010%04d", RS_CONVS - 1);
+  msgt_deliver(t, &t->client, peer, "again", "again");
+}
+
+static void jn_check(FAR struct msgt_s *t)
+{
+  char group[24];
+  int loud = 0;
+  int i;
+
+  snprintf(group, sizeof(group), "%llu",
+           (unsigned long long)t->rs_convs[RS_CONVS - 1]);
+  for (i = 0; i < t->ncalls; i++)
+    {
+      loud += t->calls[i].post && !t->calls[i].quiet &&
+              strcmp(t->calls[i].group, group) == 0;
+    }
+
+  assert_int_equal(loud, 1);
+  msgt_next(t);
+}
+
+static const msgt_step_t g_busy_join[] =
+{
+  nt_register, sy_wait, jn_read, jn_deliver, bf_let_go, jn_check, NULL
+};
+
+static void test_messages_notify_busy_join(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = false;
+  assert_int_equal(msgt_run(t, g_resync_unread), 0);
+  t->notify = true;
+  t->hold   = true;
+  assert_int_equal(msgt_run(t, g_busy_join), 0);
+  msgt_free(t);
+}
+
+static void test_messages_notify_unreadable(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(64 * 1024, STORE_SEGMENT_MAX);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_unreadable), 0);
+  msgt_free(t);
 }
 
 /****************************************************************************
@@ -1564,6 +3611,21 @@ static void test_messages_unfull(void **state)
   msgt_free(t);
 }
 
+/* Who may read, send and delete: the system UI, the Messages app (RFC
+ * 0037: apps are programs of their own), the developer's shell; no other
+ * service
+ */
+
+static void test_messages_callers(void **state)
+{
+  assert_true(messages_caller("ui", false));
+  assert_true(messages_caller("org.pnut.messages", false));
+  assert_true(messages_caller("", true));
+  assert_false(messages_caller("telephony", false));
+  assert_false(messages_caller("org.example.notes", false));
+  assert_false(messages_caller("", false));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1572,6 +3634,22 @@ int main(void)
 {
   const struct CMUnitTest tests[] =
   {
+    cmocka_unit_test(test_messages_notify),
+    cmocka_unit_test(test_messages_notify_resync),
+    cmocka_unit_test(test_messages_notify_resync_cap),
+    cmocka_unit_test(test_messages_notify_resync_newest),
+    cmocka_unit_test(test_messages_notify_failed_many),
+    cmocka_unit_test(test_messages_notify_busy),
+    cmocka_unit_test(test_messages_notify_away),
+    cmocka_unit_test(test_messages_notify_busy_away),
+    cmocka_unit_test(test_messages_notify_full),
+    cmocka_unit_test(test_messages_notify_full_busy),
+    cmocka_unit_test(test_messages_notify_failed),
+    cmocka_unit_test(test_messages_notify_failed_away),
+    cmocka_unit_test(test_messages_notify_failed_read),
+    cmocka_unit_test(test_messages_notify_busy_join),
+    cmocka_unit_test(test_messages_notify_unreadable),
+    cmocka_unit_test(test_messages_notify_busy_failed),
     cmocka_unit_test(test_messages_life),
     cmocka_unit_test(test_messages_long),
     cmocka_unit_test(test_messages_transport),
@@ -1581,6 +3659,7 @@ int main(void)
     cmocka_unit_test(test_messages_retry),
     cmocka_unit_test(test_messages_empty),
     cmocka_unit_test(test_messages_stuck),
+    cmocka_unit_test(test_messages_callers),
   };
 
   return cmocka_run_group_tests_name("messages", tests, NULL, NULL);

@@ -1,0 +1,534 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_ui_langs.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The system UI in the packs' languages (#88), as on the device: the pack
+ * in the slot (CONFIG_LIBC_LOCALE_PATH, here a folder of the build), the
+ * language file naming it, LANG set as the loop is made, the catalogues
+ * read by gettext (fake_gettext.c, as NuttX's reads them).  Its screens
+ * drawn, to see that the longer words fit; its plurals and dates.  A pack
+ * refused as it is loaded: English.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <libintl.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cmocka.h>
+
+#include <pnut/language.h>
+#include <pnut/loop.h>
+#include <pnut/module.h>
+#include <pnut/timer.h>
+#include <pnut/topic.h>
+
+#include "pnut/power.topics.h"
+#include "pnut/telephony.topics.h"
+#include "pnut/time.topics.h"
+#include "pnut/wifi.topics.h"
+
+#include "describe.h"
+#include "input.h"
+#include "keymap.h"
+#include "text.h"
+#include "ui.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define WIDTH    240
+#define HEIGHT   320
+#define STRIDE   (WIDTH / 8)
+
+#define LANGS_NOW   1790078820    /* Tue, 22 Sep 2026, 12:07 UTC */
+#define LANGS_RULE  "CET-1CEST,M3.5.0,M10.5.0/3"
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+struct step_s
+{
+  uint32_t at;
+  CODE void (*run)(void);
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static uint8_t g_frame[STRIDE * HEIGHT];
+static struct ui_s g_ui;
+static struct input_s g_input;
+static FAR struct pnut_publisher_s *g_tel;
+static FAR struct pnut_publisher_s *g_wifi;
+static FAR struct pnut_publisher_s *g_time;
+static FAR struct pnut_publisher_s *g_battery;
+static FAR const char *g_lang;    /* The language of the run */
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int fake_update(FAR void *arg, int16_t x, int16_t y, int16_t w,
+                       int16_t h, bool full)
+{
+  return 0;
+}
+
+static const struct display_ops_s g_ops =
+{
+  fake_update
+};
+
+static time_t fixed_now(void)
+{
+  return LANGS_NOW;
+}
+
+/* The slot holding the pack of lang, chosen; none chosen for NULL */
+
+static void slot(FAR const char *lang)
+{
+  static FAR const char * const all[] =
+  {
+    "pl", "fr"
+  };
+
+  char path[256];
+  char pack[256];
+  size_t i;
+
+  mkdir(CONFIG_LIBC_LOCALE_PATH, 0755);
+  for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+    {
+      snprintf(path, sizeof(path), "rm -rf %s/%s", CONFIG_LIBC_LOCALE_PATH,
+               all[i]);
+      assert_int_equal(system(path), 0);  /* A link, or a pack made here */
+    }
+
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, NULL), 0);
+  if (lang == NULL)
+    {
+      return;
+    }
+
+  snprintf(path, sizeof(path), "%s/%s", CONFIG_LIBC_LOCALE_PATH, lang);
+  snprintf(pack, sizeof(pack), "%s/%s", PACKS_DIR, lang);
+  assert_int_equal(symlink(pack, path), 0);
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, lang), 0);
+}
+
+static void publish(void)
+{
+  pnut_battery_info_t battery;
+  pnut_telephony_info_t tel;
+  pnut_wifi_info_t wifi;
+  pnut_time_change_t time;
+
+  memset(&tel, 0, sizeof(tel));
+  tel.modem        = PNUT_TELEPHONY_INFO_MODEM_ON;
+  tel.sim          = PNUT_TELEPHONY_INFO_SIM_READY;
+  tel.registration = PNUT_TELEPHONY_INFO_REGISTRATION_HOME;
+  tel.tech         = PNUT_TELEPHONY_INFO_TECH_LTE;
+  tel.bars         = 3;
+  assert_int_equal(pnut_telephony_info_publish(g_tel, &tel), 0);
+
+  memset(&wifi, 0, sizeof(wifi));
+  wifi.state = PNUT_WIFI_INFO_STATE_JOINED;
+  strcpy(wifi.name, "Home");
+  assert_int_equal(pnut_wifi_info_publish(g_wifi, &wifi), 0);
+
+  memset(&time, 0, sizeof(time));
+  strcpy(time.zone, "Europe/Warsaw");
+  strcpy(time.rule, LANGS_RULE);
+  assert_int_equal(pnut_time_change_publish(g_time, &time), 0);
+
+  memset(&battery, 0, sizeof(battery));
+  battery.level    = 84;
+  battery.charging = true;
+  assert_int_equal(pnut_battery_info_publish(g_battery, &battery), 0);
+}
+
+static void step_timer(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR const struct step_s *step = arg;
+
+  if (step->run != NULL)
+    {
+      step->run();
+    }
+  else
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
+static void run(FAR const struct step_s *steps, int nsteps)
+{
+  struct pnut_loop_config_s lconfig;
+  struct display_config_s screen;
+  struct input_config_s iconfig;
+  struct ui_config_s uconfig;
+  FAR struct pnut_loop_s *loop;
+  char dir[] = "/tmp/pnut-langs-XXXXXX";
+  char cmd[64];
+  int i;
+
+  assert_non_null(mkdtemp(dir));
+  textdomain(UI_DOMAIN);
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+
+  /* The loop is made: the language is set, as for every program */
+
+  if (g_lang != NULL)
+    {
+      assert_non_null(getenv("LANG"));
+      assert_string_equal(getenv("LANG"), g_lang);
+    }
+  else
+    {
+      assert_null(getenv("LANG"));
+    }
+
+  assert_int_equal(pnut_telephony_info_advertise(loop, &g_tel), 0);
+  assert_int_equal(pnut_wifi_info_advertise(loop, &g_wifi), 0);
+  assert_int_equal(pnut_time_change_advertise(loop, &g_time), 0);
+  assert_int_equal(pnut_battery_info_advertise(loop, &g_battery), 0);
+
+  memset(g_frame, 0xff, sizeof(g_frame));
+  memset(&screen, 0, sizeof(screen));
+  screen.frame  = g_frame;
+  screen.stride = STRIDE;
+  screen.width  = WIDTH;
+  screen.height = HEIGHT;
+  screen.ops    = &g_ops;
+
+  memset(&iconfig, 0, sizeof(iconfig));
+  iconfig.display = &g_ui.display;
+  input_init(&g_input, &iconfig);
+
+  memset(&uconfig, 0, sizeof(uconfig));
+  uconfig.screen = &screen;
+  uconfig.input  = &g_input;
+  uconfig.now    = fixed_now;
+  ui_init(&g_ui, &uconfig);
+  assert_int_equal(pnut_module_add(loop, &g_ui.module), 0);
+  assert_int_equal(pnut_module_add(loop, &g_input.module), 0);
+
+  for (i = 0; i < nsteps; i++)
+    {
+      assert_int_equal(pnut_timer_start(loop, steps[i].at, 0, step_timer,
+                                        (FAR void *)&steps[i], NULL), 0);
+    }
+
+  assert_int_equal(pnut_loop_run(loop), 0);
+  pnut_topic_unadvertise(g_tel);
+  pnut_topic_unadvertise(g_wifi);
+  pnut_topic_unadvertise(g_time);
+  pnut_topic_unadvertise(g_battery);
+  pnut_loop_destroy(loop);
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+  assert_int_equal(system(cmd), 0);
+}
+
+static void key(uint32_t code, bool special)
+{
+  input_key(&g_input, code, special, true);
+  input_key(&g_input, code, special, false);
+}
+
+static FAR const char *top(void)
+{
+  return ui_top(&g_ui)->cls->name;
+}
+
+/* The frame as a PBM picture, named for the language */
+
+static void save(FAR const char *name)
+{
+  char path[128];
+  FILE *f;
+  size_t i;
+
+  display_draw_now(&g_ui.display);
+  mkdir(SCREENS_DIR, 0755);
+  snprintf(path, sizeof(path), "%s/%s-%s.pbm", SCREENS_DIR, g_lang, name);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  fprintf(f, "P4\n%d %d\n", WIDTH, HEIGHT);
+  for (i = 0; i < sizeof(g_frame); i++)
+    {
+      fputc((uint8_t)~g_frame[i], f);
+    }
+
+  fclose(f);
+}
+
+/* The screens, as test_ui_screens draws them in English */
+
+static void img_home(void)
+{
+  save("home");
+  key(KEYMAP_F2, true);
+}
+
+static void img_menu(void)
+{
+  save("menu-1");
+  key(' ', false);
+  key('s', false);
+  key('d', false);
+  key('d', false);
+  key('e', false);
+}
+
+static void img_tools(void)
+{
+  save("folder-tools");
+  key(KEYMAP_F3, true);
+  key(KEYMAP_F3, true);
+  ui_push(&g_ui, &g_scr_settings, NULL);
+}
+
+static void img_settings(void)
+{
+  assert_string_equal(top(), "settings");
+  save("settings");
+  key('s', false);
+  key('s', false);
+  key('e', false);
+}
+
+static void img_language(void)
+{
+  assert_string_equal(top(), "language");
+  key('e', false);                /* English: not the one in use */
+  assert_true(ui_options_open(&g_ui));
+  save("language-confirm");
+}
+
+static void run_images(void)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_home },
+    { 1500, img_menu },
+    { 2200, img_tools },
+    { 2900, img_settings },
+    { 3600, img_language },
+    { 3700, NULL },
+  };
+
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_langs_polish
+ *
+ * Description:
+ *   Polski: the screens; three plural forms; the date's short names and
+ *   pattern; a string the catalogue lacks is the English; "Open", the
+ *   softkey's verb and a network's state, told apart by their context.
+ ****************************************************************************/
+
+static void test_langs_polish(void **state)
+{
+  struct tm tm;
+  char buf[48];
+
+  g_lang = "pl";
+  slot("pl");
+  run_images();
+
+  assert_string_equal(_("Cancel"), "Anuluj");
+  assert_string_equal(_("Not in any catalogue"), "Not in any catalogue");
+  assert_string_equal(UI_T_OPEN, "Otw\xc3\xb3rz");    /* The softkey */
+  assert_string_equal(UI_T_OPEN_NETWORK, "Otwarta");  /* A network */
+  assert_string_equal(UI_T_FOLDER_APPS(1), "FOLDER \xc2\xb7 %u APLIKACJA");
+  assert_string_equal(UI_T_FOLDER_APPS(3), "FOLDER \xc2\xb7 %u APLIKACJE");
+  assert_string_equal(UI_T_FOLDER_APPS(5), "FOLDER \xc2\xb7 %u APLIKACJI");
+  assert_string_equal(UI_T_FOLDER_APPS(12), "FOLDER \xc2\xb7 %u APLIKACJI");
+  assert_string_equal(UI_T_FOLDER_APPS(22), "FOLDER \xc2\xb7 %u APLIKACJE");
+
+  memset(&tm, 0, sizeof(tm));
+  tm.tm_year = 126;
+  tm.tm_mon  = 10;
+  tm.tm_mday = 17;
+  tm.tm_wday = 2;
+  describe_date(&tm, buf, sizeof(buf));
+  assert_string_equal(buf, "wt., 17 lis");
+  tm.tm_mon = 9;
+  describe_date(&tm, buf, sizeof(buf));
+  assert_string_equal(buf, "wt., 17 pa\xc5\xba");
+}
+
+/****************************************************************************
+ * Name: test_langs_french
+ *
+ * Description:
+ *   Français: the screens; two forms, 0 and 1 the same; the date without
+ *   its comma; the narrow no-break space before a colon.
+ ****************************************************************************/
+
+static void test_langs_french(void **state)
+{
+  struct tm tm;
+  char buf[48];
+
+  g_lang = "fr";
+  slot("fr");
+  run_images();
+
+  assert_string_equal(UI_T_OPEN, "Ouvrir");
+  assert_string_equal(UI_T_OPEN_NETWORK, "Ouvert");
+  assert_string_equal(UI_T_FOLDER_APPS(0), "DOSSIER \xc2\xb7 %u APPLI");
+  assert_string_equal(UI_T_FOLDER_APPS(1), "DOSSIER \xc2\xb7 %u APPLI");
+  assert_string_equal(UI_T_FOLDER_APPS(2), "DOSSIER \xc2\xb7 %u APPLIS");
+  assert_string_equal(UI_T_TEL_BUSY,
+                      "La t\xc3\xa9l\xc3\xa9phonie est occup\xc3\xa9" "e"
+                      "\xe2\x80\xaf: r\xc3\xa9" "essayez");
+
+  memset(&tm, 0, sizeof(tm));
+  tm.tm_year = 126;
+  tm.tm_mon  = 10;
+  tm.tm_mday = 17;
+  tm.tm_wday = 2;
+  describe_date(&tm, buf, sizeof(buf));
+  assert_string_equal(buf, "mar. 17 nov.");
+}
+
+/****************************************************************************
+ * Name: test_langs_none
+ *
+ * Description:
+ *   The slot emptied: English again, LANG unset.
+ ****************************************************************************/
+
+static void test_langs_none(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, NULL },
+  };
+
+  g_lang = NULL;
+  slot(NULL);
+  run(steps, 1);
+  assert_string_equal(_("Cancel"), "Cancel");
+}
+
+/****************************************************************************
+ * Name: test_langs_refused
+ *
+ * Description:
+ *   A pack refused as it is loaded, here for a catalogue of no strings
+ *   (which gettext would search forever): the loop is made in English,
+ *   LANG unset, and says so in the log.
+ ****************************************************************************/
+
+static void test_langs_refused(void **state)
+{
+  static const uint32_t none[7] =
+  {
+    0x950412de, 0, 0, 28, 28, 0, 28
+  };
+
+  struct pnut_loop_config_s lconfig;
+  FAR struct pnut_loop_s *loop;
+  char dir[] = "/tmp/pnut-langs-XXXXXX";
+  char path[256];
+  char line[256];
+  bool said = false;
+  FILE *log;
+  FILE *f;
+  int saved;
+
+  g_lang = NULL;
+  slot(NULL);
+  snprintf(path, sizeof(path), "%s/pl", CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(mkdir(path, 0755), 0);
+  snprintf(path, sizeof(path), "%s/pl/LC_MESSAGES",
+           CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(mkdir(path, 0755), 0);
+  snprintf(path, sizeof(path), "%s/pl/LC_MESSAGES/%s.mo",
+           CONFIG_LIBC_LOCALE_PATH, UI_DOMAIN);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(none, sizeof(none), 1, f), 1);
+  fclose(f);
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, "pl"), 0);
+
+  /* The loop made, its log kept */
+
+  log = tmpfile();
+  assert_non_null(log);
+  fflush(stderr);
+  saved = dup(STDERR_FILENO);
+  assert_true(dup2(fileno(log), STDERR_FILENO) >= 0);
+
+  setenv("LANG", "pl", 1);
+  assert_non_null(mkdtemp(dir));
+  textdomain(UI_DOMAIN);
+  pnut_loop_defaults(&lconfig);
+  lconfig.rundir = dir;
+  assert_int_equal(pnut_loop_create(&lconfig, &loop), 0);
+
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+
+  assert_null(getenv("LANG"));
+  assert_string_equal(_("Cancel"), "Cancel");
+  rewind(log);
+  while (fgets(line, sizeof(line), log) != NULL)
+    {
+      said = said || strstr(line, "refused") != NULL;
+    }
+
+  fclose(log);
+  assert_true(said);
+
+  pnut_loop_destroy(loop);
+  rmdir(dir);
+  slot(NULL);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test(test_langs_polish),
+    cmocka_unit_test(test_langs_french),
+    cmocka_unit_test(test_langs_none),
+    cmocka_unit_test(test_langs_refused),
+  };
+
+  return cmocka_run_group_tests_name("ui_langs", tests, NULL, NULL);
+}

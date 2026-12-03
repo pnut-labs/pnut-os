@@ -1,5 +1,6 @@
 # Made by nuttx-apps' build in src/ (apps/external links there)
 /src/Kconfig
+/src/apps/Kconfig
 .kconfig
 .built
 .depend
@@ -20,3 +21,8 @@ __pycache__/
 
 # Made by the top-level Makefile
 /build/
+
+# tools/device/uiscreen.py's pictures, under its default name and its
+# example's: they can show what the phone holds
+/screen.png
+/shot*.png

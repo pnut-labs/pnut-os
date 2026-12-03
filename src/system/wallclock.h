@@ -103,6 +103,14 @@ struct wallclock_config_s
   CODE int (*settime)(FAR void *arg, FAR const struct timespec *ts);
   FAR void *clock;
 
+  /* Told of each change the time topic announces, a step of the clock
+   * (step seconds) or of the zone (0), at once: the alarms (alarms.h),
+   * which a lost message would leave mistimed.  NULL: nobody.
+   */
+
+  CODE void (*changed)(FAR void *arg, int64_t step);
+  FAR void *changed_arg;
+
   /* NTP's port, and its times in ms: between readings, after a failure
    * (doubled per failure up to the first), and for an answer; 0 for 123,
    * an hour, a minute, 3 s (the tests give their own)

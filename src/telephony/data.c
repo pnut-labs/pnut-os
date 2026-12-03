@@ -397,8 +397,9 @@ static void data_dtr_tick(FAR struct pnut_loop_s *loop,
 
 static void data_finish(FAR struct data_s *data)
 {
+  bool hangup = data->calling;
+
   data_untime(data);
-  data_hold(data, false);
   data_pty_close(data);
   data->llen = 0;
 
@@ -408,8 +409,6 @@ static void data_finish(FAR struct data_s *data)
       pnut_log(data->module, PNUT_LOG_INFO, "Mobile data off");
     }
 
-  /* A call made: DTR held low a moment, then raised for the next */
-
   /* The network's gap kept the call: there is none now */
 
   if (data->gap != NULL)
@@ -418,11 +417,21 @@ static void data_finish(FAR struct data_s *data)
       data->gap = NULL;
     }
 
-  if (data->calling)
+  /* A call made: DTR held low a moment, then raised for the next.  It
+   * drops before the AT channel is let go, so that the modem has the
+   * hang-up before what waits there.
+   */
+
+  if (hangup)
     {
       data->calling = false;
       data->step    = DATA_STEP_HANGUP;
       data->ops->dtr(data->arg, false);
+    }
+
+  data_hold(data, false);
+  if (hangup)
+    {
       if (data_timer(data, DATA_DTR_MS, data_dtr_tick))
         {
           return;
@@ -498,8 +507,11 @@ static void data_stop_tick(FAR struct pnut_loop_s *loop,
 
 static void data_end(FAR struct data_s *data, bool retry)
 {
+  /* The AT channel, if held, is let go by data_finish(): a link runs
+   * only after CONNECT, which let it go
+   */
+
   data_untime(data);
-  data_hold(data, false);
   data->retrying = retry;
 
   if (data->linked)
@@ -1585,6 +1597,22 @@ void data_reset(FAR struct data_s *data)
     {
       data_end(data, false);    /* A hang-up under way: over, its DTR too */
     }
+}
+
+/****************************************************************************
+ * Name: data_yield
+ ****************************************************************************/
+
+void data_yield(FAR struct data_s *data)
+{
+  if (!data->held)
+    {
+      return;
+    }
+
+  pnut_log(data->module, PNUT_LOG_INFO,
+           "Mobile data: the dial left for a call; again after it");
+  data_end(data, false);
 }
 
 /****************************************************************************

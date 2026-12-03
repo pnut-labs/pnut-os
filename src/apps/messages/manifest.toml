@@ -1,0 +1,34 @@
+# The Messages app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.messages.manifest
+
+id = "org.pnut.messages"
+icon = "messages"
+name = "Messages"
+templates = [
+  "ui_template_list",
+  "ui_template_conversation",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_busy",
+]
+
+# Notification channels (RFC 0020): the level each starts at, which the
+# owner can change in Settings
+
+[[channels]]
+id = "new"
+name = "New messages"
+description = "All conversations"
+level = "notification_level_normal"
+
+[[channels]]
+id = "failed"
+name = "Couldn't send"
+description = "Failed messages"
+level = "notification_level_normal"
+
+[[channels]]
+id = "full"
+name = "Storage full"
+description = "A message could not be kept"
+level = "notification_level_normal"
