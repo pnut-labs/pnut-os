@@ -128,8 +128,12 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
                 $(BUILD)/test_ui_notif_set \
                 $(BUILD)/test_ui_editor \
-                $(BUILD)/test_ui_phone
+                $(BUILD)/test_ui_phone \
+                $(BUILD)/test_ui_calendar \
+                $(BUILD)/test_ui_clock
 SCREEN_TESTS += $(BUILD)/test_ui_readout
+SCREEN_TESTS += $(BUILD)/test_ui_rowact
+SCREEN_TESTS += $(BUILD)/test_ui_views
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -166,6 +170,16 @@ $(BUILD)/test_language: fake_gettext.c
 $(BUILD)/test_language: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_language: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-language\"
+
+# The days' and months' names (pnut/daynames.h) in the packs' languages:
+# gettext on, the tests' own, its slot a folder of the build holding links
+# to the packs (make packs)
+
+$(BUILD)/test_daynames: fake_gettext.c
+$(BUILD)/test_daynames: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
+  -DPACKS_DIR=\"$(PACKS)\"
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

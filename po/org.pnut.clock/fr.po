@@ -1,0 +1,277 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Add an alarm"
+msgstr "Ajouter une alarme"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Letter keys type the time"
+msgstr "Les touches lettres tapent l’heure"
+
+#: src/apps/clock/clock_alarms.c
+msgid "24 alarms at most"
+msgstr "24 alarmes au plus"
+
+#: src/apps/clock/clock_alarms.c
+msgid "On"
+msgstr "Oui"
+
+#: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_words.c
+msgid "Off"
+msgstr "Non"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Delete the %s alarm?"
+msgstr "Supprimer l’alarme de %s ?"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Couldn’t save the alarm"
+msgstr "Impossible d’enregistrer l’alarme"
+
+#: src/apps/clock/clock_alarms.c
+msgid "The phone keeps no more alarms."
+msgstr "Le téléphone ne garde pas plus d’alarmes."
+
+#: src/apps/clock/clock_alarms.c
+msgid "Time didn’t answer."
+msgstr "L’horloge du système n’a pas répondu."
+
+#: src/apps/clock/clock_alarms.c
+msgid "Try again"
+msgstr "Réessayer"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Discard your changes?"
+msgstr "Abandonner vos modifications ?"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Discard"
+msgstr "Abandonner"
+
+#: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_watch.c
+#: src/apps/clock/clockapp.c
+msgid "Alarms"
+msgstr "Alarmes"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Open"
+msgstr "Ouvrir"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Turn on/off"
+msgstr "Activer/désactiver"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Delete alarm"
+msgstr "Supprimer l’alarme"
+
+#: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_watch.c
+msgid "Stopwatch"
+msgstr "Chronomètre"
+
+#: src/apps/clock/clock_alarms.c
+msgid "New alarm"
+msgstr "Nouvelle alarme"
+
+#: src/apps/clock/clock_alarms.c
+#: src/system/alarms_post.c
+msgid "Alarm"
+msgstr "Alarme"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Save"
+msgstr "Enregistrer"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Time"
+msgstr "Heure"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Repeat"
+msgstr "Répétition"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Sound"
+msgstr "Son"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Vibration only"
+msgstr "Vibreur seul"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Snooze"
+msgstr "Répéter"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Label"
+msgstr "Libellé"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Alarm time"
+msgstr "Heure de l’alarme"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Rings for 10 min at most"
+msgstr "Sonne 10 min au plus"
+
+#: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_words.c
+msgid "%u min"
+msgstr "%u min"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Up to 3 times"
+msgstr "3 fois au plus"
+
+#: src/apps/clock/clock_alarms.c
+msgid "Sounds come later"
+msgstr "Les sons plus tard"
+
+#: src/apps/clock/clock_watch.c
+msgid "Running since %s"
+msgstr "En marche depuis %s"
+
+#: src/apps/clock/clock_watch.c
+msgid "Exact to 0.1 s on Lap and Stop"
+msgstr "Au 1/10 s près au tour et à l’arrêt"
+
+#: src/apps/clock/clock_watch.c
+msgid "Stopped"
+msgstr "Arrêté"
+
+#: src/apps/clock/clock_watch.c
+msgid "Lap %u"
+msgstr "Tour %u"
+
+#: src/apps/clock/clock_watch.c
+msgid "Lap"
+msgstr "Tour"
+
+#: src/apps/clock/clock_watch.c
+#: src/system/alarms_post.c
+msgid "Stop"
+msgstr "Arrêter"
+
+#: src/apps/clock/clock_watch.c
+msgid "Start"
+msgstr "Démarrer"
+
+#: src/apps/clock/clock_watch.c
+msgid "Resume"
+msgstr "Reprendre"
+
+#: src/apps/clock/clock_watch.c
+msgid "Reset"
+msgstr "Remettre à zéro"
+
+#: src/apps/clock/clock_words.c
+msgid "Mon"
+msgstr "lun."
+
+#: src/apps/clock/clock_words.c
+msgid "Tue"
+msgstr "mar."
+
+#: src/apps/clock/clock_words.c
+msgid "Wed"
+msgstr "mer."
+
+#: src/apps/clock/clock_words.c
+msgid "Thu"
+msgstr "jeu."
+
+#: src/apps/clock/clock_words.c
+msgid "Fri"
+msgstr "ven."
+
+#: src/apps/clock/clock_words.c
+msgid "Sat"
+msgstr "sam."
+
+#: src/apps/clock/clock_words.c
+msgid "Sun"
+msgstr "dim."
+
+#: src/apps/clock/clock_words.c
+msgid "Monday"
+msgstr "Lundi"
+
+#: src/apps/clock/clock_words.c
+msgid "Tuesday"
+msgstr "Mardi"
+
+#: src/apps/clock/clock_words.c
+msgid "Wednesday"
+msgstr "Mercredi"
+
+#: src/apps/clock/clock_words.c
+msgid "Thursday"
+msgstr "Jeudi"
+
+#: src/apps/clock/clock_words.c
+msgid "Friday"
+msgstr "Vendredi"
+
+#: src/apps/clock/clock_words.c
+msgid "Saturday"
+msgstr "Samedi"
+
+#: src/apps/clock/clock_words.c
+msgid "Sunday"
+msgstr "Dimanche"
+
+#: src/apps/clock/clock_words.c
+msgid "Every day"
+msgstr "Tous les jours"
+
+#: src/apps/clock/clock_words.c
+msgid "Once"
+msgstr "Une fois"
+
+#: src/apps/clock/clock_words.c
+msgid "%u min, up to 3 times"
+msgstr "%u min, 3 fois au plus"
+
+#: src/apps/clock/clock_words.c
+msgid "%lu h %u min"
+msgstr "%lu h %u min"
+
+#: src/apps/clock/clock_words.c
+msgid "Ringing"
+msgstr "Sonne"
+
+#: src/apps/clock/clock_words.c
+#: src/system/alarms_post.c
+msgid "Snoozed until %s"
+msgstr "Reportée à %s"
+
+#: src/apps/clock/clock_words.c
+msgid "Today only"
+msgstr "Aujourd’hui seulement"
+
+#: src/apps/clock/clock_words.c
+msgid "Tomorrow only"
+msgstr "Demain seulement"
+
+#: src/apps/clock/clockapp.c
+msgid "Couldn’t read alarms"
+msgstr "Impossible de lire les alarmes"
+
+#: src/apps/clock/clockapp.c
+msgid "Trying again in a moment."
+msgstr "Nouvel essai dans un instant."
+
+#: src/system/alarms_post.c
+msgid "Missed alarm"
+msgstr "Alarme manquée"

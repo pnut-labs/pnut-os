@@ -127,6 +127,11 @@
 #define UI_T_CONFIRM_HEAD     _("CONFIRM")
 #define UI_T_CHOICE_HEAD      _("CHOICE")
 
+/* The header's view menu (Cat-List-View): its heading; Options › View */
+
+#define UI_T_VIEWS_HEAD       _("SHOW")
+#define UI_T_VIEW             _("View")
+
 /* The Number sheet (Cat-Form-Number): its heading, its answer, the range
  * as its hint when the app gives none, and the keyboard's digits
  */

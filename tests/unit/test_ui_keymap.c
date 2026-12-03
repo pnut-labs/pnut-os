@@ -92,7 +92,7 @@ static void test_steering(void **state)
   press(&s, 'q', false, UI_ACT_BACK, false);
   press(&s, KEYMAP_BACKSPACE, true, UI_ACT_BACK, true);
   press(&s, 'e', false, UI_ACT_OPEN, false);
-  press(&s, KEYMAP_ENTER, true, UI_ACT_OPEN, false);
+  press(&s, KEYMAP_ENTER, true, UI_ACT_ENTER, false);
   press(&s, ' ', false, UI_ACT_PAGE_NEXT, true);
   press(&s, KEYMAP_F1, true, UI_ACT_SOFT_LEFT, false);
   press(&s, KEYMAP_F2, true, UI_ACT_SOFT_MIDDLE, false);
@@ -116,7 +116,7 @@ static void test_alt_enter(void **state)
   hold(&s, KEYMAP_ALT, true);
   press(&s, KEYMAP_ENTER, true, UI_ACT_OPTIONS, false);
   hold(&s, KEYMAP_ALT, false);
-  press(&s, KEYMAP_ENTER, true, UI_ACT_OPEN, false);
+  press(&s, KEYMAP_ENTER, true, UI_ACT_ENTER, false);
 
   /* In a text field too */
 

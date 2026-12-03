@@ -9,7 +9,9 @@
 /* An app's List (RFC 0037, the canvas's Cat-List): pages of six rows, the
  * focus inverted, the page in the header; rows pulled from the app ahead
  * of the focus (applist.c).  The rows of a page are six blocks, filled
- * again as the page turns.
+ * again as the page turns.  A row of its own action (phone.md, Rem-Spec)
+ * has Enter and the middle softkey run it, E and a tap open it; a box in
+ * its lead is such an action, flipped at once.
  */
 
 /****************************************************************************
@@ -36,6 +38,37 @@ static FAR struct tpl_list_s *tpl_list_of(FAR struct screen_s *s)
   return &((FAR struct app_scr_s *)s->state)->t.list;
 }
 
+/* Whether a row has an action of its own, apart from opening it */
+
+static bool tpl_list_acts(FAR const pnut_ui_row_t *row)
+{
+  return row != NULL && (row->acts || row->has_box);
+}
+
+/* On a list holding rows of their own action, whether the focused row has
+ * none: the middle softkey opens it, and says so
+ */
+
+static bool tpl_list_opens(FAR const struct applist_s *l)
+{
+  uint16_t i;
+
+  if (tpl_list_acts(applist_focused(l)))
+    {
+      return false;
+    }
+
+  for (i = 0; i < l->loaded; i++)
+    {
+      if (tpl_list_acts(&l->rows[i]))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
 static int tpl_list_trailer(int trailer)
 {
   switch (trailer)
@@ -48,6 +81,12 @@ static int tpl_list_trailer(int trailer)
 
       case PNUT_UI_ROW_TRAILER_OFF:
         return BLOCK_TRAILER_OFF;
+
+      case PNUT_UI_ROW_TRAILER_ARROW_IN:
+        return BLOCK_TRAILER_IN;
+
+      case PNUT_UI_ROW_TRAILER_ARROW_OUT:
+        return BLOCK_TRAILER_OUT;
 
       default:
         return BLOCK_TRAILER_NONE;
@@ -106,6 +145,7 @@ static void tpl_list_fill(FAR struct screen_s *s, FAR lv_obj_t *block,
     }
 
   block_app_row_set(block,
+                    row->has_box ? NULL :
                     row->initials ?
                     app_text(tpl_list_initials(row->lead, two, sizeof(two)),
                              lead, UI_TEXT_MAX) :
@@ -114,6 +154,8 @@ static void tpl_list_fill(FAR struct screen_s *s, FAR lv_obj_t *block,
                     app_text(row->title, title, UI_TEXT_MAX),
                     app_text(row->detail, detail, UI_TEXT_MAX),
                     shown, row->unread, tpl_list_trailer(row->trailer));
+  block_app_row_box(block, !row->has_box ? BLOCK_BOX_NONE :
+                           row->box ? BLOCK_BOX_TICKED : BLOCK_BOX_EMPTY);
 }
 
 /* The page of the focus, and the header's page; a page asked for when
@@ -126,6 +168,7 @@ static void tpl_list_draw(FAR struct screen_s *s)
   FAR struct applist_s *l = &t->list;
   uint16_t first = applist_page(l) * APPLIST_PER_PAGE;
   uint32_t ask;
+  bool opens;
   int i;
 
   for (i = 0; i < APPLIST_PER_PAGE; i++)
@@ -146,20 +189,67 @@ static void tpl_list_draw(FAR struct screen_s *s)
   block_header_page(s->header, applist_page(l), applist_npages(l));
   s->focus = l->loaded > 0 ? l->focus : 0;
 
+  opens = tpl_list_opens(l);
+  if (opens != t->opens)
+    {
+      t->opens = opens;
+      app_middle_changed(s);
+    }
+
   if (applist_need(l, &ask))
     {
       app_page_needed(s, ask);
     }
 }
 
+/* E, a tap: the row opened; a row of its own action even with the middle
+ * softkey off, which is not opening it
+ */
+
 static void tpl_list_open(FAR struct screen_s *s)
 {
   FAR const pnut_ui_row_t *row = applist_focused(&tpl_list_of(s)->list);
 
-  if (row != NULL && app_primary_on(s))
+  if (row != NULL && (tpl_list_acts(row) || app_primary_on(s)))
     {
       app_input(s, PNUT_UI_INPUT_ACTION_ROW_OPENED, row->id, 0);
     }
+}
+
+/* Enter, the middle softkey: the row's own action, or else opened.  A
+ * box is flipped at once, in the rows kept too, so that it stays as the
+ * page turns; the app is told its new state.
+ */
+
+static void tpl_list_act(FAR struct screen_s *s)
+{
+  FAR struct applist_s *l = &tpl_list_of(s)->list;
+  FAR const pnut_ui_row_t *row = applist_focused(l);
+  pnut_ui_input_t in;
+
+  if (!tpl_list_acts(row))
+    {
+      tpl_list_open(s);
+      return;
+    }
+
+  if (!app_primary_on(s))
+    {
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.action = PNUT_UI_INPUT_ACTION_MIDDLE;
+  in.row    = row->id;
+  if (row->has_box)
+    {
+      l->rows[l->focus].box = !row->box;
+      in.which_value = PNUT_UI_INPUT_ON_TAG;
+      in.value.on    = l->rows[l->focus].box;
+      tpl_list_draw(s);
+    }
+
+  app_send_input(s, &in);
 }
 
 static int tpl_list_check(FAR const pnut_ui_show_request_t *in)
@@ -225,8 +315,12 @@ static bool tpl_list_key(FAR struct screen_s *s, uint8_t action,
         return true;
 
       case UI_ACT_OPEN:
-      case UI_ACT_SOFT_MIDDLE:
         tpl_list_open(s);
+        return true;
+
+      case UI_ACT_ENTER:
+      case UI_ACT_SOFT_MIDDLE:
+        tpl_list_act(s);
         return true;
 
       default:
@@ -234,13 +328,17 @@ static bool tpl_list_key(FAR struct screen_s *s, uint8_t action,
     }
 }
 
-/* A tap on a row of the page: focused, and opened */
+/* A tap on a row of the page: focused, and opened; on its box, the box
+ * flipped, as Enter does
+ */
 
 static void tpl_list_event(FAR struct screen_s *s, uint16_t id)
 {
   FAR struct applist_s *l = &tpl_list_of(s)->list;
+  bool box = (id & BLOCK_ID_LEAD) != 0;
   uint16_t index;
 
+  id &= ~BLOCK_ID_LEAD;
   if (id < 1 || id > APPLIST_PER_PAGE)
     {
       return;
@@ -251,7 +349,14 @@ static void tpl_list_event(FAR struct screen_s *s, uint16_t id)
     {
       l->focus = index;
       tpl_list_draw(s);
-      tpl_list_open(s);
+      if (box)
+        {
+          tpl_list_act(s);
+        }
+      else
+        {
+          tpl_list_open(s);
+        }
     }
 }
 

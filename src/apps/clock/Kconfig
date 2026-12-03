@@ -1,0 +1,24 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_CLOCK
+	bool "Clock"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI && PNUT_SYSTEM
+	---help---
+		The Clock app (RFC 0037), org.pnut.clock: the alarms Time
+		keeps and rings (Time's alarms, in the system program), and a
+		stopwatch; a program of its own, pnut_clockapp, which the
+		system UI starts when the owner opens its tile in Tools.
+
+if PNUT_APP_CLOCK
+
+config PNUT_APP_CLOCK_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+endif

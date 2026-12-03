@@ -421,6 +421,14 @@ static void ui_key_event(FAR lv_event_t *e)
       return;
     }
 
+  /* Enter is the primary action, as E, but on an app's List (app.c) */
+
+  if (action == UI_ACT_ENTER &&
+      (s->cls != &g_scr_app || ui_options_open(s->ui)))
+    {
+      action = UI_ACT_OPEN;
+    }
+
   if (action == UI_ACT_HOME)
     {
       ui_home(s->ui);             /* Never the screen's, nor the app's */

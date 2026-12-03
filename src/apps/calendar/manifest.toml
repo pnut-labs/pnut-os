@@ -1,0 +1,26 @@
+# The Calendar app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.calendar.manifest
+
+id = "org.pnut.calendar"
+icon = "calendar"
+name = "Calendar"
+templates = [
+  "ui_template_list",
+  "ui_template_detail",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_form",
+  "ui_template_choice",
+  "ui_template_date",
+  "ui_template_time",
+]
+
+# Notification channels (RFC 0020): the level each starts at, which the
+# owner can change in Settings.  Time posts each reminder for the app as
+# its alarm goes off (calendar.md, choice 1a); Normal, as C12 says.
+
+[[channels]]
+id = "reminders"
+name = "Reminders"
+description = "Before an event starts"
+level = "notification_level_normal"

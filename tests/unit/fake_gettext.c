@@ -42,10 +42,28 @@
  * Private Data
  ****************************************************************************/
 
+/* A catalogue loaded: its domain, its file, its bytes */
+
+struct mo_s
+{
+  char domain[64];
+  char path[256];
+  FAR uint8_t *mo;
+  size_t size;
+};
+
+/* The set domain's catalogue, loaded again whenever its file changes; one
+ * of each other domain (dgettext()'s, the library's names), kept beside
+ * it, as NuttX keeps every catalogue mapped, so that a text of one stays
+ * as one of the other is read; the one read last
+ */
+
+#define MO_OTHERS  4
+
 static char g_domain[64] = "messages";
-static char g_path[256];          /* The catalogue loaded */
-static FAR uint8_t *g_mo;
-static size_t g_size;
+static struct mo_s g_set;
+static struct mo_s g_others[MO_OTHERS];
+static FAR struct mo_s *g_cur = &g_set;
 
 /* The binary operators, each with its level: the lower binds less */
 
@@ -67,33 +85,64 @@ static uint32_t mo_word(size_t at)
 {
   uint32_t w;
 
-  memcpy(&w, g_mo + at, 4);       /* Little-endian, as the tool writes */
+  memcpy(&w, g_cur->mo + at, 4);  /* Little-endian, as the tool writes */
   return w;
 }
 
-/* The catalogue of LANG and the domain, loaded once; NULL for none */
+/* The catalogue of LANG and a domain (dgettext()'s; NULL, as gettext()
+ * gives it when optimised, the one set), loaded once, and again for
+ * another; NULL for none
+ */
 
-static FAR const uint8_t *mo_load(void)
+static FAR const uint8_t *mo_load(FAR const char *domain)
 {
   FAR const char *lang = getenv("LANG");
   char path[256];
   FILE *f;
   long n;
+  int i;
 
   if (lang == NULL || lang[0] == '\0')
     {
       return NULL;
     }
 
-  snprintf(path, sizeof(path), "%s/%s/LC_MESSAGES/%s.mo",
-           CONFIG_LIBC_LOCALE_PATH, lang, g_domain);
-  if (g_mo != NULL && strcmp(path, g_path) == 0)
+  /* The domain's slot: the set one's, or its own, or a free one */
+
+  g_cur = &g_set;
+  if (domain != NULL && strcmp(domain, g_domain) != 0)
     {
-      return g_mo;
+      for (i = 0; i < MO_OTHERS - 1; i++)
+        {
+          if (g_others[i].domain[0] == '\0' ||
+              strcmp(g_others[i].domain, domain) == 0)
+            {
+              break;
+            }
+        }
+
+      g_cur = &g_others[i];
+      if (strcmp(g_cur->domain, domain) != 0)
+        {
+          free(g_cur->mo);
+          memset(g_cur, 0, sizeof(*g_cur));
+          snprintf(g_cur->domain, sizeof(g_cur->domain), "%s", domain);
+        }
+    }
+  else
+    {
+      domain = g_domain;
     }
 
-  free(g_mo);
-  g_mo = NULL;
+  snprintf(path, sizeof(path), "%s/%s/LC_MESSAGES/%s.mo",
+           CONFIG_LIBC_LOCALE_PATH, lang, domain);
+  if (g_cur->mo != NULL && strcmp(path, g_cur->path) == 0)
+    {
+      return g_cur->mo;
+    }
+
+  free(g_cur->mo);
+  g_cur->mo = NULL;
   f = fopen(path, "rb");
   if (f == NULL)
     {
@@ -103,26 +152,27 @@ static FAR const uint8_t *mo_load(void)
   fseek(f, 0, SEEK_END);
   n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  g_mo = malloc(n > 0 ? n : 1);
-  if (g_mo == NULL || fread(g_mo, 1, n, f) != (size_t)n || n < 28 ||
-      mo_word(0) != 0x950412de)
+  g_cur->mo = malloc(n > 0 ? n : 1);
+  if (g_cur->mo == NULL || fread(g_cur->mo, 1, n, f) != (size_t)n ||
+      n < 28 || mo_word(0) != 0x950412de)
     {
-      free(g_mo);
-      g_mo = NULL;
+      free(g_cur->mo);
+      g_cur->mo = NULL;
     }
   else
     {
-      g_size = n;
-      strcpy(g_path, path);
+      g_cur->size = n;
+      strcpy(g_cur->path, path);
     }
 
   fclose(f);
-  return g_mo;
+  return g_cur->mo;
 }
 
 /* The translation of key (its forms, NUL-separated), and its length */
 
-static FAR const char *mo_find(FAR const char *key, FAR size_t *len)
+static FAR const char *mo_find(FAR const char *domain,
+                               FAR const char *key, FAR size_t *len)
 {
   uint32_t count;
   uint32_t lo = 0;
@@ -130,7 +180,7 @@ static FAR const char *mo_find(FAR const char *key, FAR size_t *len)
   uint32_t mid;
   int cmp;
 
-  if (mo_load() == NULL)
+  if (mo_load(domain) == NULL)
     {
       return NULL;
     }
@@ -140,12 +190,12 @@ static FAR const char *mo_find(FAR const char *key, FAR size_t *len)
   while (lo < hi)
     {
       mid = lo + (hi - lo) / 2;
-      cmp = strcmp(key, (FAR const char *)g_mo +
+      cmp = strcmp(key, (FAR const char *)g_cur->mo +
                         mo_word(mo_word(12) + 8 * mid + 4));
       if (cmp == 0)
         {
           *len = mo_word(mo_word(16) + 8 * mid);
-          return (FAR const char *)g_mo +
+          return (FAR const char *)g_cur->mo +
                  mo_word(mo_word(16) + 8 * mid + 4);
         }
 
@@ -286,13 +336,13 @@ static unsigned long plural_ternary(FAR const char **s, unsigned long n)
 
 /* The form of n: the header's rule, else English's */
 
-static unsigned long plural_form(unsigned long n)
+static unsigned long plural_form(FAR const char *domain, unsigned long n)
 {
   FAR const char *head;
   FAR const char *rule;
   size_t len;
 
-  head = mo_find("", &len);
+  head = mo_find(domain, "", &len);
   rule = head != NULL ? strstr(head, "plural=") : NULL;
   if (rule == NULL)
     {
@@ -319,15 +369,36 @@ FAR char *textdomain(FAR const char *domain)
 
 FAR char *gettext(FAR const char *msgid)
 {
-  FAR const char *t;
-  size_t len;
-
-  t = mo_find(msgid, &len);
-  return (FAR char *)(t != NULL ? t : msgid);
+  return dgettext(g_domain, msgid);
 }
 
 FAR char *ngettext(FAR const char *msgid1, FAR const char *msgid2,
                    unsigned long n)
+{
+  return dngettext(g_domain, msgid1, msgid2, n);
+}
+
+/* The same in a domain: its own catalogue (the library's names, in a
+ * program of another domain)
+ */
+
+FAR char *dgettext(FAR const char *domain, FAR const char *msgid)
+{
+  FAR const char *t;
+  size_t len;
+
+  t = mo_find(domain, msgid, &len);
+  return (FAR char *)(t != NULL ? t : msgid);
+}
+
+FAR char *dcgettext(FAR const char *domain, FAR const char *msgid,
+                    int category)
+{
+  return dgettext(domain, msgid);
+}
+
+FAR char *dngettext(FAR const char *domain, FAR const char *msgid1,
+                    FAR const char *msgid2, unsigned long n)
 {
   FAR const char *notrans = n == 1 ? msgid1 : msgid2;
   FAR const char *end;
@@ -336,7 +407,7 @@ FAR char *ngettext(FAR const char *msgid1, FAR const char *msgid2,
   size_t len;
   size_t l;
 
-  t = mo_find(msgid1, &len);
+  t = mo_find(domain, msgid1, &len);
   if (t == NULL)
     {
       return (FAR char *)notrans;
@@ -348,8 +419,9 @@ FAR char *ngettext(FAR const char *msgid1, FAR const char *msgid2,
    * in the file; the English where the file ends first
    */
 
-  end = (FAR const char *)g_mo + g_size;
-  for (form = plural_form(n); form > 0; form--)
+  form = plural_form(domain, n);
+  end = (FAR const char *)g_cur->mo + g_cur->size;
+  for (; form > 0; form--)
     {
       l = strnlen(t, end - t);
       if (l + 1 >= (size_t)(end - t))
@@ -363,27 +435,8 @@ FAR char *ngettext(FAR const char *msgid1, FAR const char *msgid2,
   return (FAR char *)t;
 }
 
-/* The same in a domain: the tests use one, the one set */
-
-FAR char *dgettext(FAR const char *domain, FAR const char *msgid)
-{
-  return gettext(msgid);
-}
-
-FAR char *dcgettext(FAR const char *domain, FAR const char *msgid,
-                    int category)
-{
-  return gettext(msgid);
-}
-
-FAR char *dngettext(FAR const char *domain, FAR const char *msgid1,
-                    FAR const char *msgid2, unsigned long n)
-{
-  return ngettext(msgid1, msgid2, n);
-}
-
 FAR char *dcngettext(FAR const char *domain, FAR const char *msgid1,
                      FAR const char *msgid2, unsigned long n, int category)
 {
-  return ngettext(msgid1, msgid2, n);
+  return dngettext(domain, msgid1, msgid2, n);
 }

@@ -47,6 +47,13 @@
 
 #define BLOCK_ID_PAGE_PREV  0xff01
 #define BLOCK_ID_PAGE_NEXT  0xff02
+#define BLOCK_ID_VIEWS      0xff03    /* The header's title, with views */
+
+/* An app row's lead tapped, a box (block_app_row_box()): this, or'ed with
+ * the row's id
+ */
+
+#define BLOCK_ID_LEAD       0x4000
 
 /****************************************************************************
  * Public Types
@@ -62,7 +69,8 @@ enum block_header_part_e
   BLOCK_HEADER_PAGE,
   BLOCK_HEADER_ICON,
   BLOCK_HEADER_NOTES,             /* The indicator: apps' icons, moon */
-  BLOCK_HEADER_BANNER             /* "Sender: text", or "" when none */
+  BLOCK_HEADER_BANNER,            /* "Sender: text", or "" when none */
+  BLOCK_HEADER_VIEWS              /* The title's mark ▾, or "" */
 };
 
 struct notif_view_s;
@@ -134,6 +142,13 @@ void block_header_page(FAR lv_obj_t *header, uint16_t page,
 
 void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
 
+/* The screen's views (Cat-Chrome): the title marked ▾, and a tap on it
+ * the screen's, BLOCK_ID_VIEWS (the rest of the header's stays the
+ * centre's, and the banner's over it); or not
+ */
+
+void block_header_views(FAR lv_obj_t *header, bool on);
+
 /* The header's state, for tests: a part's text, a meter's lit steps
  * (the battery's or the signal's), whether Wi-Fi's icon shows
  */
@@ -203,7 +218,9 @@ enum block_trailer_e
   BLOCK_TRAILER_NONE = 0,
   BLOCK_TRAILER_CHEVRON,
   BLOCK_TRAILER_ON,
-  BLOCK_TRAILER_OFF
+  BLOCK_TRAILER_OFF,
+  BLOCK_TRAILER_IN,               /* Arrows in and out (Phone-Recent) */
+  BLOCK_TRAILER_OUT
 };
 
 FAR lv_obj_t *block_app_row(FAR lv_obj_t *parent, uint16_t id);
@@ -211,6 +228,20 @@ void block_app_row_set(FAR lv_obj_t *row, FAR const char *lead,
                        bool initials, FAR const char *title,
                        FAR const char *detail, FAR const char *value,
                        bool unread, int trailer);
+
+/* An app row's lead a box (Rem-Today), empty or ticked, tapped apart from
+ * the row (BLOCK_ID_LEAD); or no box, the lead as block_app_row_set() set
+ * it: after it
+ */
+
+enum block_box_e
+{
+  BLOCK_BOX_NONE = 0,
+  BLOCK_BOX_EMPTY,
+  BLOCK_BOX_TICKED
+};
+
+void block_app_row_box(FAR lv_obj_t *row, int box);
 
 /* A switch: a row whose value says On or Off */
 

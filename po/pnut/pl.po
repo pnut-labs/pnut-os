@@ -1,0 +1,290 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Sun"
+msgstr "niedz."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Mon"
+msgstr "pon."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Tue"
+msgstr "wt."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Wed"
+msgstr "śr."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Thu"
+msgstr "czw."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Fri"
+msgstr "pt."
+
+#: src/lib/daynames.c
+msgctxt "weekday-short"
+msgid "Sat"
+msgstr "sob."
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Sunday"
+msgstr "Niedziela"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Monday"
+msgstr "Poniedziałek"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Tuesday"
+msgstr "Wtorek"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Wednesday"
+msgstr "Środa"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Thursday"
+msgstr "Czwartek"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Friday"
+msgstr "Piątek"
+
+#: src/lib/daynames.c
+msgctxt "weekday-long"
+msgid "Saturday"
+msgstr "Sobota"
+
+#: src/lib/daynames.c
+msgctxt "initial-sunday"
+msgid "S"
+msgstr "N"
+
+#: src/lib/daynames.c
+msgctxt "initial-monday"
+msgid "M"
+msgstr "P"
+
+#: src/lib/daynames.c
+msgctxt "initial-tuesday"
+msgid "T"
+msgstr "W"
+
+#: src/lib/daynames.c
+msgctxt "initial-wednesday"
+msgid "W"
+msgstr "Ś"
+
+#: src/lib/daynames.c
+msgctxt "initial-thursday"
+msgid "T"
+msgstr "C"
+
+#: src/lib/daynames.c
+msgctxt "initial-friday"
+msgid "F"
+msgstr "P"
+
+#: src/lib/daynames.c
+msgctxt "initial-saturday"
+msgid "S"
+msgstr "S"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Jan"
+msgstr "sty"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Feb"
+msgstr "lut"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Mar"
+msgstr "mar"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Apr"
+msgstr "kwi"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "May"
+msgstr "maj"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Jun"
+msgstr "cze"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Jul"
+msgstr "lip"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Aug"
+msgstr "sie"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Sep"
+msgstr "wrz"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Oct"
+msgstr "paź"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Nov"
+msgstr "lis"
+
+#: src/lib/daynames.c
+msgctxt "month-short"
+msgid "Dec"
+msgstr "gru"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "January"
+msgstr "Styczeń"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "February"
+msgstr "Luty"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "March"
+msgstr "Marzec"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "April"
+msgstr "Kwiecień"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "May"
+msgstr "Maj"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "June"
+msgstr "Czerwiec"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "July"
+msgstr "Lipiec"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "August"
+msgstr "Sierpień"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "September"
+msgstr "Wrzesień"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "October"
+msgstr "Październik"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "November"
+msgstr "Listopad"
+
+#: src/lib/daynames.c
+msgctxt "month-long"
+msgid "December"
+msgstr "Grudzień"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "January"
+msgstr "stycznia"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "February"
+msgstr "lutego"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "March"
+msgstr "marca"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "April"
+msgstr "kwietnia"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "May"
+msgstr "maja"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "June"
+msgstr "czerwca"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "July"
+msgstr "lipca"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "August"
+msgstr "sierpnia"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "September"
+msgstr "września"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "October"
+msgstr "października"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "November"
+msgstr "listopada"
+
+#: src/lib/daynames.c
+msgctxt "month-in-date"
+msgid "December"
+msgstr "grudnia"

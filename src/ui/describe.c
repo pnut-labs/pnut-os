@@ -8,7 +8,8 @@
 
 /* What the system UI says of the device's state, in a line or a word: the
  * text Settings shows under Wi-Fi and Cellular, the header's meters, the
- * date.  The words are text.h's.
+ * date.  The words are text.h's; the days' and months' names the
+ * library's, which the apps share (pnut/daynames.h).
  */
 
 /****************************************************************************
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <pnut/daynames.h>
 #include <pnut/msg.h>
 
 #include "describe.h"
@@ -32,56 +34,6 @@
 
 #define DESCRIBE_STRONG  (-60)
 #define DESCRIBE_FAIR    (-75)
-
-/****************************************************************************
- * Private Data
- ****************************************************************************/
-
-/* The short names, translated where they are used (RFC 0017) */
-
-static FAR const char * const g_weekdays[7] =
-{
-  NC_("weekday-short", "Sun"), NC_("weekday-short", "Mon"),
-  NC_("weekday-short", "Tue"), NC_("weekday-short", "Wed"),
-  NC_("weekday-short", "Thu"), NC_("weekday-short", "Fri"),
-  NC_("weekday-short", "Sat")
-};
-
-/* The months' names in full, as a calendar's heading (Cat-Date), and the
- * weekdays' initials, from Monday (Cat-Date's)
- */
-
-static FAR const char * const g_months_long[12] =
-{
-  NC_("month-long", "January"), NC_("month-long", "February"),
-  NC_("month-long", "March"), NC_("month-long", "April"),
-  NC_("month-long", "May"), NC_("month-long", "June"),
-  NC_("month-long", "July"), NC_("month-long", "August"),
-  NC_("month-long", "September"), NC_("month-long", "October"),
-  NC_("month-long", "November"), NC_("month-long", "December")
-};
-
-/* Each its own context: English's initials repeat (T, S), others' may
- * not
- */
-
-static FAR const char * const g_initials[7] =
-{
-  NC_("initial-monday", "M"), NC_("initial-tuesday", "T"),
-  NC_("initial-wednesday", "W"), NC_("initial-thursday", "T"),
-  NC_("initial-friday", "F"), NC_("initial-saturday", "S"),
-  NC_("initial-sunday", "S")
-};
-
-static FAR const char * const g_months[12] =
-{
-  NC_("month-short", "Jan"), NC_("month-short", "Feb"),
-  NC_("month-short", "Mar"), NC_("month-short", "Apr"),
-  NC_("month-short", "May"), NC_("month-short", "Jun"),
-  NC_("month-short", "Jul"), NC_("month-short", "Aug"),
-  NC_("month-short", "Sep"), NC_("month-short", "Oct"),
-  NC_("month-short", "Nov"), NC_("month-short", "Dec")
-};
 
 /****************************************************************************
  * Private Functions
@@ -100,12 +52,12 @@ static size_t describe_put(FAR char *buf, size_t size, FAR const char *a,
 
 static FAR const char *describe_weekday(int wday)
 {
-  return ui_trk(g_weekdays[wday >= 0 && wday < 7 ? wday : 0]);
+  return pnut_weekday_name(wday, PNUT_DAYNAME_SHORT);
 }
 
 static FAR const char *describe_month(int mon)
 {
-  return ui_trk(g_months[mon >= 0 && mon < 12 ? mon : 0]);
+  return pnut_month_name(mon, PNUT_DAYNAME_SHORT);
 }
 
 static FAR const char *describe_data(pnut_telephony_info_data_t data)
@@ -341,13 +293,16 @@ size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size)
 
 FAR const char *describe_month_name(int mon, bool full)
 {
-  mon = mon >= 0 && mon < 12 ? mon : 0;
-  return full ? ui_trk(g_months_long[mon]) : describe_month(mon);
+  return pnut_month_name(mon, full ? PNUT_DAYNAME_FULL :
+                                     PNUT_DAYNAME_SHORT);
 }
 
 FAR const char *describe_initial(int i)
 {
-  return ui_trk(g_initials[i >= 0 && i < 7 ? i : 0]);
+  /* From Monday; the library's, as struct tm's, from Sunday */
+
+  return pnut_weekday_name(i >= 0 && i < 7 ? (i + 1) % 7 : 1,
+                           PNUT_DAYNAME_INITIAL);
 }
 
 unsigned int describe_days_in(unsigned int year, unsigned int month)

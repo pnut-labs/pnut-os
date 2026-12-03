@@ -92,6 +92,8 @@ struct block_header_s
   FAR lv_obj_t *icon;
   FAR lv_obj_t *title;
   FAR lv_obj_t *page;
+  FAR lv_obj_t *views;            /* The title's mark ▾ */
+  FAR lv_obj_t *hit;              /* The title and its mark, tapped */
 
   /* The notifications: the indicator, and the banner over the title row
    * (its icon, sender, a lock for a private one, its text)
@@ -197,20 +199,54 @@ static void block_light(FAR struct block_header_s *h, int which, uint8_t n)
     }
 }
 
-/* Place the title row: the icon, then the title */
+/* Place the title row: the icon, then the title, its views' mark 4 px
+ * after it, and the area tapped for them over both, the row's height
+ */
 
 static void block_header_place(FAR struct block_header_s *h)
 {
   int32_t y = BLOCK_TOP + BLOCK_ROW1_H;
+  int32_t x;
 
   lv_obj_align(h->icon, LV_ALIGN_TOP_LEFT, BLOCK_MID_X,
                y + (BLOCK_ROW2_H - 16) / 2);
   lv_obj_update_layout(h->icon);
-  lv_obj_align(h->title, LV_ALIGN_TOP_LEFT,
-               BLOCK_MID_X + (lv_label_get_text(h->icon)[0] != '\0' ?
-                              16 + BLOCK_GAP : 0),
+  x = BLOCK_MID_X + (lv_label_get_text(h->icon)[0] != '\0' ?
+                     16 + BLOCK_GAP : 0);
+  lv_obj_align(h->title, LV_ALIGN_TOP_LEFT, x,
                y + (BLOCK_ROW2_H - lv_font_get_line_height(
                                       &g_ui_sans_bold_16)) / 2);
+
+  if (h->views != NULL && !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+    {
+      lv_obj_update_layout(h->title);
+      lv_obj_align(h->views, LV_ALIGN_TOP_LEFT,
+                   x + lv_obj_get_width(h->title) + 4,
+                   y + (BLOCK_ROW2_H - 12) / 2);
+      lv_obj_set_pos(h->hit, x, y);
+      lv_obj_set_size(h->hit, lv_obj_get_width(h->title) + 4 + 12,
+                      BLOCK_ROW2_H);
+    }
+}
+
+/* A tap on the title with views: the screen's; while a banner covers the
+ * title row, the banner's, the centre (as a tap on the header)
+ */
+
+static void block_views_tapped(FAR lv_event_t *e)
+{
+  FAR struct block_header_s *h = lv_event_get_user_data(e);
+  FAR lv_obj_t *obj = lv_event_get_current_target(e);
+  uint32_t key = UI_KEY(UI_ACT_NOTIFS);
+
+  if (!lv_obj_has_flag(h->banner, LV_OBJ_FLAG_HIDDEN))
+    {
+      lv_obj_send_event(lv_obj_get_screen(obj), LV_EVENT_KEY, &key);
+      return;
+    }
+
+  lv_obj_send_event(lv_obj_get_screen(obj), g_ui_event_block,
+                    (FAR void *)(uintptr_t)BLOCK_ID_VIEWS);
 }
 
 /* A tap on a numbered block: its id to its screen */
@@ -385,6 +421,17 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   h->page  = block_label(header, &g_ui_mono_bold_10, "");
   lv_obj_align(h->page, LV_ALIGN_TOP_RIGHT, -BLOCK_MID_X,
                BLOCK_TOP + BLOCK_ROW1_H + (BLOCK_ROW2_H - 14) / 2);
+
+  /* The views' mark and tap, hidden until the screen has views: under
+   * the banner
+   */
+
+  h->views = block_label(header, &g_ui_icons_12, UI_ICON_CHEVRON_DOWN);
+  lv_obj_add_flag(h->views, LV_OBJ_FLAG_HIDDEN);
+  h->hit = block_box(header, 0, 0, 1, 1);
+  lv_obj_add_flag(h->hit, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(h->hit, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(h->hit, block_views_tapped, LV_EVENT_CLICKED, h);
   block_header_place(h);
 
   /* The banner: 24 high, a 2 px outline, paper inside; hidden until a
@@ -567,7 +614,30 @@ void block_header_status(FAR lv_obj_t *header,
 
 void block_header_title(FAR lv_obj_t *header, FAR const char *title)
 {
-  block_set_text(block_header_of(header)->title, title);
+  FAR struct block_header_s *h = block_header_of(header);
+
+  if (block_set_text(h->title, title) &&
+      !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+    {
+      block_header_place(h);      /* The mark after it */
+    }
+}
+
+void block_header_views(FAR lv_obj_t *header, bool on)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  if (on)
+    {
+      lv_obj_remove_flag(h->views, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_remove_flag(h->hit, LV_OBJ_FLAG_HIDDEN);
+      block_header_place(h);
+    }
+  else
+    {
+      lv_obj_add_flag(h->views, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(h->hit, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void block_header_icon(FAR lv_obj_t *header, FAR const char *icon)
@@ -604,6 +674,12 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
   if (part == BLOCK_HEADER_BANNER)
     {
       return h->banner_text;
+    }
+
+  if (part == BLOCK_HEADER_VIEWS)
+    {
+      return lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN) ? "" :
+             lv_label_get_text(h->views);
     }
 
   return lv_label_get_text(part == BLOCK_HEADER_NOTES ? h->notes :
@@ -934,6 +1010,14 @@ FAR lv_obj_t *block_app_row(FAR lv_obj_t *parent, uint16_t id)
   lv_obj_set_style_text_align(lead, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_add_flag(lead, LV_OBJ_FLAG_HIDDEN);
 
+  /* A box's tap, apart from the row's: taken only while it is one, over
+   * the row's height and the padding beside it
+   */
+
+  lv_obj_add_event_cb(lead, block_tapped, LV_EVENT_CLICKED,
+                      (FAR void *)(uintptr_t)(BLOCK_ID_LEAD | id));
+  lv_obj_set_ext_click_area(lead, BLOCK_PAD);
+
   col = block_box(row, 0, 0, 10, LV_SIZE_CONTENT);
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -990,10 +1074,35 @@ void block_app_row_set(FAR lv_obj_t *row, FAR const char *lead,
         block_part(mark, trailer == BLOCK_TRAILER_ON ? UI_T_ON : UI_T_OFF);
         break;
 
+      case BLOCK_TRAILER_IN:
+      case BLOCK_TRAILER_OUT:
+        lv_obj_set_style_text_font(mark, &g_ui_icons_14, 0);
+        block_part(mark, trailer == BLOCK_TRAILER_IN ? UI_ICON_ARROW_IN :
+                                                       UI_ICON_ARROW_OUT);
+        break;
+
       default:
         block_part(mark, NULL);
         break;
     }
+}
+
+void block_app_row_box(FAR lv_obj_t *row, int box)
+{
+  FAR lv_obj_t *lead = lv_obj_get_child(row, 0);
+
+  if (box == BLOCK_BOX_NONE)
+    {
+      lv_obj_remove_flag(lead, LV_OBJ_FLAG_CLICKABLE);
+      return;
+    }
+
+  /* The icon takes the row's ink: inverted with the focus */
+
+  lv_obj_set_style_text_font(lead, &g_ui_icons_18, 0);
+  block_part(lead, box == BLOCK_BOX_TICKED ? UI_ICON_BOX_TICKED :
+                                             UI_ICON_BOX);
+  lv_obj_add_flag(lead, LV_OBJ_FLAG_CLICKABLE);
 }
 
 FAR lv_obj_t *block_switch_row(FAR lv_obj_t *parent, uint16_t id,
