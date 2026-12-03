@@ -21,8 +21,11 @@ config PNUT_COMMANDS
 		lets in (RFC 0012); alarm, Time's alarms listed, set, removed,
 		stopped, snoozed and tried; contacts, with the data program,
 		contacts listed, shown, added, deleted and matched, and the call
-		history (RFC 0038).  A command typed in the developer's shell
-		may do what the system UI may (PNUT_SETTINGS_SHELLS).
+		history (RFC 0038); radiobench, with the Radio app's library
+		(PNUT_APP_NETRADIO), the directory's stations listed and
+		searched, and a station's stream fetched and decoded, measured.
+		A command typed in the developer's shell may do what the system
+		UI may (PNUT_SETTINGS_SHELLS).
 
 if PNUT_COMMANDS
 
