@@ -596,6 +596,24 @@ static int bench_play(FAR const char *url, int seconds)
   mi = mallinfo();
   s = b->stats;
   elapsed = bench_now() - b->start_us;
+  if (s.bytes == 0 && (s.error < 0 || g_interrupted))
+    {
+      /* Nothing came: what went wrong is all there is to say */
+
+      if (b->http.status != 0 && b->http.status != 200)
+        {
+          printf("radiobench: the stream answered HTTP %d\n",
+                 b->http.status);
+        }
+      else if (g_interrupted)
+        {
+          printf("radiobench: stopped before the stream came\n");
+        }
+
+      ret = s.error;
+      goto out;
+    }
+
   if (b->http.status != 0)
     {
       printf("  stream     HTTP %d%s, %s, %d kbps, %d redirects%s%s\n",
@@ -612,6 +630,7 @@ static int bench_play(FAR const char *url, int seconds)
       printf("radiobench: the stream ended\n");
     }
 
+out:
   pnut_http_deinit(&b->http);
   pthread_mutex_destroy(&b->lock);
   netradio_mp3_free(b->mp3);
