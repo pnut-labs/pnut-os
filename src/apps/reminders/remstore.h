@@ -155,29 +155,33 @@ int remstore_done(FAR struct remstore_s *s, uint64_t id, int64_t now,
 int remstore_undone(FAR struct remstore_s *s, uint64_t id);
 
 /****************************************************************************
- * Name: remstore_delete_done, remstore_delete_list
+ * Name: remstore_count_done, remstore_delete_done, remstore_delete_list
  *
  * Description:
- *   Delete all done (R7): the file written anew without them, in one
- *   write.  A list's reminders deleted, in one write, before the list
+ *   Delete all done (R7): how many done reminders a list has, or every
+ *   list (list 0); they deleted, the file written anew without them, in
+ *   one write.  A list's reminders deleted, in one write, before the list
  *   itself goes (remlists_remove()).
  *
  * Returned Value:
- *   Zero (OK), also when there are none; -EPERM for Inbox's; another
- *   negated errno when the flash fails.
+ *   The count; zero (OK), also when there are none; -EPERM for Inbox's;
+ *   another negated errno when the flash fails.
  *
  ****************************************************************************/
 
-int remstore_delete_done(FAR struct remstore_s *s);
+uint32_t remstore_count_done(FAR struct remstore_s *s, uint32_t list);
+int remstore_delete_done(FAR struct remstore_s *s, uint32_t list);
 int remstore_delete_list(FAR struct remstore_s *s, uint32_t list);
 
 /****************************************************************************
  * Name: remstore_adopt
  *
  * Description:
- *   Reminders of a list the lists file lacks (a file that could not be
- *   read is Inbox alone) go to Inbox, in memory: written with their next
- *   change, or the next compaction.
+ *   Reminders of a list the lists file lacks (a file that does not
+ *   decode is Inbox alone) go to Inbox, in memory: written with their
+ *   next change, or the next compaction.  The lists' next id is past
+ *   their old list's, so that a list made before then does not take them
+ *   back at the next start.
  *
  * Returned Value:
  *   How many moved.

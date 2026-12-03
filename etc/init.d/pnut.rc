@@ -240,3 +240,17 @@ service org.pnut.files pnut_filesapp
 #endif
    gentle_kill
 #endif
+
+#ifdef CONFIG_PNUT_APP_REMINDERS
+
+/* The Reminders app (RFC 0037): as Messages, started by the system UI
+ * when the owner opens it or one of its due reminders' notifications
+ */
+
+service org.pnut.reminders pnut_remapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif

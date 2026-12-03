@@ -137,6 +137,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_readout
 SCREEN_TESTS += $(BUILD)/test_ui_ring $(BUILD)/test_ui_month
 SCREEN_TESTS += $(BUILD)/test_ui_rowact
 SCREEN_TESTS += $(BUILD)/test_ui_views
+SCREEN_TESTS += $(BUILD)/test_ui_reminders
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

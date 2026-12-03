@@ -1,0 +1,27 @@
+# The Reminders app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.reminders.manifest
+
+id = "org.pnut.reminders"
+icon = "reminders"
+name = "Reminders"
+templates = [
+  "ui_template_list",
+  "ui_template_detail",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_form",
+  "ui_template_choice",
+  "ui_template_date",
+  "ui_template_time",
+]
+
+# Notification channels (RFC 0020): the level each starts at, which the
+# owner can change in Settings.  Time posts each due reminder for the app
+# as its alarm goes off (reminders.md, Due alerts; Rem-Spec 04: the
+# Banner level, Normal).
+
+[[channels]]
+id = "due"
+name = "Due reminders"
+description = "When a reminder is due"
+level = "notification_level_normal"
