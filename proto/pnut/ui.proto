@@ -216,7 +216,9 @@ message UiInput {
                                   // row, or a tap on it
     OPTION_CHOSEN = 2;            // An option, with the row focused
     MIDDLE = 3;                   // Empty, a read-only Editor: the primary
-                                  // action
+                                  // action; List: a row's own (UiRow.acts,
+                                  // box), row its id; a box's: on, its new
+                                  // state
     BACK = 4;                     // Answered with Show, a Confirm or Leave;
                                   // an Editor's Cancel
     CONFIRMED = 5;                // Confirm
@@ -227,6 +229,8 @@ message UiInput {
     DATE_CHOSEN = 9;              // Date: day
     TIME_SET = 10;                // Time: minutes
     VALUE_SET = 11;               // Number: number
+    VIEW_CHOSEN = 12;             // The header's view menu (UiViews):
+                                  // view, another than the one shown
   }
 
   uint32 screen = 1;              // The screen's or the sheet's id
@@ -245,6 +249,7 @@ message UiInput {
   // Back on an Editor: its text was typed into since its Show (the app
   // asks before it throws the changes away)
   bool edited = 23;
+  uint32 view = 20;               // VIEW_CHOSEN's: the view's id
 }
 
 // A list wants rows from the index first on (from 0, in the list's
@@ -338,6 +343,9 @@ message UiRow {
     CHEVRON = 1;                  // Opens a screen
     ON = 2;                       // A switch
     OFF = 3;
+    ARROW_IN = 4;                 // An arrow in (Phone-Recent: a call
+                                  // received, or missed)
+    ARROW_OUT = 5;                // An arrow out (a call made)
   }
 
   uint32 id = 1;                  // The app's; never 0
@@ -356,6 +364,20 @@ message UiRow {
 
   bool unread = 7;                // The title bold
   Trailer trailer = 8;
+
+  // An action of its own, apart from opening it (phone.md's Call back,
+  // Rem-Spec's Done): Enter and the middle softkey run it, sent as MIDDLE
+  // with the row; E and a tap open it, even with the middle softkey off.
+  // Unset, all of them open it, as before.  On a list with such rows, the
+  // middle softkey names the app's action on them, Open on the others.
+  bool acts = 10;
+
+  // A box in the lead's place (Rem-Today): ticked or empty.  The row acts
+  // as acts says, its own action ticking or emptying the box, which the
+  // system UI flips at once and sends with MIDDLE, on its new state; a
+  // tap on the box does the same, one on the row opens it.  None: the
+  // lead as given.
+  optional bool box = 11;
 }
 
 // An option of the screen's Options, with its command letter: one the
@@ -578,6 +600,28 @@ message UiReadout {
   bool group = 12;
 }
 
+// A view of the app's (Cat-List-View): its name, an icon of the system's
+// set, how many it holds (none: no count)
+message UiView {
+  uint32 id = 1;                  // Never 0
+  string label = 2 [(nanopb).max_size = 17];
+  string icon = 3 [(nanopb).max_size = 17];
+  optional uint32 count = 4;
+}
+
+// The views a screen of any template switches between from its header
+// (Cat-Chrome: "view ▾ only when the app declares views"): its title
+// marked ▾; a tap on the title, or Options › View (the system UI's own,
+// after the app's, which are then 7 at most), opens their menu over the
+// screen (T1b), view, the one shown, marked and focused.  Opening and
+// closing it are the system UI's; the owner's choice of another view is
+// sent, VIEW_CHOSEN, answered with that view's Show.  None: no views.
+// Not on a sheet (MALFORMED); ids not 0, apart; labels not empty.
+message UiViews {
+  repeated UiView views = 1 [(nanopb).max_count = 6];
+  uint32 view = 2;                // The one shown; 0: none marked
+}
+
 // Waiting: what for, a line of how it goes; whether the owner may cancel;
 // how far, when the app knows (Cat-Busy's bar of ten steps)
 message UiBusy {
@@ -652,6 +696,8 @@ message UiShowRequest {
   // The primary action as an icon of the system's set, by name (PH1's
   // call), in place of its label; Update's middle leaves it
   string middle_icon = 28 [(nanopb).max_size = 17];
+
+  UiViews views = 24;             // The header's
 }
 
 // The primary action's label, or whether it is off
@@ -686,6 +732,7 @@ message UiUpdateRequest {
     // replaced (cleared once submitted, a result carried on).
     UiReadout readout = 16;
     string typed = 17 [(nanopb).max_size = 193];
+    UiViews views = 21;           // The header's views, all, replaced
   }
 
   // As a Show's (e-paper)

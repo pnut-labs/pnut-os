@@ -40,12 +40,16 @@
  * Public Types
  ****************************************************************************/
 
-/* The List template's state */
+/* The List template's state: on a list with rows of their own action
+ * (UiRow.acts), whether the row focused has none, so that the middle
+ * softkey names Open
+ */
 
 struct tpl_list_s
 {
   struct applist_s list;
   FAR lv_obj_t *rows[APPLIST_PER_PAGE];   /* The page's, reused */
+  bool opens;
 };
 
 /* The Detail template's: its items, in a column that scrolls; an item's
@@ -334,6 +338,27 @@ struct app_sheet_s
   char icon[8];
 };
 
+/* The header's views' menu while it is open (Cat-List-View): its frame
+ * and shadow, the catcher of a tap outside it, its rows, its softkeys over
+ * the screen's; the row focused; whether a field had the keys, theirs
+ * again as it closes
+ */
+
+#define APP_VIEWS \
+  (sizeof(((FAR pnut_ui_views_t *)0)->views) / \
+   sizeof(((FAR pnut_ui_views_t *)0)->views[0]))
+
+struct app_menu_s
+{
+  FAR lv_obj_t *box;              /* NULL: closed */
+  FAR lv_obj_t *shadow;
+  FAR lv_obj_t *catcher;
+  FAR lv_obj_t *keys;
+  FAR lv_obj_t *rows[APP_VIEWS];
+  uint8_t focus;
+  bool typing;
+};
+
 /* The open app's screen (RFC 0037): the screen on top of its own stack, as
  * its last Show described it; the template draws its content
  */
@@ -354,6 +379,8 @@ struct app_scr_s
   FAR lv_obj_t *keys;             /* The softkeys */
   bool cancel;                    /* A Busy screen the owner may cancel */
   struct app_sheet_s sheet;
+  pnut_ui_views_t views;          /* The header's, as the app gave them */
+  struct app_menu_s menu;
 
   union
     {
@@ -494,6 +521,10 @@ void tpl_form_commit(FAR struct screen_s *s);
 void app_text_row(FAR struct screen_s *s, uint32_t row,
                   FAR const char *text);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
+
+/* The middle softkey's label changed with the focus (a List's opens) */
+
+void app_middle_changed(FAR struct screen_s *s);
 bool app_primary_on(FAR struct screen_s *s);
 
 /* The primary action off, or on as the app last gave it, made so by the

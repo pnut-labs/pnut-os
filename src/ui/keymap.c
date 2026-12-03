@@ -14,7 +14,8 @@
  *   Alt Bksp     held, Home (RFC 0037); let go sooner, back; while
  *                typing, deletes as Backspace alone does; in a Readout's
  *                line, tapped clears it, held goes Home
- *   Enter        the primary action; while typing, confirms the field
+ *   Enter        the primary action; while typing, confirms the field;
+ *                apart from E on a List's row of its own action
  *   Alt Enter    the options, while typing too
  *   Space        the next page; with Shift, the previous one
  *   Find held    W S A D steer, Q back, E the primary action, while typing
@@ -107,7 +108,7 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
 
       case KEYMAP_ENTER:
         keymap_set(out, s->alt ? UI_ACT_OPTIONS :
-                        s->typing ? UI_ACT_CONFIRM : UI_ACT_OPEN, false);
+                        s->typing ? UI_ACT_CONFIRM : UI_ACT_ENTER, false);
         break;
 
       case KEYMAP_BACKSPACE:

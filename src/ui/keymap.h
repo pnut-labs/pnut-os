@@ -78,8 +78,13 @@ enum ui_action_e
                                    * text field (RFC 0037) */
   UI_ACT_NOTIFS,                  /* Alt+N, outside a text field: the
                                    * notification centre (Cat-Notify) */
-  UI_ACT_CLEAR                    /* Alt and Backspace tapped, in a
+  UI_ACT_CLEAR,                   /* Alt and Backspace tapped, in a
                                    * Readout's line: it is cleared */
+  UI_ACT_ENTER                    /* Enter, outside a text field: the
+                                   * primary action, as UI_ACT_OPEN,
+                                   * which it is everywhere but on a
+                                   * List's row of its own action (E
+                                   * opens it, Rem-Spec) */
 };
 
 /* The modifiers in effect, Find held, and whether a text field has the

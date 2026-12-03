@@ -19,6 +19,8 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <pnut/log.h>
@@ -50,6 +52,18 @@
 #define APP_SHEET_PAD     10
 #define APP_SHEET_GAP     8
 #define APP_SHEET_SHADOW  4
+
+/* The views' menu (Cat-List-View): under the title, 150 px wide, its
+ * heading 20 px, its rows 30; its rows' ids, and a tap outside it
+ */
+
+#define APP_MENU_X        22
+#define APP_MENU_Y        40
+#define APP_MENU_W        150
+#define APP_MENU_HEAD     20
+#define APP_MENU_ROW      30
+#define APP_MENU_ID       0x300
+#define APP_MENU_OUTSIDE  (APP_MENU_ID + 0xff)
 
 /****************************************************************************
  * Private Types
@@ -191,6 +205,56 @@ static void app_options(FAR struct screen_s *s,
     }
 }
 
+/* Whether a sheet over the whole screen, a picker, has the header */
+
+static bool app_picker(FAR struct app_scr_s *st)
+{
+  return st->sheet.screen != 0 && (st->sheet.kind == APP_SHEET_TIME ||
+                                   st->sheet.kind == APP_SHEET_DATE);
+}
+
+/* Whether views hold together (UiViews): ids not 0 and apart, labels,
+ * the view shown among them; beside 7 of the app's options at most, as
+ * Options › View is one more
+ */
+
+static int app_views_check(FAR const pnut_ui_views_t *v, uint32_t noptions)
+{
+  bool shown = v->view == 0;
+  int i;
+  int j;
+
+  if (v->views_count == 0)
+    {
+      return shown ? 0 : -EINVAL;
+    }
+
+  if (noptions >= APP_OPTIONS)
+    {
+      return -EINVAL;
+    }
+
+  for (i = 0; i < v->views_count; i++)
+    {
+      if (v->views[i].id == 0 || v->views[i].label[0] == '\0')
+        {
+          return -EINVAL;
+        }
+
+      for (j = 0; j < i; j++)
+        {
+          if (v->views[j].id == v->views[i].id)
+            {
+              return -EINVAL;
+            }
+        }
+
+      shown = shown || v->views[i].id == v->view;
+    }
+
+  return shown ? 0 : -EINVAL;
+}
+
 /* The softkeys as the screen stands: Options when the app gave any, the
  * primary action's label (blank while it is off), Back; made again on a
  * change (the update comes from a request, never from LVGL's handlers)
@@ -205,6 +269,15 @@ static void app_softkeys(FAR struct screen_s *s)
   if (st->middle_icon != NULL)
     {
       middle = st->middle_icon;   /* The app's icon, in place of a label */
+    }
+
+  /* A List's row with no action of its own, among rows with one: Open,
+   * what the softkey does on it (tpl_list.c)
+   */
+
+  if (st->tpl == &g_tpl_list && st->t.list.opens)
+    {
+      middle = _(g_tpl_list.middle);
     }
 
   if (st->keys != NULL)
@@ -222,17 +295,297 @@ static void app_softkeys(FAR struct screen_s *s)
   else
     {
       st->keys = block_softkeys(s->root,
-                                st->noptions > 0 ? UI_T_OPTIONS : "",
+                                st->noptions > 0 ||
+                                st->views.views_count > 0 ?
+                                UI_T_OPTIONS : "",
                                 st->middle_off ? "" : middle,
                                 st->tpl == &g_tpl_editor ?
                                 tpl_editor_right(s) : UI_T_BACK);
     }
 
-  /* Under an open sheet, whose own softkeys show */
+  /* Under an open sheet, or the views' menu, whose own softkeys show */
 
-  if (st->sheet.screen != 0)
+  if (st->sheet.screen != 0 || st->menu.box != NULL)
     {
       lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* The views' menu off, the screen's softkeys back: at once (now) for an
+ * app's request, else after LVGL is done with the key or tap
+ */
+
+static void app_menu_close(FAR struct screen_s *s, bool now)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  FAR struct app_menu_s *m = &st->menu;
+  bool typing = m->typing;
+
+  if (m->box == NULL)
+    {
+      return;
+    }
+
+  if (now)
+    {
+      lv_obj_delete(m->keys);
+      lv_obj_delete(m->box);
+      lv_obj_delete(m->shadow);
+      lv_obj_delete(m->catcher);
+    }
+  else
+    {
+      lv_obj_delete_async(m->keys);
+      lv_obj_delete_async(m->box);
+      lv_obj_delete_async(m->shadow);
+      lv_obj_delete_async(m->catcher);
+    }
+
+  memset(m, 0, sizeof(*m));
+  if (st->keys != NULL && st->sheet.screen == 0)
+    {
+      lv_obj_remove_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  if (typing && st->sheet.screen == 0)
+    {
+      ui_typing(s, true);         /* The field's keys again */
+    }
+}
+
+static void app_menu_focus(FAR struct app_scr_s *st, uint8_t focus)
+{
+  int i;
+
+  st->menu.focus = focus;
+  for (i = 0; i < st->views.views_count; i++)
+    {
+      theme_inverted(st->menu.rows[i], i == focus);
+    }
+}
+
+/* The views' menu (Cat-List-View): a frame under the title, its heading,
+ * a row a view (its icon, its name, bold for the view shown, its count),
+ * the focus on the view of id focus, or else on the one shown; Select and
+ * Cancel over the screen's softkeys
+ */
+
+static void app_menu_open(FAR struct screen_s *s, uint32_t focus)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  FAR struct app_menu_s *m = &st->menu;
+  FAR const pnut_ui_view_t *v;
+  FAR const char *icon;
+  FAR lv_obj_t *label;
+  char count[12];
+  int32_t h = 2 + APP_MENU_HEAD +
+              st->views.views_count * APP_MENU_ROW + 2;
+  uint8_t at = 0;
+  int i;
+
+  if (m->box != NULL || st->views.views_count == 0)
+    {
+      return;
+    }
+
+  /* A Form's text, committed, as a sheet over it would; another field's
+   * keys steer the menu until it closes
+   */
+
+  if (st->tpl == &g_tpl_form)
+    {
+      tpl_form_commit(s);
+    }
+
+  if (s->typing)
+    {
+      ui_typing(s, false);
+      m->typing = true;
+    }
+
+  m->catcher = lv_obj_create(s->root);
+  theme_box(m->catcher);
+  lv_obj_set_pos(m->catcher, 0, 0);
+  lv_obj_set_size(m->catcher, 240, 320 - BLOCK_FOOTER_H);
+  block_tappable(m->catcher, APP_MENU_OUTSIDE);
+
+  m->shadow = lv_obj_create(s->root);
+  theme_box(m->shadow);
+  lv_obj_set_style_bg_color(m->shadow, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(m->shadow, LV_OPA_COVER, 0);
+  lv_obj_set_pos(m->shadow, APP_MENU_X + APP_SHEET_SHADOW,
+                 APP_MENU_Y + APP_SHEET_SHADOW);
+  lv_obj_set_size(m->shadow, APP_MENU_W, h);
+
+  m->box = lv_obj_create(s->root);
+  theme_box(m->box);
+  lv_obj_set_style_bg_color(m->box, lv_color_white(), 0);
+  lv_obj_set_style_bg_opa(m->box, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(m->box, 2, 0);
+  lv_obj_set_style_border_color(m->box, lv_color_black(), 0);
+  lv_obj_add_flag(m->box, LV_OBJ_FLAG_CLICKABLE);    /* Taps stop here */
+  lv_obj_set_pos(m->box, APP_MENU_X, APP_MENU_Y);
+  lv_obj_set_size(m->box, APP_MENU_W, h);
+
+  label = lv_label_create(m->box);
+  theme_label(label, &g_ui_mono_bold_10);
+  lv_label_set_text(label, UI_T_VIEWS_HEAD);
+  lv_obj_set_pos(label, 8, (APP_MENU_HEAD - 14) / 2);
+
+  for (i = 0; i < st->views.views_count; i++)
+    {
+      v = &st->views.views[i];
+      if (v->id == focus || (focus == 0 && v->id == st->views.view))
+        {
+          at = i;
+        }
+
+      m->rows[i] = lv_obj_create(m->box);
+      theme_box(m->rows[i]);
+      lv_obj_set_pos(m->rows[i], 0, APP_MENU_HEAD + i * APP_MENU_ROW);
+      lv_obj_set_size(m->rows[i], APP_MENU_W - 4, APP_MENU_ROW);
+      block_rule(m->rows[i], 0, 0, APP_MENU_W - 4, true);
+      block_tappable(m->rows[i], APP_MENU_ID + i);
+
+      icon = app_icon(v->icon);
+      if (icon != NULL)
+        {
+          label = lv_label_create(m->rows[i]);
+          theme_label(label, &g_ui_icons_14);
+          lv_label_set_text(label, icon);
+          lv_obj_align(label, LV_ALIGN_LEFT_MID, 8 + 2, 0);
+        }
+
+      label = lv_label_create(m->rows[i]);
+      theme_label(label, v->id == st->views.view ? &g_ui_sans_bold_13 :
+                                                   &g_ui_sans_13);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+      lv_obj_set_width(label, APP_MENU_W - 4 - 32 - 40);
+      lv_label_set_text(label, app_text(v->label, s->ui->texts[0],
+                                        UI_TEXT_MAX));
+      lv_obj_align(label, LV_ALIGN_LEFT_MID, 32, 0);
+
+      if (v->has_count)
+        {
+          snprintf(count, sizeof(count), "%" PRIu32, v->count);
+          label = lv_label_create(m->rows[i]);
+          theme_label(label, &g_ui_mono_bold_11);
+          lv_label_set_text(label, count);
+          lv_obj_align(label, LV_ALIGN_RIGHT_MID, -8, 0);
+        }
+    }
+
+  m->keys = block_softkeys(s->root, UI_T_SELECT, "", UI_T_CANCEL);
+  if (st->keys != NULL)
+    {
+      lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  app_menu_focus(st, at);
+}
+
+/* The template changed under the open menu (an Update, the older
+ * bubbles) and gave its field the keys: the menu keeps them, the field
+ * has them as the menu closes
+ */
+
+static void app_menu_keep(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  if (st->menu.box != NULL && s->typing)
+    {
+      st->menu.typing = true;
+      ui_typing(s, false);
+    }
+}
+
+/* The view focused chosen: the menu closes; the app is told, unless it
+ * is the one shown
+ */
+
+static void app_menu_choose(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  pnut_ui_input_t in;
+  uint32_t id = st->views.views[st->menu.focus].id;
+
+  app_menu_close(s, false);
+  if (id != st->views.view)
+    {
+      memset(&in, 0, sizeof(in));
+      in.action = PNUT_UI_INPUT_ACTION_VIEW_CHOSEN;
+      in.view   = id;
+      app_send_input(s, &in);
+    }
+}
+
+/* A key while the menu is open: W and S move, Select, Enter and E choose,
+ * Cancel, Back and Options close it
+ */
+
+static void app_menu_key(FAR struct screen_s *s, uint8_t action)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  uint8_t focus = st->menu.focus;
+
+  switch (action)
+    {
+      case UI_ACT_UP:
+        app_menu_focus(st, focus > 0 ? focus - 1 : 0);
+        break;
+
+      case UI_ACT_DOWN:
+        app_menu_focus(st, focus + 1 < st->views.views_count ?
+                           focus + 1 : focus);
+        break;
+
+      case UI_ACT_OPEN:
+      case UI_ACT_ENTER:
+      case UI_ACT_CONFIRM:
+      case UI_ACT_SOFT_LEFT:
+      case UI_ACT_SOFT_MIDDLE:
+        app_menu_choose(s);
+        break;
+
+      case UI_ACT_BACK:
+      case UI_ACT_SOFT_RIGHT:
+      case UI_ACT_OPTIONS:
+        app_menu_close(s, false);
+        break;
+
+      default:
+        break;
+    }
+}
+
+/* The views replaced (a Show's, an Update's): the title's mark, Options;
+ * an open menu drawn again, its focus kept on its view
+ */
+
+static void app_views_set(FAR struct screen_s *s,
+                          FAR const pnut_ui_views_t *v)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  uint32_t focus = 0;
+  bool open = st->menu.box != NULL;
+
+  if (open)
+    {
+      focus = st->views.views[st->menu.focus].id;
+      app_menu_close(s, true);
+    }
+
+  st->views = *v;
+  block_header_views(s->header, v->views_count > 0 && !app_picker(st));
+  if (st->keys != NULL)
+    {
+      app_softkeys(s);            /* Options may come or go */
+    }
+
+  if (open && st->sheet.screen == 0)
+    {
+      app_menu_open(s, focus);
     }
 }
 
@@ -344,6 +697,7 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     {
       block_header_title(s->header, sh->title);
       block_header_icon(s->header, sh->icon);
+      block_header_views(s->header, st->views.views_count > 0);
     }
 
   explicit_bzero(sh->number.field.text, sizeof(sh->number.field.text));
@@ -393,6 +747,7 @@ static void app_sheet_open(FAR struct screen_s *s,
   FAR lv_obj_t *label;
 
   app_sheet_close(s, true);      /* A request: one sheet replaces another */
+  app_menu_close(s, true);
   ui_options_shut(s->ui, s);
   if (st->tpl == &g_tpl_form)
     {
@@ -481,6 +836,7 @@ static void app_sheet_open(FAR struct screen_s *s,
                              app_text(in->title, text, UI_TEXT_MAX));
           block_header_icon(s->header, sh->kind == APP_SHEET_TIME ?
                                        UI_ICON_CLOCK : UI_ICON_CALENDAR);
+          block_header_views(s->header, false);     /* Not the picker's */
         }
     }
 
@@ -725,6 +1081,11 @@ static void app_build_from(FAR struct screen_s *s,
 
   ui_header(s, app != NULL ? app_icon(app->manifest.icon) : NULL,
             app_text(in->title, title, UI_TEXT_MAX));
+  if (in->has_views)
+    {
+      app_views_set(s, &in->views);
+    }
+
   if (st->tpl->build(s, in) < 0)
     {
       st->tpl = NULL;             /* No memory: nothing to keep */
@@ -745,6 +1106,14 @@ static void app_chosen(FAR struct screen_s *s, int index)
   FAR const pnut_ui_row_t *row = NULL;
   uint32_t id = 0;
   int item;
+
+  /* Options › View, the system UI's own, after the app's */
+
+  if (index >= st->noptions)
+    {
+      app_menu_open(s, 0);
+      return;
+    }
 
   /* With the row or item focused, when the template has one */
 
@@ -787,7 +1156,24 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 {
   FAR struct app_scr_s *st = app_state(s);
   FAR const char *items[APP_OPTIONS];
-  int i;
+  char letters[APP_OPTIONS];
+  int n;
+
+  /* The views' menu, while it is open, takes every key */
+
+  if (st->menu.box != NULL)
+    {
+      app_menu_key(s, action);
+      return true;
+    }
+
+  /* Enter apart from E on a List's rows alone (tpl_list.c) */
+
+  if (action == UI_ACT_ENTER &&
+      (st->sheet.screen != 0 || st->tpl != &g_tpl_list))
+    {
+      action = UI_ACT_OPEN;
+    }
 
   if (st->sheet.screen != 0)
     {
@@ -832,15 +1218,29 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
       case UI_ACT_OPTIONS:
       case UI_ACT_SOFT_LEFT:
-        if (st->noptions > 0)
+        for (n = 0; n < st->noptions; n++)
           {
-            for (i = 0; i < st->noptions; i++)
-              {
-                items[i] = st->options[i];
-              }
+            items[n]   = st->options[n];
+            letters[n] = st->letters[n];
+          }
 
-            ui_options_lettered(s, items, st->letters, st->noptions,
-                                app_chosen);
+        /* With views, View last, lettered V unless the app's use it.  A
+         * screen's views are checked beside at most 7 options wherever
+         * they are set (app_views_check); the bound keeps the arrays safe
+         * if that ever changes
+         */
+
+        if (st->views.views_count > 0 && n < APP_OPTIONS)
+          {
+            items[n]   = UI_T_VIEW;
+            letters[n] = memchr(st->letters, 'v', st->noptions) != NULL ?
+                         '\0' : 'v';
+            n++;
+          }
+
+        if (n > 0)
+          {
+            ui_options_lettered(s, items, letters, n, app_chosen);
           }
 
         return true;
@@ -860,6 +1260,35 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
   FAR struct app_scr_s *st = app_state(s);
 
   FAR lv_obj_t *row;
+
+  /* The views' menu, while it is open: a row chosen, or else it closes;
+   * the title tapped opens it, but under a sheet
+   */
+
+  if (st->menu.box != NULL)
+    {
+      if (id >= APP_MENU_ID && id < APP_MENU_ID + st->views.views_count)
+        {
+          app_menu_focus(st, id - APP_MENU_ID);
+          app_menu_choose(s);
+        }
+      else
+        {
+          app_menu_close(s, false);
+        }
+
+      return;
+    }
+
+  if (id == BLOCK_ID_VIEWS)
+    {
+      if (st->sheet.screen == 0)
+        {
+          app_menu_open(s, 0);
+        }
+
+      return;
+    }
 
   /* A Choice sheet's item tapped: focused, and chosen */
 
@@ -1000,6 +1429,22 @@ void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in)
   host_event(&s->ui->host, &ev);
 }
 
+void app_middle_changed(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  /* Not yet made, as the screen is built: made after its content.  From a
+   * key's or a tap's handler: the old ones go once LVGL is done with it.
+   */
+
+  if (st->keys != NULL)
+    {
+      lv_obj_delete_async(st->keys);
+      st->keys = NULL;
+      app_softkeys(s);
+    }
+}
+
 bool app_primary_on(FAR struct screen_s *s)
 {
   return !app_state(s)->middle_off;
@@ -1047,6 +1492,15 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
   /* A sheet: a Confirm or a Busy over the app's screen, with an id of its
    * own
    */
+
+  /* The header's views: a screen's alone, holding together */
+
+  if (in->has_views &&
+      (in->sheet ? in->views.views_count > 0 || in->views.view != 0 :
+       app_views_check(&in->views, in->options_count) < 0))
+    {
+      return -EINVAL;
+    }
 
   if (in->sheet)
     {
@@ -1201,6 +1655,15 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
         app_softkeys(s);
         break;
 
+      case PNUT_UI_UPDATE_REQUEST_VIEWS_TAG:
+        if (app_views_check(&in->change.views, st->noptions) < 0)
+          {
+            return -EINVAL;
+          }
+
+        app_views_set(s, &in->change.views);
+        break;
+
       default:
         if (st->tpl == NULL || st->tpl->update == NULL ||
             st->tpl->update(s, in) < 0)
@@ -1208,6 +1671,7 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
             return -EINVAL;
           }
 
+        app_menu_keep(s);         /* The menu's keys, while it is open */
         if (st->tpl == &g_tpl_busy)
           {
             app_softkeys(s);      /* Cancel may come or go */
@@ -1244,6 +1708,7 @@ int app_bubbles(FAR struct ui_s *ui,
       app_state(s)->tpl == &g_tpl_conversation)
     {
       tpl_conv_bubbles(s, in);
+      app_menu_keep(s);
       ui_place(ui);
     }
 

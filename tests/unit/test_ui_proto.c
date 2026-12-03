@@ -59,6 +59,9 @@ static void fill_row(FAR pnut_ui_row_t *row, uint32_t id)
   FILL(row->value.text, 'v');
   row->unread  = true;
   row->trailer = PNUT_UI_ROW_TRAILER_CHEVRON;
+  row->acts    = true;
+  row->has_box = true;
+  row->box     = true;
 }
 
 static void fill_bubble(FAR pnut_ui_bubble_t *b, uint32_t id)
@@ -94,6 +97,21 @@ static void fill_screen(FAR pnut_ui_show_request_t *in)
       in->options[i].id = 0xffffffff - i;
       FILL(in->options[i].label, 'o');
       FILL(in->options[i].letter, 'X');
+    }
+
+  /* The header's views, every one at its limit (UiViews) */
+
+  in->has_views = true;
+  in->views.view = 0xffffffff;
+  in->views.views_count = sizeof(in->views.views) /
+                          sizeof(in->views.views[0]);
+  for (i = 0; i < in->views.views_count; i++)
+    {
+      in->views.views[i].id = 0xffffffff - i;
+      FILL(in->views.views[i].label, 'v');
+      FILL(in->views.views[i].icon, 'i');
+      in->views.views[i].has_count = true;
+      in->views.views[i].count = 0xffffffff;
     }
 }
 

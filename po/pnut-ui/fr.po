@@ -114,196 +114,6 @@ msgstr "Menu"
 msgid "Home"
 msgstr "Accueil"
 
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Sun"
-msgstr "dim."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Mon"
-msgstr "lun."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Tue"
-msgstr "mar."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Wed"
-msgstr "mer."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Thu"
-msgstr "jeu."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Fri"
-msgstr "ven."
-
-#: src/ui/describe.c
-msgctxt "weekday-short"
-msgid "Sat"
-msgstr "sam."
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "January"
-msgstr "Janvier"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "February"
-msgstr "Février"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "March"
-msgstr "Mars"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "April"
-msgstr "Avril"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "May"
-msgstr "Mai"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "June"
-msgstr "Juin"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "July"
-msgstr "Juillet"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "August"
-msgstr "Août"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "September"
-msgstr "Septembre"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "October"
-msgstr "Octobre"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "November"
-msgstr "Novembre"
-
-#: src/ui/describe.c
-msgctxt "month-long"
-msgid "December"
-msgstr "Décembre"
-
-#: src/ui/describe.c
-msgctxt "initial-monday"
-msgid "M"
-msgstr "L"
-
-#: src/ui/describe.c
-msgctxt "initial-tuesday"
-msgid "T"
-msgstr "M"
-
-#: src/ui/describe.c
-msgctxt "initial-wednesday"
-msgid "W"
-msgstr "M"
-
-#: src/ui/describe.c
-msgctxt "initial-thursday"
-msgid "T"
-msgstr "J"
-
-#: src/ui/describe.c
-msgctxt "initial-friday"
-msgid "F"
-msgstr "V"
-
-#: src/ui/describe.c
-msgctxt "initial-saturday"
-msgid "S"
-msgstr "S"
-
-#: src/ui/describe.c
-msgctxt "initial-sunday"
-msgid "S"
-msgstr "D"
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Jan"
-msgstr "janv."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Feb"
-msgstr "févr."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Mar"
-msgstr "mars"
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Apr"
-msgstr "avr."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "May"
-msgstr "mai"
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Jun"
-msgstr "juin"
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Jul"
-msgstr "juil."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Aug"
-msgstr "août"
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Sep"
-msgstr "sept."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Oct"
-msgstr "oct."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Nov"
-msgstr "nov."
-
-#: src/ui/describe.c
-msgctxt "month-short"
-msgid "Dec"
-msgstr "déc."
-
 #: src/ui/notif.c
 msgid "%u new"
 msgid_plural "%u new"
@@ -567,6 +377,14 @@ msgstr "CONFIRMER"
 #: src/ui/text.h
 msgid "CHOICE"
 msgstr "CHOIX"
+
+#: src/ui/text.h
+msgid "SHOW"
+msgstr "AFFICHER"
+
+#: src/ui/text.h
+msgid "View"
+msgstr "Vue"
 
 #: src/ui/text.h
 msgid "NUMBER"
@@ -1006,6 +824,158 @@ msgstr "Plein : 32 Ko au plus"
 #: src/ui/tpl_editor.c
 msgid "Done"
 msgstr "Terminé"
+
+#~ msgctxt "weekday-short"
+#~ msgid "Sun"
+#~ msgstr "dim."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Mon"
+#~ msgstr "lun."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Tue"
+#~ msgstr "mar."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Wed"
+#~ msgstr "mer."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Thu"
+#~ msgstr "jeu."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Fri"
+#~ msgstr "ven."
+
+#~ msgctxt "weekday-short"
+#~ msgid "Sat"
+#~ msgstr "sam."
+
+#~ msgctxt "month-long"
+#~ msgid "January"
+#~ msgstr "Janvier"
+
+#~ msgctxt "month-long"
+#~ msgid "February"
+#~ msgstr "Février"
+
+#~ msgctxt "month-long"
+#~ msgid "March"
+#~ msgstr "Mars"
+
+#~ msgctxt "month-long"
+#~ msgid "April"
+#~ msgstr "Avril"
+
+#~ msgctxt "month-long"
+#~ msgid "May"
+#~ msgstr "Mai"
+
+#~ msgctxt "month-long"
+#~ msgid "June"
+#~ msgstr "Juin"
+
+#~ msgctxt "month-long"
+#~ msgid "July"
+#~ msgstr "Juillet"
+
+#~ msgctxt "month-long"
+#~ msgid "August"
+#~ msgstr "Août"
+
+#~ msgctxt "month-long"
+#~ msgid "September"
+#~ msgstr "Septembre"
+
+#~ msgctxt "month-long"
+#~ msgid "October"
+#~ msgstr "Octobre"
+
+#~ msgctxt "month-long"
+#~ msgid "November"
+#~ msgstr "Novembre"
+
+#~ msgctxt "month-long"
+#~ msgid "December"
+#~ msgstr "Décembre"
+
+#~ msgctxt "initial-monday"
+#~ msgid "M"
+#~ msgstr "L"
+
+#~ msgctxt "initial-tuesday"
+#~ msgid "T"
+#~ msgstr "M"
+
+#~ msgctxt "initial-wednesday"
+#~ msgid "W"
+#~ msgstr "M"
+
+#~ msgctxt "initial-thursday"
+#~ msgid "T"
+#~ msgstr "J"
+
+#~ msgctxt "initial-friday"
+#~ msgid "F"
+#~ msgstr "V"
+
+#~ msgctxt "initial-saturday"
+#~ msgid "S"
+#~ msgstr "S"
+
+#~ msgctxt "initial-sunday"
+#~ msgid "S"
+#~ msgstr "D"
+
+#~ msgctxt "month-short"
+#~ msgid "Jan"
+#~ msgstr "janv."
+
+#~ msgctxt "month-short"
+#~ msgid "Feb"
+#~ msgstr "févr."
+
+#~ msgctxt "month-short"
+#~ msgid "Mar"
+#~ msgstr "mars"
+
+#~ msgctxt "month-short"
+#~ msgid "Apr"
+#~ msgstr "avr."
+
+#~ msgctxt "month-short"
+#~ msgid "May"
+#~ msgstr "mai"
+
+#~ msgctxt "month-short"
+#~ msgid "Jun"
+#~ msgstr "juin"
+
+#~ msgctxt "month-short"
+#~ msgid "Jul"
+#~ msgstr "juil."
+
+#~ msgctxt "month-short"
+#~ msgid "Aug"
+#~ msgstr "août"
+
+#~ msgctxt "month-short"
+#~ msgid "Sep"
+#~ msgstr "sept."
+
+#~ msgctxt "month-short"
+#~ msgid "Oct"
+#~ msgstr "oct."
+
+#~ msgctxt "month-short"
+#~ msgid "Nov"
+#~ msgstr "nov."
+
+#~ msgctxt "month-short"
+#~ msgid "Dec"
+#~ msgstr "déc."
 
 #~ msgid "Choose"
 #~ msgstr "Choisir"
