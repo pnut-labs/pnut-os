@@ -592,6 +592,11 @@ void block_header_page(FAR lv_obj_t *header, uint16_t page,
   block_set_text(block_header_of(header)->page, text);
 }
 
+void block_header_tag(FAR lv_obj_t *header, FAR const char *text)
+{
+  block_set_text(block_header_of(header)->page, text);
+}
+
 FAR const char *block_header_text(FAR lv_obj_t *header, int part)
 {
   FAR struct block_header_s *h = block_header_of(header);

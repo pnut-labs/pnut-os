@@ -47,6 +47,15 @@ extern const lv_font_t g_ui_mono_bold_12;
 extern const lv_font_t g_ui_mono_bold_26;
 extern const lv_font_t g_ui_mono_bold_36;
 
+/* A Readout's lines and keys: ASCII, the times, divide and minus signs,
+ * the ellipsis; the history's, at the text's 11 px
+ */
+
+extern const lv_font_t g_ui_mono_bold_15;
+extern const lv_font_t g_ui_mono_bold_22;
+extern const lv_font_t g_ui_mono_bold_30;
+extern const lv_font_t g_ui_mono_bold_11_sums;
+
 extern const lv_font_t g_ui_icons_11;
 extern const lv_font_t g_ui_icons_12;
 extern const lv_font_t g_ui_icons_14;

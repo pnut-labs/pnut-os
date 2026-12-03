@@ -183,6 +183,54 @@ struct tpl_editor_s
   int32_t page_h;
 };
 
+/* A Readout's (CA1, PH1): its typed line, in a buffer of its own, with
+ * what it takes, its characters at most, its live echo; its touch keys and
+ * its rows as the app last gave them; the row focused (-1: none) and how
+ * many rows fit; whether the typed line is the large one (no result,
+ * PH1); its parts drawn in area, made again on an Update
+ */
+
+#define TPL_READOUT_TYPED \
+  sizeof(((FAR pnut_ui_readout_t *)0)->typed)
+#define TPL_READOUT_LINES \
+  (sizeof(((FAR pnut_ui_readout_t *)0)->lines) / \
+   sizeof(((FAR pnut_ui_readout_t *)0)->lines[0]))
+#define TPL_READOUT_ROWS \
+  (sizeof(((FAR pnut_ui_readout_t *)0)->rows) / \
+   sizeof(((FAR pnut_ui_readout_t *)0)->rows[0]))
+#define TPL_READOUT_KEYS \
+  (sizeof(((FAR pnut_ui_readout_t *)0)->keys) / \
+   sizeof(((FAR pnut_ui_readout_t *)0)->keys[0]))
+
+struct tpl_readout_s
+{
+  char typed[TPL_READOUT_TYPED];
+  uint16_t len;                   /* Bytes */
+  uint8_t chars;
+  uint8_t max;
+  char accept[sizeof(((FAR pnut_ui_readout_t *)0)->accept)];
+  bool live;
+  bool typing;                    /* Typed since the last echo */
+  bool big;
+  bool group;                     /* Digits alone drawn in threes */
+  FAR struct pnut_timer_s *echo;
+  pnut_ui_readout_key_t keys[TPL_READOUT_KEYS];
+  uint8_t nkeys;
+  uint32_t ids[TPL_READOUT_ROWS];
+  uint8_t nrows;
+  uint8_t fit;                    /* Rows shown */
+  int8_t focus;
+  FAR lv_obj_t *area;
+  FAR lv_obj_t *upper;            /* The history, typed and large lines */
+  FAR lv_obj_t *lines[TPL_READOUT_LINES];
+  FAR lv_obj_t *line;             /* The typed line: its text, the caret */
+  FAR lv_obj_t *text;
+  FAR lv_obj_t *result;
+  FAR lv_obj_t *note;
+  FAR lv_obj_t *box;              /* The rows' */
+  FAR lv_obj_t *rows[TPL_READOUT_ROWS];
+};
+
 /* The one sheet over the app's screen (RFC 0037, layer 3), with its own
  * screen id: a Confirm, a Busy, a Choice, a picker; the screen's softkeys
  * hidden under its own
@@ -298,6 +346,7 @@ struct app_scr_s
   FAR const struct app_tpl_s *tpl;
   char middle[sizeof(((FAR pnut_ui_show_request_t *)0)->middle)];
   bool middle_off;
+  FAR const char *middle_icon;    /* Its icon's glyph, in place of it */
   uint8_t noptions;
   uint32_t option_ids[APP_OPTIONS];
   char options[APP_OPTIONS][sizeof(((FAR pnut_ui_option_t *)0)->label)];
@@ -315,6 +364,7 @@ struct app_scr_s
       struct tpl_form_s form;
       struct tpl_choice_s choice;
       struct tpl_editor_s editor;
+      struct tpl_readout_s readout;
     } t;
 };
 
@@ -352,6 +402,7 @@ extern const struct app_tpl_s g_tpl_conversation;
 extern const struct app_tpl_s g_tpl_form;
 extern const struct app_tpl_s g_tpl_choice;
 extern const struct app_tpl_s g_tpl_editor;
+extern const struct app_tpl_s g_tpl_readout;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -424,6 +475,13 @@ bool tpl_date_days(FAR const struct tpl_date_s *d);
 void tpl_date_value(FAR const struct tpl_date_s *d, FAR pnut_ui_day_t *out);
 
 #define TPL_DATE_TAP  0x200       /* Its blocks' ids, apart from others */
+
+/* A Readout's: the row focused's id (0: none); its line has the keys, or
+ * no longer (a sheet over it, and gone)
+ */
+
+uint32_t tpl_readout_focused(FAR struct screen_s *s);
+void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
 /* The Form's text row being typed, committed (a sheet comes over it) */
 

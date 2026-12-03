@@ -222,6 +222,113 @@ static void test_digits(void **state)
   assert_int_equal(keymap_digit(NULL, 'w'), 0);
 }
 
+/* A Readout's line (RFC 0037): every letter key types what is printed on
+ * it, the Q20's Alt layer; '0' has its own key; digits and symbols stay
+ * themselves; a letter of a keyboard whose symbols are not known is
+ * nothing
+ */
+
+static void test_printed(void **state)
+{
+  const char *letters = "qwertyuiopasdfghjklzxcvbnm";
+  const char *printed = "#123()_-+@*456/:;'\"789?!,.";
+  int i;
+
+  for (i = 0; letters[i] != '\0'; i++)
+    {
+      assert_int_equal(keymap_printed("blackberry-q20", letters[i]),
+                       printed[i]);
+      assert_int_equal(keymap_printed("blackberry-q20",
+                                      letters[i] - 'a' + 'A'),
+                       printed[i]);
+      assert_int_equal(keymap_printed("other", letters[i]), 0);
+      assert_int_equal(keymap_printed(NULL, letters[i]), 0);
+    }
+
+  assert_int_equal(keymap_printed("blackberry-q20", '0'), '0');
+  assert_int_equal(keymap_printed("blackberry-q20", '7'), '7');
+  assert_int_equal(keymap_printed("blackberry-q20", '$'), '$');
+  assert_int_equal(keymap_printed("blackberry-q20", ' '), ' ');
+  assert_int_equal(keymap_printed("blackberry-q20", 0xd7), 0xd7);
+  assert_int_equal(keymap_printed(NULL, '+'), '+');
+
+  /* The digits are those printed: the same table */
+
+  for (i = 0; letters[i] != '\0'; i++)
+    {
+      assert_int_equal(keymap_digit("blackberry-q20", letters[i]),
+                       printed[i] >= '0' && printed[i] <= '9' ?
+                       printed[i] : 0);
+    }
+}
+
+/* In a Readout's line Alt and Backspace tapped clears it, held goes Home,
+ * once; Backspace alone deletes, repeating, as in any text field
+ */
+
+static void test_line_clear(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+  struct keyrepeat_s k;
+
+  memset(&s, 0, sizeof(s));
+  memset(&k, 0, sizeof(k));
+  s.typing = true;
+  s.line   = true;
+
+  keymap_key(&s, KEYMAP_BACKSPACE, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_DELETE);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  assert_true(r.repeats);
+  keymap_key(&s, KEYMAP_BACKSPACE, true, false, &r);
+
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, KEYMAP_BACKSPACE, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CLEAR);
+  assert_int_equal(r.hold, UI_ACT_HOME);
+  assert_false(r.repeats);
+
+  /* Tapped: Clear, owed when let go */
+
+  keyrepeat_press(&k, 0, &r);
+  assert_false(keyrepeat_fire(&k, 100));
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_CLEAR);
+
+  /* Held: Home, once, nothing owed */
+
+  keyrepeat_press(&k, 1000, &r);
+  assert_true(keyrepeat_fire(&k, 1500));
+  assert_int_equal(k.action, UI_ACT_HOME);
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_NONE);
+
+  /* Another text field: Delete, as the owner wants it there */
+
+  s.line = false;
+  keymap_key(&s, KEYMAP_BACKSPACE, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_DELETE);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+
+  /* A line not typed in (no field has the keys): as outside one */
+
+  s.line   = true;
+  s.typing = false;
+  keymap_key(&s, KEYMAP_BACKSPACE, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_BACK);
+  assert_int_equal(r.hold, UI_ACT_HOME);
+  hold(&s, KEYMAP_ALT, false);
+
+  /* The letter keys still give letters: the line maps them */
+
+  s.typing = true;
+  keymap_key(&s, 'w', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, 'w');
+  keymap_key(&s, '0', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, '0');
+}
+
 /* Outside a text field, the pickers' digits (Cat-Time, Cat-Date-Year):
  * a digit key types its digit; Alt and a letter key, the digit printed on
  * it (on the Q20); a letter alone still steers
@@ -358,6 +465,8 @@ int main(void)
     cmocka_unit_test(test_typing),
     cmocka_unit_test(test_find_steers),
     cmocka_unit_test(test_digits),
+    cmocka_unit_test(test_printed),
+    cmocka_unit_test(test_line_clear),
     cmocka_unit_test(test_picker_digits),
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),

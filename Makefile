@@ -278,6 +278,14 @@ UI_FONTS  := sans_11:IBMPlexSans-Regular:11:text \
              mono_bold_26:IBMPlexMono-Bold:26:digits \
              mono_bold_36:IBMPlexMono-Bold:36:digits
 
+# A Readout's (#142): CA1's typed line and keys, PH1's typed line, CA1's
+# result; CA1's history, in a font of its own (mono_bold_11 is the text's)
+
+UI_FONTS  += mono_bold_15:IBMPlexMono-Bold:15:sums \
+             mono_bold_22:IBMPlexMono-Bold:22:sums \
+             mono_bold_30:IBMPlexMono-Bold:30:sums \
+             mono_bold_11_sums:IBMPlexMono-Bold:11:sums
+
 .PHONY: ui-assets
 ui-assets: $(UIGEN)/.stamp
 

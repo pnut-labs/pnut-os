@@ -84,6 +84,7 @@ static void fill_screen(FAR pnut_ui_show_request_t *in)
   in->focus = 0xffffffff;
   FILL(in->middle, 'M');
   in->middle_off = true;
+  FILL(in->middle_icon, 'I');
   in->now = true;
   in->quiet = true;
 
@@ -227,6 +228,78 @@ static void test_rows_fits(void **state)
   assert_int_equal(encoded(PNUT_UI_ROWS_REQUEST_FIELDS, &in),
                    PNUT_UI_ROWS_REQUEST_SIZE);
   assert_true(PNUT_UI_ROWS_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+}
+
+/****************************************************************************
+ * Name: test_readout_fits
+ *
+ * Description:
+ *   A Readout's Show at every limit (#142), six lines of history, the
+ *   typed line, four rows and eight keys, fits one message; so does its
+ *   Update, all of it replaced.
+ ****************************************************************************/
+
+static void fill_readout(FAR pnut_ui_readout_t *r)
+{
+  int i;
+
+  r->lines_count = sizeof(r->lines) / sizeof(r->lines[0]);
+  assert_int_equal(r->lines_count, 6);
+  for (i = 0; i < r->lines_count; i++)
+    {
+      FILL(r->lines[i].left, 'l');
+      FILL(r->lines[i].right, 'r');
+    }
+
+  FILL(r->typed, '1');
+  FILL(r->accept, 'a');
+  r->max = 0xffffffff;
+  r->live = true;
+  r->has_result = true;
+  FILL(r->result, '2');
+  FILL(r->note, 'n');
+  r->rows_count = sizeof(r->rows) / sizeof(r->rows[0]);
+  assert_int_equal(r->rows_count, 4);
+  for (i = 0; i < r->rows_count; i++)
+    {
+      fill_row(&r->rows[i], i);
+    }
+
+  FILL(r->hint, 'h');
+  r->keys_count = sizeof(r->keys) / sizeof(r->keys[0]);
+  assert_int_equal(r->keys_count, 8);
+  for (i = 0; i < r->keys_count; i++)
+    {
+      FILL(r->keys[i].label, 'k');
+      r->keys[i].enter = true;
+      FILL(r->keys[i].printed, '*');
+    }
+
+  FILL(r->tag, 't');
+  r->group = true;
+}
+
+static void test_readout_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_READOUT_TAG;
+  fill_readout(&in.content.readout);
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.now = true;
+  up.quiet = true;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_READOUT_TAG;
+  fill_readout(&up.change.readout);
+  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up),
+                   PNUT_UI_UPDATE_REQUEST_SIZE);
+  assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
 }
 
 /****************************************************************************
@@ -485,6 +558,7 @@ int main(void)
     cmocka_unit_test(test_rows_fits),
     cmocka_unit_test(test_detail_fits),
     cmocka_unit_test(test_editor_fits),
+    cmocka_unit_test(test_readout_fits),
     cmocka_unit_test(test_event_roundtrip),
     cmocka_unit_test(test_manifest_fits),
   };

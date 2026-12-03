@@ -872,6 +872,7 @@ msgid "Skip goes on without the SIM: no mobile network or data. Turning the mode
 msgstr "Pomiń: dalej bez karty SIM, bez sieci komórkowej i danych. Wyłączenie i włączenie modemu w Sieci komórkowej zapyta ponownie."
 
 #: src/ui/text.h
+#: src/ui/tpl_readout.c
 msgid "OK"
 msgstr "OK"
 

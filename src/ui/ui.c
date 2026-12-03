@@ -353,8 +353,32 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
             if (o->letters[i] != '\0' && (uint32_t)o->letters[i] == ch)
               {
                 ui_options_choose(ui, i);
-                break;
+                return;
               }
+          }
+
+        /* Over a text field, whose letters come as letters: one that
+         * steers, never an option's, steers them as it would elsewhere
+         */
+
+        switch (ch | 0x20)
+          {
+            case 'w':
+              ui_options_focus(o, o->focus > 0 ? o->focus - 1 : 0);
+              break;
+
+            case 's':
+              ui_options_focus(o, o->focus + 1 < o->count ? o->focus + 1 :
+                               o->focus);
+              break;
+
+            case 'e':
+              ui_options_choose(ui, o->focus);
+              break;
+
+            case 'q':
+              ui_options_dismiss(ui);
+              break;
           }
 
         break;
@@ -1106,6 +1130,10 @@ void ui_pop(FAR struct ui_s *ui)
   ui_load(ui, below);
   ui_drop(ui, true);
   ui_input_typing(ui, below->typing);
+  if (ui->config.input != NULL)
+    {
+      input_line(ui->config.input, below->line);
+    }
 
   if (below->cls->status != NULL)
     {
@@ -1475,9 +1503,20 @@ FAR struct pnut_wifi_client_s *ui_wifi(FAR struct ui_s *ui)
 void ui_typing(FAR struct screen_s *s, bool typing)
 {
   s->typing = typing;
+  s->line   = false;
   if (s == ui_top(s->ui))
     {
       ui_input_typing(s->ui, typing);
+    }
+}
+
+void ui_typing_line(FAR struct screen_s *s, bool line)
+{
+  ui_typing(s, line);
+  s->line = line;
+  if (s == ui_top(s->ui) && s->ui->config.input != NULL)
+    {
+      input_line(s->ui->config.input, line);
     }
 }
 

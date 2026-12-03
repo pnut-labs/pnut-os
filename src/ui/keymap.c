@@ -12,7 +12,8 @@
  *   Q, E         back, the primary action
  *   Backspace    back; while typing, deletes (never back)
  *   Alt Bksp     held, Home (RFC 0037); let go sooner, back; while
- *                typing, deletes as Backspace alone does
+ *                typing, deletes as Backspace alone does; in a Readout's
+ *                line, tapped clears it, held goes Home
  *   Enter        the primary action; while typing, confirms the field
  *   Alt Enter    the options, while typing too
  *   Space        the next page; with Shift, the previous one
@@ -45,6 +46,16 @@
 /* The keyboard whose letter keys carry digits (Board's layout name) */
 
 #define KEYMAP_Q20  "blackberry-q20"
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The Q20's letter keys, a to z, and what each has printed on it: its Alt
+ * layer, as the board's keyboard driver gives it with Alt
+ */
+
+static const char g_keymap_q20_printed[] = "*!9526/:-;'\".,+@#34(_?18)7";
 
 /****************************************************************************
  * Private Functions
@@ -100,6 +111,17 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
         break;
 
       case KEYMAP_BACKSPACE:
+
+        /* In a Readout's line, with Alt: tapped, the line cleared; held,
+         * Home, as outside a text field
+         */
+
+        if (s->typing && s->line && s->alt)
+          {
+            keymap_set(out, UI_ACT_CLEAR, false);
+            out->hold = UI_ACT_HOME;
+            break;
+          }
 
         /* With Alt held, Home (always the system's) outside a text field;
          * in one, Delete as ever
@@ -229,12 +251,20 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
 
 uint32_t keymap_digit(FAR const char *layout, uint32_t ch)
 {
-  static const char letters[] = "wersdfzxc";
-  FAR const char *at;
+  ch = keymap_printed(layout, ch);
+  return ch >= '0' && ch <= '9' ? ch : 0;
+}
 
-  if (ch >= '0' && ch <= '9')
+uint32_t keymap_printed(FAR const char *layout, uint32_t ch)
+{
+  if (ch >= 'A' && ch <= 'Z')
     {
-      return ch;
+      ch = ch - 'A' + 'a';
+    }
+
+  if (ch < 'a' || ch > 'z')
+    {
+      return ch;                  /* A digit, a symbol: itself */
     }
 
   if (layout == NULL || strcmp(layout, KEYMAP_Q20) != 0)
@@ -242,13 +272,7 @@ uint32_t keymap_digit(FAR const char *layout, uint32_t ch)
       return 0;
     }
 
-  if (ch >= 'A' && ch <= 'Z')
-    {
-      ch = ch - 'A' + 'a';
-    }
-
-  at = ch != 0 && ch < 0x80 ? strchr(letters, (int)ch) : NULL;
-  return at != NULL ? '1' + (uint32_t)(at - letters) : 0;
+  return (uint8_t)g_keymap_q20_printed[ch - 'a'];
 }
 
 void keyrepeat_press(FAR struct keyrepeat_s *k, uint64_t now,

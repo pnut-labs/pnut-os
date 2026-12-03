@@ -115,6 +115,8 @@ app_template(FAR const pnut_ui_show_request_t *in)
 
       case PNUT_UI_SHOW_REQUEST_EDITOR_TAG:
         return &g_tpl_editor;
+      case PNUT_UI_SHOW_REQUEST_READOUT_TAG:
+        return &g_tpl_readout;
 
       default:
         return NULL;
@@ -199,6 +201,11 @@ static void app_softkeys(FAR struct screen_s *s)
   FAR struct app_scr_s *st = app_state(s);
   FAR const char *middle = st->middle[0] != '\0' ? st->middle :
                            st->tpl != NULL ? _(st->tpl->middle) : "";
+
+  if (st->middle_icon != NULL)
+    {
+      middle = st->middle_icon;   /* The app's icon, in place of a label */
+    }
 
   if (st->keys != NULL)
     {
@@ -327,6 +334,11 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
       ui_typing(s, false);        /* The keys steer again */
     }
 
+  if (st->tpl == &g_tpl_readout)
+    {
+      tpl_readout_typing(s, true);    /* The line has the keys again */
+    }
+
   if ((sh->kind == APP_SHEET_TIME || sh->kind == APP_SHEET_DATE) &&
       s->header != NULL)
     {
@@ -385,6 +397,11 @@ static void app_sheet_open(FAR struct screen_s *s,
   if (st->tpl == &g_tpl_form)
     {
       tpl_form_commit(s);         /* What was typed, before it is covered */
+    }
+
+  if (st->tpl == &g_tpl_readout)
+    {
+      tpl_readout_typing(s, false);   /* The sheet's keys steer */
     }
 
   sh->screen = in->screen;
@@ -703,6 +720,7 @@ static void app_build_from(FAR struct screen_s *s,
   st->tpl    = app_template(in);
   strlcpy(st->middle, in->middle, sizeof(st->middle));
   st->middle_off = in->middle_off;
+  st->middle_icon = app_icon(in->middle_icon);
   app_options(s, in);
 
   ui_header(s, app != NULL ? app_icon(app->manifest.icon) : NULL,
@@ -755,6 +773,10 @@ static void app_chosen(FAR struct screen_s *s, int index)
 
       tpl_editor_out(s, host_app(&s->ui->host),
                      PNUT_UI_EDITED_WHY_LEAVING, false);
+    }
+  else if (st->tpl == &g_tpl_readout)
+    {
+      id = tpl_readout_focused(s);
     }
 
   app_input(s, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, id,

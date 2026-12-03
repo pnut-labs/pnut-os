@@ -46,6 +46,16 @@ static const lv_font_t * const g_digits[] =
   &g_ui_mono_bold_26, &g_ui_mono_bold_36,
 };
 
+/* A Readout's (#142): its history's, its typed line's and keys', its
+ * result's
+ */
+
+static const lv_font_t * const g_sums[] =
+{
+  &g_ui_mono_bold_11_sums, &g_ui_mono_bold_15, &g_ui_mono_bold_22,
+  &g_ui_mono_bold_30,
+};
+
 static const lv_font_t * const g_icons[] =
 {
   &g_ui_icons_11, &g_ui_icons_12, &g_ui_icons_14, &g_ui_icons_16,
@@ -97,6 +107,32 @@ static void test_theme_digit_glyphs(void **state)
       assert_true(has(g_digits[i], '-'));      /* A Number's minus */
       assert_true(has(g_digits[i], 0x2022));   /* • */
     }
+}
+
+static void test_theme_sums_glyphs(void **state)
+{
+  size_t i;
+  uint32_t c;
+
+  for (i = 0; i < sizeof(g_sums) / sizeof(g_sums[0]); i++)
+    {
+      for (c = '!'; c < 0x7f; c++)
+        {
+          assert_true(has(g_sums[i], c));
+        }
+
+      assert_true(has(g_sums[i], 0x00d7));     /* x */
+      assert_true(has(g_sums[i], 0x00f7));     /* Divide */
+      assert_true(has(g_sums[i], 0x2212));     /* Minus */
+      assert_true(has(g_sums[i], 0x2026));     /* ... */
+    }
+
+  /* The history's lines as high as in the text's font of its size */
+
+  assert_int_equal(g_ui_mono_bold_11_sums.line_height,
+                   g_ui_mono_bold_11.line_height);
+  assert_int_equal(g_ui_mono_bold_11_sums.base_line,
+                   g_ui_mono_bold_11.base_line);
 }
 
 static void test_theme_icons(void **state)
@@ -207,6 +243,11 @@ static void test_theme_glyphs_decode(void **state)
       check_glyphs(g_digits[i]);
     }
 
+  for (i = 0; i < sizeof(g_sums) / sizeof(g_sums[0]); i++)
+    {
+      check_glyphs(g_sums[i]);
+    }
+
   for (i = 0; i < sizeof(g_icons) / sizeof(g_icons[0]); i++)
     {
       check_glyphs(g_icons[i]);
@@ -225,6 +266,7 @@ int main(void)
   {
     cmocka_unit_test(test_theme_text_glyphs),
     cmocka_unit_test(test_theme_digit_glyphs),
+    cmocka_unit_test(test_theme_sums_glyphs),
     cmocka_unit_test(test_theme_icons),
     cmocka_unit_test(test_theme_glyphs_decode),
   };

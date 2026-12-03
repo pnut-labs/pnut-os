@@ -380,7 +380,11 @@ static void conv_focus(FAR struct screen_s *s, int i)
   s->focus = i < 0 ? 0 : i + 1;
 }
 
-/* The live echo: the text as it is now, if it changed */
+/* The live echo: the text as it is now, if it changed.  The next echo's
+ * timer is started before the event is sent: a send may take the app off
+ * (its events wait), the screen with it, whose leave then cancels the
+ * timer; nothing of the screen is touched after the send.
+ */
 
 static void conv_echo_due(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
@@ -392,9 +396,8 @@ static void conv_echo_due(FAR struct pnut_loop_s *loop,
   if (t->typed)
     {
       t->typed = false;
+      pnut_timer_start(loop, CONV_ECHO_MS, 0, conv_echo_due, s, &t->echo);
       app_text_event(s, t->field.text, true);
-      pnut_timer_start(s->ui->module.loop, CONV_ECHO_MS, 0, conv_echo_due,
-                       s, &t->echo);
     }
 }
 

@@ -21,6 +21,7 @@
 // add methods (Text, Read, Intent) and templates under new numbers.
 // Level 4: the Editor, its text written and read back with Text and
 // ReadText (UiEditor says how).
+// Level 4: Readout (the dialler's and the calculator's, #142).
 
 syntax = "proto3";
 
@@ -117,6 +118,7 @@ enum UiTemplate {
   UI_TEMPLATE_TIME = 10;
   UI_TEMPLATE_NUMBER = 11;
   UI_TEMPLATE_EDITOR = 12;        // Catalogue level 4
+  UI_TEMPLATE_READOUT = 13;       // Catalogue level 4
 }
 
 message UiReply {
@@ -509,6 +511,65 @@ message UiConversation {
   optional UiField field = 3;
 }
 
+// A line of a Readout's history (CA1): a sum at the left, its result at
+// the right; drawn as the typed line is, in the Readout's mono font
+// (ASCII, the times, divide and minus signs, the ellipsis), any other
+// character as its bytes
+message UiReadoutLine {
+  string left = 1 [(nanopb).max_size = 97];
+  string right = 2 [(nanopb).max_size = 33];
+}
+
+// A key of a Readout's touch row (CA1): its label, which a tap types into
+// the line; or, enter, the primary action (a tap submits the line), drawn
+// inverted.  printed: a symbol a letter key prints, as the line would
+// type it ("*"), which types this key's label instead ("×").
+message UiReadoutKey {
+  string label = 1 [(nanopb).max_size = 9];
+  bool enter = 2;
+  string printed = 3 [(nanopb).max_size = 2];
+}
+
+// A Readout (RFC 0037; the canvas's CA1, the calculator, and PH1, the
+// dialler): large monospaced lines over the app's rows and touch keys.
+// From the top: the history, oldest first, as many of the newest as fit;
+// the typed line; the large line, with a small line under it (why the
+// line gives no result: "Can't divide by 0"); the rows; the hint; the
+// touch keys, four a row.  With a large line (result set, even empty),
+// the typed line is small and at the right above it (CA1); without, the
+// typed line is the large one, at the top, at the left, and the rows
+// follow it (PH1).  tag: a few words at the header's right ("PL · 1,5").
+//
+// The typed line is the system UI's, from the Show's typed on (Update's
+// typed replaces it): letter keys type what is printed on
+// them (the Q20's Alt layer: digits, * / + - ( ) . , #), a character
+// taken only when accept holds it (empty: the digits) or a key's printed
+// names it; Delete, and Alt and Backspace tapped (Clear) edit it; any edit
+// takes the small line off.  It holds max characters (0, or more than 64:
+// 64).  Enter, the primary action or the enter key submits it (empty,
+// only with a row), as a Text event, never live, whose row is the row
+// focused (0: none): what is called or calculated is what the owner saw,
+// never an echo older than the last key.  Live: it is echoed as typed, at
+// most every 0.5 s.  A tap on a row focuses it and submits the line with
+// it; W and S with Find held move the focus.  Show's focus: the row
+// focused (0: the first).  group: while the line holds digits alone, it
+// is drawn in threes from its start (PH1's "601 234 5"; Phone-Spec,
+// numbers grouped); drawn so only, echoed and submitted as typed.
+message UiReadout {
+  repeated UiReadoutLine lines = 1 [(nanopb).max_count = 6];
+  string typed = 2 [(nanopb).max_size = 193];
+  string accept = 3 [(nanopb).max_size = 33];
+  uint32 max = 4;
+  bool live = 5;
+  optional string result = 6 [(nanopb).max_size = 33];
+  string note = 7 [(nanopb).max_size = 65];
+  repeated UiRow rows = 8 [(nanopb).max_count = 4];
+  string hint = 9 [(nanopb).max_size = 97];
+  repeated UiReadoutKey keys = 10 [(nanopb).max_count = 8];
+  string tag = 11 [(nanopb).max_size = 17];
+  bool group = 12;
+}
+
 // Waiting: what for, a line of how it goes; whether the owner may cancel;
 // how far, when the app knows (Cat-Busy's bar of ten steps)
 message UiBusy {
@@ -571,6 +632,7 @@ message UiShowRequest {
     UiTime time = 19;
     UiNumber number = 20;
     UiEditor editor = 21;         // Catalogue level 4
+    UiReadout readout = 22;
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -578,6 +640,10 @@ message UiShowRequest {
   // quiet with the next redraw anything causes
   bool now = 13;
   bool quiet = 14;
+
+  // The primary action as an icon of the system's set, by name (PH1's
+  // call), in place of its label; Update's middle leaves it
+  string middle_icon = 28 [(nanopb).max_size = 17];
 }
 
 // The primary action's label, or whether it is off
@@ -607,6 +673,11 @@ message UiUpdateRequest {
 
     // An Editor's line under its text; empty: its keys
     string line = 13 [(nanopb).max_size = 65];
+    // A Readout replaced, all but its typed line, which stays as the
+    // owner typed it; the row focused kept by its id.  Its typed line
+    // replaced (cleared once submitted, a result carried on).
+    UiReadout readout = 16;
+    string typed = 17 [(nanopb).max_size = 193];
   }
 
   // As a Show's (e-paper)
