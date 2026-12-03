@@ -313,6 +313,9 @@
                                  "press doesn\xe2\x80\x99t end it.")
 #define UI_T_RING_HOW_STOP    _("Stop: hold Enter or the softkey.")
 #define UI_T_RING_HOW_TIMER   _("Stop: any key or tap.")
+#define UI_T_RING_HOW_PLUS    _("+1 min: the left softkey. Stop: any " \
+                                "other key or tap.")
+#define UI_T_PLUS_MINUTE      _("+1 min")
 #define UI_T_SNOOZE           _("Snooze")
 #define UI_T_HOLD             _("Hold")
 #define UI_T_STOP             _("Stop")

@@ -44,7 +44,8 @@
 #define CLOCK_TIMEOUT    5000
 
 /* The file: its mark and version, whether it runs, the laps, then this
- * run's start, what ran before, and each lap's total, little-endian
+ * run's start, what ran before, and each lap's total, little-endian.  A
+ * path of the app's data at most WATCH_PATH_MAX - 5 long.
  */
 
 #define WATCH_MAGIC      "pstw"
@@ -57,7 +58,9 @@
  * Private Functions
  ****************************************************************************/
 
-static void watch_put64(FAR uint8_t *p, int64_t v)
+/* A number in the app's files, little-endian (the timers' too) */
+
+void clockapp_put64(FAR uint8_t *p, int64_t v)
 {
   int i;
 
@@ -67,7 +70,7 @@ static void watch_put64(FAR uint8_t *p, int64_t v)
     }
 }
 
-static int64_t watch_get64(FAR const uint8_t *p)
+int64_t clockapp_get64(FAR const uint8_t *p)
 {
   uint64_t v = 0;
   int i;
@@ -111,8 +114,10 @@ static int watch_mkdirs(FAR const char *path)
   return OK;
 }
 
-static ssize_t watch_read_file(FAR const char *path, FAR uint8_t *buf,
-                               size_t size)
+/* A file of the app's data read whole, or a negated errno */
+
+ssize_t clockapp_file_read(FAR const char *path, FAR uint8_t *buf,
+                           size_t size)
 {
   ssize_t got;
   int fd;
@@ -316,7 +321,7 @@ int clockapp_watch_load(FAR struct clockapp_s *d)
   int i;
 
   memset(w, 0, sizeof(*w));
-  got = watch_read_file(d->watch_path, buf, sizeof(buf));
+  got = clockapp_file_read(d->watch_path, buf, sizeof(buf));
   if (got == -ENOENT)
     {
       /* NuttX removes the old file before renaming the new over it: a
@@ -324,7 +329,7 @@ int clockapp_watch_load(FAR struct clockapp_s *d)
        */
 
       snprintf(temp, sizeof(temp), "%s.new", d->watch_path);
-      got = watch_read_file(temp, buf, sizeof(buf));
+      got = clockapp_file_read(temp, buf, sizeof(buf));
     }
 
   if (got < 0)
@@ -341,11 +346,11 @@ int clockapp_watch_load(FAR struct clockapp_s *d)
 
   w->running = buf[5] != 0;
   w->nlaps   = buf[6];
-  w->start   = watch_get64(buf + 8);
-  w->base    = watch_get64(buf + 16);
+  w->start   = clockapp_get64(buf + 8);
+  w->base    = clockapp_get64(buf + 16);
   for (i = 0; i < w->nlaps; i++)
     {
-      w->laps[i] = watch_get64(buf + WATCH_HEADER + 8 * i);
+      w->laps[i] = clockapp_get64(buf + WATCH_HEADER + 8 * i);
     }
 
   if (w->base < 0 || (w->running && w->start <= 0))
@@ -357,36 +362,24 @@ int clockapp_watch_load(FAR struct clockapp_s *d)
   return OK;
 }
 
-int clockapp_watch_save(FAR struct clockapp_s *d)
+/* A file of the app's data written whole: beside the old, renamed over
+ * it, its folders made first
+ */
+
+int clockapp_file_write(FAR const char *path, FAR const uint8_t *buf,
+                        size_t len)
 {
-  FAR const struct clockapp_watch_s *w = &d->watch;
   char temp[WATCH_PATH_MAX];
-  uint8_t buf[WATCH_FILE_MAX];
-  size_t len = WATCH_HEADER + 8 * w->nlaps;
   ssize_t put;
   int ret;
   int fd;
-  int i;
 
-  if (snprintf(temp, sizeof(temp), "%s.new", d->watch_path) >=
-      (int)sizeof(temp))
+  if (snprintf(temp, sizeof(temp), "%s.new", path) >= (int)sizeof(temp))
     {
       return -ENAMETOOLONG;
     }
 
-  memset(buf, 0, sizeof(buf));
-  memcpy(buf, WATCH_MAGIC, 4);
-  buf[4] = WATCH_VERSION;
-  buf[5] = w->running ? 1 : 0;
-  buf[6] = w->nlaps;
-  watch_put64(buf + 8, w->start);
-  watch_put64(buf + 16, w->base);
-  for (i = 0; i < w->nlaps; i++)
-    {
-      watch_put64(buf + WATCH_HEADER + 8 * i, w->laps[i]);
-    }
-
-  ret = watch_mkdirs(d->watch_path);
+  ret = watch_mkdirs(path);
   if (ret < 0)
     {
       return ret;
@@ -405,7 +398,7 @@ int clockapp_watch_save(FAR struct clockapp_s *d)
       ret = -errno;
     }
 
-  if (ret == OK && rename(temp, d->watch_path) < 0)
+  if (ret == OK && rename(temp, path) < 0)
     {
       ret = -errno;
     }
@@ -416,6 +409,28 @@ int clockapp_watch_save(FAR struct clockapp_s *d)
     }
 
   return ret;
+}
+
+int clockapp_watch_save(FAR struct clockapp_s *d)
+{
+  FAR const struct clockapp_watch_s *w = &d->watch;
+  uint8_t buf[WATCH_FILE_MAX];
+  size_t len = WATCH_HEADER + 8 * w->nlaps;
+  int i;
+
+  memset(buf, 0, sizeof(buf));
+  memcpy(buf, WATCH_MAGIC, 4);
+  buf[4] = WATCH_VERSION;
+  buf[5] = w->running ? 1 : 0;
+  buf[6] = w->nlaps;
+  clockapp_put64(buf + 8, w->start);
+  clockapp_put64(buf + 16, w->base);
+  for (i = 0; i < w->nlaps; i++)
+    {
+      clockapp_put64(buf + WATCH_HEADER + 8 * i, w->laps[i]);
+    }
+
+  return clockapp_file_write(d->watch_path, buf, len);
 }
 
 void clockapp_build_watch(FAR struct clockapp_s *d)
@@ -430,8 +445,8 @@ void clockapp_build_watch(FAR struct clockapp_s *d)
   in->screen = CLOCKAPP_WATCH_SCR;
   strlcpy(in->title, _("Stopwatch"), sizeof(in->title));
 
-  /* Start, Lap or Resume in the middle; Stop or Reset, and the view's
-   * switch, in Options, their letters none that steers (W A S D Q E)
+  /* Start, Lap or Resume in the middle; Stop or Reset in Options, their
+   * letters none that steers (W A S D Q E) nor V, the view menu's
    */
 
   if (w->running)
@@ -456,11 +471,7 @@ void clockapp_build_watch(FAR struct clockapp_s *d)
       strlcpy(o->letter, "r", sizeof(o->letter));
     }
 
-  o = &in->options[in->options_count++];
-  o->id = CLOCKAPP_OPT_ALARMS;
-  strlcpy(o->label, _("Alarms"), sizeof(o->label));
-  strlcpy(o->letter, "l", sizeof(o->letter));
-
+  clockapp_views(in, CLOCKAPP_WATCH_SCR);
   in->which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
   in->content.list.count = 1 + w->nlaps;
   for (i = 0; i <= w->nlaps && i < CLOCKAPP_ROWS; i++)
@@ -520,11 +531,6 @@ void clockapp_watch_input(FAR struct clockapp_s *d,
           {
             memset(&d->watch, 0, sizeof(d->watch));
             watch_changed(d);
-          }
-        else if (in->option == CLOCKAPP_OPT_ALARMS)
-          {
-            watch_tick_stop(d);
-            clockapp_show_alarms(d);
           }
 
         break;

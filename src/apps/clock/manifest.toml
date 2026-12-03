@@ -11,6 +11,7 @@ templates = [
   "ui_template_choice",
   "ui_template_time",
   "ui_template_confirm",
+  "ui_template_number",
 ]
 
 # Notification channels (RFC 0020), posted on by Time's program for its

@@ -7,17 +7,18 @@
  ****************************************************************************/
 
 /* The Calendar app (RFC 0037, calendar.md, the canvas's Cal-* boards): a
- * day's events, a List (C1) or Empty, all-day ones first; an event, a
- * Detail (C4); New and Edit, a Form with its Date, Time and Choice sheets
- * (C6, C15; caledit.c); Delete, which asks first, and for a repeating
- * event which ones (C14); a reminder, a Detail (C9), opened from its
- * notification, snoozed for 10 minutes.  One calendar, "On this phone":
- * the events are calstore's, read at start and written as they change;
- * the next 32 reminders are handed to Time's alarms (calalert.c), which
- * posts each as the app's notification as it goes off; an app that leaves
- * stays until they are, its loop's finish time at most.  Times are shown
- * in the phone's zone, from Time's topic.  An event's title and place are
- * never logged.
+ * day's events, a List (C1) or Empty, all-day ones first; a month, the
+ * Month template (C3; calmonth.c), the other view of the header's menu
+ * (U-V); an event, a Detail (C4); New and Edit, a Form with its Date, Time
+ * and Choice sheets (C6, C15; caledit.c); Delete, which asks first, and for
+ * a repeating event which ones (C14); a reminder, a Detail (C9), opened
+ * from its notification, snoozed for 10 minutes.  One calendar, "On this
+ * phone": the events are calstore's, read at start and written as they
+ * change; the next 32 reminders are handed to Time's alarms (calalert.c),
+ * which posts each as the app's notification as it goes off; an app that
+ * leaves stays until they are, its loop's finish time at most.  Times are
+ * shown in the phone's zone, from Time's topic.  An event's title and place
+ * are never logged.
  */
 
 /****************************************************************************
@@ -45,12 +46,15 @@
 #define CALAPP_TIMEOUT   5000
 
 /* The resume token: what was shown, the day, the event and its
- * occurrence's date
+ * occurrence's date, then the view (one of 17 bytes, from before the
+ * Month, is the Day's)
  */
 
 #define CALAPP_PLACE_DAY    1
 #define CALAPP_PLACE_EVENT  2
-#define CALAPP_PLACE_SIZE   17
+#define CALAPP_PLACE_MONTH  3
+#define CALAPP_PLACE_OLD    17
+#define CALAPP_PLACE_SIZE   18
 
 /****************************************************************************
  * Private Function Prototypes
@@ -121,11 +125,11 @@ static void calapp_leave(FAR struct calapp_s *d)
 }
 
 /* Its place, for the system UI to give back if the app is stopped behind:
- * the day, or the event open there.  A Form or a reminder gives back what
- * it was opened over.
+ * the day, or the month, or the event open there, and the view it is
+ * in.  A Form or a reminder gives back what it was opened over.
  */
 
-static void calapp_place(FAR struct calapp_s *d)
+void calapp_place(FAR struct calapp_s *d)
 {
   FAR pnut_ui_resume_request_t *in = &d->resume;
   uint64_t id = d->occ.id;
@@ -134,7 +138,9 @@ static void calapp_place(FAR struct calapp_s *d)
   memset(in, 0, sizeof(*in));
   in->token.bytes[0] = d->screen == CALAPP_EVENT ||
                        (d->screen == CALAPP_EDIT && d->editing != 0) ?
-                       CALAPP_PLACE_EVENT : CALAPP_PLACE_DAY;
+                       CALAPP_PLACE_EVENT :
+                       d->view == CALAPP_MONTH ? CALAPP_PLACE_MONTH :
+                       CALAPP_PLACE_DAY;
   calapp_put32(in->token.bytes + 1, d->day);
   for (i = 0; i < 8; i++)
     {
@@ -142,6 +148,7 @@ static void calapp_place(FAR struct calapp_s *d)
     }
 
   calapp_put32(in->token.bytes + 13, d->occ.date);
+  in->token.bytes[17] = d->view;
   in->token.size = CALAPP_PLACE_SIZE;
   if (pnut_ui_resume(&d->ui, in, CALAPP_TIMEOUT, calapp_done, d) < 0)
     {
@@ -513,6 +520,70 @@ static void calapp_snooze(FAR struct calapp_s *d)
                   d->remind.event);
 }
 
+/* The Month (C3): a move of the grid's focus answered with that day's
+ * marks and events; the day chosen (Enter, the middle softkey Day, a tap
+ * on it) shown in the Day view; an event opened; Options as the Day's,
+ * but for the next and previous day
+ */
+
+static void calapp_month_input(FAR struct calapp_s *d,
+                               FAR const pnut_ui_input_t *in)
+{
+  uint32_t day = 0;
+
+  if (in->which_value == PNUT_UI_INPUT_DAY_TAG)
+    {
+      day = dates_make(in->value.day.year, in->value.day.month,
+                       in->value.day.day);
+    }
+
+  switch (in->action)
+    {
+      case PNUT_UI_INPUT_ACTION_BACK:
+        calapp_leave(d);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_DAY_FOCUSED:
+        calapp_month_focused(d, dates_valid(day) ? day : d->day);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
+        d->view = CALAPP_DAY;
+        calapp_show_day(d, dates_valid(day) ? day : d->day, 0);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+        if (in->row >= 1 && in->row <= d->nocc)
+          {
+            d->occ = d->occs[in->row - 1];
+            d->focus = in->row;
+            calapp_show_event(d);
+          }
+
+        break;
+
+      case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+        if (in->option == CALAPP_OPT_TODAY)
+          {
+            calapp_show_month(d, calapp_today(d));
+          }
+        else if (in->option == CALAPP_OPT_GOTO)
+          {
+            calapp_build_date(d, CALAPP_ASK_GOTO, _("Go to date"), d->day);
+            calapp_send(d);
+          }
+        else if (in->option == CALAPP_OPT_NEW)
+          {
+            calapp_edit_new(d);
+          }
+
+        break;
+
+      default:
+        break;
+    }
+}
+
 static void calapp_input(FAR struct calapp_s *d,
                          FAR const pnut_ui_input_t *in)
 {
@@ -529,8 +600,26 @@ static void calapp_input(FAR struct calapp_s *d,
       return;                     /* About a screen gone meanwhile */
     }
 
+  /* Another view chosen in the header's menu */
+
+  if ((d->screen == CALAPP_DAY || d->screen == CALAPP_MONTH) &&
+      in->action == PNUT_UI_INPUT_ACTION_VIEW_CHOSEN)
+    {
+      if (in->view == CALAPP_DAY || in->view == CALAPP_MONTH)
+        {
+          d->view = (uint8_t)in->view;
+          calapp_show_day(d, d->day, 0);
+        }
+
+      return;
+    }
+
   switch (d->screen)
     {
+      case CALAPP_MONTH:
+        calapp_month_input(d, in);
+        break;
+
       case CALAPP_DAY:
         if (in->action == PNUT_UI_INPUT_ACTION_BACK)
           {
@@ -679,7 +768,8 @@ static bool calapp_unplace(FAR struct calapp_s *d)
   uint32_t day;
   int i;
 
-  if (d->token.size != CALAPP_PLACE_SIZE)
+  if (d->token.size != CALAPP_PLACE_SIZE &&
+      d->token.size != CALAPP_PLACE_OLD)
     {
       return false;
     }
@@ -690,7 +780,10 @@ static bool calapp_unplace(FAR struct calapp_s *d)
       return false;
     }
 
-  d->day = day;
+  d->day  = day;
+  d->view = d->token.size == CALAPP_PLACE_SIZE &&
+            (p[17] == CALAPP_MONTH || p[0] == CALAPP_PLACE_MONTH) ?
+            CALAPP_MONTH : CALAPP_DAY;
   for (i = 0; i < 8; i++)
     {
       id |= (uint64_t)p[5 + i] << (8 * i);
@@ -796,6 +889,7 @@ static void calapp_shown(FAR struct calapp_s *d)
         break;
 
       case CALAPP_DAY:
+      case CALAPP_MONTH:
         calapp_show_day(d, d->day, 0);
         break;
 
@@ -927,7 +1021,7 @@ static void calapp_ui_state(FAR struct pnut_ui_client_s *client,
 
   d->ui_open = true;
   memset(&in, 0, sizeof(in));
-  in.level = 3;                   /* The Form, Choice, Date and Time */
+  in.level = 4;                   /* The Form, Choice, Date, Time, Month */
   if (pnut_ui_open(client, &in, CALAPP_CREDIT, CALAPP_TIMEOUT,
                    calapp_opened, calapp_event, d, &d->stream) < 0)
     {
@@ -1248,6 +1342,7 @@ void calapp_init(FAR struct calapp_s *d)
   d->module.finish = calapp_finish;
   d->path          = CALSTORE_PATH;
   d->plan_path     = CALALERT_PATH;
+  d->view          = CALAPP_DAY;
   pnut_tz_parse("UTC0", &d->tz);
 }
 
@@ -1262,6 +1357,24 @@ bool calapp_occurrence(FAR struct calapp_s *d, uint64_t id, uint32_t date,
   FAR const pnut_calendar_event_t *ev = calstore_find(&d->store, id);
 
   return ev != NULL && calrepeat_on(ev, &d->tz, date, occ);
+}
+
+/* The header's views (Cat-List-View): Day and Month, the one shown
+ * marked; no icon of the system's set tells them apart yet
+ */
+
+void calapp_views(FAR pnut_ui_show_request_t *in, uint8_t view)
+{
+  FAR pnut_ui_view_t *v = in->views.views;
+
+  in->has_views = true;
+  memset(&in->views, 0, sizeof(in->views));
+  in->views.views_count = CALAPP_VIEWS;
+  v[0].id = CALAPP_DAY;
+  strlcpy(v[0].label, _("Day"), sizeof(v[0].label));
+  v[1].id = CALAPP_MONTH;
+  strlcpy(v[1].label, _("Month"), sizeof(v[1].label));
+  in->views.view = view;
 }
 
 void calapp_send(FAR struct calapp_s *d)
@@ -1329,6 +1442,7 @@ void calapp_build_day(FAR struct calapp_s *d)
   calapp_date(d->day, date, sizeof(date));
   strlcpy(in->title, date, sizeof(in->title));
   calapp_day_options(in);
+  calapp_views(in, CALAPP_DAY);
   d->screen = CALAPP_DAY;
 
   if (d->nocc == 0)
@@ -1367,6 +1481,12 @@ void calapp_show_day(FAR struct calapp_s *d, uint32_t day, uint64_t focus)
   if (!dates_valid(day))
     {
       day = calapp_today(d);
+    }
+
+  if (d->view == CALAPP_MONTH && d->loaded)
+    {
+      calapp_show_month(d, day);
+      return;
     }
 
   if (day != d->day)

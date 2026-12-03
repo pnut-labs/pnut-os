@@ -843,6 +843,14 @@ msgid "Stop: any key or tap."
 msgstr "Arrêter : n’importe quelle touche ou un appui."
 
 #: src/ui/text.h
+msgid "+1 min: the left softkey. Stop: any other key or tap."
+msgstr "+1 min : la touche de gauche. Arrêter : toute autre touche ou un appui."
+
+#: src/ui/text.h
+msgid "+1 min"
+msgstr "+1 min"
+
+#: src/ui/text.h
 msgid "Snooze"
 msgstr "Répéter"
 

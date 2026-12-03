@@ -46,10 +46,14 @@
 #define CHAT       "org.example.chat"
 #define TIME_MAX   8
 
-/* The middle softkey's centre, and a point of the screen above it */
+/* The middle softkey's centre, the left one's, and a point of the screen
+ * above them
+ */
 
 #define MIDDLE_X   120
 #define MIDDLE_Y   (320 - 16)
+#define LEFT_X     40
+#define LEFT_Y     (320 - 16)
 #define ABOVE_X    120
 #define ABOVE_Y    200
 
@@ -263,11 +267,19 @@ static void time_snooze(FAR struct pnut_alarms_server_s *server,
   pnut_alarms_reply_t out;
   FAR pnut_alarm_t *a = kept(in->app, in->id);
 
+  uint32_t minutes;
+
   g_snoozes++;
   strcpy(g_asked_app, in->app);
   g_asked_id = in->id;
   g_asked_minutes = in->minutes;
-  if (g_refuse || a == NULL || a->snooze == 0)
+
+  /* As Time's store: the minutes asked, or the alarm's own; three times
+   * at most
+   */
+
+  minutes = a == NULL ? 0 : in->minutes != 0 ? in->minutes : a->snooze;
+  if (g_refuse || a == NULL || minutes == 0 || a->snoozed >= 3)
     {
       pnut_alarms_fail(server, req, PNUT_STATUS_INVALID,
                        PNUT_ALARMS_ERROR_CODE_NO_SNOOZE, "no");
@@ -275,7 +287,7 @@ static void time_snooze(FAR struct pnut_alarms_server_s *server,
     }
 
   a->ringing = false;
-  a->until   = g_now + a->snooze * 60;
+  a->until   = g_now + minutes * 60;
   a->snoozed++;
   memset(&out, 0, sizeof(out));
   pnut_alarms_snooze_reply(server, req, PNUT_STATUS_OK, &out);
@@ -1170,10 +1182,11 @@ static void test_ring_silent(void **state)
  *
  * Description:
  *   A timer (Clock's countdown) goes off: Time's List says it is a
- *   timer's, "TIMER · EGGS"; no Snooze softkey, the middle one Stop, the
- *   hint "Stop: any key or tap." (clock.md, Timer ringing).  A key while
- *   it is new does nothing; then any key stops it, a tap the next (a
- *   timer with a snooze set too: never snoozed), Enter held the third.
+ *   timer's, "TIMER · EGGS"; no Snooze, the left softkey +1 min, the
+ *   middle one Stop, the hint saying so (clock.md, Timer ringing).  A key
+ *   while it is new does nothing; then any key but the left softkey
+ *   stops it, a tap the next (a timer with a snooze set too: never
+ *   snoozed), Enter held the third.
  ****************************************************************************/
 
 static void timer_goes(uint32_t id, FAR const char *label, uint32_t snooze)
@@ -1196,9 +1209,9 @@ static void timer_rings(void)
 static void timer_look(void)
 {
   g_seen[0] = g_lists >= 1 && shows("TIMER \xc2\xb7 EGGS") &&
-              shows("14:07") && shows(UI_T_RING_HOW_TIMER) &&
-              !shows(UI_T_SNOOZE) && !shows(UI_T_HOLD) &&
-              shows(UI_T_STOP);
+              shows("14:07") && shows(UI_T_RING_HOW_PLUS) &&
+              shows(UI_T_PLUS_MINUTE) && !shows(UI_T_SNOOZE) &&
+              !shows(UI_T_HOLD) && shows(UI_T_STOP);
   save("ring-timer");
   key('x', false);                        /* New: nothing */
 }
@@ -1220,7 +1233,7 @@ static void timer_keyed(void)
 static void timer_tap(void)
 {
   g_seen[3] = strcmp(top(), "ring") == 0 && g_lists >= 2 &&
-              shows(UI_T_RING_HOW_TIMER) && !shows(UI_T_SNOOZE);
+              shows(UI_T_RING_HOW_PLUS) && !shows(UI_T_SNOOZE);
   ready();
   tap(ABOVE_X, ABOVE_Y);                  /* A tap: stopped */
 }
@@ -1274,6 +1287,103 @@ static void test_ring_timer(void **state)
     }
 
   assert_int_equal(g_snoozes, 0);
+}
+
+/****************************************************************************
+ * Name: test_ring_timer_plus
+ *
+ * Description:
+ *   A timer's left softkey, +1 min, pressed or tapped: Time asked to
+ *   snooze it for one minute (Clock's Timer, clock.md), the screen gone
+ *   as Time says so; with three used, no +1 min, the hint "Stop: any key
+ *   or tap.", and the left softkey stops it as any key does.
+ ****************************************************************************/
+
+static void plus_rings(void)
+{
+  timer_goes(4, "Pasta", 0);
+}
+
+static void plus_press(void)
+{
+  g_seen[0] = strcmp(top(), "ring") == 0 && shows(UI_T_PLUS_MINUTE);
+  ready();
+  key(KEYMAP_F1, true);
+}
+
+static void plus_done(void)
+{
+  g_seen[1] = g_snoozes == 1 && g_asked_minutes == 1 &&
+              g_asked_id == 4 && g_stops == 0 &&
+              strcmp(top(), "home") == 0;
+  timer_goes(6, "Tea", 0);
+}
+
+static void plus_tap(void)
+{
+  g_seen[4] = strcmp(top(), "ring") == 0 && shows(UI_T_PLUS_MINUTE);
+  ready();
+  tap(LEFT_X, LEFT_Y);                    /* +1 min, touched */
+}
+
+static void plus_tapped(void)
+{
+  FAR pnut_alarm_t *a;
+
+  g_seen[5] = g_snoozes == 2 && g_asked_minutes == 1 &&
+              g_asked_id == 6 && g_stops == 0 &&
+              strcmp(top(), "home") == 0;
+
+  /* Rice, its three minutes used */
+
+  a = alarm_kept(CLOCK, 5, "Rice", PNUT_ALARM_KIND_RING, 0);
+  a->countdown = true;
+  a->ringing   = true;
+  a->snoozed   = 3;
+  a->rang      = g_now;
+  a->due       = g_now;
+  tell(PNUT_ALARM_EVENT_WHAT_DUE, a, g_now);
+}
+
+static void spent_look(void)
+{
+  g_seen[2] = strcmp(top(), "ring") == 0 && shows(UI_T_RING_HOW_TIMER) &&
+              !shows(UI_T_PLUS_MINUTE) && shows(UI_T_STOP);
+  save("ring-timer-spent");
+  ready();
+  key(KEYMAP_F1, true);                   /* As any key: stopped */
+}
+
+static void spent_gone(void)
+{
+  g_seen[3] = g_stops == 1 && g_asked_id == 5 && g_snoozes == 2 &&
+              strcmp(top(), "home") == 0;
+}
+
+static void test_ring_timer_plus(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, plus_rings },
+    { 400, plus_press },
+    { 600, plus_done },
+    { 900, plus_tap },
+    { 1100, plus_tapped },
+    { 1400, spent_look },
+    { 1600, spent_gone },
+    { 1700, NULL },
+  };
+
+  int i;
+
+  run(steps, 8);
+  for (i = 0; i < 6; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+
+  assert_int_equal(kept(CLOCK, 4)->until, g_now + 60);
+  assert_int_equal(kept(CLOCK, 6)->until, g_now + 60);
 }
 
 /****************************************************************************
@@ -1702,6 +1812,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ring_silent, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_timer, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ring_timer_plus, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_after, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_question, setup,
                                     fake_teardown),

@@ -53,7 +53,8 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_DATE,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_MONTH
 };
 
 /* The app's state its screens are built from, made up for each test */
@@ -310,9 +311,60 @@ static void show_reminder(void)
   send();
 }
 
+/* The Month (C3), on Thu 24 Sep as Cal-Month draws it: Ada away all day
+ * from the 23rd to the 25th, and meeting Ada at the station at 18:00
+ */
+
+static void show_month(void)
+{
+  pnut_calendar_event_t ev;
+
+  four_events();
+  memset(&ev, 0, sizeof(ev));
+  strcpy(ev.title, "Ada away");
+  ev.all_day = true;
+  ev.start_date = 20260923;
+  ev.end_date = 20260926;
+  add(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  strcpy(ev.title, "Meet Ada");
+  strcpy(ev.place, "The station");
+  strcpy(ev.zone, "Europe/Warsaw");
+  ev.start = AT(24, 18, 0);
+  ev.end   = AT(24, 19, 0);
+  add(&ev);
+
+  g_d->day = 20260924;
+  calapp_build_month(g_d);
+  send();
+}
+
+/* The title tapped: the views' menu (Cat-List-View) */
+
+static void tap_title(void)
+{
+  tap(60, 3 + 13 + 13);
+}
+
 static void img(FAR const char *name)
 {
   save(name);
+}
+
+static void img_month(void)
+{
+  img("calendar-month");
+}
+
+static void img_month_options(void)
+{
+  img("calendar-month-options");
+}
+
+static void img_views(void)
+{
+  img("calendar-views");
 }
 
 static void img_day(void)
@@ -606,6 +658,39 @@ static void test_calendar_reminder(void **state)
 }
 
 /****************************************************************************
+ * Name: test_calendar_month
+ *
+ * Description:
+ *   The Month (C3): September, its year at the right, the title marked
+ *   for the header's views; under the days the dots of timed events and
+ *   the bars of all-day and multi-day ones; Thu 24 Sep focused, its
+ *   events under the grid, those that do not fit counted; the middle
+ *   Day; Options Today, Go to date, New event, View; the views' menu,
+ *   Day and Month, from a tap on the title.
+ *
+ ****************************************************************************/
+
+static void test_calendar_month(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_month },
+    { 900, img_month },
+    { 950, options },
+    { 1900, img_month_options },
+    { 1950, options },
+    { 2000, tap_title },
+    { 2900, img_views },
+    { 2950, NULL },
+  };
+
+  run(steps, 10);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -620,6 +705,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_calendar_reminder, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_calendar_month, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_calendar", tests, NULL, NULL);

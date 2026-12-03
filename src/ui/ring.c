@@ -11,8 +11,10 @@
  * other screen, Stop and Snooze asked of Time.  Time vibrates while one
  * rings (Haptics' alarm effect, alarms.c), and ends a ring nobody answers
  * after 10 minutes (snoozed, or missed): the topic says so, and the screen
- * goes.  A timer's has no snooze: any key or tap stops it (clock.md, Timer
- * ringing).  No sound until Audio (#79).
+ * goes.  A timer's has no snooze: its left softkey, +1 min, has Time ring
+ * it again in a minute (a Snooze of one minute, three at most), any other
+ * key or tap stops it (clock.md, Timer ringing).  No sound until Audio
+ * (#79).
  */
 
 /****************************************************************************
@@ -38,6 +40,17 @@
 /****************************************************************************
  * Private Types
  ****************************************************************************/
+
+/* What the owner did on the ringing screen: a key or a tap, Enter or the
+ * middle softkey held, the left softkey
+ */
+
+enum ring_press_e
+{
+  RING_ANY = 0,
+  RING_HELD,
+  RING_LEFT
+};
 
 /* The ringing screen's state: its parts, the alarm it shows */
 
@@ -157,14 +170,16 @@ static void ring_draw(FAR struct screen_s *s,
   snprintf(big, sizeof(big), "%02d:%02d", tm.tm_hour, tm.tm_min);
   describe_date(&tm, line, UI_TEXT_MAX);
 
-  /* A timer's: any key stops it, its left softkey Clock's +1 min to come;
-   * an alarm's: a snooze, if one is left, and the hold
+  /* A timer's: +1 min on its left softkey while one is left, any other
+   * key stops it; an alarm's: a snooze, if one is left, and the hold
    */
 
   if (a->timer)
     {
-      full_set(&st->full, label, big, line, UI_T_RING_HOW_TIMER);
-      full_keys(&st->full, "", UI_T_STOP, "");
+      full_set(&st->full, label, big, line,
+               a->snooze ? UI_T_RING_HOW_PLUS : UI_T_RING_HOW_TIMER);
+      full_keys(&st->full, a->snooze ? UI_T_PLUS_MINUTE : "", UI_T_STOP,
+                "");
       return;
     }
 
@@ -210,17 +225,20 @@ static void ring_snoozed(FAR struct pnut_alarms_client_s *client,
 }
 
 /* The owner's answer to the one shown: held, Stop; else Snooze, if it
- * may be; a timer's, Stop whatever the key.  Once per ring: another key
+ * may be; a timer's, its left softkey a Snooze of a minute while one is
+ * left (+1 min), Stop for any other key.  Once per ring: another key
  * meanwhile is nothing.
  */
 
 static void ring_answer(FAR struct ring_s *r, FAR struct screen_s *s,
-                        bool stop)
+                        int press)
 {
   FAR struct ring_scr_s *st = s->state;
   pnut_alarms_snooze_request_t snooze;
   pnut_alarms_id_request_t id;
   int i = ring_find(r, st->app, st->id);
+  uint32_t minutes = 0;
+  bool stop = press == RING_HELD;
   int ret;
 
   if (r->asked || i < 0)
@@ -230,7 +248,8 @@ static void ring_answer(FAR struct ring_s *r, FAR struct screen_s *s,
 
   if (r->alarms[i].timer)
     {
-      stop = true;
+      stop    = press != RING_LEFT || !r->alarms[i].snooze;
+      minutes = 1;
     }
   else if (!stop && !r->alarms[i].snooze)
     {
@@ -251,7 +270,8 @@ static void ring_answer(FAR struct ring_s *r, FAR struct screen_s *s,
     {
       memset(&snooze, 0, sizeof(snooze));
       strlcpy(snooze.app, st->app, sizeof(snooze.app));
-      snooze.id = st->id;
+      snooze.id      = st->id;
+      snooze.minutes = minutes;   /* 0: the alarm's own */
       ret = pnut_alarms_snooze(&r->client, &snooze, RING_TIMEOUT_MS,
                                ring_snoozed, r);
     }
@@ -329,7 +349,8 @@ static void ring_listed(FAR struct pnut_alarms_client_s *client, int status,
       strlcpy(a->label, alarm->label, sizeof(a->label));
       a->at     = alarm->rang;
       a->timer  = alarm->countdown;
-      a->snooze = alarm->snooze != 0 && alarm->snoozed < 3;
+      a->snooze = (alarm->snooze != 0 || alarm->countdown) &&
+                  alarm->snoozed < 3;
     }
 
   if (out->more && out->alarms_count > 0)
@@ -494,12 +515,14 @@ static void ring_build(FAR struct screen_s *s)
 }
 
 /* Any key snoozes; Enter or the middle softkey held stops (a timer's:
- * any key stops)
+ * the left softkey +1 min, any other key stops)
  */
 
 static bool ring_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 {
-  ring_answer(&s->ui->ring, s, action == UI_ACT_HOLD);
+  ring_answer(&s->ui->ring, s, action == UI_ACT_HOLD ? RING_HELD :
+                               action == UI_ACT_SOFT_LEFT ? RING_LEFT :
+                               RING_ANY);
   return true;
 }
 
@@ -511,7 +534,7 @@ static void ring_tap(FAR struct screen_s *s, uint16_t id)
 {
   if (id == FULL_TAP)
     {
-      ring_answer(&s->ui->ring, s, false);
+      ring_answer(&s->ui->ring, s, RING_ANY);
     }
 }
 

@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <pnut/language.h>
 #include <pnut/module.h>
@@ -66,13 +67,15 @@
 #define NG_(s, p, n)      pnut_language_ngettext(s, p, n)
 
 /* The alarms Clock keeps in Time (clock.md: 24 of an app's 32; the other
- * 8 are Clock 3's timers): wall times that ring, ids 1 to 24.  Timers,
- * which count down, take ids from CLOCKAPP_TIMER_FIRST, and the Alarms
- * view leaves them out.
+ * 8 are its timers): wall times that ring, ids 1 to 24.  Timers, which
+ * count down, are its 8 saved ones, each with an id of its own in Time
+ * from CLOCKAPP_TIMER_FIRST while it runs; the Alarms view leaves them
+ * out.
  */
 
 #define CLOCKAPP_MAX          24
 #define CLOCKAPP_TIMER_FIRST  101
+#define CLOCKAPP_TIMERS       8
 
 /* A page of rows to the system UI, as ui.proto's UiList holds */
 
@@ -86,10 +89,13 @@
 #define CLOCKAPP_EDIT_SCR     2   /* An alarm: a Form (CL2) */
 #define CLOCKAPP_REPEAT_SCR   3   /* Its Repeat: a Form of 7 switches */
 #define CLOCKAPP_WATCH_SCR    4   /* Stopwatch: a List (CL5) */
+#define CLOCKAPP_TIMER_SCR    5   /* Timer: a List (CL4) */
+#define CLOCKAPP_TIMER_EDIT   6   /* A timer: a Form */
 #define CLOCKAPP_TIME_SHEET   11  /* The alarm's time (Cat-Time) */
 #define CLOCKAPP_SNOOZE_SHEET 12  /* Snooze: a Choice */
 #define CLOCKAPP_SOUND_SHEET  13  /* Sound: a Choice */
 #define CLOCKAPP_ASK_SHEET    14  /* A Confirm */
+#define CLOCKAPP_MINUTES_SHEET 15 /* A timer's minutes: a Number */
 
 /* The Alarms list's last row, Add an alarm; the others are the alarms'
  * ids
@@ -105,23 +111,25 @@
 #define CLOCKAPP_ROW_SNOOZE  4
 #define CLOCKAPP_ROW_LABEL   5
 
-/* The Options: the views' switch (until the header's view menu, U-V),
- * and each screen's own
+/* The Options, each screen's own; the views are the header's (U-V), each
+ * known by its screen's id
  */
 
 #define CLOCKAPP_OPT_TOGGLE  1    /* Alarms: Turn on/off */
 #define CLOCKAPP_OPT_DELETE  2    /* Alarms, an alarm: Delete alarm */
-#define CLOCKAPP_OPT_WATCH   3    /* The Stopwatch view */
-#define CLOCKAPP_OPT_ALARMS  4    /* The Alarms view */
 #define CLOCKAPP_OPT_SAVE    5    /* An alarm: Save */
 #define CLOCKAPP_OPT_STOP    6    /* Stopwatch: Stop */
 #define CLOCKAPP_OPT_RESET   7    /* Stopwatch: Reset */
+#define CLOCKAPP_OPT_CANCEL  8    /* Timer: Cancel timer */
+#define CLOCKAPP_OPT_DEL_TIMER 9  /* Timer, a timer: Delete timer */
 
 /* What a Confirm asks */
 
 #define CLOCKAPP_ASK_DELETE   1   /* Delete an alarm */
 #define CLOCKAPP_ASK_DISCARD  2   /* Back from an alarm changed */
 #define CLOCKAPP_ASK_RETRY    3   /* Time did not take it: again */
+#define CLOCKAPP_ASK_DEL_TIMER 4  /* Delete a timer */
+#define CLOCKAPP_ASK_DROP_TIMER 5 /* Back from a timer changed */
 
 /* Snooze's choices: Off, then 5, 10 and 15 minutes (each up to 3 times),
  * their ids the minutes plus 1; and the snooze a new alarm has
@@ -147,6 +155,25 @@
 #define CLOCKAPP_WATCH_PATH    "/var/lib/apps/org.pnut.clock/data/stopwatch"
 #define CLOCKAPP_ROW_TOTAL     1
 #define CLOCKAPP_ROW_LAP       100
+
+/* The timers (CL4, clock.md): their file in the app's data; a new one's
+ * minutes and their range (the Number sheet's); its Form's rows.  On the
+ * Timer list a timer's row is its id in Time, New timer last
+ * (CLOCKAPP_ROW_ADD).
+ */
+
+#define CLOCKAPP_TIMERS_PATH   "/var/lib/apps/org.pnut.clock/data/timers"
+#define CLOCKAPP_TIMER_NEW     5
+#define CLOCKAPP_TIMER_MAX     1440
+#define CLOCKAPP_ROW_MINUTES   1
+#define CLOCKAPP_ROW_TLABEL    2
+
+/* A timer's state */
+
+#define CLOCKAPP_TIMER_IDLE     0 /* Not started */
+#define CLOCKAPP_TIMER_RUNNING  1 /* Time rings it at end */
+#define CLOCKAPP_TIMER_PAUSED   2 /* left to go, not in Time */
+#define CLOCKAPP_TIMER_RINGING  3
 
 /* A notification's action, as Time's program posts them (Clock 5,
  * src/system/alarms_post.h): the alarm opened, or its snooze stopped (the
@@ -199,6 +226,46 @@ struct clockapp_watch_s
   int64_t base;                   /* The runs before it, ms */
   uint8_t nlaps;
   int64_t laps[CLOCKAPP_LAPS];    /* The total at each lap, ms */
+};
+
+/* A saved timer (CL4): its label (none: its length names it), its
+ * minutes; whether and how it runs.  While it runs, or rings, Time holds
+ * it, an alarm counting down (its id CLOCKAPP_TIMER_FIRST plus its
+ * slot): Time is the truth of it, what the app keeps a copy for the list.
+ * Paused, Time holds nothing and the app the seconds left.
+ */
+
+struct clockapp_timer_s
+{
+  bool used;
+  uint8_t state;                  /* CLOCKAPP_TIMER_* */
+  uint16_t minutes;               /* 1 to CLOCKAPP_TIMER_MAX */
+  char label[CLOCKAPP_LABEL];
+  int64_t start;                  /* Running: since when, s since 1970 */
+  int64_t end;                    /* ... it rings then (after +1 min, then) */
+  uint32_t left;                  /* Paused: seconds to go */
+};
+
+/* A timer as Time's List says it is: there, ringing, when it rings */
+
+struct clockapp_tgot_s
+{
+  bool there;
+  bool ringing;
+  int64_t end;
+  uint16_t minutes;               /* Its length, if the app lost it */
+  char label[CLOCKAPP_LABEL];
+};
+
+/* A timer being edited (its Form): a copy, kept whole on Save */
+
+struct clockapp_tedit_s
+{
+  uint8_t slot;
+  uint16_t minutes;
+  char label[CLOCKAPP_LABEL];
+  bool changed;
+  uint32_t row;                   /* The Form's row to focus */
 };
 
 /* The app: its connections, the screen shown, the alarms read from Time,
@@ -279,6 +346,24 @@ struct clockapp_s
   FAR const char *watch_path;
   FAR struct pnut_timer_s *tick;
 
+  /* The timers, by slot, their file, the timer for their rows while
+   * shown; the one edited, the row to focus; Time's requests about them
+   * out, how many were asked since the List out started (one read
+   * meanwhile may be from before: not taken), and what that List found
+   */
+
+  struct clockapp_timer_s timers[CLOCKAPP_TIMERS];
+  FAR const char *timers_path;
+  FAR struct pnut_timer_s *ttick;
+  struct clockapp_tedit_s tedit;
+  uint32_t tfocus;
+  uint32_t tshown[CLOCKAPP_TIMERS];  /* A running one's time left, shown */
+  uint8_t tbusy;
+  uint32_t tasked;
+  uint32_t tasked_listing;
+  bool tbusy_listing;
+  struct clockapp_tgot_s tgot[CLOCKAPP_TIMERS];
+
   pnut_ui_show_request_t show;
   pnut_ui_rows_request_t rows;
   pnut_ui_update_request_t update;
@@ -353,7 +438,8 @@ void clockapp_build_watch(FAR struct clockapp_s *d);
 /* The app's parts, between its files: the Show built sent; the alarms
  * read again; its place given; the Alarms view shown; the alarms'
  * screens' inputs, typed text and pages.  A request to the system UI
- * answered with done: a refusal logged.
+ * answered with done: a refusal logged.  The header's views (U-V) given a
+ * view's Show, the one shown marked; another view chosen shown.
  */
 
 void clockapp_done(FAR struct pnut_ui_client_s *client, int status,
@@ -368,6 +454,8 @@ void clockapp_alarms_input(FAR struct clockapp_s *d,
 void clockapp_alarms_text(FAR struct clockapp_s *d,
                           FAR const pnut_ui_text_t *in);
 void clockapp_alarms_rows(FAR struct clockapp_s *d, uint32_t first);
+void clockapp_views(FAR pnut_ui_show_request_t *in, uint8_t view);
+void clockapp_view(FAR struct clockapp_s *d, uint32_t view);
 
 /* A notification's action and its data, as Welcome or Notified give
  * them: kept (0), or -EINVAL for none of Clock's; then done: the alarm it
@@ -379,6 +467,18 @@ int clockapp_notified(FAR struct clockapp_s *d, FAR const char *action,
                       FAR const uint8_t *data, size_t len);
 void clockapp_note(FAR struct clockapp_s *d);
 void clockapp_stop_owed(FAR struct clockapp_s *d);
+
+/* The app's files (clock_watch.c): one read whole (its length, or a
+ * negated errno), one written whole beside the old and renamed over it;
+ * their numbers, little-endian
+ */
+
+ssize_t clockapp_file_read(FAR const char *path, FAR uint8_t *buf,
+                           size_t size);
+int clockapp_file_write(FAR const char *path, FAR const uint8_t *buf,
+                        size_t len);
+void clockapp_put64(FAR uint8_t *p, int64_t v);
+int64_t clockapp_get64(FAR const uint8_t *p);
 
 /* The stopwatch (clock_watch.c): read from its file (0, or a negated
  * errno: none read, it is reset), and its file written; its view shown,
@@ -395,5 +495,31 @@ void clockapp_watch_rows(FAR struct clockapp_s *d, uint32_t first);
 void clockapp_watch_idle(FAR struct clockapp_s *d);
 int64_t clockapp_watch_total(FAR const struct clockapp_watch_s *w,
                              int64_t now);
+
+/* The timers (clock_timer.c; CL4, clock.md's Clock 3): read from their
+ * file (0, or a negated errno: none read) and written; what Time's List
+ * found of them taken as the truth; the Timer view shown, its screens'
+ * inputs, its Form's typed label, a page of its rows; its rows' timer
+ * stopped; the Timer list, its Form, the minutes' Number sheet built
+ * into d->show; a timer's row
+ */
+
+int clockapp_timers_load(FAR struct clockapp_s *d);
+int clockapp_timers_save(FAR struct clockapp_s *d);
+void clockapp_timers_sync(FAR struct clockapp_s *d);
+void clockapp_show_timers(FAR struct clockapp_s *d);
+bool clockapp_timer_screen(FAR struct clockapp_s *d,
+                           FAR const pnut_ui_input_t *in);
+void clockapp_timer_input(FAR struct clockapp_s *d,
+                          FAR const pnut_ui_input_t *in);
+void clockapp_timer_text(FAR struct clockapp_s *d,
+                         FAR const pnut_ui_text_t *in);
+void clockapp_timer_rows(FAR struct clockapp_s *d, uint32_t first);
+void clockapp_timer_idle(FAR struct clockapp_s *d);
+void clockapp_build_timers(FAR struct clockapp_s *d);
+void clockapp_build_timer(FAR struct clockapp_s *d);
+void clockapp_build_minutes(FAR struct clockapp_s *d, unsigned int minutes);
+void clockapp_timer_row(FAR struct clockapp_s *d, uint8_t slot,
+                        int64_t now_ms, FAR pnut_ui_row_t *row);
 
 #endif /* __PNUT_OS_APPS_CLOCK_CLOCKAPP_H */
