@@ -31,9 +31,20 @@
  *     own), not ongoing.  A group of its own per alarm: a repeating one's
  *     replaces its last.
  *   - Missed (more than 15 minutes late: after a restart, or a step of
- *     the clock): the same, posted quietly.
+ *     the clock): the same, posted quietly, carrying when it was due, its
+ *     time in the list (else Notifications would show when it was posted,
+ *     or keep an earlier one's of its group).
  *   - Snoozed, stopped: nothing.  Time neither rings nor snoozes one;
  *     Reminders keeps a snooze of its own, as a one-off alarm.
+ *
+ * Until Notifications takes them, they wait in a queue (alarms_post.h),
+ * where the ring alarms' come first: a notify alarm's has room only while
+ * 8 places stay free, and 16 of an app's at most; past them the newest
+ * goes.  A ring alarm's, the queue full, has the oldest notify alarm's go,
+ * or, with none, the oldest; never the one sent.  How many went is
+ * logged, never which.  A post refused as not found (the app has no
+ * manifest, or the channel is not in it) is logged, the app's id told; a
+ * take-back of nothing is not.
  *
  * Their words are the app's, from its catalogue (RFC 0037: a service
  * posting for an app uses the app's domain, as Messages' does); the
@@ -183,16 +194,42 @@ static void post_retry(FAR struct alarms_post_s *p)
     }
 }
 
-/* The oldest's answer.  Done with: OK, nothing to take back, or refused
- * for good (denied: the owner's Don't allow; invalid).  Else (not now:
- * the caller not known yet, Notifications not ready, no room, no answer,
- * the connection gone) sent again in a while, ALARMS_POST_TRIES times at
- * most.
+/* One of the queue's gone for no room, the i-th from the oldest (never
+ * the one sent: its answer is the oldest's), the later ones moved up
+ */
+
+static void post_drop(FAR struct alarms_post_s *p, uint8_t i)
+{
+  if (i == 0)
+    {
+      post_pop(p);                /* Its tries go with it */
+    }
+  else
+    {
+      for (; i + 1 < p->count; i++)
+        {
+          p->queue[(p->head + i) % ALARMS_POST_QUEUE] =
+            p->queue[(p->head + i + 1) % ALARMS_POST_QUEUE];
+        }
+
+      p->count--;
+    }
+
+  p->dropped++;
+}
+
+/* The oldest's answer.  Done with: OK, not found (nothing to take back;
+ * a post's app or channel unknown, logged), or refused for good (denied:
+ * the owner's Don't allow; invalid).  Else (not now: the caller not known
+ * yet, Notifications not ready, no room, no answer, the connection gone)
+ * sent again in a while, ALARMS_POST_TRIES times at most.
  */
 
 static void post_answered(FAR struct alarms_post_s *p, int status,
                           uint32_t code)
 {
+  FAR const struct alarms_post_op_s *op = &p->queue[p->head];
+
   p->inflight = false;
   if (!p->started)
     {
@@ -202,7 +239,22 @@ static void post_answered(FAR struct alarms_post_s *p, int status,
   switch (status)
     {
       case PNUT_STATUS_OK:
+        post_pop(p);
+        break;
+
       case PNUT_STATUS_NOTFOUND:
+
+        /* A post's app without a manifest, or its channel not in it: the
+         * app's id told, never its words
+         */
+
+        if (!op->cancel)
+          {
+            pnut_log(&p->module, PNUT_LOG_WARNING,
+                     "Not posted for %s: %d, %" PRIu32, op->app, status,
+                     code);
+          }
+
         post_pop(p);
         break;
 
@@ -276,8 +328,11 @@ static int post_send(FAR struct alarms_post_s *p,
               "", op->id);
   if (op->notify)
     {
-      /* A notify alarm's: its label, or the time it was due; quiet once
-       * it went off late
+      /* A notify alarm's: its label, or the time it was due.  Quiet once
+       * it went off late, carrying when it was due: Notifications takes
+       * a quiet post's own time (never later than now), its group's
+       * earlier one replaced; without it, the time it is posted, or the
+       * earlier one's
        */
 
       strlcpy(n->channel, op->channel, sizeof(n->channel));
@@ -285,6 +340,10 @@ static int post_send(FAR struct alarms_post_s *p,
       post_cut(op->label[0] != '\0' ? op->label : at, n->title,
                sizeof(n->title));
       r->quiet = op->missed;
+      if (op->missed)
+        {
+          n->time = op->at;
+        }
     }
   else if (op->missed)
     {
@@ -354,28 +413,48 @@ static void post_queue(FAR struct alarms_post_s *p,
                        bool missed, int64_t at)
 {
   FAR struct alarms_post_op_s *op;
+  uint8_t first = p->inflight ? 1 : 0;      /* The oldest not sent */
+  uint8_t mine = 0;
   uint8_t i;
 
-  /* Full: the oldest goes, or, with it sent, the next oldest */
+  /* A notify alarm's: room kept for the ring alarms', and for the other
+   * apps'; else it goes, the newest
+   */
 
-  if (p->count == ALARMS_POST_QUEUE)
+  if (alarm->kind == PNUT_ALARM_KIND_NOTIFY)
     {
-      if (!p->inflight)
+      for (i = 0; i < p->count; i++)
         {
-          post_pop(p);
-        }
-      else
-        {
-          for (i = 1; i + 1 < p->count; i++)
+          op = &p->queue[(p->head + i) % ALARMS_POST_QUEUE];
+          if (op->notify && strcmp(op->app, alarm->app) == 0)
             {
-              p->queue[(p->head + i) % ALARMS_POST_QUEUE] =
-                p->queue[(p->head + i + 1) % ALARMS_POST_QUEUE];
+              mine++;
             }
-
-          p->count--;
         }
 
-      p->dropped++;
+      if (p->count >= ALARMS_POST_QUEUE - ALARMS_POST_RING_KEEP ||
+          mine >= ALARMS_POST_APP_MAX)
+        {
+          p->dropped++;
+          return;
+        }
+    }
+
+  /* A ring alarm's, the queue full: the oldest notify alarm's goes, or,
+   * with none, the oldest; never the one sent
+   */
+
+  else if (p->count == ALARMS_POST_QUEUE)
+    {
+      for (i = first; i < p->count; i++)
+        {
+          if (p->queue[(p->head + i) % ALARMS_POST_QUEUE].notify)
+            {
+              break;
+            }
+        }
+
+      post_drop(p, i < p->count ? i : first);
     }
 
   op = &p->queue[(p->head + p->count) % ALARMS_POST_QUEUE];

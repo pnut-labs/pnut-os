@@ -27,11 +27,25 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* What waits for Notifications: posts and take-backs, oldest first; past
- * them the oldest goes
+/* What waits for Notifications: posts and take-backs, oldest first, 40
+ * at most (184 bytes each on the device: the poster, about 14 KB, is on
+ * the heap).  Many reminders due at once (Reminders' with no time, at
+ * 09:00; after a restart, every one overdue) never push out Clock's posts
+ * and take-backs, nor another app's reminders:
+ *
+ *   - A notify alarm's waits only while fewer than QUEUE - RING_KEEP do,
+ *     and while fewer than APP_MAX of its app's do; else it goes, the
+ *     newest.
+ *   - A ring alarm's (a post or a take-back) takes any place; with the
+ *     queue full, the oldest notify alarm's goes, or, with none, the
+ *     oldest; never the one sent, waiting for its answer.
+ *
+ * Those gone are counted, the count logged once Notifications is reached.
  */
 
-#define ALARMS_POST_QUEUE   12
+#define ALARMS_POST_QUEUE     40
+#define ALARMS_POST_RING_KEEP 8
+#define ALARMS_POST_APP_MAX   16
 
 /* One not taken now (the caller not known yet, Notifications not ready
  * or full, no answer) is sent again after a while, so many times at most
@@ -70,11 +84,13 @@
  * removed or replaced: the snoozed one taken back.  A timer's (countdown)
  * are its app's own.  A notify alarm's (Calendar's reminders, Reminders'
  * due alerts), as it goes off: on its channel, titled with its label, or
- * the time it was due; quietly once more than 15 minutes late (missed).
- * With Notifications not reached yet (Time's alarms start first, and tell
- * of the alarms missed meanwhile at once), they wait, and are sent one at
- * a time, each kept until it is answered: one not taken now is sent again
- * after a while.  A label is never logged.
+ * the time it was due; quietly once more than 15 minutes late (missed),
+ * carrying when it was due.  With Notifications not reached yet (Time's
+ * alarms start first, and tell of the alarms missed meanwhile at once),
+ * they wait (ALARMS_POST_QUEUE), and are sent one at a time, each kept
+ * until it is answered: one not taken now is sent again after a while.
+ * A post refused for no such app or channel is logged, with the app's id;
+ * a label is never logged.
  */
 
 struct alarms_post_op_s
@@ -114,7 +130,7 @@ struct alarms_post_s
   struct alarms_post_op_s queue[ALARMS_POST_QUEUE];
   uint8_t head;
   uint8_t count;
-  uint32_t dropped;               /* Past the queue, since the start */
+  uint32_t dropped;               /* Gone for no room, not logged yet */
 
   /* The requests, built here, off the stack */
 
