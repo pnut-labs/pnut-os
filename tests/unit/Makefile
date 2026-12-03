@@ -31,13 +31,18 @@ BUILD  := $(ROOT)/build/unit
 GEN    ?= $(ROOT)/build/gen
 NANOPB ?= $(firstword $(wildcard $(ROOT)/build/nanopb-*))
 
+# minimp3, which the Radio app's decoder includes: the top-level Makefile
+# fetches it (make minimp3) and names it (make test)
+
+MINIMP3 ?= $(firstword $(wildcard $(ROOT)/build/minimp3-*))
+
 CMOCKA_CFLAGS ?=
 CMOCKA_LIBS   ?= -lcmocka
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
 CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages
-CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
+CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests
 
@@ -91,7 +96,7 @@ SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
 HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
-HDRS    += $(wildcard $(APPS_SRC)/*/*.h)
+HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 

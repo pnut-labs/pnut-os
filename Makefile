@@ -45,6 +45,17 @@ NANOPB         := $(BUILD)/nanopb-$(NANOPB_VERSION)
 NANOPB_LINK    := $(APPS)/netutils/nanopb/nanopb
 GEN            := $(BUILD)/gen
 UIGEN          := $(BUILD)/ui
+
+# minimp3 (RFC 0032), the Radio app's MP3 decoder: one header, pinned to a
+# commit and checked (below), in a directory named for it.  NuttX's build
+# finds it through PNUT_MINIMP3 (src/apps/netradio), the unit tests
+# through MINIMP3.
+
+MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
+MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
+MINIMP3_FILE   := $(BUILD)/dl/minimp3-$(MINIMP3_COMMIT).h
+MINIMP3        := $(BUILD)/minimp3-$(MINIMP3_COMMIT)
+export PNUT_MINIMP3 := $(MINIMP3)
 PROTOS         := $(shell find proto tests/proto -name '*.proto' 2> /dev/null)
 
 # pnut-os's files in /etc, laid over the board's (RFC 0010): etc/, with
@@ -146,7 +157,13 @@ ifneq ($(shell grep -s '^CONFIG_PNUT_UI=y' configs/$(TARGET)/fragment.config),)
   TARGET_UI := $(UIGEN)/.stamp
 endif
 
-$(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) | external
+# A target with the Radio app's library needs minimp3
+
+ifneq ($(shell grep -s '^CONFIG_PNUT_APP_NETRADIO=y' configs/$(TARGET)/fragment.config),)
+  TARGET_MP3 := $(MINIMP3)/minimp3.h
+endif
+
+$(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) $(TARGET_MP3) | external
 	$(nanopb_link)
 	$(ROOT)/tools/stage-etc.sh $(ROOT) $(ETC) $(TARGET) $(PYTHON) $(GEN)
 	$(MAKE) -C $(NUTTX) $(NUTTXJOBS)
@@ -258,6 +275,31 @@ $(LVGL)/lvgl.h:
 	tar xzf $(LVGL_TARBALL) -C $(LVGL).tmp --strip-components=1
 	mv $(LVGL).tmp $(LVGL)
 
+# minimp3 (RFC 0032), pinned and checked as nanopb is: its header from
+# GitHub, or, when GitHub fails or its file fails the hash, jsDelivr's copy
+# of the same commit, checked against the same hash.  CC0: its licence is
+# in the header.
+
+MINIMP3_CURL := curl -fsSL --http1.1 --retry 5 --retry-all-errors \
+                --retry-delay 5 --retry-max-time 60 -o $(MINIMP3_FILE)
+
+.PHONY: minimp3
+minimp3: $(MINIMP3)/minimp3.h
+
+$(MINIMP3)/minimp3.h:
+	rm -rf $(MINIMP3) $(MINIMP3).tmp
+	mkdir -p $(BUILD)/dl $(MINIMP3).tmp
+	if echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c - > /dev/null 2>&1; then :; \
+	elif $(MINIMP3_CURL) https://raw.githubusercontent.com/lieff/minimp3/$(MINIMP3_COMMIT)/minimp3.h && \
+	   echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c -; then :; \
+	else \
+	  echo "minimp3: trying jsDelivr's copy" >&2; \
+	  $(MINIMP3_CURL) https://cdn.jsdelivr.net/gh/lieff/minimp3@$(MINIMP3_COMMIT)/minimp3.h && \
+	  echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c -; \
+	fi
+	cp $(MINIMP3_FILE) $(MINIMP3).tmp/minimp3.h
+	mv $(MINIMP3).tmp $(MINIMP3)
+
 # The system UI's fonts and icons (RFC 0019), made in build/ui from
 # src/ui/theme, never committed.  UI_PYTHON has the packages of
 # tools/requirements.txt.  A font is name:file:size:characters.
@@ -335,9 +377,9 @@ $(GEN)/.stamp: $(PROTOS) $(BUILD)/protos tools/protoc-gen-pnut tools/generate.sh
 # UI's with LVGL
 
 ifneq ($(TARGETTEST),y)
-test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp $(MINIMP3)/minimp3.h packs
 	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
-	  PACKS=$(PACKS)
+	  MINIMP3=$(MINIMP3) PACKS=$(PACKS)
 	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
 	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
 	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
@@ -390,9 +432,9 @@ packs:
 # tests/screens that `make test` compares them with: after looking at them
 
 .PHONY: screens
-screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp $(MINIMP3)/minimp3.h packs
 	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
-	  PACKS=$(PACKS) screens
+	  MINIMP3=$(MINIMP3) PACKS=$(PACKS) screens
 	$(PYTHON) tools/screens.py update $(BUILD)/unit/screens tests/screens
 
 # Style: NuttX's nxstyle on every C file of pnut-os, submodules apart
