@@ -25,6 +25,7 @@ CSRCS    += tpl_readout.c
 CSRCS    += scr_cell.c scr_home.c scr_join.c scr_menu.c scr_settings.c
 CSRCS    += scr_language.c scr_notif.c scr_notif_set.c scr_opening.c
 CSRCS    += scr_pin.c scr_unavailable.c scr_wifi.c
+CSRCS    += full.c ring.c tpl_month.c
 
 # The interfaces' code, and the fonts and icons, which the top-level
 # Makefile makes in build/gen and build/ui

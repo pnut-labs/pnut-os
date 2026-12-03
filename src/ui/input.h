@@ -131,6 +131,12 @@ void input_typing(FAR struct input_s *in, bool typing);
 
 void input_line(FAR struct input_s *in, bool line);
 
+/* A screen on top takes holds (keymap.h's holding: the ringing screen),
+ * or no longer
+ */
+
+void input_holding(FAR struct input_s *in, bool holding);
+
 /* Make LVGL's keypad and pointer, once the screen is open: Input's start
  * does, if it is by then
  */

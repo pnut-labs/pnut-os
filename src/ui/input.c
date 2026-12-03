@@ -369,6 +369,15 @@ void input_line(FAR struct input_s *in, bool line)
   in->state.line = line && in->state.typing;
 }
 
+void input_holding(FAR struct input_s *in, bool holding)
+{
+  if (in->state.holding != holding)
+    {
+      input_stop_repeat(in);
+      in->state.holding = holding;
+    }
+}
+
 int input_attach(FAR struct input_s *in)
 {
   if (in->keypad != NULL)

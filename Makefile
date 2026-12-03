@@ -289,6 +289,10 @@ UI_FONTS  += mono_bold_15:IBMPlexMono-Bold:15:sums \
 .PHONY: ui-assets
 ui-assets: $(UIGEN)/.stamp
 
+# An alarm ringing's time (Clock-Ringing)
+
+UI_FONTS  += mono_bold_58:IBMPlexMono-Bold:58:digits
+
 # The list of fonts and of the theme's files, rewritten only when it
 # changes: a font added or resized, an icon removed, makes them again
 
