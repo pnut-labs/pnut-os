@@ -28,6 +28,7 @@
 
 #define UI_ID_MESSAGES  "org.pnut.messages"
 #define UI_ID_PHONE     "org.pnut.phone"
+#define UI_ID_CALENDAR  "org.pnut.calendar"
 
 /****************************************************************************
  * Private Data
@@ -73,7 +74,7 @@ static const struct ui_app_s g_menu[] =
   { N_("Contacts"),   UI_ICON_CONTACTS,   NULL,   false, UI_ID_PHONE,
     "contacts" },
   { N_("Email"),      UI_ICON_EMAIL,      NULL,        false },
-  { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,        false },
+  { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,   false, UI_ID_CALENDAR },
   { N_("Reminders"),  UI_ICON_REMINDERS,  NULL,        false },
   { N_("Notes"),      UI_ICON_NOTES,      NULL,        false },
   { N_("Maps"),       UI_ICON_MAPS,       NULL,        false },
@@ -95,7 +96,7 @@ static const struct ui_app_s g_shortcuts[] =
   { N_("Messages"),   UI_ICON_MESSAGES,   NULL,   false, UI_ID_MESSAGES },
   { N_("Phone"),      UI_ICON_PHONE,      NULL,   false, UI_ID_PHONE,
     "dial" },
-  { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,        false },
+  { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,   false, UI_ID_CALENDAR },
   { N_("Reminders"),  UI_ICON_REMINDERS,  NULL,        false },
   { N_("Reader"),     UI_ICON_READER,     NULL,        false },
   { N_("Maps"),       UI_ICON_MAPS,       NULL,        false },

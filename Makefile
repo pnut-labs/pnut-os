@@ -352,7 +352,8 @@ endif
 
 I18N_DOMAINS := pnut-ui:src/ui \
                 org.pnut.messages:src/apps/messages,src/data/messages.c \
-                org.pnut.phone:src/apps/phone,src/data/contacts_notify.c
+                org.pnut.phone:src/apps/phone,src/data/contacts_notify.c \
+                org.pnut.calendar:src/apps/calendar
 I18N_DOMAINS += pnut:src/lib/daynames.c
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs

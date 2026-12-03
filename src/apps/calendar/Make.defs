@@ -1,0 +1,11 @@
+############################################################################
+# pnut-os/src/apps/calendar/Make.defs
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+ifneq ($(CONFIG_PNUT_APP_CALENDAR),)
+CONFIGURED_APPS += $(APPDIR)/external/apps/calendar
+endif
