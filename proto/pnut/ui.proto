@@ -198,6 +198,14 @@ message UiWelcome {
   string action = 10 [(nanopb).max_size = 33];
   bytes action_data = 11 [(nanopb).max_size = 64];
   uint32 notification = 12;
+
+  // The view the tile the owner pressed names, in the app's own words
+  // (one app behind two tiles: Phone's "dial", "contacts"); empty for
+  // none, and for NOTIFIED.  A warm app brought back by such a tile is
+  // sent Welcome again, with only this and the fields above reason, just
+  // before Shown: its screen is then that view's, unless leaving the one
+  // it is on would lose the owner's changes.  14 is free.
+  string view = 13 [(nanopb).max_size = 17];
 }
 
 // What the owner did on a screen or a sheet

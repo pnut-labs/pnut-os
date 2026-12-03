@@ -249,8 +249,8 @@ void contacts_deinit(FAR struct contacts_s *contacts);
  *   A call that ended, into the history, on the loop: its number as it
  *   came, direction, result, when it began and how long it lasted; its
  *   id and contact are Contacts' to give.  A missed call is told to the
- *   config's missed once it is on flash.  Telephony's call topic and
- *   CallInfo (RFC 0030) feed it once they exist (pnut-labs/pnut-os#122).
+ *   config's missed once it is on flash.  contacts_feed.c feeds it from
+ *   Telephony's call topic and CallInfo (RFC 0030).
  *
  * Returned Value:
  *   Zero (OK); -EBUSY when the queue is full: the call is not kept.

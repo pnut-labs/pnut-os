@@ -5893,6 +5893,120 @@ static void test_manifest_unreadable(void **state)
   assert_string_equal(g_busy, "Couldn\xe2\x80\x99t open Memo");
 }
 
+/****************************************************************************
+ * Name: test_view_welcome
+ *
+ * Description:
+ *   A tile that names one of the app's views (Phone's two tiles, one
+ *   app): its Welcome carries the view; a start with none, none.
+ ****************************************************************************/
+
+static void start_contacts_view(void)
+{
+  assert_int_equal(host_start_view(&g_ui.host, NOTES, "contacts"), 0);
+}
+
+static void test_view_welcome(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, start_contacts_view },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, NULL },
+  };
+
+  run(steps, 5);
+  assert_true(g_app.nevents >= 1);
+  assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_int_equal(g_app.events[0].kind.welcome.reason,
+                   PNUT_UI_WELCOME_REASON_OPENED);
+  assert_string_equal(g_app.events[0].kind.welcome.view, "contacts");
+}
+
+/****************************************************************************
+ * Name: test_view_warm
+ *
+ * Description:
+ *   A warm app brought back by a tile that names a view: Welcome again,
+ *   with the view and no token, then Shown; brought back with none: Shown
+ *   alone (test_warm_reopen).
+ ****************************************************************************/
+
+static void notes_recent_view(void)
+{
+  assert_int_equal(host_start_view(&g_ui.host, NOTES, "recent"), 0);
+}
+
+static void test_view_warm(void **state)
+{
+  static const struct step_s more[] =
+  {
+    { 300, notes_recent_view },
+    { 400, show_inbox },
+    { 450, keep_states },
+    { 500, NULL },
+  };
+
+  run_after(more, 4);
+  assert_int_equal(g_app.nevents, 4);     /* Welcome, Hidden, Welcome,
+                                           * Shown */
+  assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_string_equal(g_app.events[0].kind.welcome.view, "");
+  assert_int_equal(g_app.events[1].which_kind, PNUT_UI_EVENT_HIDDEN_TAG);
+  assert_int_equal(g_app.events[2].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_string_equal(g_app.events[2].kind.welcome.view, "recent");
+  assert_int_equal(g_app.events[2].kind.welcome.reason,
+                   PNUT_UI_WELCOME_REASON_OPENED);
+  assert_int_equal(g_app.events[2].kind.welcome.token.size, 0);
+  assert_int_equal(g_app.events[2].kind.welcome.level, HOST_LEVEL);
+  assert_int_equal(g_app.events[3].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
+  assert_int_equal(g_states[0], HOST_OPEN);
+}
+
+/****************************************************************************
+ * Name: test_view_tiles
+ *
+ * Description:
+ *   Menu's Contacts tile opens the Phone app (org.pnut.phone) naming its
+ *   contacts view; Home's right softkey, the same tile, too.
+ ****************************************************************************/
+
+#define PHONE  "org.pnut.phone"
+
+static void contacts_tile(void)
+{
+  strcpy(g_named, PHONE);
+  ui_push(&g_ui, &g_scr_menu, &g_ui_menu);
+  key('d', false);
+  key('d', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void test_view_tiles(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, contacts_tile },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, NULL },
+  };
+
+  write_manifest(PHONE, "phone", 1, g_list);
+  run(steps, 5);
+  assert_string_equal(g_started, PHONE);
+  assert_true(g_app.nevents >= 1);
+  assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_string_equal(g_app.events[0].kind.welcome.view, "contacts");
+  assert_string_equal(g_ui_menu.apps[UI_APP_CONTACTS].view, "contacts");
+  assert_string_equal(g_ui_menu.apps[UI_APP_CONTACTS].id, PHONE);
+  assert_string_equal(g_ui_menu.apps[1].view, "dial");
+  assert_string_equal(g_ui_menu.apps[1].id, PHONE);
+}
+
 int main(void)
 {
   const struct CMUnitTest tests[] =
@@ -6025,6 +6139,9 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_start_waits_open, setup, teardown),
     cmocka_unit_test_setup_teardown(test_open_failed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_view_welcome, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_view_warm, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_view_tiles, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_life", tests, NULL, NULL);

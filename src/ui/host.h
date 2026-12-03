@@ -142,6 +142,10 @@ struct host_app_s
 
   struct host_notified_s notified;
   uint32_t opening;
+
+  /* The view its tile names, for its Welcome (empty: none) */
+
+  char view[sizeof(((FAR pnut_ui_welcome_t *)0)->view)];
   struct pnut_stream_s stream;    /* Open's: the events */
   FAR pnut_ui_event_t *queue;     /* HOST_EVENTS of them, its slot's */
   uint8_t head;
@@ -293,6 +297,14 @@ int host_start(FAR struct host_s *h, FAR const char *id);
 
 int host_start_notified(FAR struct host_s *h, FAR const char *id,
                         FAR const struct host_notified_s *notified);
+
+/* The same for a tile that names one of the app's views (NULL or empty:
+ * none, as host_start()): its Welcome carries the view; a warm app
+ * brought back is sent Welcome again with it, then Shown
+ */
+
+int host_start_view(FAR struct host_s *h, FAR const char *id,
+                    FAR const char *view);
 
 /* Cancel an app being opened: told to stop if it has opened, stopped by
  * Service states if not, forgotten if it was waiting to start; the UI's

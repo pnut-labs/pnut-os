@@ -1305,7 +1305,7 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
        * (logged), it could not be opened (the owner, L52)
        */
 
-      ret = host_start(&ui->host, a->id);
+      ret = host_start_view(&ui->host, a->id, a->view);
       if (ret == -ENOENT || ret == -EINVAL || ret == -ENODEV)
         {
           ui_push(ui, &g_scr_unavailable, a);

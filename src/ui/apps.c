@@ -27,6 +27,7 @@
 /* The native apps' ids (RFC 0037): their services' names */
 
 #define UI_ID_MESSAGES  "org.pnut.messages"
+#define UI_ID_PHONE     "org.pnut.phone"
 
 /****************************************************************************
  * Private Data
@@ -67,8 +68,10 @@ const struct ui_folder_s g_ui_games =
 static const struct ui_app_s g_menu[] =
 {
   { N_("Messages"),   UI_ICON_MESSAGES,   NULL,   false, UI_ID_MESSAGES },
-  { N_("Phone"),      UI_ICON_PHONE,      NULL,        false },
-  { N_("Contacts"),   UI_ICON_CONTACTS,   NULL,        false },
+  { N_("Phone"),      UI_ICON_PHONE,      NULL,   false, UI_ID_PHONE,
+    "dial" },
+  { N_("Contacts"),   UI_ICON_CONTACTS,   NULL,   false, UI_ID_PHONE,
+    "contacts" },
   { N_("Email"),      UI_ICON_EMAIL,      NULL,        false },
   { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,        false },
   { N_("Reminders"),  UI_ICON_REMINDERS,  NULL,        false },
@@ -90,7 +93,8 @@ static const struct ui_app_s g_menu[] =
 static const struct ui_app_s g_shortcuts[] =
 {
   { N_("Messages"),   UI_ICON_MESSAGES,   NULL,   false, UI_ID_MESSAGES },
-  { N_("Phone"),      UI_ICON_PHONE,      NULL,        false },
+  { N_("Phone"),      UI_ICON_PHONE,      NULL,   false, UI_ID_PHONE,
+    "dial" },
   { N_("Calendar"),   UI_ICON_CALENDAR,   NULL,        false },
   { N_("Reminders"),  UI_ICON_REMINDERS,  NULL,        false },
   { N_("Reader"),     UI_ICON_READER,     NULL,        false },

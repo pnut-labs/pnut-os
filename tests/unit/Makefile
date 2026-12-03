@@ -127,7 +127,8 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin \
                 $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
                 $(BUILD)/test_ui_notif_set \
-                $(BUILD)/test_ui_editor
+                $(BUILD)/test_ui_editor \
+                $(BUILD)/test_ui_phone
 SCREEN_TESTS += $(BUILD)/test_ui_readout
 
 run: $(TESTS)

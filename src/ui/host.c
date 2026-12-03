@@ -1050,25 +1050,44 @@ static void host_resume_keep(FAR struct host_s *h, FAR const char *id,
   memcpy(r->token, token, len);
 }
 
+/* A Welcome's fields that say what the system UI is */
+
+static void host_welcome_fill(FAR pnut_ui_event_t *ev)
+{
+  memset(ev, 0, sizeof(*ev));
+  ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev->kind.welcome.level = HOST_LEVEL;
+  ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
+  ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
+  ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;
+
+  /* The owner's language and region come with Languages (#88) */
+
+  ev->kind.welcome.languages_count = 1;
+  strlcpy(ev->kind.welcome.languages[0], "en",
+          sizeof(ev->kind.welcome.languages[0]));
+  ev->kind.welcome.clock24 = true;
+  ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+}
+
 static void host_welcome(FAR struct host_app_s *app)
 {
   FAR struct host_resume_s *r;
   pnut_ui_event_t ev;
 
-  memset(&ev, 0, sizeof(ev));
-  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
-  ev.kind.welcome.level = HOST_LEVEL;
-  ev.kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
-  ev.kind.welcome.rows_per_page = HOST_ROWS_PAGE;
-  ev.kind.welcome.rows_kept = HOST_ROWS_KEPT;
+  host_welcome_fill(&ev);
 
-  /* The owner's language and region come with Languages (#88) */
+  /* The view its tile named, kept for this Welcome only; a notification
+   * names its own place
+   */
 
-  ev.kind.welcome.languages_count = 1;
-  strlcpy(ev.kind.welcome.languages[0], "en",
-          sizeof(ev.kind.welcome.languages[0]));
-  ev.kind.welcome.clock24 = true;
-  ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+  if (app->notified.notification == 0)
+    {
+      strlcpy(ev.kind.welcome.view, app->view,
+              sizeof(ev.kind.welcome.view));
+    }
+
+  app->view[0] = '\0';
 
   /* Started for one of its notifications: its action, and the data */
 
@@ -1832,7 +1851,8 @@ static void host_started(FAR struct pnut_services_client_s *client,
 
 static int host_launch(FAR struct host_app_s *app, FAR const char *id,
                        FAR const struct manifest_s *manifest,
-                       FAR const struct host_notified_s *notified)
+                       FAR const struct host_notified_s *notified,
+                       FAR const char *view)
 {
   FAR struct host_s *h = app->host;
   pnut_services_name_request_t in;
@@ -1843,6 +1863,7 @@ static int host_launch(FAR struct host_app_s *app, FAR const char *id,
   app->start    = ++h->starts;
   app->answered = false;
   strlcpy(app->id, id, sizeof(app->id));
+  strlcpy(app->view, view != NULL ? view : "", sizeof(app->view));
   memset(&app->notified, 0, sizeof(app->notified));
   if (notified != NULL)
     {
@@ -1974,6 +1995,7 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
   struct host_notified_s notified;
   struct manifest_s manifest;
   char id[MANIFEST_ID_MAX + 1];
+  char view[sizeof(n->view)];
   uint32_t opening;
   int ret;
 
@@ -2013,6 +2035,7 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
     }
 
   strlcpy(id, n->id, sizeof(id));
+  strlcpy(view, n->view, sizeof(view));
   manifest = n->manifest;
   notified = n->notified;
   opening  = n->opening;
@@ -2021,7 +2044,8 @@ static void host_next_due(FAR struct pnut_loop_s *loop,
   host_next_clear(h);
   app->opening = opening;         /* Told as the slot's from now on */
   if (host_launch(app, id, &manifest,
-                  notified.notification != 0 ? &notified : NULL) < 0 &&
+                  notified.notification != 0 ? &notified : NULL,
+                  view) < 0 &&
       opening == 0)
     {
       host_failed(h, NULL, id, &manifest);   /* Its Busy gone with it */
@@ -2222,13 +2246,14 @@ void host_close(FAR struct host_s *h)
     }
 }
 
-int host_start(FAR struct host_s *h, FAR const char *id)
-{
-  return host_start_notified(h, id, NULL);
-}
+/* host_start(), host_start_notified() and host_start_view(): an app
+ * started, brought back or waiting, with a notification's action or a
+ * tile's view (each NULL for none)
+ */
 
-int host_start_notified(FAR struct host_s *h, FAR const char *id,
-                        FAR const struct host_notified_s *notified)
+static int host_start_any(FAR struct host_s *h, FAR const char *id,
+                          FAR const struct host_notified_s *notified,
+                          FAR const char *view)
 {
   FAR struct host_app_s *found = NULL;
   FAR struct host_app_s *n = &h->next;
@@ -2278,6 +2303,11 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
     {
       if (notified == NULL)
         {
+          if (view != NULL && !found->connected)
+            {
+              strlcpy(found->view, view, sizeof(found->view));
+            }
+
           return 0;               /* Opening */
         }
 
@@ -2308,6 +2338,11 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
           host_kick(h);
           if (notified == NULL)
             {
+              if (view != NULL)
+                {
+                  strlcpy(n->view, view, sizeof(n->view));
+                }
+
               return 0;
             }
 
@@ -2384,6 +2419,20 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
               host_bring(found);
             }
 
+          /* A tile's view: Welcome again, with it, before Shown */
+
+          if (warm && notified == NULL && view != NULL && view[0] != '\0')
+            {
+              host_welcome_fill(&ev);
+              strlcpy(ev.kind.welcome.view, view,
+                      sizeof(ev.kind.welcome.view));
+              host_event_to(found, &ev);
+              if (found->state == HOST_FREE)
+                {
+                  return -ENOTCONN;     /* Taken off: its events waited */
+                }
+            }
+
           pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s shown", id);
           found->hidden = false;
           memset(&ev, 0, sizeof(ev));
@@ -2437,6 +2486,7 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
       n->wait     = HOST_WAIT_OPENING;
       n->manifest = manifest;
       strlcpy(n->id, id, sizeof(n->id));
+      strlcpy(n->view, view != NULL ? view : "", sizeof(n->view));
       pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s waits to start", id);
       app_opening(h->ui, n);
       host_kick(h);
@@ -2450,7 +2500,7 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
       return HOST_LATER;
     }
 
-  ret = host_launch(app, id, &manifest, notified);
+  ret = host_launch(app, id, &manifest, notified, view);
   if (ret < 0 || notified == NULL)
     {
       return ret;
@@ -2458,6 +2508,23 @@ int host_start_notified(FAR struct host_s *h, FAR const char *id,
 
   app->opening = notified->notification;
   return HOST_LATER;
+}
+
+int host_start(FAR struct host_s *h, FAR const char *id)
+{
+  return host_start_any(h, id, NULL, NULL);
+}
+
+int host_start_notified(FAR struct host_s *h, FAR const char *id,
+                        FAR const struct host_notified_s *notified)
+{
+  return host_start_any(h, id, notified, NULL);
+}
+
+int host_start_view(FAR struct host_s *h, FAR const char *id,
+                    FAR const char *view)
+{
+  return host_start_any(h, id, NULL, view);
 }
 
 void host_cancel(FAR struct host_app_s *app)

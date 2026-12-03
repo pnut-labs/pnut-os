@@ -18,6 +18,7 @@ MODULE    = $(CONFIG_PNUT_DATA)
 MAINSRC   = main.c
 CSRCS     = messages.c store.c storage.c
 CSRCS    += contacts.c contacts_store.c contacts_calls.c
+CSRCS    += contacts_notify.c contacts_feed.c
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)
