@@ -8,7 +8,9 @@
 
 /* The Twofold app's screens as the system UI draws them: built by the
  * app's own code (foldapp_build, foldapp_build_ask) from a made-up game,
- * sent by a fake app, drawn, and kept as tests/screens/twofold-*.
+ * sent by a fake app, drawn, and kept as tests/screens/twofold-*.  And the
+ * app itself on the test's loop, started as Menu starts it, played with a
+ * key: the template and the app together.
  */
 
 /****************************************************************************
@@ -22,6 +24,9 @@
 #include <cmocka.h>
 
 #include "fake_app.h"
+
+#include "apptpl.h"
+#include "keymap.h"
 
 #include "foldapp.h"
 
@@ -73,9 +78,17 @@ static const uint8_t g_stuck[16] =
   1, 2, 6, 2
 };
 
-/* The app's state its screens are built from, made up for each test */
+/* The app's state its screens are built from, made up for each test;
+ * or the app itself, its game's file, its random source's calls (the
+ * first empty square, a 1)
+ */
 
 static FAR struct foldapp_s *g_d;
+static char g_path[96];
+static int g_calls;
+static int g_at;                  /* g_updates, g_fulls at a step */
+static int g_fulls_at;
+static bool g_seen[4];
 
 /****************************************************************************
  * Private Functions
@@ -84,6 +97,56 @@ static FAR struct foldapp_s *g_d;
 static void connect_app(void)
 {
   app_connect(&g_app);
+}
+
+static uint32_t first_one(FAR void *arg)
+{
+  return g_calls++ % 2 == 0 ? 0 : 1;
+}
+
+/* The app's module on the loop, before the system UI's, started a little
+ * later, as Menu starts its task once Service states is asked: after the
+ * step that asks
+ */
+
+static CODE int (*g_start)(FAR struct pnut_module_s *module,
+                           FAR struct pnut_loop_s *loop);
+
+static void app_started(FAR struct pnut_loop_s *loop,
+                        FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  assert_int_equal(g_start(&g_d->module, loop), 0);
+}
+
+static int app_later(FAR struct pnut_module_s *module,
+                     FAR struct pnut_loop_s *loop)
+{
+  return pnut_timer_start(loop, 100, 0, app_started, NULL, NULL);
+}
+
+static void app_module(FAR struct pnut_loop_s *loop)
+{
+  g_d->path   = g_path;
+  g_d->random = first_one;
+  g_start = g_d->module.start;
+  g_d->module.start = app_later;
+  assert_int_equal(pnut_module_add(loop, &g_d->module), 0);
+}
+
+static FAR const char *cell_text(int i)
+{
+  FAR struct tpl_grid_s *g =
+    &((FAR struct app_scr_s *)ui_top(&g_ui)->state)->t.grid;
+
+  return lv_label_get_text(lv_obj_get_child(g->cells[i], 0));
+}
+
+static FAR const char *status_text(void)
+{
+  FAR struct tpl_grid_s *g =
+    &((FAR struct app_scr_s *)ui_top(&g_ui)->state)->t.grid;
+
+  return lv_label_get_text(g->status);
 }
 
 static void open_app(void)
@@ -195,6 +258,8 @@ static int setup(void **state)
   g_d = calloc(1, sizeof(*g_d));
   assert_non_null(g_d);
   foldapp_init(g_d);
+  g_calls = 0;
+  memset(g_seen, 0, sizeof(g_seen));
   return 0;
 }
 
@@ -294,6 +359,60 @@ static void test_twofold_sheets(void **state)
 }
 
 /****************************************************************************
+ * Name: test_twofold_played
+ *
+ * Description:
+ *   The app started from Menu shows a new game: two 1s, "Score 0 · Best
+ *   0".  D: the template tells the move, the app plays it and answers;
+ *   the 1s merged into a 2 at the right, a new 1, "Score 2 · Best 2",
+ *   drawn in one partial refresh, no full one.
+ ****************************************************************************/
+
+static void played_start(void)
+{
+  assert_int_equal(host_start(&g_ui.host, TWOFOLD), 0);
+}
+
+static void played_first(void)
+{
+  g_seen[0] = strcmp(ui_top(&g_ui)->cls->name, "app") == 0 &&
+              strcmp(cell_text(0), "1") == 0 &&
+              strcmp(cell_text(1), "1") == 0 &&
+              strcmp(cell_text(3), "") == 0 &&
+              strcmp(status_text(), "Score 0 \xc2\xb7 Best 0") == 0;
+  g_at = g_updates;
+  g_fulls_at = g_fulls;
+  key('d', false);
+}
+
+static void played_moved(void)
+{
+  g_seen[1] = strcmp(cell_text(3), "2") == 0 &&
+              strcmp(cell_text(0), "1") == 0 &&
+              strcmp(cell_text(1), "") == 0 &&
+              strcmp(status_text(), "Score 2 \xc2\xb7 Best 2") == 0;
+  g_seen[2] = g_updates == g_at + 1 && g_fulls == g_fulls_at;
+}
+
+static void test_twofold_played(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, played_start },
+    { 1500, played_first },
+    { 2300, played_moved },
+    { 2400, NULL },
+  };
+
+  snprintf(g_path, sizeof(g_path), "%s/game", g_dir);
+  g_before = app_module;
+  run(steps, 4);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -304,6 +423,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_twofold_board, setup, teardown),
     cmocka_unit_test_setup_teardown(test_twofold_five, setup, teardown),
     cmocka_unit_test_setup_teardown(test_twofold_sheets, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_twofold_played, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_twofold", tests, NULL, NULL);

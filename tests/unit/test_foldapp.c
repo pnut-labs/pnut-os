@@ -59,6 +59,8 @@ static char g_path[64];
 static FAR struct pnut_loop_s *g_loop;
 static struct foldapp_s *g_app;
 static int g_calls;               /* The random source's */
+static bool g_kept_undo;          /* keep(): a move to undo, its first
+                                   * square empty before it */
 
 /* The fake system UI: what the app sent */
 
@@ -285,6 +287,13 @@ static void keep(uint8_t side, FAR const uint8_t *squares, uint32_t score,
   g.now.score = score;
   g.best[side - FOLD_SIDE_MIN] = best;
   g.moves = moves;
+  if (g_kept_undo)
+    {
+      g.undo = true;
+      g.before = g.now;
+      g.before.squares[0] = 0;
+    }
+
   fold_save(&g, buf);
   snprintf(dir, sizeof(dir), "%s/data", g_dir);
   mkdir(dir, 0700);
@@ -352,6 +361,7 @@ static int setup(void **state)
   g_app = calloc(1, sizeof(*g_app));
   assert_non_null(g_app);
   g_calls = 0;
+  g_kept_undo = false;
   g_streaming = false;
   g_level = 0;
   g_nshows = g_nupdates = g_leaves = 0;
@@ -587,12 +597,76 @@ static void test_foldapp_restored(void **state)
 }
 
 /****************************************************************************
+ * Name: test_foldapp_files
+ *
+ * Description:
+ *   A restart between the old file's removal and the new one's rename
+ *   leaves the new one alone: it is read.  A file that is not a game: a
+ *   new game in its place, written over it at the first move.
+ ****************************************************************************/
+
+static void files_move(void)
+{
+  move(PNUT_UI_INPUT_DIRECTION_DOWN);
+}
+
+static void test_foldapp_files(void **state)
+{
+  static const uint8_t board[16] =
+  {
+    0, 0, 0, 0,
+    0, 4, 0, 0,
+    0, 0, 0, 0,
+    0, 0, 0, 0
+  };
+
+  static const struct step_s steps[] =
+  {
+    { 300, NULL },
+  };
+
+  static const struct step_s moved[] =
+  {
+    { 200, files_move },
+    { 400, NULL },
+  };
+
+  char temp[80];
+  struct fold_s game;
+  FILE *f;
+
+  keep(4, board, 33, 50, 9);
+  snprintf(temp, sizeof(temp), "%s.new", g_path);
+  assert_int_equal(rename(g_path, temp), 0);
+  run(steps, 1);
+  assert_cell(&g_shows[0].content.grid, 5, "4",
+              PNUT_UI_GRID_CELL_STYLE_BOLD);
+  assert_string_equal(g_shows[0].content.grid.status,
+                      "Score 33 \xc2\xb7 Best 50");
+
+  unlink(temp);
+  f = fopen(g_path, "wb");
+  assert_non_null(f);
+  fputs("not a game at all, nor anything like one", f);
+  fclose(f);
+  g_nshows = 0;
+  run(moved, 2);
+  assert_string_equal(g_shows[0].content.grid.status,
+                      "Score 0 \xc2\xb7 Best 0");
+  assert_cell(&g_shows[0].content.grid, 0, "1",
+              PNUT_UI_GRID_CELL_STYLE_BOLD);
+  assert_int_equal(kept(&game), 0);
+  assert_int_equal(game.moves, 1);
+}
+
+/****************************************************************************
  * Name: test_foldapp_over
  *
  * Description:
  *   A game kept with no move left: the board, then "No moves left" over
  *   it, its points and the best, New game.  A move meanwhile is answered
- *   with the same board.  New game: a new board of the size, the best
+ *   with the same board; Undo and the options do nothing under the sheet.
+ *   New game: a new board of the size, the best
  *   kept.  A move that leaves no move says so too; Cancel leaves the
  *   board, and Undo takes the move back.
  ****************************************************************************/
@@ -626,6 +700,12 @@ static void over_moved(void)
   assert_cell(last_grid(), 0, "1", PNUT_UI_GRID_CELL_STYLE_BOLD);
   assert_cell(last_grid(), 1, "2", PNUT_UI_GRID_CELL_STYLE_BOLD);
   assert_int_equal(g_nshows, 2);
+
+  /* Undo and the options, sent as the sheet came: nothing under it */
+
+  input(FOLDAPP_SCREEN, PNUT_UI_INPUT_ACTION_MIDDLE, 0, 0);
+  option(FOLDAPP_OPT_NEW);
+  option(FOLDAPP_OPT_SIZE);
   input(FOLDAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
 }
 
@@ -633,6 +713,9 @@ static void over_new(void)
 {
   FAR const pnut_ui_grid_t *g = last_grid();
   struct fold_s game;
+
+  assert_int_equal(g_nshows, 2);
+  assert_int_equal(updates_of(PNUT_UI_UPDATE_REQUEST_GRID_TAG), 2);
 
   assert_cell(g, 0, "1", PNUT_UI_GRID_CELL_STYLE_BOLD);
   assert_cell(g, 1, "1", PNUT_UI_GRID_CELL_STYLE_BOLD);
@@ -653,6 +736,7 @@ static void test_foldapp_over(void **state)
     { 600, NULL },
   };
 
+  g_kept_undo = true;
   keep(4, g_stuck, 57, 80, 40);
   run(steps, 4);
 }
@@ -909,6 +993,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_foldapp_undo, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_restored, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_foldapp_files, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_over, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_last, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_new, setup, teardown),

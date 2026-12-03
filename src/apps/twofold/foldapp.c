@@ -394,6 +394,17 @@ static void foldapp_input(FAR struct foldapp_s *d,
       return;
     }
 
+  /* Undo or an option the owner gave as a sheet came (the system UI sends
+   * none while it is open): nothing under it, which its answer would undo
+   */
+
+  if (d->ask != FOLDAPP_ASK_NONE &&
+      (in->action == PNUT_UI_INPUT_ACTION_MIDDLE ||
+       in->action == PNUT_UI_INPUT_ACTION_OPTION_CHOSEN))
+    {
+      return;
+    }
+
   switch (in->action)
     {
       case PNUT_UI_INPUT_ACTION_MOVE:
