@@ -291,6 +291,11 @@
 #define UI_T_DND              _("Do not disturb")
 #define UI_T_DND_DETAIL       _("Everything waits in the centre")
 
+/* The Editor (Cat-Editor): its keys, under the text; a key refused */
+
+#define UI_T_EDITOR_KEYS      _("Sym+W A S D move \xc2\xb7 Sym+E done")
+#define UI_T_EDITOR_FULL      _("Full: 32 KB at most")
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/

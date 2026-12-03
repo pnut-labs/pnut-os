@@ -69,6 +69,9 @@
 #define UI_TIME_STOP      3000    /* Stop's deadline (RFC 0008) */
 #define UI_TIME_GATHER    1000    /* Updates nobody's key caused */
 #define UI_TIME_SPACING   2000    /* ... drawn at most this often */
+#define UI_TIME_PAUSE     2000    /* An Editor's text sent up after a
+                                   * pause in typing, */
+#define UI_TIME_SAVES     10000   /* ... at most this often */
 
 /* A question over the screen takes no input while it is new: a key
  * pressed for the screen beneath as it comes never answers it.  New from
@@ -122,6 +125,8 @@ struct ui_times_s
   uint32_t stop;
   uint32_t gather;
   uint32_t spacing;
+  uint32_t pause;                 /* 0: the default, as the next */
+  uint32_t saves;
 };
 
 struct ui_config_s

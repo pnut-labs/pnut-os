@@ -1002,6 +1002,8 @@ void ui_times_default(FAR struct ui_times_s *t)
   t->stop    = UI_TIME_STOP;
   t->gather  = UI_TIME_GATHER;
   t->spacing = UI_TIME_SPACING;
+  t->pause   = UI_TIME_PAUSE;
+  t->saves   = UI_TIME_SAVES;
 }
 
 void ui_init(FAR struct ui_s *ui, FAR const struct ui_config_s *config)

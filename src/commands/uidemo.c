@@ -18,6 +18,11 @@
  *   uidemo busy       a Busy screen whose bar fills, then a List
  *   uidemo conversation  a thread: what is sent becomes a bubble, the
  *                     hint counts the draft, older bubbles a page above
+ *   uidemo editor     a note typed in the Editor (level 4): each text it
+ *                     sends up is read back (its size printed, never its
+ *                     words); Done shows it read-only, whose Edit types
+ *                     again
+ *   uidemo reader     the same, read-only first
  */
 
 /****************************************************************************
@@ -66,6 +71,8 @@
 #define UIDEMO_FORM     7         /* Its rows, and the pickers they open */
 #define UIDEMO_PICK     8
 #define UIDEMO_CHOICE   9
+#define UIDEMO_EDITOR   10        /* The note typed, and read */
+#define UIDEMO_READER   11
 
 #define UIDEMO_ROW_NAME    1
 #define UIDEMO_ROW_REGION  2
@@ -110,6 +117,13 @@ struct uidemo_s
   pnut_ui_day_t day;
   uint32_t minutes;
   char name[65];
+
+  /* The Editor's note, as last read back (one chunk at most), and its
+   * chunk going down
+   */
+
+  char note[1024];
+  pnut_ui_text_request_t text;
 };
 
 /****************************************************************************
@@ -119,6 +133,7 @@ struct uidemo_s
 static void uidemo_confirm(FAR struct uidemo_s *d);
 static void uidemo_form(FAR struct uidemo_s *d);
 static void uidemo_choice(FAR struct uidemo_s *d);
+static void uidemo_editor(FAR struct uidemo_s *d, bool read_only);
 static void uidemo_change(FAR struct uidemo_s *d);
 
 /****************************************************************************
@@ -491,6 +506,11 @@ static void uidemo_first(FAR struct uidemo_s *d)
     {
       uidemo_choice(d);
     }
+  else if (strcmp(d->what, "editor") == 0 ||
+           strcmp(d->what, "reader") == 0)
+    {
+      uidemo_editor(d, strcmp(d->what, "reader") == 0);
+    }
   else if (strcmp(d->what, "detail") == 0)
     {
       uidemo_detail(d);
@@ -685,6 +705,96 @@ static void uidemo_choice(FAR struct uidemo_s *d)
   uidemo_send(d);
 }
 
+/* The Editor (Cat-Editor, Note-Edit, Note-Read): the note's size in the
+ * Show, its text after it in one chunk (Text)
+ */
+
+static void uidemo_editor(FAR struct uidemo_s *d, bool read_only)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+  size_t len = strlen(d->note);
+
+  memset(in, 0, sizeof(*in));
+  in->screen = read_only ? UIDEMO_READER : UIDEMO_EDITOR;
+  strcpy(in->title, read_only ? "Packing list" : "Editing");
+  if (read_only)
+    {
+      strcpy(in->middle, "Edit");
+    }
+
+  in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
+  in->content.editor.size = len;
+  in->content.editor.read_only = read_only;
+  if (read_only)
+    {
+      strcpy(in->content.editor.line, "Trips \xc2\xb7 #hike");
+    }
+
+  uidemo_send(d);
+
+  memset(&d->text, 0, sizeof(d->text));
+  d->text.screen = in->screen;
+  d->text.text.size = len;
+  memcpy(d->text.text.bytes, d->note, len);
+  if (len > 0 &&
+      pnut_ui_text(&d->client, &d->text, 3000, uidemo_done, d) < 0)
+    {
+      printf("uidemo: text not sent\n");
+    }
+}
+
+/* A text the Editor sent up, read back: its first chunk; Done shows it
+ * read-only
+ */
+
+static void uidemo_read(FAR struct pnut_ui_client_s *client, int status,
+                        FAR const pnut_ui_text_chunk_t *out,
+                        FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct uidemo_s *d = arg;
+  size_t n;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      printf("uidemo: text not read: %d\n", status);
+      return;
+    }
+
+  n = out->text.size < sizeof(d->note) - 1 ? out->text.size :
+      sizeof(d->note) - 1;
+  memcpy(d->note, out->text.bytes, n);
+  d->note[n] = '\0';
+  printf("uidemo: read %zu of %u bytes\n", n, (unsigned)out->size);
+}
+
+static void uidemo_edited(FAR struct uidemo_s *d,
+                          FAR const pnut_ui_edited_t *ev)
+{
+  static FAR const char * const whys[] =
+    {
+      "after a pause", "done", "leaving"
+    };
+
+  pnut_ui_read_text_request_t in;
+
+  printf("uidemo: text sent up %s: %u bytes, %s, cursor at %u\n",
+         ev->why < 3 ? whys[ev->why] : "?", (unsigned)ev->size,
+         ev->edited ? "typed into" : "as shown", (unsigned)ev->cursor);
+
+  memset(&in, 0, sizeof(in));
+  in.serial = ev->serial;
+  if (pnut_ui_read_text(&d->client, &in, 3000, uidemo_read, d) < 0)
+    {
+      printf("uidemo: text not read\n");
+    }
+
+  if (ev->why == PNUT_UI_EDITED_WHY_DONE)
+    {
+      d->what = "reader";         /* What Shown shows again */
+      uidemo_editor(d, true);
+    }
+}
+
 static void uidemo_leave(FAR struct uidemo_s *d)
 {
   pnut_ui_leave_request_t in;
@@ -761,6 +871,14 @@ static void uidemo_input(FAR struct uidemo_s *d,
       case PNUT_UI_INPUT_ACTION_VALUE_SET:
         d->power = in->value.number;
         uidemo_picked(d, UIDEMO_ROW_POWER);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_MIDDLE:
+        if (in->screen == UIDEMO_READER)
+          {
+            d->what = "editor";
+            uidemo_editor(d, false);
+          }
         break;
 
       case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
@@ -856,6 +974,10 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
       case PNUT_UI_EVENT_SHOWN_TAG:
         printf("uidemo: shown again\n");
         uidemo_first(d);
+        break;
+
+      case PNUT_UI_EVENT_EDITED_TAG:
+        uidemo_edited(d, &item->kind.edited);
         break;
 
       case PNUT_UI_EVENT_STOP_TAG:
@@ -959,10 +1081,12 @@ int main(int argc, FAR char *argv[])
                     strcmp(argv[1], "busy") != 0 &&
                     strcmp(argv[1], "conversation") != 0 &&
                     strcmp(argv[1], "form") != 0 &&
-                    strcmp(argv[1], "choice") != 0))
+                    strcmp(argv[1], "choice") != 0 &&
+                    strcmp(argv[1], "editor") != 0 &&
+                    strcmp(argv[1], "reader") != 0))
     {
       fprintf(stderr, "usage: uidemo list|detail|empty|confirm|busy|"
-              "conversation|form|choice\n");
+              "conversation|form|choice|editor|reader\n");
       return EXIT_FAILURE;
     }
 
@@ -981,6 +1105,10 @@ int main(int argc, FAR char *argv[])
   d->day.day      = 25;
   d->minutes      = 6 * 60 + 30;
   strcpy(d->name, "M-7F3A");
+  strcpy(d->note, "# Packing list\n\nFor Sat\xe2\x80\x93Sun at Base camp. "
+         "Pack the night before, the bus leaves at **06:40**.\n\n"
+         "- [x] Sleeping bag\n- [x] Stove and gas\n- [ ] Head torch\n"
+         "- [ ] 2-person tent, poles\n- [ ] Power bank");
   d->module.name  = "uidemo";
   d->module.start = uidemo_start;
   d->module.stop  = uidemo_stopped;

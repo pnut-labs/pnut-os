@@ -143,6 +143,46 @@ struct tpl_choice_s
 
 #define TPL_CHOICE_SHEET  0x100   /* A sheet's rows' first block id - 1 */
 
+/* The Editor's (Cat-Editor; Note-Edit, Note-Read): its text, up to
+ * TPL_EDITOR_MAX bytes, in LVGL's text area when typed, in a label paged
+ * through when read; the line under it.  The text comes in chunks (Text)
+ * into buf, from the heap, until got reaches size; then it is shown, and
+ * buf goes.  Typed into since the Show (edited), since it was last sent up
+ * (dirty); when it was (ms); the pause after typing; the app's line, and
+ * whether the line says the text is full.  Read-only: the page shown, the
+ * pages, a page's height.
+ */
+
+#define TPL_EDITOR_MAX    32768
+#define TPL_EDITOR_CHUNK \
+  sizeof(((FAR pnut_ui_text_request_t *)0)->text.bytes)
+#define TPL_EDITOR_END    UINT32_MAX    /* The cursor at the end */
+
+struct tpl_editor_s
+{
+  FAR lv_obj_t *area;             /* The text area, or the pages' box */
+  FAR lv_obj_t *text;             /* Read-only: the text's label */
+  FAR lv_obj_t *line;
+  FAR char *buf;
+  uint32_t size;
+  uint32_t got;
+  uint32_t start;                 /* The cursor's byte offset, or
+                                   * TPL_EDITOR_END */
+  bool loaded;
+  bool read_only;
+  bool required;
+  bool app_off;                   /* The app's primary action off */
+  bool edited;
+  bool dirty;
+  bool full;
+  uint64_t sent;
+  FAR struct pnut_timer_s *pause;
+  char app_line[sizeof(((FAR pnut_ui_editor_t *)0)->line)];
+  uint16_t page;
+  uint16_t pages;
+  int32_t page_h;
+};
+
 /* The one sheet over the app's screen (RFC 0037, layer 3), with its own
  * screen id: a Confirm, a Busy, a Choice, a picker; the screen's softkeys
  * hidden under its own
@@ -274,6 +314,7 @@ struct app_scr_s
       struct tpl_conv_s conv;
       struct tpl_form_s form;
       struct tpl_choice_s choice;
+      struct tpl_editor_s editor;
     } t;
 };
 
@@ -310,6 +351,7 @@ extern const struct app_tpl_s g_tpl_busy;
 extern const struct app_tpl_s g_tpl_conversation;
 extern const struct app_tpl_s g_tpl_form;
 extern const struct app_tpl_s g_tpl_choice;
+extern const struct app_tpl_s g_tpl_editor;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -395,6 +437,13 @@ void app_text_row(FAR struct screen_s *s, uint32_t row,
                   FAR const char *text);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 bool app_primary_on(FAR struct screen_s *s);
+
+/* The primary action off, or on as the app last gave it, made so by the
+ * template (an Editor's Done while its text is empty): from a key, never
+ * from a tap on the softkeys, which are made again
+ */
+
+void app_primary_off(FAR struct screen_s *s, bool off);
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
 FAR const char *app_icon(FAR const char *name);
 
@@ -415,5 +464,20 @@ void tpl_busy_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
                     FAR lv_obj_t *parent, FAR const pnut_ui_busy_t *busy);
 void tpl_busy_set(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
                   FAR const pnut_ui_busy_t *busy);
+
+/* The Editor's: a chunk of its text (Text): 0, or -EINVAL for one at
+ * another offset or past its size; its text sent up to the app (Edited),
+ * when typed into since it last was, or always: 0, or a negated errno;
+ * Back, its text sent up first; whether typing goes to it (after a sheet);
+ * the right softkey's label
+ */
+
+int tpl_editor_text(FAR struct screen_s *s,
+                    FAR const pnut_ui_text_request_t *in);
+int tpl_editor_out(FAR struct screen_s *s, FAR struct host_app_s *app,
+                   int why, bool always);
+void tpl_editor_back(FAR struct screen_s *s);
+void tpl_editor_typing(FAR struct screen_s *s);
+FAR const char *tpl_editor_right(FAR struct screen_s *s);
 
 #endif /* __PNUT_OS_UI_APPTPL_H */

@@ -38,7 +38,7 @@
 
 /* The catalogue level served, and what Welcome tells of lists */
 
-#define HOST_LEVEL      3
+#define HOST_LEVEL      4
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
 
@@ -146,6 +146,16 @@ struct host_app_s
   FAR pnut_ui_event_t *queue;     /* HOST_EVENTS of them, its slot's */
   uint8_t head;
   uint8_t count;
+
+  /* The text its Editor last sent up (Edited), from the heap, for
+   * ReadText: its serial (0: none), its bytes
+   */
+
+  uint32_t text_serial;
+  uint32_t text_len;
+  FAR char *text;
+  bool text_now;                  /* Its Editor's Show was owed: its text,
+                                   * once all of it came, drawn at once */
 };
 
 /* An app's resume token (RFC 0037), given back in each Welcome: kept
@@ -228,6 +238,11 @@ struct host_s
   uint32_t resume_orders;
   struct host_crash_s crashes[HOST_CRASHES];
   FAR struct pnut_timer_s *retry;
+
+  /* The Editors' texts sent up: the last serial given; ReadText's answer */
+
+  uint32_t text_serials;
+  pnut_ui_text_chunk_t chunk;
 };
 
 /****************************************************************************
@@ -340,5 +355,15 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev);
 /* The open app, or NULL */
 
 FAR struct host_app_s *host_app(FAR struct host_s *h);
+
+/* An Editor's text sent up to an app (UiEdited): kept for its ReadText
+ * under a new serial, in place of the one before, and the event sent.
+ * -ENOSPC, nothing sent, for an app not connected or with no room for
+ * the event and one more (it is never what takes the app off); -ENOMEM
+ * when the text cannot be kept.
+ */
+
+int host_edited(FAR struct host_app_s *app, FAR const pnut_ui_edited_t *ev,
+                FAR const char *text);
 
 #endif /* __PNUT_OS_UI_HOST_H */

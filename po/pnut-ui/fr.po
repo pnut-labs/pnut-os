@@ -994,5 +994,17 @@ msgstr "Ne pas déranger"
 msgid "Everything waits in the centre"
 msgstr "Tout attend dans le centre"
 
+#: src/ui/text.h
+msgid "Sym+W A S D move · Sym+E done"
+msgstr "Sym+W A S D déplace · Sym+E fini"
+
+#: src/ui/text.h
+msgid "Full: 32 KB at most"
+msgstr "Plein : 32 Ko au plus"
+
+#: src/ui/tpl_editor.c
+msgid "Done"
+msgstr "Terminé"
+
 #~ msgid "Choose"
 #~ msgstr "Choisir"

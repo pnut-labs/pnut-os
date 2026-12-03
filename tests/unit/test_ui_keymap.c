@@ -171,15 +171,17 @@ static void test_typing(void **state)
   press(&s, KEYMAP_ENTER, true, UI_ACT_CONFIRM, false);
   press(&s, KEYMAP_F3, true, UI_ACT_SOFT_RIGHT, false);
 
-  /* Find held: leave, the primary action, steering; no cursor yet */
+  /* Find held: leave, the primary action, steering; left and right move
+   * an Editor's cursor
+   */
 
   hold(&s, KEYMAP_FIND, true);
   press(&s, 'q', false, UI_ACT_LEAVE_FIELD, false);
   press(&s, 'e', false, UI_ACT_OPEN, false);
   press(&s, 's', false, UI_ACT_DOWN, true);
   press(&s, 'w', false, UI_ACT_UP, true);
-  press(&s, 'a', false, UI_ACT_NONE, false);
-  press(&s, 'd', false, UI_ACT_NONE, false);
+  press(&s, 'a', false, UI_ACT_LEFT, true);
+  press(&s, 'd', false, UI_ACT_RIGHT, true);
   hold(&s, KEYMAP_FIND, false);
 
   keymap_key(&s, 'q', false, true, &r);

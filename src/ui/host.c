@@ -32,6 +32,7 @@
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pnut/log.h>
@@ -226,6 +227,23 @@ static void host_kick(FAR struct host_s *h)
     }
 }
 
+/* The text an app's Editor sent up, wiped and gone: the app can no
+ * longer read it
+ */
+
+static void host_text_drop(FAR struct host_app_s *app)
+{
+  if (app->text != NULL)
+    {
+      explicit_bzero(app->text, app->text_len);
+      free(app->text);
+    }
+
+  app->text = NULL;
+  app->text_len = 0;
+  app->text_serial = 0;
+}
+
 /* The app is gone: its screen off if it was open, its slot free */
 
 static void host_forget(FAR struct host_app_s *app)
@@ -235,6 +253,7 @@ static void host_forget(FAR struct host_app_s *app)
   bool open = app->state == HOST_OPEN;
 
   host_opened(app, UI_OPENED_FAILED);
+  host_text_drop(app);
 
   if (app->busy != NULL)
     {
@@ -331,6 +350,7 @@ static void host_end(FAR struct host_app_s *app)
   bool open = app->state == HOST_OPEN;
 
   host_opened(app, UI_OPENED_FAILED);
+  host_text_drop(app);
   if (app->shell || app->gone || !h->changes_open)
     {
       host_forget(app);
@@ -572,6 +592,7 @@ static void host_stop(FAR struct host_app_s *app)
   app_opening_gone(h->ui, app);
   if (app->state == HOST_OPEN)
     {
+      app_editor_out(h->ui, app);   /* What was typed, before Stop */
       app_gone(h->ui, true);
     }
 
@@ -922,6 +943,7 @@ static void host_hide(FAR struct host_app_s *app)
 
   host_opened(app, UI_OPENED_FAILED);   /* Behind before it showed */
   host_unowe(app);
+  app_editor_out(app->host->ui, app);   /* What was typed, before Hidden */
   app->state  = HOST_WARM;
   app->shown  = false;
   app->hidden = true;
@@ -1334,6 +1356,9 @@ static int host_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_NUMBER_TAG:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NUMBER;
 
+      case PNUT_UI_SHOW_REQUEST_EDITOR_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_EDITOR;
+
       default:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE;
     }
@@ -1446,9 +1471,23 @@ static void host_show(FAR struct pnut_ui_server_s *server,
 
   /* Only a Show drawn answers what is owed: one refused leaves the times
    * running.  A page its new list asks is owed afresh (the owner, L56).
+   * An Editor's text comes after its Show: the screen is drawn once all of
+   * it came, as the Show would have been, never its empty frame alone.
    */
 
-  host_draw_begin(app, in->now, in->quiet);
+  if (!in->sheet && in->which_content == PNUT_UI_SHOW_REQUEST_EDITOR_TAG &&
+      in->content.editor.size > 0)
+    {
+      app->text_now = app->owe != NULL || app->wait != HOST_WAIT_NONE ||
+                      in->now;
+      display_app(&h->ui->display, REDRAW_APP_QUIET,
+                  h->ui->config.times.gather, h->ui->config.times.spacing);
+    }
+  else
+    {
+      host_draw_begin(app, in->now, in->quiet);
+    }
+
   app->paged = false;
   ret = app_show(h->ui, in);
   if (ret == 0)
@@ -1626,6 +1665,70 @@ static void host_resume(FAR struct pnut_ui_server_s *server,
   host_answer(server, req, pnut_ui_resume_reply, 0);
 }
 
+/* A chunk of the open app's Editor's text, on its way down */
+
+static void host_text(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_text_request_t *in, FAR void *arg)
+{
+  FAR struct host_s *h = arg;
+  FAR struct host_app_s *app = host_open_from(server, req, h);
+  int ret;
+
+  if (app != NULL)
+    {
+      host_draw_begin(app, app->text_now, false);   /* As its Show */
+      ret = app_text_chunk(h->ui, in);
+      host_draw_end(app);
+      host_answer(server, req, pnut_ui_text_reply, ret);
+    }
+}
+
+/* A chunk of the text an app's Editor sent up: for any app connected,
+ * one hidden or told to stop too, from its own text alone
+ */
+
+static void host_read_text(FAR struct pnut_ui_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_ui_read_text_request_t *in,
+                           FAR void *arg)
+{
+  FAR struct host_s *h = arg;
+  FAR struct host_app_s *app = host_from(h, req);
+  FAR pnut_ui_text_chunk_t *out = &h->chunk;
+  uint32_t n;
+
+  if (app == NULL)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
+                   PNUT_UI_ERROR_CODE_NOT_OPEN, "not an app's");
+      return;
+    }
+
+  if (app->text_serial == 0 || in->serial != app->text_serial)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_NOTFOUND,
+                   PNUT_UI_ERROR_CODE_NONE, "not the text kept");
+      return;
+    }
+
+  if (in->offset > app->text_len)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_INVALID,
+                   PNUT_UI_ERROR_CODE_MALFORMED, "past the text");
+      return;
+    }
+
+  n = app->text_len - in->offset;
+  n = n < sizeof(out->text.bytes) ? n : sizeof(out->text.bytes);
+  memset(out, 0, sizeof(*out));
+  out->size = app->text_len;
+  out->text.size = n;
+  memcpy(out->text.bytes, app->text + in->offset, n);
+  pnut_ui_read_text_reply(server, req, PNUT_STATUS_OK, out);
+  explicit_bzero(out->text.bytes, n);
+}
+
 static const struct pnut_ui_handlers_s g_host_handlers =
 {
   .open    = host_open_app,
@@ -1634,7 +1737,9 @@ static const struct pnut_ui_handlers_s g_host_handlers =
   .rows    = host_rows,
   .leave   = host_leave,
   .resume  = host_resume,
-  .bubbles = host_bubbles
+  .bubbles = host_bubbles,
+  .text    = host_text,
+  .read_text = host_read_text
 };
 
 /* A tile's start failed: "Couldn't open <app>" in place of its Busy (the
@@ -2473,6 +2578,11 @@ void host_top(FAR struct host_s *h)
     }
 
   app->hidden = covered > 0;
+  if (app->hidden)
+    {
+      app_editor_out(h->ui, app);   /* What was typed, before Hidden */
+    }
+
   pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s %s", app->id,
            app->hidden ? "covered" : "shown");
   memset(&ev, 0, sizeof(ev));
@@ -2519,6 +2629,50 @@ int host_event(FAR struct host_s *h, FAR const pnut_ui_event_t *ev)
   FAR struct host_app_s *app = host_app(h);
 
   return app != NULL ? host_event_to(app, ev) : -ENOTCONN;
+}
+
+int host_edited(FAR struct host_app_s *app, FAR const pnut_ui_edited_t *ev,
+                FAR const char *text)
+{
+  FAR struct host_s *h = app->host;
+  pnut_ui_event_t out;
+  FAR char *copy;
+
+  /* Never the event that takes the app off (host_event_to()): sent only
+   * with room for it and the one that follows (Hidden, Stop, Back), the
+   * text kept as typed otherwise
+   */
+
+  if (!app->connected || app->count + 2 > HOST_EVENTS)
+    {
+      pnut_log(&h->ui->module, PNUT_LOG_WARNING,
+               "app %s: an Editor's text not sent up: events wait",
+               app->id);
+      return -ENOSPC;
+    }
+
+  copy = malloc(ev->size + 1);
+  if (copy == NULL)
+    {
+      pnut_log(&h->ui->module, PNUT_LOG_WARNING,
+               "app %s: an Editor's %u bytes not kept", app->id,
+               (unsigned int)ev->size);
+      return -ENOMEM;
+    }
+
+  memcpy(copy, text, ev->size);
+  copy[ev->size] = '\0';
+  host_text_drop(app);
+  app->text = copy;
+  app->text_len = ev->size;
+  app->text_serial = ++h->text_serials != 0 ? h->text_serials :
+                     ++h->text_serials;
+
+  memset(&out, 0, sizeof(out));
+  out.which_kind = PNUT_UI_EVENT_EDITED_TAG;
+  out.kind.edited = *ev;
+  out.kind.edited.serial = app->text_serial;
+  return host_event_to(app, &out);
 }
 
 FAR struct host_app_s *host_app(FAR struct host_s *h)

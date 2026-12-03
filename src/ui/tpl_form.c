@@ -336,8 +336,9 @@ static bool form_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 {
   FAR struct tpl_form_s *t = form_of(s);
 
-  /* A text row being typed: characters and Delete are its own; Enter,
-   * the middle softkey, Back and leaving it commit it
+  /* A text row being typed: characters and Delete are its own; left and
+   * right (Find held with A or D, an Editor's cursor) nothing, as it has
+   * no cursor; Enter, the middle softkey, Back and leaving it commit it
    */
 
   if (t->editing >= 0)
@@ -348,6 +349,10 @@ static bool form_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
           case UI_ACT_DELETE:
             block_field_key(&t->field, action, ch);
             return true;
+
+          case UI_ACT_LEFT:
+          case UI_ACT_RIGHT:
+            return true;          /* Still typed */
 
           case UI_ACT_UP:
           case UI_ACT_DOWN:

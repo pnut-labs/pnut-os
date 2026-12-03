@@ -996,5 +996,17 @@ msgstr "Nie przeszkadzać"
 msgid "Everything waits in the centre"
 msgstr "Wszystko czeka w centrum"
 
+#: src/ui/text.h
+msgid "Sym+W A S D move · Sym+E done"
+msgstr "Sym+W A S D przesuń · Sym+E gotowe"
+
+#: src/ui/text.h
+msgid "Full: 32 KB at most"
+msgstr "Pełne: najwyżej 32 KB"
+
+#: src/ui/tpl_editor.c
+msgid "Done"
+msgstr "Gotowe"
+
 #~ msgid "Choose"
 #~ msgstr "Wybierz"

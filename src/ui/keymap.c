@@ -17,7 +17,8 @@
  *   Alt Enter    the options, while typing too
  *   Space        the next page; with Shift, the previous one
  *   Find held    W S A D steer, Q back, E the primary action, while typing
- *                too (Q leaves the field, its text kept); no cursor yet
+ *                too (Q leaves the field, its text kept; W S A D move an
+ *                Editor's cursor)
  *   F1 F2 F3     the function keys: options, primary action, back
  *   A letter     another, a command letter, lowercase (RFC 0037): the
  *                options open choose by it
@@ -174,15 +175,14 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
   lower = code >= 'A' && code <= 'Z' ? code - 'A' + 'a' : code;
   if (s->typing && s->find)
     {
-      /* No cursor yet: left and right mean nothing */
+      /* Steering, left and right too (an Editor's cursor: Notes'
+       * choice 2A, RFC 0019's Find held)
+       */
 
-      if (lower != 'a' && lower != 'd')
+      keymap_steer(s, lower, out);
+      if (out->action == UI_ACT_BACK)
         {
-          keymap_steer(s, lower, out);
-          if (out->action == UI_ACT_BACK)
-            {
-              out->action = UI_ACT_LEAVE_FIELD;
-            }
+          out->action = UI_ACT_LEAVE_FIELD;
         }
     }
   else if (s->typing)

@@ -113,6 +113,9 @@ app_template(FAR const pnut_ui_show_request_t *in)
       case PNUT_UI_SHOW_REQUEST_CHOICE_TAG:
         return &g_tpl_choice;
 
+      case PNUT_UI_SHOW_REQUEST_EDITOR_TAG:
+        return &g_tpl_editor;
+
       default:
         return NULL;
     }
@@ -213,7 +216,9 @@ static void app_softkeys(FAR struct screen_s *s)
     {
       st->keys = block_softkeys(s->root,
                                 st->noptions > 0 ? UI_T_OPTIONS : "",
-                                st->middle_off ? "" : middle, UI_T_BACK);
+                                st->middle_off ? "" : middle,
+                                st->tpl == &g_tpl_editor ?
+                                tpl_editor_right(s) : UI_T_BACK);
     }
 
   /* Under an open sheet, whose own softkeys show */
@@ -334,6 +339,11 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
   if (st->keys != NULL)
     {
       lv_obj_remove_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  if (st->tpl == &g_tpl_editor)
+    {
+      tpl_editor_typing(s);       /* Typing goes to it again */
     }
 }
 
@@ -525,6 +535,13 @@ static void app_sheet_open(FAR struct screen_s *s,
   if (st->keys != NULL)
     {
       lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  /* An Editor's typing waits under it: the sheet's keys are its own */
+
+  if (st->tpl == &g_tpl_editor && sh->kind != APP_SHEET_NUMBER)
+    {
+      ui_typing(s, false);
     }
 
   app_sheet_keys(s);
@@ -732,6 +749,13 @@ static void app_chosen(FAR struct screen_s *s, int index)
       item = block_id(st->t.form.list.focus) - 1;
       id   = item >= 0 ? st->t.form.rows[item].id : 0;
     }
+  else if (st->tpl == &g_tpl_editor && host_app(&s->ui->host) != NULL)
+    {
+      /* What was typed reaches the app before the option */
+
+      tpl_editor_out(s, host_app(&s->ui->host),
+                     PNUT_UI_EDITED_WHY_LEAVING, false);
+    }
 
   app_input(s, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, id,
             st->option_ids[index]);
@@ -775,6 +799,12 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
     {
       case UI_ACT_BACK:
       case UI_ACT_SOFT_RIGHT:
+        if (st->tpl == &g_tpl_editor)
+          {
+            tpl_editor_back(s);   /* Its text first, and whether typed */
+            return true;
+          }
+
         app_input(s, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
         return true;
 
@@ -951,6 +981,17 @@ void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in)
 bool app_primary_on(FAR struct screen_s *s)
 {
   return !app_state(s)->middle_off;
+}
+
+void app_primary_off(FAR struct screen_s *s, bool off)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  if (st->middle_off != off)
+    {
+      st->middle_off = off;
+      app_softkeys(s);
+    }
 }
 
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size)
@@ -1185,6 +1226,41 @@ int app_bubbles(FAR struct ui_s *ui,
     }
 
   return 0;                       /* Not the screen's: dropped */
+}
+
+int app_text_chunk(FAR struct ui_s *ui,
+                   FAR const pnut_ui_text_request_t *in)
+{
+  FAR struct screen_s *s = app_screen(ui);
+  int ret;
+
+  if (s == NULL || app_state(s)->screen != in->screen)
+    {
+      return 0;                   /* Not the screen's: dropped */
+    }
+
+  if (app_state(s)->tpl != &g_tpl_editor)
+    {
+      return -EINVAL;
+    }
+
+  ret = tpl_editor_text(s, in);
+  if (ret == 0)
+    {
+      ui_place(ui);
+    }
+
+  return ret;
+}
+
+void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app)
+{
+  FAR struct screen_s *s = app_screen(ui);
+
+  if (s != NULL && app_state(s)->tpl == &g_tpl_editor)
+    {
+      tpl_editor_out(s, app, PNUT_UI_EDITED_WHY_LEAVING, false);
+    }
 }
 
 void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)

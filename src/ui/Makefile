@@ -20,6 +20,7 @@ CSRCS    += list.c notif.c setting.c wifilist.c
 CSRCS    += app.c applist.c host.c manifest.c
 CSRCS    += tpl_busy.c tpl_conversation.c tpl_detail.c tpl_empty.c
 CSRCS    += tpl_choice.c tpl_form.c tpl_list.c tpl_number.c tpl_pick.c
+CSRCS    += tpl_editor.c
 CSRCS    += scr_cell.c scr_home.c scr_join.c scr_menu.c scr_settings.c
 CSRCS    += scr_language.c scr_notif.c scr_notif_set.c scr_opening.c
 CSRCS    += scr_pin.c scr_unavailable.c scr_wifi.c
