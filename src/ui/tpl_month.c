@@ -128,7 +128,7 @@ static void month_cell(FAR struct tpl_month_s *m, int day)
   FAR lv_obj_t *cell = m->cells[day - 1];
   FAR lv_obj_t *part;
   lv_color_t ink;
-  char num[4];
+  char num[12];                  /* Any int, so GCC sees no cut */
   int32_t x;
   int32_t w;
   int n;
