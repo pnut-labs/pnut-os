@@ -33,6 +33,7 @@
 #define UI_ID_NOTES     "org.pnut.notes"
 #define UI_ID_FILES     "org.pnut.files"
 #define UI_ID_REMINDERS "org.pnut.reminders"
+#define UI_ID_CALCULATOR  "org.pnut.calculator"
 
 /****************************************************************************
  * Private Data
@@ -42,7 +43,7 @@ static const struct ui_app_s g_tools[] =
 {
   { N_("Clock"),      UI_ICON_CLOCK,      NULL, false, UI_ID_CLOCK },
   { N_("Files"),      UI_ICON_FILES,      NULL, false, UI_ID_FILES },
-  { N_("Calculator"), UI_ICON_CALCULATOR, NULL, false },
+  { N_("Calculator"), UI_ICON_CALCULATOR, NULL, false, UI_ID_CALCULATOR },
   { N_("Recorder"),   UI_ICON_RECORDER,   NULL, false },
 };
 

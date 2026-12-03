@@ -1246,6 +1246,11 @@ int notes_find(FAR const struct notes_s *n, FAR const char *name)
   return -1;
 }
 
+void notes_title(FAR const char *text, size_t len, FAR char *title)
+{
+  notes_row_line(text, text + len, title);
+}
+
 void notes_base(FAR const char *text, size_t len, FAR char *base,
                 size_t max)
 {

@@ -17,7 +17,7 @@ msgid "Delete"
 msgstr "Supprimer"
 
 #: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
 msgid "Contacts"
 msgstr "Contacts"
 
@@ -49,11 +49,7 @@ msgstr "Nouveau contact"
 
 #: src/apps/phone/phone_contacts.c
 #: src/apps/phone/phone_recent.c
-msgid "Recent"
-msgstr "Récents"
-
-#: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
 msgid "Call"
 msgstr "Appeler"
 
@@ -91,6 +87,76 @@ msgstr "Retirer des favoris"
 #: src/apps/phone/phone_contacts.c
 msgid "Add to favourites"
 msgstr "Ajouter aux favoris"
+
+#: src/apps/phone/phone_dial.c
+msgid "Couldn’t call · %s"
+msgstr "Appel impossible · %s"
+
+#: src/apps/phone/phone_dial.c
+msgid "In a call"
+msgstr "Appel en cours"
+
+#: src/apps/phone/phone_dial.c
+msgid "Try again"
+msgstr "Réessayez"
+
+#: src/apps/phone/phone_dial.c
+msgid "%s · can’t call"
+msgstr "%s · appel impossible"
+
+#: src/apps/phone/phone_dial.c
+msgid "%s, the call may fail"
+msgstr "%s, l’appel peut échouer"
+
+#: src/apps/phone/phone_dial.c
+msgid "Emergency number"
+msgstr "Numéro d’urgence"
+
+#: src/apps/phone/phone_dial.c
+msgid "Airplane mode"
+msgstr "Mode avion"
+
+#: src/apps/phone/phone_dial.c
+msgid "No SIM"
+msgstr "Pas de SIM"
+
+#: src/apps/phone/phone_dial.c
+msgid "Phone off"
+msgstr "Téléphone éteint"
+
+#: src/apps/phone/phone_dial.c
+msgid "SIM locked"
+msgstr "SIM verrouillée"
+
+#: src/apps/phone/phone_dial.c
+msgid "No network"
+msgstr "Pas de réseau"
+
+#: src/apps/phone/phone_dial.c
+msgid "Letter keys type their digit."
+msgstr "Les touches lettres tapent leur chiffre."
+
+#: src/apps/phone/phone_dial.c
+msgid "Call %s"
+msgstr "Appeler le %s"
+
+#: src/apps/phone/phone_dial.c
+msgid "Codes come later"
+msgstr "Les codes viendront plus tard"
+
+#: src/apps/phone/phone_dial.c
+msgid "Number as typed"
+msgstr "Numéro tel que tapé"
+
+#: src/apps/phone/phone_dial.c
+msgid "Hold Enter to call."
+msgstr "Maintenez Entrée pour appeler."
+
+#: src/apps/phone/phone_dial.c
+#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
+msgid "Dial"
+msgstr "Composer"
 
 #: src/apps/phone/phone_edit.c
 msgid "%s · default"
@@ -152,6 +218,11 @@ msgstr "Abandonner"
 #: src/data/contacts_notify.c
 msgid "Unknown caller"
 msgstr "Appelant inconnu"
+
+#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
+msgid "Recent"
+msgstr "Récents"
 
 #: src/apps/phone/phone_recent.c
 msgid "Couldn’t read calls"
@@ -244,6 +315,14 @@ msgstr "Entrant · %s"
 #: src/apps/phone/phone_words.c
 msgid "Outgoing · %s"
 msgstr "Sortant · %s"
+
+#: src/apps/phone/phoneapp.c
+msgid "Call %s?"
+msgstr "Appeler le %s ?"
+
+#: src/apps/phone/phoneapp.c
+msgid "This calls the emergency services."
+msgstr "Cela appelle les services d’urgence."
 
 #: src/data/contacts_notify.c
 msgid "Missed call"

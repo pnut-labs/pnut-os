@@ -329,6 +329,110 @@ static void test_line_clear(void **state)
   assert_int_equal(r.ch, '0');
 }
 
+/* In a Readout's line Enter tapped submits it, when let go; held half a
+ * second, it submits it held, once (choice 2B, phone.md); with Alt, the
+ * options at once.  Another text field, or none: Enter at once, no hold.
+ */
+
+static void test_line_enter(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+  struct keyrepeat_s k;
+
+  memset(&s, 0, sizeof(s));
+  memset(&k, 0, sizeof(k));
+  s.typing = true;
+  s.line   = true;
+
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CONFIRM);
+  assert_int_equal(r.hold, UI_ACT_CONFIRM_HELD);
+  assert_false(r.repeats);
+
+  /* Tapped: Enter's own, owed when let go */
+
+  keyrepeat_press(&k, 0, &r);
+  assert_false(keyrepeat_fire(&k, KEYMAP_DELAY_MS - 1));
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_CONFIRM);
+
+  /* Held: submitted held, once, nothing owed */
+
+  keyrepeat_press(&k, 1000, &r);
+  assert_true(keyrepeat_fire(&k, 1000 + KEYMAP_DELAY_MS));
+  assert_int_equal(k.action, UI_ACT_CONFIRM_HELD);
+  assert_false(keyrepeat_fire(&k, 3000));
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_NONE);
+
+  /* With Alt: the options, no hold */
+
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_OPTIONS);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  hold(&s, KEYMAP_ALT, false);
+
+  /* Another text field: confirmed at once */
+
+  s.line = false;
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CONFIRM);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+
+  /* A line not typed in (no field has the keys): as outside one */
+
+  s.line   = true;
+  s.typing = false;
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_ENTER);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+}
+
+/* The middle softkey (F2) in a Readout's line, as Enter there (choice
+ * 2B: "Enter or the middle softkey held"): tapped, its own when let go;
+ * held half a second, the line submitted held, once.  Elsewhere, at once,
+ * no hold.
+ */
+
+static void test_line_f2(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+  struct keyrepeat_s k;
+
+  memset(&s, 0, sizeof(s));
+  memset(&k, 0, sizeof(k));
+  s.typing = true;
+  s.line   = true;
+
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_MIDDLE);
+  assert_int_equal(r.hold, UI_ACT_CONFIRM_HELD);
+  assert_false(r.repeats);
+
+  keyrepeat_press(&k, 0, &r);
+  assert_false(keyrepeat_fire(&k, KEYMAP_DELAY_MS - 1));
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_SOFT_MIDDLE);
+
+  keyrepeat_press(&k, 1000, &r);
+  assert_true(keyrepeat_fire(&k, 1000 + KEYMAP_DELAY_MS));
+  assert_int_equal(k.action, UI_ACT_CONFIRM_HELD);
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_NONE);
+
+  /* Another text field, or none: at once */
+
+  s.line = false;
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_MIDDLE);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+
+  s.line   = true;
+  s.typing = false;
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_MIDDLE);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+}
+
 /* Outside a text field, the pickers' digits (Cat-Time, Cat-Date-Year):
  * a digit key types its digit; Alt and a letter key, the digit printed on
  * it (on the Q20); a letter alone still steers
@@ -535,6 +639,8 @@ int main(void)
     cmocka_unit_test(test_digits),
     cmocka_unit_test(test_printed),
     cmocka_unit_test(test_line_clear),
+    cmocka_unit_test(test_line_enter),
+    cmocka_unit_test(test_line_f2),
     cmocka_unit_test(test_picker_digits),
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),

@@ -13,10 +13,11 @@
  * the keypad group's focus as LV_EVENT_KEY: UI_KEY(action), or the
  * character typed.  LVGL's keypad is fed a press and a release at once, so
  * that LVGL's own long press and repeat never happen: repeat is Input's,
- * from a timer of the loop.  Touches reach LVGL as a pointer, read when
- * they come (event mode: no polling).  Each key opens the redraw's
- * gathering window first, so what it changes is drawn with the keys that
- * follow it within half a second.
+ * from a timer of the loop, which reads the keys already waiting on the
+ * keyboards before it judges a key held.  Touches reach LVGL as a pointer,
+ * read when they come (event mode: no polling).  Each key opens the
+ * redraw's gathering window first, so what it changes is drawn with the
+ * keys that follow it within half a second.
  */
 
 /****************************************************************************
@@ -141,6 +142,20 @@ static void input_repeat(FAR struct pnut_loop_s *loop,
   FAR struct input_s *in = arg;
 
   in->timer = NULL;
+
+  /* The keys waiting on the keyboards first.  The loop may come to this
+   * timer late, the key's release already waiting (keyboard events carry
+   * no time, and epoll may give the timer first): let go, it was not held
+   * (choice 2B: a tap on Enter never calls 112 as held).  A key let go
+   * just after its hold was due but read after it is taken as tapped:
+   * the safe way, the owner holds it again.
+   */
+
+  if (in->pending != NULL)
+    {
+      in->pending(in);
+    }
+
   if (keyrepeat_fire(&in->repeat, glue_now()))
     {
       input_send(in, in->repeat.action, in->repeat.ch);
@@ -285,8 +300,17 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
   /* Another key ends a repeat; so does one a screen sends from a key's or
    * a tap's handler, as a real key would.  A key with a hold action (Home)
    * sends nothing yet: its hold, or its short press when let go; another
-   * key pressed meanwhile drops both.
+   * key pressed meanwhile drops both, but Enter in a Readout's line: it
+   * was tapped, and is sent first (a sum's Enter typed over by the next
+   * key is not lost).
    */
+
+  if (in->repeat.held && in->repeat.hold == UI_ACT_CONFIRM_HELD)
+    {
+      owed = keyrepeat_release(&in->repeat);
+      input_stop_repeat(in);
+      input_send(in, owed, 0);
+    }
 
   keyrepeat_press(&in->repeat, glue_now(), &r);
   in->held         = code;

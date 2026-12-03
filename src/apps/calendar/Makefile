@@ -17,7 +17,7 @@ MODULE    = $(CONFIG_PNUT_APP_CALENDAR)
 
 MAINSRC   = main.c
 CSRCS     = calapp.c caledit.c calwords.c calalert.c calrepeat.c
-CSRCS    += calstore.c
+CSRCS    += calstore.c calmonth.c
 
 # The apps' common files (dates, the journal), which have no program of
 # their own

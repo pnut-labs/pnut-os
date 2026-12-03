@@ -342,7 +342,7 @@ void phoneapp_build_list(FAR struct phoneapp_s *d)
           phone_option(in, PHONEAPP_OPT_NEW, _("New contact"), "n");
         }
 
-      phone_option(in, PHONEAPP_OPT_RECENT, _("Recent"), "r");
+      phoneapp_views(d, in);
       return;
     }
 
@@ -350,7 +350,7 @@ void phoneapp_build_list(FAR struct phoneapp_s *d)
   phone_option(in, PHONEAPP_OPT_CALL, _("Call"), "c");
   phone_option(in, PHONEAPP_OPT_EDIT, _("Edit contact"), "t");
   phone_option(in, PHONEAPP_OPT_DELETE, _("Delete contact"), "x");
-  phone_option(in, PHONEAPP_OPT_RECENT, _("Recent"), "r");
+  phoneapp_views(d, in);
   in->which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
   in->content.list.count = d->nrows;
   for (i = 0; i < d->nrows && i < PHONEAPP_ROWS; i++)

@@ -11,4 +11,5 @@ templates = [
   "ui_template_empty",
   "ui_template_busy",
   "ui_template_form",
+  "ui_template_editor",
 ]

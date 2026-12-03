@@ -404,6 +404,7 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
 
       case UI_ACT_OPEN:
       case UI_ACT_CONFIRM:
+      case UI_ACT_CONFIRM_HELD:   /* Over a Readout's line: as tapped */
       case UI_ACT_SOFT_MIDDLE:
         ui_options_choose(ui, o->focus);
         break;

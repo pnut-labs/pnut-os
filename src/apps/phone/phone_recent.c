@@ -283,9 +283,17 @@ void phoneapp_build_recent(FAR struct phoneapp_s *d)
   strlcpy(in->title, _("Recent"), sizeof(in->title));
   if (d->ncalls == 0)
     {
-      /* Its middle softkey is Dial's, once Dial comes (P4) */
+      /* Its middle softkey Dial's (T8), unless the calls were not read */
 
-      in->middle_off = true;
+      if (d->read_failed)
+        {
+          in->middle_off = true;
+        }
+      else
+        {
+          strlcpy(in->middle, _("Dial"), sizeof(in->middle));
+        }
+
       in->which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
       strlcpy(in->content.empty.icon, "phone",
               sizeof(in->content.empty.icon));
@@ -296,7 +304,7 @@ void phoneapp_build_recent(FAR struct phoneapp_s *d)
               _("They are read again when you come back.") :
               _("Calls stay here for 90 days."),
               sizeof(in->content.empty.text));
-      phone_option(in, PHONEAPP_OPT_CONTACTS, _("Contacts"), "k");
+      phoneapp_views(d, in);
       return;
     }
 
@@ -309,7 +317,7 @@ void phoneapp_build_recent(FAR struct phoneapp_s *d)
   phone_option(in, PHONEAPP_OPT_ADD, _("Add to contacts"), "n");
   phone_option(in, PHONEAPP_OPT_FORGET, _("Remove from Recent"), "x");
   phone_option(in, PHONEAPP_OPT_CLEAR, _("Clear all"), "l");
-  phone_option(in, PHONEAPP_OPT_CONTACTS, _("Contacts"), "k");
+  phoneapp_views(d, in);
   in->which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
   in->content.list.count = d->ncalls;
   for (i = 0; i < d->ncalls && i < PHONEAPP_ROWS; i++)
@@ -477,6 +485,15 @@ void phoneapp_recent_input(FAR struct phoneapp_s *d,
                              "stay."), _("Clear"));
         }
 
+      return;
+    }
+
+  /* No calls: the middle softkey, Dial */
+
+  if (in->action == PNUT_UI_INPUT_ACTION_MIDDLE && d->ncalls == 0)
+    {
+      d->view = PHONEAPP_VIEW_DIAL;
+      phoneapp_go(d, PHONEAPP_DIAL);
       return;
     }
 

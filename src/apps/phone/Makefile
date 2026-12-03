@@ -18,7 +18,7 @@ MODULE    = $(CONFIG_PNUT_APP_PHONE)
 
 MAINSRC   = main.c
 CSRCS     = phoneapp.c phone_contacts.c phone_edit.c phone_recent.c
-CSRCS    += phone_words.c
+CSRCS    += phone_words.c phone_dial.c
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)

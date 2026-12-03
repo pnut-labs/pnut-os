@@ -5,6 +5,7 @@ id = "org.pnut.phone"
 icon = "phone"
 name = "Phone"
 templates = [
+  "ui_template_readout",
   "ui_template_list",
   "ui_template_detail",
   "ui_template_confirm",

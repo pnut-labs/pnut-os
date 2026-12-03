@@ -1,0 +1,10 @@
+# The Calculator app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.calculator.manifest
+
+id = "org.pnut.calculator"
+icon = "calculator"
+name = "Calculator"
+templates = [
+  "ui_template_readout",
+  "ui_template_confirm",
+]

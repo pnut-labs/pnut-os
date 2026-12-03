@@ -9,8 +9,8 @@
 /* Clock's alarms (clock.md, Clock 2): the Alarms list (CL1), an alarm's
  * Form (CL2) and its Repeat, the Time, Snooze and Sound sheets, and the
  * Confirms, all through Time's alarms.  Enter opens an alarm; Options ›
- * Turn on/off flips it, Delete alarm asks first, Stopwatch switches the
- * view (until the header's view menu, U-V).  Add an alarm asks the
+ * Turn on/off flips it, Delete alarm asks first; the header's view menu
+ * (U-V) switches to the other views.  Add an alarm asks the
  * time first (letter keys type it, rule 07), then opens the Form.  The
  * Form's middle acts on its row, so Save is first in Options, and Back
  * with changes asks "Discard your changes?" (the apps' one save rule).
@@ -425,12 +425,6 @@ static void clock_list_input(FAR struct clockapp_s *d,
         break;
 
       case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
-        if (in->option == CLOCKAPP_OPT_WATCH)
-          {
-            clockapp_show_watch(d);   /* The view menu's, until U-V */
-            break;
-          }
-
         if (a == NULL)
           {
             break;                /* Add an alarm's row: none of these */
@@ -646,7 +640,7 @@ void clockapp_build_alarms(FAR struct clockapp_s *d)
       clock_option(in, CLOCKAPP_OPT_DELETE, _("Delete alarm"), "x");
     }
 
-  clock_option(in, CLOCKAPP_OPT_WATCH, _("Stopwatch"), "t");
+  clockapp_views(in, CLOCKAPP_ALARMS_SCR);
   in->which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
   in->content.list.count = d->nlist + 1;
   for (i = 0; i <= d->nlist && i < CLOCKAPP_ROWS; i++)

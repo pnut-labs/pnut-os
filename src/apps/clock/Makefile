@@ -17,6 +17,7 @@ MODULE    = $(CONFIG_PNUT_APP_CLOCK)
 
 MAINSRC   = main.c
 CSRCS     = clockapp.c clock_alarms.c clock_watch.c clock_words.c
+CSRCS    += clock_timer.c
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)

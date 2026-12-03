@@ -221,6 +221,8 @@ static void test_conversation_fits(void **state)
   ev.kind.text.screen = 0xffffffff;
   FILL(ev.kind.text.text, 't');
   ev.kind.text.live = true;
+  ev.kind.text.row = 0xffffffff;
+  ev.kind.text.held = true;
   assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
 }
 
@@ -253,8 +255,8 @@ static void test_rows_fits(void **state)
  *
  * Description:
  *   A Readout's Show at every limit (#142), six lines of history, the
- *   typed line, four rows and eight keys, fits one message; so does its
- *   Update, all of it replaced.
+ *   typed line, four rows, all four marked to be held, and eight keys,
+ *   fits one message; so does its Update, all of it replaced.
  ****************************************************************************/
 
 static void fill_readout(FAR pnut_ui_readout_t *r)
@@ -295,6 +297,12 @@ static void fill_readout(FAR pnut_ui_readout_t *r)
 
   FILL(r->tag, 't');
   r->group = true;
+  r->hold_count = sizeof(r->hold) / sizeof(r->hold[0]);
+  assert_int_equal(r->hold_count, 4);
+  for (i = 0; i < r->hold_count; i++)
+    {
+      r->hold[i] = 0xffffffff;
+    }
 }
 
 static void test_readout_fits(void **state)
@@ -315,7 +323,12 @@ static void test_readout_fits(void **state)
   up.quiet = true;
   up.which_change = PNUT_UI_UPDATE_REQUEST_READOUT_TAG;
   fill_readout(&up.change.readout);
-  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up),
+
+  /* nanopb packs hold's four ids under one tag, where its size counts a
+   * tag for each: 2 bytes fewer than it allows
+   */
+
+  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) + 2,
                    PNUT_UI_UPDATE_REQUEST_SIZE);
   assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
 }

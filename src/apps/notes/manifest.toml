@@ -8,4 +8,5 @@ templates = [
   "ui_template_list",
   "ui_template_confirm",
   "ui_template_empty",
+  "ui_template_editor",
 ]

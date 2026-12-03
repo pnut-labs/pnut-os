@@ -39,7 +39,8 @@ struct screen_class_s;
 
 /* An alarm that rings: its app and id, its label (the owner's text: never
  * logged above debug), when it went off; whether it is a timer's, whether
- * it may be snoozed (its snooze on, fewer than three used)
+ * it may be snoozed (its snooze on, fewer than three used; a timer's +1
+ * min, fewer than three used)
  */
 
 struct ring_alarm_s
@@ -57,12 +58,13 @@ struct ring_alarm_s
  * full screen over every other (RFC 0037, layer 5), until Time says it
  * stopped, was snoozed or missed.  Any key or tap snoozes it, Enter or
  * the middle softkey held a second stops it (Clock-Ringing); a timer's,
- * any key or tap stops (clock.md, Timer ringing); each asked once of
- * Time with the Alarms client.  The topic keeps 4 events and a
- * new reader gets the last one, however old: on the first, on a gap in
- * their count, and as the client connects, Time's List says what rings.
- * Time vibrates while one rings (Haptics' alarm effect), not the UI; no
- * sound until Audio.
+ * the left softkey rings it again in a minute (+1 min, Time's Snooze of
+ * one minute), any other key or tap stops it (clock.md, Timer ringing);
+ * each asked once of Time with the Alarms client.  The topic keeps 4
+ * events and a new reader gets the last one, however old: on the first,
+ * on a gap in their count, and as the client connects, Time's List says
+ * what rings.  Time vibrates while one rings (Haptics' alarm effect), not
+ * the UI; no sound until Audio.
  */
 
 struct ring_s

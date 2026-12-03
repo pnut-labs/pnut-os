@@ -44,6 +44,10 @@
 
 #define INPUT_TOUCH_POINTS  10
 
+/* A keyboard's events read at once, at most */
+
+#define INPUT_KEY_EVENTS  8
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
@@ -68,15 +72,22 @@ static const uint32_t g_input_specials[][2] =
  * Private Functions
  ****************************************************************************/
 
-static void input_dev_keys(FAR struct input_s *in, int fd)
+/* A keyboard's events, as many as one read gives; how many it gave */
+
+static size_t input_dev_keys(FAR struct input_s *in, int fd)
 {
-  struct keyboard_event_s ev[8];
+  struct keyboard_event_s ev[INPUT_KEY_EVENTS];
   ssize_t n;
   size_t i;
   size_t j;
 
   n = read(fd, ev, sizeof(ev));
-  for (i = 0; n > 0 && i < (size_t)n / sizeof(ev[0]); i++)
+  if (n <= 0)
+    {
+      return 0;
+    }
+
+  for (i = 0; i < (size_t)n / sizeof(ev[0]); i++)
     {
       switch (ev[i].type)
         {
@@ -99,6 +110,26 @@ static void input_dev_keys(FAR struct input_s *in, int fd)
                   }
               }
             break;
+        }
+    }
+
+  return (size_t)n / sizeof(ev[0]);
+}
+
+/* What the keyboards hold already, read until they hold nothing (they
+ * are read without blocking): Input's pending, before a held key's timer
+ * acts.  The touch screen waits for the loop.
+ */
+
+static void input_dev_pending(FAR struct input_s *in)
+{
+  uint8_t i;
+
+  for (i = 0; i < in->ndevs; i++)
+    {
+      if (!in->devs[i].touch)
+        {
+          while (input_dev_keys(in, in->devs[i].fd) == INPUT_KEY_EVENTS);
         }
     }
 }
@@ -223,5 +254,10 @@ int input_dev_open(FAR struct input_s *in, FAR const char *path,
   in->devs[in->ndevs].fd    = fd;
   in->devs[in->ndevs].touch = touch;
   in->ndevs++;
+  if (!touch)
+    {
+      in->pending = input_dev_pending;
+    }
+
   return 0;
 }

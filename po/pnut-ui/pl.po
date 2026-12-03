@@ -845,6 +845,14 @@ msgid "Stop: any key or tap."
 msgstr "Stop: dowolny klawisz lub stuknięcie."
 
 #: src/ui/text.h
+msgid "+1 min: the left softkey. Stop: any other key or tap."
+msgstr "+1 min: lewy klawisz pod ekranem. Stop: każdy inny klawisz lub stuknięcie."
+
+#: src/ui/text.h
+msgid "+1 min"
+msgstr "+1 min"
+
+#: src/ui/text.h
 msgid "Snooze"
 msgstr "Drzemka"
 
