@@ -17,6 +17,9 @@
 #   make screens          keep the system UI's screens as its tests draw
 #                         them (tests/screens), after looking at them
 #   make style            check pnut-os's C code with NuttX's nxstyle
+#   make ram-check        check pnut-os's statics in the device's internal
+#                         RAM, in the last device build's map (#180);
+#                         make <target> ram-check builds it first
 #   make clean            remove the build
 #
 # A target is a directory in configs/: its target.mk names the board's
@@ -63,7 +66,8 @@ GOALS   := $(filter $(TARGETS),$(MAKECMDGOALS))
 TARGET  := $(firstword $(GOALS))
 
 .DEFAULT_GOAL := help
-.PHONY: help $(TARGETS) run flash test style clean submodules external force
+.PHONY: help $(TARGETS) run flash test style ram-check clean submodules
+.PHONY: external force
 .PHONY: nanopb gen
 
 ifneq ($(word 2,$(GOALS)),)
@@ -380,6 +384,13 @@ style: submodules
 	  $(NUTTX)/tools/nxstyle $(ROOT)/$$f || status=1; \
 	done; \
 	exit $$status
+
+# pnut-os's statics in the device's internal RAM (#180): in a flat build
+# every program's .bss and .data stay there, out of the kernel's heap.
+# From the build's map, no object of src/ more than 1024 bytes of them.
+
+ram-check: $(TARGET)
+	$(PYTHON) $(ROOT)/tools/ram_statics.py $(NUTTX)/nuttx.map $(ROOT)
 
 clean:
 	@if [ -f $(NUTTX)/.config ]; then $(MAKE) -C $(NUTTX) distclean; fi

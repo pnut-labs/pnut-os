@@ -42,8 +42,19 @@ int main(int argc, FAR char *argv[])
   struct pnut_loop_config_s config;
   struct radio_config_s rconfig;
   FAR struct pnut_loop_s *loop;
-  static struct radio_s radio;
+  FAR struct radio_s *radio;
   int ret;
+
+  /* The module's state (12 KB) from the heap, in external memory: a
+   * static would keep it in the internal memory, the kernel's (#180)
+   */
+
+  radio = calloc(1, sizeof(*radio));
+  if (radio == NULL)
+    {
+      fprintf(stderr, "pnut_radios: no memory\n");
+      return EXIT_FAILURE;
+    }
 
   pnut_loop_defaults(&config);
   config.name      = "radios";
@@ -56,21 +67,23 @@ int main(int argc, FAR char *argv[])
   if (ret < 0)
     {
       fprintf(stderr, "pnut_radios: no loop: %d\n", ret);
+      free(radio);
       return EXIT_FAILURE;
     }
 
   memset(&rconfig, 0, sizeof(rconfig));
   rconfig.ops   = &g_radio_sx126x;
   rconfig.board = RADIOS_BOARD;
-  radio_init(&radio, &rconfig);
+  radio_init(radio, &rconfig);
 
-  ret = pnut_module_add(loop, &radio.module);
+  ret = pnut_module_add(loop, &radio->module);
   if (ret >= 0)
     {
       ret = pnut_loop_run(loop);
     }
 
   pnut_loop_destroy(loop);
-  radio_deinit(&radio);
+  radio_deinit(radio);
+  free(radio);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
