@@ -12,7 +12,8 @@ config PNUT_MEDIA
 	---help---
 		The media program (RFC 0007): so far Haptics (RFC 0033), which
 		plays named effects and callers' own patterns on the vibration
-		motor Board's description names.  Audio comes next.
+		motor Board's description names, and Audio (RFC 0032), the
+		built-in sounds on the speaker.
 
 if PNUT_MEDIA
 

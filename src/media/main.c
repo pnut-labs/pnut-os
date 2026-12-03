@@ -65,7 +65,7 @@ int main(int argc, FAR char *argv[])
 #endif
   int ret;
 
-  /* The modules' state (Haptics' 5 KB, Audio's 2 KB) from the heap, in
+  /* The modules' state (Haptics' 5.2 KB, Audio's 5.5 KB) from the heap, in
    * external memory: statics would keep it in the internal memory, the
    * kernel's (#180)
    */
