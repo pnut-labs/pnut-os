@@ -192,10 +192,11 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
-# The HTTP client's: a server of the tests' own, on 127.0.0.1
+# The HTTP client's and the Radio directory's: a server of the tests'
+# own, on 127.0.0.1
 
-$(BUILD)/test_http: fake_server.c fake_server.h
-$(BUILD)/test_http: TEST_SRCS := fake_server.c
+$(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
+$(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

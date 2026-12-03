@@ -11,7 +11,7 @@ include $(APPDIR)/Make.defs
 # The Radio app's library, built into nuttx-apps' library: the directory's
 # client and the MP3 decoder
 
-CSRCS     = netradio_mp3.c
+CSRCS     = netradio_dir.c netradio_json.c netradio_mp3.c
 
 # minimp3, which the top-level Makefile fetches (make minimp3) and names
 # (PNUT_MINIMP3); found in the build otherwise, for a make of NuttX alone
