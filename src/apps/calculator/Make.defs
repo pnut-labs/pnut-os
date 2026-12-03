@@ -1,0 +1,11 @@
+############################################################################
+# pnut-os/src/apps/calculator/Make.defs
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+ifneq ($(CONFIG_PNUT_APP_CALCULATOR),)
+CONFIGURED_APPS += $(APPDIR)/external/apps/calculator
+endif

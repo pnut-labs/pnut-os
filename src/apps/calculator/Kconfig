@@ -1,0 +1,25 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_CALCULATOR
+	bool "Calculator"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI
+	---help---
+		The Calculator app (RFC 0037), org.pnut.calculator: sums typed
+		on the keyboard or the touch row, shown as the canvas's CA1, the
+		history kept in memory only.  A program of its own,
+		pnut_calcapp, which the system UI starts when the owner opens it
+		from Menu's Tools.
+
+if PNUT_APP_CALCULATOR
+
+config PNUT_APP_CALCULATOR_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+endif

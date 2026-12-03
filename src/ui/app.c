@@ -351,7 +351,18 @@ static void app_menu_close(FAR struct screen_s *s, bool now)
 
   if (typing && st->sheet.screen == 0)
     {
-      ui_typing(s, true);         /* The field's keys again */
+      /* The field's keys again; a Readout's line, as its own (Alt and
+       * Backspace clear it)
+       */
+
+      if (st->tpl == &g_tpl_readout)
+        {
+          tpl_readout_typing(s, true);
+        }
+      else
+        {
+          ui_typing(s, true);
+        }
     }
 }
 

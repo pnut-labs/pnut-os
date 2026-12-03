@@ -37,6 +37,7 @@
 
 static const int g_templates[] =
 {
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_READOUT,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_DETAIL,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
@@ -206,7 +207,110 @@ static void show_number(void)
   send();
 }
 
+/* Dial (PH1): a number being typed, the contacts that hold it */
+
+static void match(uint32_t id, FAR const char *name, FAR const char *number)
+{
+  FAR struct phoneapp_row_s *m = &g_d->matches[g_d->nmatches++];
+
+  m->id = id;
+  strcpy(m->name, name);
+  strcpy(m->number, number);
+}
+
+static void show_dial(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  strcpy(g_d->dial, "6012345");
+  match(3, "\xc5\x81ucja \xc5\xbb" "ak", "601 234 567");
+  match(8, "Piotr Example", "+48601234590");
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+static void show_dial_empty(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+/* Dial when no call can be made: the SIM asks for its PIN */
+
+static void show_dial_cant(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  g_d->info_known = true;
+  g_d->tel_info.modem = PNUT_TELEPHONY_INFO_MODEM_ON;
+  g_d->tel_info.sim = PNUT_TELEPHONY_INFO_SIM_NEEDS_PIN;
+  strcpy(g_d->dial, "6012345");
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+static void show_dial_112(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  g_d->tel_info.sim = PNUT_TELEPHONY_INFO_SIM_READY;
+  g_d->tel_info.registration = PNUT_TELEPHONY_INFO_REGISTRATION_HOME;
+  strcpy(g_d->dial, "112");
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+/* 112 typed with no network: the call may fail (Phone-Spec, emergency
+ * 07); then its call not placed, another call still under way
+ */
+
+static void show_dial_112_cant(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  g_d->info_known = true;
+  g_d->tel_info.modem = PNUT_TELEPHONY_INFO_MODEM_ON;
+  g_d->tel_info.sim = PNUT_TELEPHONY_INFO_SIM_READY;
+  g_d->tel_info.registration =
+    PNUT_TELEPHONY_INFO_REGISTRATION_SEARCHING;
+  strcpy(g_d->dial, "112");
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+/* 112 typed with no SIM: the modem off, as Telephony leaves it, which
+ * places no call then, not even this one
+ */
+
+static void show_dial_112_off(void)
+{
+  g_d->view = PHONEAPP_VIEW_DIAL;
+  g_d->info_known = true;
+  g_d->tel_info.modem = PNUT_TELEPHONY_INFO_MODEM_OFF;
+  g_d->tel_info.reason = PNUT_TELEPHONY_INFO_REASON_NO_SIM;
+  strcpy(g_d->dial, "112");
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+static void show_dial_refused(void)
+{
+  g_d->tel_info.registration = PNUT_TELEPHONY_INFO_REGISTRATION_HOME;
+  g_d->refused = PHONEAPP_REFUSED_IN_CALL;
+  phoneapp_build_dial(g_d);
+  send();
+}
+
+static void tap_title(void)
+{
+  tap(60, 3 + 13 + 13);
+}
+
 /* Sheets over a screen, as the app sends them */
+
+static void ask_emergency(void)
+{
+  phoneapp_build_confirm(g_d, PHONEAPP_OPT_EMERGENCY, 0, "Call 112?",
+                         "This calls the emergency services.", "Call");
+  send();
+}
 
 static void ask_delete(void)
 {
@@ -328,12 +432,52 @@ static void img_number(void)
   save("phone-number");
 }
 
+static void img_dial(void)
+{
+  save("phone-dial");
+}
+
+static void img_dial_empty(void)
+{
+  save("phone-dial-empty");
+}
+
+static void img_dial_cant(void)
+{
+  save("phone-dial-cant");
+}
+
+static void img_dial_views(void)
+{
+  save("phone-dial-views");
+}
+
+static void img_emergency(void)
+{
+  save("phone-emergency");
+}
+
+static void img_dial_112_cant(void)
+{
+  save("phone-dial-112-cant");
+}
+
+static void img_dial_refused(void)
+{
+  save("phone-dial-refused");
+}
+
+static void img_dial_112_off(void)
+{
+  save("phone-dial-112-off");
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
   strcpy(g_named, PHONE);
   g_manifest_name = "Phone";
-  write_manifest(PHONE, "phone", 6, g_templates);
+  write_manifest(PHONE, "phone", 7, g_templates);
   g_d = calloc(1, sizeof(*g_d));
   assert_non_null(g_d);
   phoneapp_init(g_d);
@@ -517,6 +661,127 @@ static void test_phone_number(void **state)
 }
 
 /****************************************************************************
+ * Name: test_phone_dial
+ *
+ * Description:
+ *   Dial (PH1): the number in threes, the Call row, the contacts that hold
+ *   it; the view menu over it (Dial, Recent, Contacts); nothing typed: the
+ *   hint alone.
+ ****************************************************************************/
+
+static void test_phone_dial(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial },
+    { 900, img_dial },
+    { 950, tap_title },
+    { 1900, img_dial_views },
+    { 1950, NULL },
+  };
+
+  run(steps, 7);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+static void test_phone_dial_empty(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial_empty },
+    { 900, img_dial_empty },
+    { 950, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_phone_dial_cant
+ *
+ * Description:
+ *   Dial, can't call (phone.md's missing designs): the Call row says why,
+ *   "SIM locked".  112: "Emergency number", asked first (a Confirm).
+ ****************************************************************************/
+
+static void test_phone_dial_cant(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial_cant },
+    { 900, img_dial_cant },
+    { 950, show_dial_112 },
+    { 1100, ask_emergency },
+    { 1900, img_emergency },
+    { 1950, NULL },
+  };
+
+  run(steps, 8);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_phone_dial_emergency
+ *
+ * Description:
+ *   112's Call row (no board: Dial's can't-call pattern): with no network,
+ *   "No network, the call may fail" (Phone-Spec, emergency 07); its call
+ *   not placed, "Couldn't call" and why.
+ ****************************************************************************/
+
+static void test_phone_dial_emergency(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial_112_cant },
+    { 900, img_dial_112_cant },
+    { 950, show_dial_refused },
+    { 1700, img_dial_refused },
+    { 1750, NULL },
+  };
+
+  run(steps, 7);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_d->show.content.readout.rows[0].detail,
+                      "Couldn\xe2\x80\x99t call \xc2\xb7 In a call");
+}
+
+/****************************************************************************
+ * Name: test_phone_dial_emergency_off
+ *
+ * Description:
+ *   112's Call row with no SIM, the modem off (no board: Dial's can't-call
+ *   pattern): Telephony places no call, so "No SIM · can't call",
+ *   never that the call may fail.
+ ****************************************************************************/
+
+static void test_phone_dial_emergency_off(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial_112_off },
+    { 900, img_dial_112_off },
+    { 950, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_d->show.content.readout.rows[0].detail,
+                      "No SIM \xc2\xb7 can\xe2\x80\x99t call");
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -534,6 +799,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_phone_recent_empty, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phone_number, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phone_dial, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phone_dial_empty, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phone_dial_cant, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phone_dial_emergency, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phone_dial_emergency_off, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("ui_phone", tests, NULL, NULL);

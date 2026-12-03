@@ -8,11 +8,12 @@
 
 /* The Phone and Contacts app (RFC 0037, RFC 0038; the canvas's Phone-*
  * boards), org.pnut.phone: one app behind two tiles, each naming its view
- * in Welcome.  Contacts: the list, a contact (Detail), Edit and New (a
- * Form); Recent: the calls Contacts keeps, a number not in contacts
- * (Detail).  The views switch by Options until the header's view menu
- * comes (U-V); Dial and the call screens are not here yet (P4, P3): a
- * call is asked of Telephony, and the system UI shows it.  The app's
+ * in Welcome.  Dial: a Readout, the number typed and the contacts that
+ * match it (phone_dial.c); Contacts: the list, a contact (Detail), Edit
+ * and New (a Form); Recent: the calls Contacts keeps, a number not in
+ * contacts (Detail).  The views switch by the header's view menu (U-V,
+ * the title's ▾) on each view's first screen.  A call is asked of
+ * Telephony, and the system UI shows it (P3).  The app's
  * place is its resume token: the view, the screen, the contact or call.
  * Names, numbers and addresses are never logged (RFC 0026).
  *
@@ -41,11 +42,11 @@
 
 #define PHONEAPP_CREDIT   8
 #define PHONEAPP_TIMEOUT  5000
-#define PHONEAPP_LEVEL    3       /* Form and Choice: catalogue level 3 */
+#define PHONEAPP_LEVEL    4       /* Readout: catalogue level 4 */
 
 /* The resume token: its form's version, then the view, the screen, the
  * screen a contact goes back to, the contact's id and the call's (least
- * significant byte first), a number's screen's number
+ * significant byte first), a number's screen's number, or Dial's as typed
  */
 
 #define PHONEAPP_TOKEN    1
@@ -123,12 +124,16 @@ static uint32_t phoneapp_get32(FAR const uint8_t *p)
 static uint8_t phoneapp_root(FAR struct phoneapp_s *d)
 {
   return d->view == PHONEAPP_VIEW_CONTACTS ? PHONEAPP_LIST :
-                                             PHONEAPP_RECENT;
+         d->view == PHONEAPP_VIEW_DIAL ? PHONEAPP_DIAL : PHONEAPP_RECENT;
 }
 
-/* A view by its word in Welcome; 0 for none or one not known.  Dial is
- * not built yet (P4): its tile shows Recent.
- */
+static bool phoneapp_view_valid(uint32_t view)
+{
+  return view == PHONEAPP_VIEW_RECENT || view == PHONEAPP_VIEW_CONTACTS ||
+         view == PHONEAPP_VIEW_DIAL;
+}
+
+/* A view by its word in Welcome; 0 for none or one not known */
 
 static uint8_t phoneapp_view_of(FAR const char *word)
 {
@@ -137,7 +142,12 @@ static uint8_t phoneapp_view_of(FAR const char *word)
       return PHONEAPP_VIEW_CONTACTS;
     }
 
-  if (strcmp(word, "recent") == 0 || strcmp(word, "dial") == 0)
+  if (strcmp(word, "dial") == 0)
+    {
+      return PHONEAPP_VIEW_DIAL;
+    }
+
+  if (strcmp(word, "recent") == 0)
     {
       return PHONEAPP_VIEW_RECENT;
     }
@@ -154,8 +164,7 @@ static bool phoneapp_unplace(FAR struct phoneapp_s *d)
   size_t len;
 
   if (t->size <= PHONEAPP_TOKEN_HEAD || t->bytes[0] != PHONEAPP_TOKEN ||
-      (t->bytes[1] != PHONEAPP_VIEW_RECENT &&
-       t->bytes[1] != PHONEAPP_VIEW_CONTACTS))
+      !phoneapp_view_valid(t->bytes[1]))
     {
       return false;
     }
@@ -171,6 +180,15 @@ static bool phoneapp_unplace(FAR struct phoneapp_s *d)
       case PHONEAPP_LIST:
       case PHONEAPP_RECENT:
       case PHONEAPP_NUMBER:
+        break;
+
+      case PHONEAPP_DIAL:
+        if (len >= sizeof(d->dial))
+          {
+            return false;
+          }
+
+        strlcpy(d->dial, number, sizeof(d->dial));
         break;
 
       case PHONEAPP_CONTACT:
@@ -192,7 +210,11 @@ static bool phoneapp_unplace(FAR struct phoneapp_s *d)
   d->focus_contact  = d->contact.id;
   d->number_call    = phoneapp_get32(t->bytes + 8);
   d->focus_call     = d->number_call;
-  strlcpy(d->number, number, sizeof(d->number));
+  if (t->bytes[2] != PHONEAPP_DIAL)
+    {
+      strlcpy(d->number, number, sizeof(d->number));
+    }
+
   return true;
 }
 
@@ -220,7 +242,10 @@ static void phoneapp_begin(FAR struct phoneapp_s *d)
 {
   uint8_t screen;
 
-  if (!d->welcomed || !d->contacts_open || d->screen != 0 || d->leaving)
+  /* Dial needs no Contacts: its matches come once they are there */
+
+  if (!d->welcomed || d->screen != 0 || d->leaving ||
+      (!d->contacts_open && d->view != PHONEAPP_VIEW_DIAL))
     {
       return;
     }
@@ -295,7 +320,11 @@ static void phoneapp_sheet_input(FAR struct phoneapp_s *d,
     {
       case PNUT_UI_INPUT_ACTION_CONFIRMED:
         d->asking = 0;
-        if (asking == PHONEAPP_OPT_DELETE)
+        if (asking == PHONEAPP_OPT_EMERGENCY)
+          {
+            phoneapp_emergency_confirmed(d);
+          }
+        else if (asking == PHONEAPP_OPT_DELETE)
           {
             phoneapp_contact_confirmed(d);
           }
@@ -320,6 +349,11 @@ static void phoneapp_sheet_input(FAR struct phoneapp_s *d,
         break;
 
       case PNUT_UI_INPUT_ACTION_CANCELLED:
+        if (asking == PHONEAPP_OPT_EMERGENCY)
+          {
+            d->emergency = PHONEAPP_EMERGENCY_NONE;
+          }
+
         d->asking = 0;
         break;
 
@@ -342,15 +376,16 @@ static void phoneapp_input(FAR struct phoneapp_s *d,
       return;                     /* About a screen it has left */
     }
 
-  /* The views, by Options until the header's view menu comes (S2) */
+  /* Another view, from the header's view menu: its first screen */
 
-  if (in->action == PNUT_UI_INPUT_ACTION_OPTION_CHOSEN &&
-      (in->option == PHONEAPP_OPT_RECENT ||
-       in->option == PHONEAPP_OPT_CONTACTS))
+  if (in->action == PNUT_UI_INPUT_ACTION_VIEW_CHOSEN)
     {
-      d->view = in->option == PHONEAPP_OPT_RECENT ? PHONEAPP_VIEW_RECENT :
-                                                    PHONEAPP_VIEW_CONTACTS;
-      phoneapp_go(d, phoneapp_root(d));
+      if (phoneapp_view_valid(in->view))
+        {
+          d->view = in->view;
+          phoneapp_go(d, phoneapp_root(d));
+        }
+
       return;
     }
 
@@ -450,6 +485,11 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
           {
             phoneapp_edit_text(d, &ev->kind.text);
           }
+        else if (ev->kind.text.screen == PHONEAPP_DIAL &&
+                 d->screen == PHONEAPP_DIAL)
+          {
+            phoneapp_dial_text(d, &ev->kind.text);
+          }
 
         break;
 
@@ -460,6 +500,11 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
                             ev->kind.notified.action_data.size))
           {
             d->asking = 0;
+            if (d->emergency == PHONEAPP_EMERGENCY_ASKED)
+              {
+                d->emergency = PHONEAPP_EMERGENCY_NONE;
+              }
+
             phoneapp_go(d, PHONEAPP_RECENT);
           }
 
@@ -467,6 +512,11 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
 
       case PNUT_UI_EVENT_HIDDEN_TAG:
         d->hidden = true;
+        if (d->screen == PHONEAPP_DIAL)
+          {
+            phoneapp_place(d);    /* The number as last echoed */
+          }
+
         break;
 
       case PNUT_UI_EVENT_SHOWN_TAG:
@@ -477,6 +527,11 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
 
         d->hidden = false;
         d->asking = 0;
+        if (d->emergency == PHONEAPP_EMERGENCY_ASKED)
+          {
+            d->emergency = PHONEAPP_EMERGENCY_NONE;   /* Its sheet gone */
+          }
+
         phoneapp_go(d, d->screen != 0 ? d->screen : phoneapp_root(d));
         break;
 
@@ -485,6 +540,12 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
         /* Its place given as it changed; Edit's changes saved first, as
          * Back saves them, and it leaves once they are
          */
+
+        phoneapp_dial_stop(d);
+        if (d->screen == PHONEAPP_DIAL)
+          {
+            phoneapp_place(d);
+          }
 
         if (!phoneapp_edit_stop(d))
           {
@@ -549,12 +610,44 @@ static void phoneapp_contacts_state(FAR struct pnut_contacts_client_s *c,
   if (connected)
     {
       phoneapp_begin(d);
+      phoneapp_dial_match(d);     /* Dial's matches, once they can be */
     }
 }
 
 static void phoneapp_tel_state(FAR struct pnut_telephony_client_s *client,
                                bool connected, FAR void *arg)
 {
+}
+
+/* Telephony's state: Dial's Call row says why no call can be made; an
+ * emergency number's, also whether the modem is on (no SIM, the modem
+ * on and then off for it, is one why)
+ */
+
+static void phoneapp_tel_info(FAR struct pnut_telephony_info_reader_s *r,
+                              FAR const pnut_telephony_info_t *msg,
+                              FAR void *arg)
+{
+  FAR struct phoneapp_s *d = arg;
+  FAR const char *was = phoneapp_cant_call(d);
+  bool was_off = phoneapp_modem_off(d);
+
+  d->tel_info   = *msg;
+  d->info_known = true;
+  if ((was != phoneapp_cant_call(d) || was_off != phoneapp_modem_off(d)) &&
+      d->dial[0] != '\0')
+    {
+      phoneapp_dial_refresh(d);
+    }
+}
+
+/* The call under way, or the last (no number on the topic) */
+
+static void phoneapp_call_topic(FAR struct pnut_telephony_call_reader_s *r,
+                                FAR const pnut_telephony_call_t *msg,
+                                FAR void *arg)
+{
+  phoneapp_call_changed(arg, msg);
 }
 
 /* Contacts or calls changed (the contacts topic's counts): the screen on
@@ -602,6 +695,14 @@ static void phoneapp_changed(FAR struct pnut_contacts_change_reader_s *r,
 
         break;
 
+      case PHONEAPP_DIAL:
+        if (people)
+          {
+            phoneapp_dial_match(d);
+          }
+
+        break;
+
       default:
         break;
     }
@@ -635,6 +736,8 @@ static void phoneapp_dialed(FAR struct pnut_telephony_client_s *client,
       pnut_log(&d->module, PNUT_LOG_WARNING, "call refused: %d, %u",
                status, err != NULL ? (unsigned)err->code : 0);
     }
+
+  phoneapp_dial_done(d, status, err);
 }
 
 static int phoneapp_start(FAR struct pnut_module_s *module,
@@ -673,6 +776,18 @@ static int phoneapp_start(FAR struct pnut_module_s *module,
       d->time_open = true;
     }
 
+  if (pnut_telephony_info_subscribe(loop, phoneapp_tel_info, d,
+                                    &d->info) >= 0)
+    {
+      d->info_open = true;
+    }
+
+  if (pnut_telephony_call_subscribe(loop, phoneapp_call_topic, d,
+                                    &d->call) >= 0)
+    {
+      d->call_open = true;
+    }
+
   pnut_module_ready(module);
   return 0;
 }
@@ -693,6 +808,20 @@ static void phoneapp_stop(FAR struct pnut_module_s *module,
       pnut_time_change_unsubscribe(&d->time);
       d->time_open = false;
     }
+
+  if (d->info_open)
+    {
+      pnut_telephony_info_unsubscribe(&d->info);
+      d->info_open = false;
+    }
+
+  if (d->call_open)
+    {
+      pnut_telephony_call_unsubscribe(&d->call);
+      d->call_open = false;
+    }
+
+  phoneapp_dial_stop(d);
 
   pnut_ui_disconnect(&d->ui);
   pnut_telephony_disconnect(&d->tel);
@@ -729,6 +858,30 @@ void phoneapp_change(FAR struct phoneapp_s *d)
     {
       phoneapp_log(d, PNUT_LOG_WARNING, "update", ret);
     }
+}
+
+/* The header's views (U-V): the title marked ▾, the view shown marked in
+ * the menu; a view's first screen alone has them
+ */
+
+void phoneapp_views(FAR struct phoneapp_s *d,
+                    FAR pnut_ui_show_request_t *in)
+{
+  FAR pnut_ui_views_t *v = &in->views;
+
+  memset(v, 0, sizeof(*v));
+  in->has_views = true;
+  v->views[0].id = PHONEAPP_VIEW_DIAL;
+  strlcpy(v->views[0].label, _("Dial"), sizeof(v->views[0].label));
+  strlcpy(v->views[0].icon, "phone", sizeof(v->views[0].icon));
+  v->views[1].id = PHONEAPP_VIEW_RECENT;
+  strlcpy(v->views[1].label, _("Recent"), sizeof(v->views[1].label));
+  strlcpy(v->views[1].icon, "clock", sizeof(v->views[1].icon));
+  v->views[2].id = PHONEAPP_VIEW_CONTACTS;
+  strlcpy(v->views[2].label, _("Contacts"), sizeof(v->views[2].label));
+  strlcpy(v->views[2].icon, "contacts", sizeof(v->views[2].icon));
+  v->views_count = 3;
+  v->view = d->view;
 }
 
 void phoneapp_rows(FAR struct phoneapp_s *d)
@@ -810,6 +963,11 @@ void phoneapp_place(FAR struct phoneapp_s *d)
       len = strlen(d->number);
       memcpy(in->token.bytes + PHONEAPP_TOKEN_HEAD, d->number, len);
     }
+  else if (screen == PHONEAPP_DIAL)
+    {
+      len = strlen(d->dial);
+      memcpy(in->token.bytes + PHONEAPP_TOKEN_HEAD, d->dial, len);
+    }
 
   in->token.bytes[PHONEAPP_TOKEN_HEAD + len] = '\0';
   in->token.size = PHONEAPP_TOKEN_HEAD + len + 1;
@@ -819,18 +977,55 @@ void phoneapp_place(FAR struct phoneapp_s *d)
     }
 }
 
-/* A number called: one call asked at a time; Telephony, not the app,
- * decides what follows (the system UI shows the call)
+/* A number called, from any screen: an emergency number asked first (a
+ * Confirm, until a held Enter can be told apart: choice 2, phone.md); a
+ * code ending in # not yet
  */
 
 void phoneapp_call(FAR struct phoneapp_s *d, FAR const char *number)
+{
+  char question[sizeof(((FAR pnut_ui_confirm_t *)0)->question)];
+  char dialable[sizeof(d->emergency_number)];
+  size_t len = phoneapp_dialable(number, dialable, sizeof(dialable));
+
+  /* An emergency number on its way (dialled, its call under way hung
+   * up) holds the others back; one only asked is asked no more
+   */
+
+  if (len == 0 || dialable[len - 1] == '#' ||
+      d->emergency > PHONEAPP_EMERGENCY_ASKED)
+    {
+      return;
+    }
+
+  d->emergency = PHONEAPP_EMERGENCY_NONE;
+
+  if (phoneapp_emergency_number(dialable))
+    {
+      strlcpy(d->emergency_number, dialable, sizeof(d->emergency_number));
+      d->emergency = PHONEAPP_EMERGENCY_ASKED;
+      snprintf(question, sizeof(question), _("Call %s?"), dialable);
+      phoneapp_confirm(d, PHONEAPP_OPT_EMERGENCY, 0, question,
+                       _("This calls the emergency services."),
+                       _("Call"));
+      return;
+    }
+
+  phoneapp_dial(d, dialable);
+}
+
+/* A number dialled: one call asked at a time; Telephony, not the app,
+ * decides what follows (the system UI shows the call)
+ */
+
+void phoneapp_dial(FAR struct phoneapp_s *d, FAR const char *dialable)
 {
   pnut_telephony_dial_request_t in;
   int ret;
 
   memset(&in, 0, sizeof(in));
   if (d->dialing ||
-      phoneapp_dialable(number, in.number, sizeof(in.number)) == 0)
+      phoneapp_dialable(dialable, in.number, sizeof(in.number)) == 0)
     {
       return;
     }
@@ -853,6 +1048,10 @@ void phoneapp_go(FAR struct phoneapp_s *d, uint8_t screen)
 {
   switch (screen)
     {
+      case PHONEAPP_DIAL:
+        phoneapp_dial_go(d);
+        break;
+
       case PHONEAPP_CONTACT:
         d->screen = PHONEAPP_CONTACT;
         phoneapp_contact_get(d, PHONEAPP_GET_SHOW);
@@ -893,5 +1092,6 @@ void phoneapp_init(FAR struct phoneapp_s *d)
   d->module.start = phoneapp_start;
   d->module.stop  = phoneapp_stop;
   d->view         = PHONEAPP_VIEW_RECENT;
+  d->hang_up_ms   = PHONEAPP_HANG_UP_MS;
   pnut_tz_parse("UTC0", &d->tz);
 }

@@ -9,7 +9,8 @@
 /* Calculator's evaluator: precedence, brackets, percent the shop's way,
  * both separators, the errors the screen names; results to 12
  * significant digits with the language's separator; sums tidied for the
- * history.
+ * history; a result carried on into the next sum by its value, not its
+ * rounded text.
  */
 
 /****************************************************************************
@@ -316,6 +317,71 @@ static void test_calc_tidy(void **state)
   assert_int_equal(calc_tidy("1+1", ',', buf, 5), CALC_ELONG);
 }
 
+/* A result carried on: the sum starts with its text, whole */
+
+static void test_calc_carried(void **state)
+{
+  char text[80];
+  double value;
+
+  assert_int_equal(calc_carried("0,333333333333" TIMES "3",
+                                "0,333333333333"), 14);
+  assert_int_equal(calc_carried("0,333333333333", "0,333333333333"), 14);
+  assert_int_equal(calc_carried("1,23E+15+1", "1,23E+15"), 8);
+  assert_int_equal(calc_carried("-5" TIMES "3", "-5"), 2);
+  assert_int_equal(calc_carried("5 + 1", "5"), 1);
+
+  /* Another number: a digit, a separator or an E goes on from it */
+
+  assert_int_equal(calc_carried("0,3333333333331" TIMES "3",
+                                "0,333333333333"), 0);
+  assert_int_equal(calc_carried("5,5+1", "5"), 0);
+  assert_int_equal(calc_carried("5.5+1", "5"), 0);
+  assert_int_equal(calc_carried("5E3", "5"), 0);
+  assert_int_equal(calc_carried("1,23E+156", "1,23E+15"), 0);
+  assert_int_equal(calc_carried("0,33" TIMES "3", "0,333333333333"), 0);
+  assert_int_equal(calc_carried("12+1", ""), 0);
+  assert_int_equal(calc_carried("", "5"), 0);
+
+  /* Its value, not its text: 1 / 3 carried on, times 3, is 1 */
+
+  assert_int_equal(calc_eval_first("0,333333333333" TIMES "3", 14,
+                                   1.0 / 3, &value), CALC_OK);
+  assert_true(value == 1.0);
+  assert_int_equal(calc_eval("0,333333333333" TIMES "3", &value), CALC_OK);
+  assert_string_equal(fmt(value, ','), "0,999999999999");
+  assert_int_equal(calc_eval_first("2,22222222222" TIMES "9" DIVIDE "2",
+                                   13, 20.0 / 9, &value), CALC_OK);
+  assert_string_equal(fmt(value, ','), "10");
+  assert_int_equal(calc_eval_first("1,23E+15+1", 8, 1234567890123456.0,
+                                   &value), CALC_OK);
+  assert_string_equal(fmt(value, ','), "1,23456789012E+15");
+  assert_int_equal(calc_eval_first("-5" TIMES "3", 2, -5, &value),
+                   CALC_OK);
+  assert_true(value == -15);
+  assert_int_equal(calc_eval_first("0,5", 3, 0.5, &value), CALC_OK);
+  assert_true(value == 0.5);
+  assert_int_equal(calc_eval_first("200+10%", 3, 200, &value), CALC_OK);
+  assert_true(value == 220);
+  assert_int_equal(calc_eval_first("0,5%", 3, 0.5, &value), CALC_OK);
+  assert_true(value == 0.005);
+
+  /* The rest as calc_eval() takes it */
+
+  assert_int_equal(calc_eval_first("0,5+", 3, 0.5, &value),
+                   CALC_ESYNTAX);
+  assert_int_equal(calc_eval_first("0,5(2)", 3, 0.5, &value),
+                   CALC_ESYNTAX);
+  assert_int_equal(calc_eval_first("0,5)", 3, 0.5, &value),
+                   CALC_EBRACKET);
+  assert_int_equal(calc_eval_first("0,5" DIVIDE "0", 3, 0.5, &value),
+                   CALC_EDIVZERO);
+  memset(text, '1', sizeof(text));
+  text[sizeof(text) - 1] = '\0';
+  text[1] = '+';
+  assert_int_equal(calc_eval_first(text, 1, 1, &value), CALC_ELONG);
+}
+
 static void test_calc_separator(void **state)
 {
   assert_int_equal(calc_separator("pl"), ',');
@@ -347,6 +413,7 @@ int main(void)
     cmocka_unit_test(test_calc_format),
     cmocka_unit_test(test_calc_tidy),
     cmocka_unit_test(test_calc_separator),
+    cmocka_unit_test(test_calc_carried),
   };
 
   return cmocka_run_group_tests_name("calc", tests, NULL, NULL);

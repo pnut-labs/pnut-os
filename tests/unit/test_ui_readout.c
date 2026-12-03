@@ -86,6 +86,8 @@ static bool g_off;
 static uint32_t g_max;
 static char g_given[200];
 static FAR const char *g_first;   /* The oldest sum; NULL: a product */
+static bool g_views;              /* The dialler's header views */
+static char g_closed[200];        /* The line once the menu closed */
 
 /****************************************************************************
  * Private Functions
@@ -269,6 +271,22 @@ static void dial_show(int rows, uint32_t focus)
            "home \xc2\xb7 +1 000 555 0199");
   strcpy(r->hint, "Letter keys type their digit. Sym searches contacts "
          "by name.");
+  if (g_views)
+    {
+      in.has_views = true;
+      in.views.views_count = 3;
+      in.views.views[0].id = 1;
+      strcpy(in.views.views[0].label, "Dial");
+      strcpy(in.views.views[0].icon, "phone");
+      in.views.views[1].id = 2;
+      strcpy(in.views.views[1].label, "Recent");
+      strcpy(in.views.views[1].icon, "clock");
+      in.views.views[2].id = 3;
+      strcpy(in.views.views[2].label, "Contacts");
+      strcpy(in.views.views[2].icon, "contacts");
+      in.views.view = 1;
+    }
+
   app_send_show(&g_app, &in);
 }
 
@@ -377,6 +395,7 @@ static int setup(void **state)
   g_off = false;
   g_max = 0;
   g_first = NULL;
+  g_views = false;
   memset(g_seen, 0, sizeof(g_seen));
   g_manifest_name = "Calculator";
   write_manifest(FAKE_NOTES, "calculator", 2, g_all);
@@ -1394,6 +1413,95 @@ static void test_readout_restored(void **state)
 }
 
 /****************************************************************************
+ * Name: test_readout_views
+ *
+ * Description:
+ *   The header's view menu over the dialler's line, opened by a tap on
+ *   the title and by Options' View, takes the keys while open; once
+ *   closed, the line has them again as a Readout's: Alt and Backspace
+ *   tapped clears it, a letter key types its digit.
+ ****************************************************************************/
+
+static bool menu_open(void)
+{
+  return ((FAR struct app_scr_s *)ui_top(&g_ui)->state)->menu.box != NULL;
+}
+
+static void views_show(void)
+{
+  g_views = true;
+  dial_show(3, 0);
+}
+
+static void views_tap(void)
+{
+  tap(60, 3 + 13 + 13);
+}
+
+static void views_open(void)
+{
+  g_seen[0] = menu_open() &&
+              !g_input.state.typing;
+  type("q");                      /* Back: the menu closes */
+}
+
+static void views_closed(void)
+{
+  g_seen[1] = !menu_open();
+  clear();
+  type("w");                      /* 1 */
+}
+
+static void views_options(void)
+{
+  look();
+  strlcpy(g_closed, g_typed, sizeof(g_closed));
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  key(KEYMAP_ENTER, true);
+  input_key(&g_input, KEYMAP_ALT, true, false);
+  key('v', false);                /* View */
+}
+
+static void views_cancel(void)
+{
+  g_seen[2] = menu_open();
+  key(KEYMAP_F3, true);           /* Cancel */
+}
+
+static void views_again(void)
+{
+  clear();
+  type("e");                      /* 2 */
+}
+
+static void test_readout_views(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, views_show },
+    { 300, views_tap },
+    { 400, views_open },
+    { 500, views_closed },
+    { 600, views_options },
+    { 700, views_cancel },
+    { 800, views_again },
+    { 900, look },
+    { 950, NULL },
+  };
+
+  run(steps, 11);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+  assert_string_equal(g_closed, "1");     /* Cleared, then 1 */
+  assert_true(g_line);
+  assert_true(g_typing);
+  assert_string_equal(g_typed, "2");
+}
+
+/****************************************************************************
  * Name: test_readout_invalid
  *
  * Description:
@@ -1505,6 +1613,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_readout_options, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_restored, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_readout_views, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_invalid, setup, teardown),
   };
 

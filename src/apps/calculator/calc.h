@@ -80,6 +80,38 @@
 int calc_eval(FAR const char *sum, FAR double *result);
 
 /****************************************************************************
+ * Name: calc_carried
+ *
+ * Description:
+ *   Whether a sum starts with a result's text (a result carried on into
+ *   the line, as calc_format() wrote it), whole: no digit, separator or E
+ *   goes on from it, which would make another number.
+ *
+ * Returned Value:
+ *   The text's length if it does; 0 if not, or for an empty text.
+ *
+ ****************************************************************************/
+
+size_t calc_carried(FAR const char *sum, FAR const char *text);
+
+/****************************************************************************
+ * Name: calc_eval_first
+ *
+ * Description:
+ *   Calculate a sum as calc_eval() does, its first len bytes a number of
+ *   the value first: a result carried on, whose text is rounded to 12
+ *   digits.  1 / 3 carried on as 0,333333333333, then * 3, is 1, not
+ *   0,999999999999.  calc_carried() gives len.
+ *
+ * Returned Value:
+ *   CALC_OK, or a CALC_E* value.
+ *
+ ****************************************************************************/
+
+int calc_eval_first(FAR const char *sum, size_t len, double first,
+                    FAR double *result);
+
+/****************************************************************************
  * Name: calc_format
  *
  * Description:

@@ -17,7 +17,7 @@ msgid "Delete"
 msgstr "Usuń"
 
 #: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
 msgid "Contacts"
 msgstr "Kontakty"
 
@@ -49,11 +49,7 @@ msgstr "Nowy kontakt"
 
 #: src/apps/phone/phone_contacts.c
 #: src/apps/phone/phone_recent.c
-msgid "Recent"
-msgstr "Ostatnie"
-
-#: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
 msgid "Call"
 msgstr "Zadzwoń"
 
@@ -91,6 +87,72 @@ msgstr "Usuń z ulubionych"
 #: src/apps/phone/phone_contacts.c
 msgid "Add to favourites"
 msgstr "Dodaj do ulubionych"
+
+#: src/apps/phone/phone_dial.c
+msgid "Couldn’t call · %s"
+msgstr "Nie połączono · %s"
+
+#: src/apps/phone/phone_dial.c
+msgid "In a call"
+msgstr "Trwa rozmowa"
+
+#: src/apps/phone/phone_dial.c
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+#: src/apps/phone/phone_dial.c
+msgid "%s · can’t call"
+msgstr "%s · nie zadzwonisz"
+
+#: src/apps/phone/phone_dial.c
+msgid "%s, the call may fail"
+msgstr "%s, może się nie udać"
+
+#: src/apps/phone/phone_dial.c
+msgid "Emergency number"
+msgstr "Numer alarmowy"
+
+#: src/apps/phone/phone_dial.c
+msgid "Airplane mode"
+msgstr "Tryb samolotowy"
+
+#: src/apps/phone/phone_dial.c
+msgid "No SIM"
+msgstr "Brak karty SIM"
+
+#: src/apps/phone/phone_dial.c
+msgid "Phone off"
+msgstr "Telefon wyłączony"
+
+#: src/apps/phone/phone_dial.c
+msgid "SIM locked"
+msgstr "SIM zablokowana"
+
+#: src/apps/phone/phone_dial.c
+msgid "No network"
+msgstr "Brak sieci"
+
+#: src/apps/phone/phone_dial.c
+msgid "Letter keys type their digit."
+msgstr "Klawisze liter wpisują swoją cyfrę."
+
+#: src/apps/phone/phone_dial.c
+msgid "Call %s"
+msgstr "Zadzwoń: %s"
+
+#: src/apps/phone/phone_dial.c
+msgid "Codes come later"
+msgstr "Kody będą później"
+
+#: src/apps/phone/phone_dial.c
+msgid "Number as typed"
+msgstr "Numer jak wpisany"
+
+#: src/apps/phone/phone_dial.c
+#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
+msgid "Dial"
+msgstr "Wybieranie"
 
 #: src/apps/phone/phone_edit.c
 msgid "%s · default"
@@ -152,6 +214,11 @@ msgstr "Odrzuć"
 #: src/data/contacts_notify.c
 msgid "Unknown caller"
 msgstr "Nieznany numer"
+
+#: src/apps/phone/phone_recent.c
+#: src/apps/phone/phoneapp.c
+msgid "Recent"
+msgstr "Ostatnie"
 
 #: src/apps/phone/phone_recent.c
 msgid "Couldn’t read calls"
@@ -244,6 +311,14 @@ msgstr "Przychodzące · %s"
 #: src/apps/phone/phone_words.c
 msgid "Outgoing · %s"
 msgstr "Wychodzące · %s"
+
+#: src/apps/phone/phoneapp.c
+msgid "Call %s?"
+msgstr "Zadzwonić pod %s?"
+
+#: src/apps/phone/phoneapp.c
+msgid "This calls the emergency services."
+msgstr "To połączenie z numerem alarmowym."
 
 #: src/data/contacts_notify.c
 msgid "Missed call"
