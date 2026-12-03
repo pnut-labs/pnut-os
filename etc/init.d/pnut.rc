@@ -268,3 +268,17 @@ service org.pnut.calculator pnut_calcapp
 #endif
    gentle_kill
 #endif
+
+#ifdef CONFIG_PNUT_APP_TWOFOLD
+
+/* The Twofold app (RFC 0037): as Messages, started by the system UI when
+ * the owner opens its tile in Menu's Games
+ */
+
+service org.pnut.twofold pnut_twofold
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif

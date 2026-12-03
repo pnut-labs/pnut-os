@@ -146,6 +146,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_views
 SCREEN_TESTS += $(BUILD)/test_ui_reminders
 SCREEN_TESTS += $(BUILD)/test_ui_calc
 SCREEN_TESTS += $(BUILD)/test_ui_grid
+SCREEN_TESTS += $(BUILD)/test_ui_twofold
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

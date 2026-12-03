@@ -1,0 +1,53 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/twofold/foldapp.c
+msgid "Undo"
+msgstr "Annuler"
+
+#: src/apps/twofold/foldapp.c
+msgid "Score %lu · Best %lu"
+msgstr "Score %lu · record %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "Twofold"
+msgstr "Twofold"
+
+#: src/apps/twofold/foldapp.c
+msgid "New game"
+msgstr "Nouvelle partie"
+
+#: src/apps/twofold/foldapp.c
+msgid "Board size"
+msgstr "Taille du plateau"
+
+#: src/apps/twofold/foldapp.c
+msgid "Best %lu"
+msgstr "Record %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "No moves left"
+msgstr "Plus aucun coup possible"
+
+#: src/apps/twofold/foldapp.c
+msgid "%lu point · best %lu"
+msgid_plural "%lu points · best %lu"
+msgstr[0] "%lu point · record %lu"
+msgstr[1] "%lu points · record %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "A new game on %u × %u?"
+msgstr "Nouvelle partie en %u × %u ?"
+
+#: src/apps/twofold/foldapp.c
+msgid "This game ends at %lu point."
+msgid_plural "This game ends at %lu points."
+msgstr[0] "Cette partie s’arrête à %lu point."
+msgstr[1] "Cette partie s’arrête à %lu points."
+
+#: src/apps/twofold/foldapp.c
+msgid "Start a new game?"
+msgstr "Commencer une nouvelle partie ?"
