@@ -442,6 +442,7 @@ msgstr "Langue"
 
 #: src/ui/text.h
 #: src/ui/tpl_choice.c
+#: src/ui/tpl_grid.c
 #: src/ui/tpl_month.c
 msgid "Select"
 msgstr "Choisir"
