@@ -43,6 +43,10 @@ CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
 
+# The files the system ships (etc), which tests read as they are
+
+CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
+
 # The native apps' headers, each app's folder
 
 CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
@@ -122,7 +126,10 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_langs $(BUILD)/test_ui_form \
                 $(BUILD)/test_ui_cell $(BUILD)/test_ui_pin \
                 $(BUILD)/test_ui_notify $(BUILD)/test_ui_centre \
-                $(BUILD)/test_ui_notif_set
+                $(BUILD)/test_ui_notif_set \
+                $(BUILD)/test_ui_editor \
+                $(BUILD)/test_ui_phone
+SCREEN_TESTS += $(BUILD)/test_ui_readout
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

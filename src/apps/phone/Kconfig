@@ -1,0 +1,25 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_PHONE
+	bool "Phone and Contacts"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI && PNUT_DATA
+	---help---
+		The Phone and Contacts app (RFC 0037, RFC 0038), org.pnut.phone:
+		the contacts and the call history Contacts keeps, behind the
+		Phone and Contacts tiles; a call is asked of Telephony.  A
+		program of its own, pnut_phoneapp, which the system UI starts
+		when the owner opens it.
+
+if PNUT_APP_PHONE
+
+config PNUT_APP_PHONE_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+endif

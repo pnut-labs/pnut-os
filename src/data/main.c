@@ -20,6 +20,8 @@
 #include <pnut/module.h>
 
 #include "contacts.h"
+#include "contacts_feed.h"
+#include "contacts_notify.h"
 #include "messages.h"
 #include "storage.h"
 
@@ -31,6 +33,8 @@
 
 #define DATA_SERVICES     "services"
 #define DATA_BOARD        "board"
+#define DATA_NOTIFICATIONS "notifications"
+#define DATA_TELEPHONY    "telephony"
 
 /****************************************************************************
  * Public Functions
@@ -47,6 +51,8 @@ int main(int argc, FAR char *argv[])
   struct storage_config_s sconfig;
   struct contacts_config_s cconfig;
   FAR struct contacts_s *contacts;
+  FAR struct cnotify_s *cnotify;
+  FAR struct cfeed_s *cfeed;
   FAR struct messages_s *messages;
   FAR struct storage_s *storage;
   FAR struct pnut_loop_s *loop;
@@ -57,12 +63,17 @@ int main(int argc, FAR char *argv[])
   messages = calloc(1, sizeof(*messages));
   storage  = calloc(1, sizeof(*storage));
   contacts = calloc(1, sizeof(*contacts));
-  if (messages == NULL || storage == NULL || contacts == NULL)
+  cnotify  = calloc(1, sizeof(*cnotify));
+  cfeed    = calloc(1, sizeof(*cfeed));
+  if (messages == NULL || storage == NULL || contacts == NULL ||
+      cnotify == NULL || cfeed == NULL)
     {
       fprintf(stderr, "pnut_data: no memory\n");
       free(messages);
       free(storage);
       free(contacts);
+      free(cnotify);
+      free(cfeed);
       return EXIT_FAILURE;
     }
 
@@ -78,6 +89,12 @@ int main(int argc, FAR char *argv[])
 
   config.fds       = CONFIG_PNUT_LIB_FDS + 8;
 
+  /* The missed calls' Notifications client; the calls' feed's Telephony
+   * client and its call topic
+   */
+
+  config.fds      += 3;
+
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
     {
@@ -85,6 +102,8 @@ int main(int argc, FAR char *argv[])
       free(messages);
       free(storage);
       free(contacts);
+      free(cnotify);
+      free(cfeed);
       return EXIT_FAILURE;
     }
 
@@ -101,13 +120,23 @@ int main(int argc, FAR char *argv[])
   sconfig.media = CONFIG_PNUT_STORAGE_MEDIA;
   storage_init(storage, &sconfig);
 
-  /* No missed call told yet: Notifications posts it once it exists */
+  /* A missed call posted for the Phone app, with the contact's name (RFC
+   * 0038, the owner's choice of 2026-12-01)
+   */
+
+  cnotify_init(cnotify, DATA_NOTIFICATIONS);
 
   memset(&cconfig, 0, sizeof(cconfig));
   cconfig.dir      = CONFIG_PNUT_CONTACTS_DIR;
   cconfig.country  = CONFIG_PNUT_CONTACTS_COUNTRY;
   cconfig.services = DATA_SERVICES;
+  cconfig.missed   = cnotify_missed;
+  cconfig.missed_arg = cnotify;
   contacts_init(contacts, &cconfig);
+
+  /* The call history, fed from Telephony's call topic and CallInfo */
+
+  cfeed_init(cfeed, contacts, DATA_TELEPHONY);
 
   ret = pnut_module_add(loop, &messages->module);
   if (ret >= 0)
@@ -122,6 +151,16 @@ int main(int argc, FAR char *argv[])
 
   if (ret >= 0)
     {
+      ret = pnut_module_add(loop, &cnotify->module);
+    }
+
+  if (ret >= 0)
+    {
+      ret = pnut_module_add(loop, &cfeed->module);
+    }
+
+  if (ret >= 0)
+    {
       ret = pnut_loop_run(loop);
     }
 
@@ -131,5 +170,7 @@ int main(int argc, FAR char *argv[])
   free(messages);
   free(storage);
   free(contacts);
+  free(cnotify);
+  free(cfeed);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }

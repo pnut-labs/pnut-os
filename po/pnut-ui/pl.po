@@ -872,6 +872,7 @@ msgid "Skip goes on without the SIM: no mobile network or data. Turning the mode
 msgstr "Pomiń: dalej bez karty SIM, bez sieci komórkowej i danych. Wyłączenie i włączenie modemu w Sieci komórkowej zapyta ponownie."
 
 #: src/ui/text.h
+#: src/ui/tpl_readout.c
 msgid "OK"
 msgstr "OK"
 
@@ -995,6 +996,18 @@ msgstr "Nie przeszkadzać"
 #: src/ui/text.h
 msgid "Everything waits in the centre"
 msgstr "Wszystko czeka w centrum"
+
+#: src/ui/text.h
+msgid "Sym+W A S D move · Sym+E done"
+msgstr "Sym+W A S D przesuń · Sym+E gotowe"
+
+#: src/ui/text.h
+msgid "Full: 32 KB at most"
+msgstr "Pełne: najwyżej 32 KB"
+
+#: src/ui/tpl_editor.c
+msgid "Done"
+msgstr "Gotowe"
 
 #~ msgid "Choose"
 #~ msgstr "Wybierz"

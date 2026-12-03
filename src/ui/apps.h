@@ -45,6 +45,9 @@ struct ui_app_s
   FAR const struct ui_folder_s *folder; /* A folder: its apps */
   bool settings;                        /* Settings itself */
   FAR const char *id;                   /* A native app's: its id */
+  FAR const char *view;                 /* The view it opens, in the app's
+                                         * words (one app, two tiles); NULL
+                                         * for none */
 };
 
 struct ui_folder_s

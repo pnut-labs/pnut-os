@@ -39,6 +39,21 @@ int app_rows(FAR struct ui_s *ui, FAR const pnut_ui_rows_request_t *in);
 int app_bubbles(FAR struct ui_s *ui,
                 FAR const pnut_ui_bubbles_request_t *in);
 
+/* A chunk of an Editor's text (Text): 0, dropped for a screen not on top
+ * too; -EINVAL at another offset, past its size, or for no Editor's
+ * screen
+ */
+
+int app_text_chunk(FAR struct ui_s *ui,
+                   FAR const pnut_ui_text_request_t *in);
+
+/* The app's Editor sends its text up (Edited), if typed into since it
+ * last did: before the app goes behind, is covered, or is told to stop
+ * (host.c), while its screen is still there
+ */
+
+void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app);
+
 /* The app is gone: its screen and its sheet off.  Back from it (it left,
  * crashed, was taken off or closed; not another app brought up), its
  * screen drawn, the screen beneath takes a switch's full refresh (the

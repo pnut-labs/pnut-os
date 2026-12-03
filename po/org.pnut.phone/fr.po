@@ -1,0 +1,250 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Delete %s?"
+msgstr "Supprimer %s ?"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Numbers and addresses go from this phone. Calls stay in Recent."
+msgstr "Les numéros et adresses quittent ce téléphone. Les appels restent dans Récents."
+
+#: src/apps/phone/phone_contacts.c
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_recent.c
+msgid "Contacts"
+msgstr "Contacts"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Couldn’t read contacts"
+msgstr "Impossible de lire les contacts"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_recent.c
+msgid "They are read again when you come back."
+msgstr "Ils seront relus à votre retour."
+
+#: src/apps/phone/phone_contacts.c
+msgid "New"
+msgstr "Nouveau"
+
+#: src/apps/phone/phone_contacts.c
+msgid "No contacts"
+msgstr "Aucun contact"
+
+#: src/apps/phone/phone_contacts.c
+msgid "New adds one. Recent offers Add to contacts for numbers you called."
+msgstr "Nouveau en ajoute un. Récents propose Ajouter aux contacts pour les numéros appelés."
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_edit.c
+msgid "New contact"
+msgstr "Nouveau contact"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_recent.c
+msgid "Recent"
+msgstr "Récents"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_recent.c
+msgid "Call"
+msgstr "Appeler"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_edit.c
+msgid "Edit contact"
+msgstr "Modifier le contact"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Delete contact"
+msgstr "Supprimer le contact"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_edit.c
+msgid "Email"
+msgstr "E-mail"
+
+#: src/apps/phone/phone_contacts.c
+msgid "LoRa node"
+msgstr "Nœud LoRa"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Full name"
+msgstr "Nom complet"
+
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_edit.c
+msgid "Show as"
+msgstr "Afficher comme"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Remove from favourites"
+msgstr "Retirer des favoris"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Add to favourites"
+msgstr "Ajouter aux favoris"
+
+#: src/apps/phone/phone_edit.c
+msgid "%s · default"
+msgstr "%s · par défaut"
+
+#: src/apps/phone/phone_edit.c
+msgid "Couldn’t save"
+msgstr "Enregistrement impossible"
+
+#: src/apps/phone/phone_edit.c
+msgid "Kind"
+msgstr "Type"
+
+#: src/apps/phone/phone_edit.c
+msgid "First name"
+msgstr "Prénom"
+
+#: src/apps/phone/phone_edit.c
+msgid "Last name"
+msgstr "Nom"
+
+#: src/apps/phone/phone_edit.c
+msgid "Add number"
+msgstr "Ajouter un numéro"
+
+#: src/apps/phone/phone_edit.c
+msgid "Add email"
+msgstr "Ajouter un e-mail"
+
+#: src/apps/phone/phone_edit.c
+msgid "Favourite"
+msgstr "Favori"
+
+#: src/apps/phone/phone_edit.c
+msgid "Change kind"
+msgstr "Changer le type"
+
+#: src/apps/phone/phone_edit.c
+msgid "Make default"
+msgstr "Définir par défaut"
+
+#: src/apps/phone/phone_edit.c
+msgid "Remove"
+msgstr "Retirer"
+
+#: src/apps/phone/phone_edit.c
+msgid "Discard changes"
+msgstr "Abandonner les modifications"
+
+#: src/apps/phone/phone_edit.c
+msgid "Discard your changes?"
+msgstr "Abandonner vos modifications ?"
+
+#: src/apps/phone/phone_edit.c
+msgid "Discard"
+msgstr "Abandonner"
+
+#: src/apps/phone/phone_recent.c
+#: src/data/contacts_notify.c
+msgid "Unknown caller"
+msgstr "Appelant inconnu"
+
+#: src/apps/phone/phone_recent.c
+msgid "Couldn’t read calls"
+msgstr "Impossible de lire les appels"
+
+#: src/apps/phone/phone_recent.c
+msgid "No calls"
+msgstr "Aucun appel"
+
+#: src/apps/phone/phone_recent.c
+msgid "Calls stay here for 90 days."
+msgstr "Les appels restent ici 90 jours."
+
+#: src/apps/phone/phone_recent.c
+msgid "Call back"
+msgstr "Rappeler"
+
+#: src/apps/phone/phone_recent.c
+msgid "Open"
+msgstr "Ouvrir"
+
+#: src/apps/phone/phone_recent.c
+msgid "Add to contacts"
+msgstr "Ajouter aux contacts"
+
+#: src/apps/phone/phone_recent.c
+msgid "Remove from Recent"
+msgstr "Retirer des Récents"
+
+#: src/apps/phone/phone_recent.c
+msgid "Clear all"
+msgstr "Tout effacer"
+
+#: src/apps/phone/phone_recent.c
+msgid "Number"
+msgstr "Numéro"
+
+#: src/apps/phone/phone_recent.c
+msgid "Clear all calls?"
+msgstr "Effacer tous les appels ?"
+
+#: src/apps/phone/phone_recent.c
+msgid "Recent is emptied on this phone. Contacts stay."
+msgstr "Les Récents de ce téléphone sont vidés. Les contacts restent."
+
+#: src/apps/phone/phone_recent.c
+msgid "Clear"
+msgstr "Effacer"
+
+#: src/apps/phone/phone_words.c
+msgid "Mobile"
+msgstr "Mobile"
+
+#: src/apps/phone/phone_words.c
+msgid "Home"
+msgstr "Domicile"
+
+#: src/apps/phone/phone_words.c
+msgid "Work"
+msgstr "Travail"
+
+#: src/apps/phone/phone_words.c
+msgid "Other"
+msgstr "Autre"
+
+#: src/apps/phone/phone_words.c
+msgid "Missed"
+msgstr "Manqué"
+
+#: src/apps/phone/phone_words.c
+msgid "Declined"
+msgstr "Refusé"
+
+#: src/apps/phone/phone_words.c
+msgid "Outgoing · no answer"
+msgstr "Sortant · sans réponse"
+
+#: src/apps/phone/phone_words.c
+msgid "%u s"
+msgstr "%u s"
+
+#: src/apps/phone/phone_words.c
+msgid "%u min"
+msgstr "%u min"
+
+#: src/apps/phone/phone_words.c
+msgid "Incoming · %s"
+msgstr "Entrant · %s"
+
+#: src/apps/phone/phone_words.c
+msgid "Outgoing · %s"
+msgstr "Sortant · %s"
+
+#: src/data/contacts_notify.c
+msgid "Missed call"
+msgstr "Appel manqué"

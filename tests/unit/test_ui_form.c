@@ -535,6 +535,74 @@ static void test_form_text(void **state)
 }
 
 /****************************************************************************
+ * Name: test_form_text_sideways
+ *
+ * Description:
+ *   A text row has no cursor: Find held with A or D, which move an
+ *   Editor's cursor, does nothing to it; the row is still being typed,
+ *   nothing committed, the next letters typed into it.
+ ****************************************************************************/
+
+/* Find held and a letter, as a steering key while typing */
+
+static void steer(uint32_t letter)
+{
+  input_key(&g_input, KEYMAP_FIND, true, true);
+  key(letter, false);
+  input_key(&g_input, KEYMAP_FIND, true, false);
+}
+
+static void sideways_type(void)
+{
+  mark();
+  enter();
+  key('x', false);
+  steer('a');
+  steer('d');
+  steer('A');
+  steer('D');
+}
+
+static void sideways_look(void)
+{
+  look();
+  g_seen[0] = g_typing;
+  key('y', false);
+  enter();
+}
+
+static void sideways_after(void)
+{
+  look();
+  g_seen[1] = !g_typing && shows("M-7F3Axy");
+}
+
+static void test_form_text_sideways(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_lora },
+    { 300, sideways_type },
+    { 400, sideways_look },
+    { 500, sideways_after },
+    { 600, NULL },
+  };
+
+  FAR const pnut_ui_text_t *t;
+
+  memset(g_seen, 0, sizeof(g_seen));
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 7);
+  assert_true(g_seen[0]);                 /* After Find+A/D: still typing */
+  assert_true(g_seen[1]);                 /* Enter: committed, as typed */
+  assert_int_equal(app_texts(&g_app, g_from, false, &t), 1);
+  assert_int_equal(t->row, ROW_NAME);
+  assert_string_equal(t->text, "M-7F3Axy");
+}
+
+/****************************************************************************
  * Name: test_form_long_text
  *
  * Description:
@@ -1941,6 +2009,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_form_open, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_text, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_form_text_sideways, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_long_text, fake_setup,
                                     fake_teardown),

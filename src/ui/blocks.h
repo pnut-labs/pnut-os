@@ -128,6 +128,12 @@ void block_header_icon(FAR lv_obj_t *header, FAR const char *icon);
 void block_header_page(FAR lv_obj_t *header, uint16_t page,
                        uint16_t npages);    /* Shown from two pages */
 
+/* ... or, in the page's place, a few words (a Readout's language and
+ * decimal separator)
+ */
+
+void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
+
 /* The header's state, for tests: a part's text, a meter's lit steps
  * (the battery's or the signal's), whether Wi-Fi's icon shows
  */

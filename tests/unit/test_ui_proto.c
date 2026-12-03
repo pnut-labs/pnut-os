@@ -84,6 +84,7 @@ static void fill_screen(FAR pnut_ui_show_request_t *in)
   in->focus = 0xffffffff;
   FILL(in->middle, 'M');
   in->middle_off = true;
+  FILL(in->middle_icon, 'I');
   in->now = true;
   in->quiet = true;
 
@@ -230,6 +231,78 @@ static void test_rows_fits(void **state)
 }
 
 /****************************************************************************
+ * Name: test_readout_fits
+ *
+ * Description:
+ *   A Readout's Show at every limit (#142), six lines of history, the
+ *   typed line, four rows and eight keys, fits one message; so does its
+ *   Update, all of it replaced.
+ ****************************************************************************/
+
+static void fill_readout(FAR pnut_ui_readout_t *r)
+{
+  int i;
+
+  r->lines_count = sizeof(r->lines) / sizeof(r->lines[0]);
+  assert_int_equal(r->lines_count, 6);
+  for (i = 0; i < r->lines_count; i++)
+    {
+      FILL(r->lines[i].left, 'l');
+      FILL(r->lines[i].right, 'r');
+    }
+
+  FILL(r->typed, '1');
+  FILL(r->accept, 'a');
+  r->max = 0xffffffff;
+  r->live = true;
+  r->has_result = true;
+  FILL(r->result, '2');
+  FILL(r->note, 'n');
+  r->rows_count = sizeof(r->rows) / sizeof(r->rows[0]);
+  assert_int_equal(r->rows_count, 4);
+  for (i = 0; i < r->rows_count; i++)
+    {
+      fill_row(&r->rows[i], i);
+    }
+
+  FILL(r->hint, 'h');
+  r->keys_count = sizeof(r->keys) / sizeof(r->keys[0]);
+  assert_int_equal(r->keys_count, 8);
+  for (i = 0; i < r->keys_count; i++)
+    {
+      FILL(r->keys[i].label, 'k');
+      r->keys[i].enter = true;
+      FILL(r->keys[i].printed, '*');
+    }
+
+  FILL(r->tag, 't');
+  r->group = true;
+}
+
+static void test_readout_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_READOUT_TAG;
+  fill_readout(&in.content.readout);
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.now = true;
+  up.quiet = true;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_READOUT_TAG;
+  fill_readout(&up.change.readout);
+  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up),
+                   PNUT_UI_UPDATE_REQUEST_SIZE);
+  assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+}
+
+/****************************************************************************
  * Name: test_detail_fits
  *
  * Description:
@@ -289,6 +362,78 @@ static void test_detail_fits(void **state)
 }
 
 /****************************************************************************
+ * Name: test_editor_fits
+ *
+ * Description:
+ *   The Editor's Show at every limit stays under the Conversation's (it
+ *   carries no text), and so do the events; a chunk of its text, 3 KB,
+ *   fits one message down (Text) and up (ReadText's answer).
+ ****************************************************************************/
+
+static void test_editor_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_text_request_t text;
+  static pnut_ui_text_chunk_t chunk;
+  static pnut_ui_update_request_t up;
+  static pnut_ui_event_t ev;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
+  in.content.editor.size = 0xffffffff;
+  in.content.editor.read_only = true;
+  FILL(in.content.editor.line, 'l');
+  FILL(in.content.editor.placeholder, 'p');
+  in.content.editor.has_cursor = true;
+  in.content.editor.cursor = 0xffffffff;
+  in.content.editor.required = true;
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+  assert_true(PNUT_UI_EDITOR_SIZE < PNUT_UI_CONVERSATION_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_LINE_TAG;
+  FILL(up.change.line, 'l');
+  up.now = true;
+  up.quiet = true;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
+
+  memset(&text, 0, sizeof(text));
+  text.screen = 0xffffffff;
+  text.offset = 0xffffffff;
+  assert_int_equal(sizeof(text.text.bytes), 3072);
+  text.text.size = sizeof(text.text.bytes);
+  memset(text.text.bytes, 0xff, sizeof(text.text.bytes));
+  assert_int_equal(encoded(PNUT_UI_TEXT_REQUEST_FIELDS, &text),
+                   PNUT_UI_TEXT_REQUEST_SIZE);
+  assert_true(PNUT_UI_TEXT_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&chunk, 0, sizeof(chunk));
+  chunk.size = 0xffffffff;
+  chunk.text.size = sizeof(chunk.text.bytes);
+  memset(chunk.text.bytes, 0xff, sizeof(chunk.text.bytes));
+  assert_int_equal(encoded(PNUT_UI_TEXT_CHUNK_FIELDS, &chunk),
+                   PNUT_UI_TEXT_CHUNK_SIZE);
+  assert_true(PNUT_UI_TEXT_CHUNK_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  /* The events stay small: Edited carries no text */
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_EDITED_TAG;
+  ev.kind.edited.screen = 0xffffffff;
+  ev.kind.edited.serial = 0xffffffff;
+  ev.kind.edited.size = 0xffffffff;
+  ev.kind.edited.why = PNUT_UI_EDITED_WHY_LEAVING;
+  ev.kind.edited.edited = true;
+  ev.kind.edited.cursor = 0xffffffff;
+  assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
+  assert_true(PNUT_UI_EDITED_SIZE < PNUT_UI_TEXT_SIZE);
+}
+
+/****************************************************************************
  * Name: test_event_roundtrip
  *
  * Description:
@@ -341,6 +486,23 @@ static void test_event_roundtrip(void **state)
 
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_STOP_TAG;
+  roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = 5;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_BACK;
+  ev.kind.input.edited = true;
+  roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_EDITED_TAG;
+  ev.kind.edited.screen = 5;
+  ev.kind.edited.serial = 9;
+  ev.kind.edited.size = 32768;
+  ev.kind.edited.why = PNUT_UI_EDITED_WHY_DONE;
+  ev.kind.edited.edited = true;
+  ev.kind.edited.cursor = 100;
   roundtrip(&ev);
 }
 
@@ -395,6 +557,8 @@ int main(void)
     cmocka_unit_test(test_conversation_fits),
     cmocka_unit_test(test_rows_fits),
     cmocka_unit_test(test_detail_fits),
+    cmocka_unit_test(test_editor_fits),
+    cmocka_unit_test(test_readout_fits),
     cmocka_unit_test(test_event_roundtrip),
     cmocka_unit_test(test_manifest_fits),
   };

@@ -348,6 +348,11 @@ void input_touch_point(FAR struct input_s *in, uint8_t id, bool down,
 
 void input_typing(FAR struct input_s *in, bool typing)
 {
+  if (!typing)
+    {
+      in->state.line = false;
+    }
+
   if (in->state.typing != typing)
     {
       input_stop_repeat(in);
@@ -357,6 +362,11 @@ void input_typing(FAR struct input_s *in, bool typing)
           display_typing(in->config.display, typing);
         }
     }
+}
+
+void input_line(FAR struct input_s *in, bool line)
+{
+  in->state.line = line && in->state.typing;
 }
 
 int input_attach(FAR struct input_s *in)

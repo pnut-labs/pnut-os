@@ -33,7 +33,9 @@
 
 #define LV_USE_FONT_PLACEHOLDER   0
 
-/* Labels and plain objects only: the UI's blocks are built from them */
+/* Labels and plain objects only: the UI's blocks are built from them;
+ * and the text area, the Editor's (tpl_editor.c)
+ */
 
 #define LV_USE_ANIMIMG            0
 #define LV_USE_ARC                0
@@ -61,7 +63,7 @@
 #define LV_USE_SPINBOX            0
 #define LV_USE_SPINNER            0
 #define LV_USE_SWITCH             0
-#define LV_USE_TEXTAREA           0
+#define LV_USE_TEXTAREA           1
 #define LV_USE_TABLE              0
 #define LV_USE_TABVIEW            0
 #define LV_USE_TILEVIEW           0

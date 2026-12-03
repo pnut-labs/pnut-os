@@ -3,7 +3,7 @@
 # Copyright 2026 Mateusz Pianka
 """Turn a TrueType font into a 1-bit LVGL 9 font, as C (lv_font_fmt_txt).
 
-    mkfont.py FONT.ttf SIZE NAME text|digits OUT.c
+    mkfont.py FONT.ttf SIZE NAME text|digits|sums OUT.c
 
 The glyphs are drawn by FreeType (freetype-py) for a monochrome target with
 its auto-hinter, which fits the outlines and the advances to whole pixels:
@@ -13,7 +13,10 @@ shows is what FreeType drew.
 
 "text" is Latin (ASCII, Latin-1, Latin Extended-A) and common punctuation;
 "digits" what a clock, a PIN or a Number (its minus, and the ellipsis
-of one cut at its start) needs.  The output
+of one cut at its start) needs; "sums" a Readout's history, typed line,
+large line and keys (ASCII, the times, divide and minus signs, the
+ellipsis).
+The output
 defines `const lv_font_t NAME;`.  The system UI's fonts are made in
 build/ui at build time, never committed.
 """
@@ -30,6 +33,7 @@ TEXT = [cp for lo, hi in ((0x20, 0x7E), (0xA0, 0x17F))
 TEXT += [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E,
          0x2022, 0x2026, 0x202F, 0x20AC, 0x2190, 0x2192]
 DIGITS = [ord(c) for c in " -0123456789:"] + [0x2022, 0x2026, 0x25CF]
+SUMS = list(range(0x20, 0x7F)) + [0xD7, 0xF7, 0x2026, 0x2212]
 
 LOAD = (freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO |
         freetype.FT_LOAD_FORCE_AUTOHINT)
@@ -140,8 +144,9 @@ def write(out, name, comment, glyphs, line_height, base_line,
 
 
 def main():
-    if len(sys.argv) != 6 or sys.argv[4] not in ("text", "digits"):
-        sys.exit("usage: mkfont.py FONT.ttf SIZE NAME text|digits OUT.c")
+    sets = {"text": TEXT, "digits": DIGITS, "sums": SUMS}
+    if len(sys.argv) != 6 or sys.argv[4] not in sets:
+        sys.exit("usage: mkfont.py FONT.ttf SIZE NAME text|digits|sums OUT.c")
     path, size, name, chars, out = sys.argv[1:]
     size = int(size)
 
@@ -151,7 +156,7 @@ def main():
     descent = (-face.size.descender + 63) >> 6
 
     glyphs = {}
-    for cp in sorted(set(TEXT if chars == "text" else DIGITS)):
+    for cp in sorted(set(sets[chars])):
         g = glyph(face, cp)
         if g is not None:
             glyphs[cp] = g

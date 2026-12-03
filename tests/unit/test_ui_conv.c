@@ -410,6 +410,75 @@ static void test_conv_live(void **state)
 }
 
 /****************************************************************************
+ * Name: test_conv_echo_drops
+ *
+ * Description:
+ *   An echo that takes its app off (its events wait, HOST_EVENTS of them)
+ *   leaves no timer on the screen that went: none fires on it after.
+ ****************************************************************************/
+
+static FAR void *g_screen;        /* The thread, while it was on top */
+static int g_waiting;             /* Events waiting before the echo */
+static int g_ended;               /* ... and the app's end then */
+static bool g_armed;              /* A timer armed on the screen gone */
+
+static void open_two(void)
+{
+  app_open(&g_app, NULL, 2);
+}
+
+/* Enter, sending the draft, until the app's events wait, as many as the
+ * host keeps
+ */
+
+static void fill(void)
+{
+  FAR struct host_app_s *app = host_app(&g_ui.host);
+  int i;
+
+  for (i = 0; i < 2 * HOST_EVENTS && app->count < HOST_EVENTS; i++)
+    {
+      enter();
+    }
+
+  g_screen  = ui_top(&g_ui);
+  g_waiting = app->count;
+  g_ended   = g_app.ended;
+  type("e");                      /* Echoed 0.5 s on: one too many */
+}
+
+static void armed_look(void)
+{
+  FAR struct pnut_timer_s *timer;
+
+  g_armed = false;
+  for (timer = g_loop->armed; timer != NULL; timer = timer->next)
+    {
+      g_armed |= timer->arg == g_screen;
+    }
+}
+
+static void test_conv_echo_drops(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_two },
+    { 200, show },
+    { 300, fill },
+    { 1050, armed_look },         /* The echo was due at 800 */
+    { 1900, NULL },
+  };
+
+  strcpy(g_given, "See you th");
+  run(steps, 6);
+  assert_int_equal(g_waiting, HOST_EVENTS);
+  assert_int_equal(g_ended, -1);
+  assert_int_equal(g_app.ended, PNUT_STATUS_BUSY);
+  assert_false(g_armed);
+}
+
+/****************************************************************************
  * Name: test_conv_older
  *
  * Description:
@@ -1123,6 +1192,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_conv_shown, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_send, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_live, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_echo_drops, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_conv_older, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_updates, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_focus_replaced, setup,

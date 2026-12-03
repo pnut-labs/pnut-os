@@ -76,8 +76,10 @@ enum ui_action_e
   UI_ACT_LEAVE_FIELD,             /* Find and Q: its text kept */
   UI_ACT_HOME,                    /* Alt and Backspace held outside a
                                    * text field (RFC 0037) */
-  UI_ACT_NOTIFS                   /* Alt+N, outside a text field: the
+  UI_ACT_NOTIFS,                  /* Alt+N, outside a text field: the
                                    * notification centre (Cat-Notify) */
+  UI_ACT_CLEAR                    /* Alt and Backspace tapped, in a
+                                   * Readout's line: it is cleared */
 };
 
 /* The modifiers in effect, Find held, and whether a text field has the
@@ -91,6 +93,9 @@ struct keymap_state_s
   bool find;
   bool typing;
   FAR const char *layout;         /* The keyboard's (Board's), or NULL */
+  bool line;                      /* Typing in a Readout's line: Alt and
+                                   * Backspace tapped clears it, held goes
+                                   * Home */
 };
 
 struct keymap_result_s
@@ -131,6 +136,15 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
  */
 
 uint32_t keymap_digit(FAR const char *layout, uint32_t ch);
+
+/* What a key types in a Readout's line (RFC 0037), with no Alt: on a
+ * keyboard layout whose keys' symbols are known (Board's), a letter key's
+ * digit or symbol as printed on it, its Alt layer (the Q20's: W 1, A *,
+ * G /, O +, N ","); any other character itself; 0 for a letter whose
+ * symbol is not known
+ */
+
+uint32_t keymap_printed(FAR const char *layout, uint32_t ch);
 
 /* A key's repeat: pressed at now, released; whether it repeats at now.
  * A key with a hold action fires once, held KEYMAP_DELAY_MS, with action

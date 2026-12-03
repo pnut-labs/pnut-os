@@ -19,6 +19,9 @@
 // step 1), and the life cycle's Shown, Hidden and Resume (step 2); level 2:
 // Conversation, with typed text and older bubbles (step 2).  Later steps
 // add methods (Text, Read, Intent) and templates under new numbers.
+// Level 4: the Editor, its text written and read back with Text and
+// ReadText (UiEditor says how).
+// Level 4: Readout (the dialler's and the calculator's, #142).
 
 syntax = "proto3";
 
@@ -81,6 +84,23 @@ service Ui {
   rpc Bubbles (UiBubblesRequest) returns (UiReply) {
     option (pnut.method) = 7;
   }
+
+  // A chunk of an Editor's text, after its Show: at the offset the text
+  // has reached (the bytes written so far), up to the size the Show gave.
+  // One for a screen no longer on top is dropped; one at another offset,
+  // or past the size, does not hold together (invalid, MALFORMED).
+  rpc Text (UiTextRequest) returns (UiReply) {
+    option (pnut.method) = 8;
+  }
+
+  // A chunk of the text an Editor sent up (Edited), by the event's serial,
+  // from an offset: from any app connected, one hidden or told to stop
+  // too, until the Editor sends again or the app is done.  An older
+  // serial is not found (a newer Edited is on its way); an offset past
+  // the size is invalid.
+  rpc ReadText (UiReadTextRequest) returns (UiTextChunk) {
+    option (pnut.method) = 9;
+  }
 }
 
 // The catalogue's templates (RFC 0037), as a manifest lists them
@@ -97,6 +117,8 @@ enum UiTemplate {
   UI_TEMPLATE_DATE = 9;
   UI_TEMPLATE_TIME = 10;
   UI_TEMPLATE_NUMBER = 11;
+  UI_TEMPLATE_EDITOR = 12;        // Catalogue level 4
+  UI_TEMPLATE_READOUT = 13;       // Catalogue level 4
 }
 
 message UiReply {
@@ -137,6 +159,7 @@ message UiEvent {
     UiText text = 6;
     UiNotified notified = 7;
     UiHidden hidden = 8;
+    UiEdited edited = 9;
   }
 }
 
@@ -175,6 +198,14 @@ message UiWelcome {
   string action = 10 [(nanopb).max_size = 33];
   bytes action_data = 11 [(nanopb).max_size = 64];
   uint32 notification = 12;
+
+  // The view the tile the owner pressed names, in the app's own words
+  // (one app behind two tiles: Phone's "dial", "contacts"); empty for
+  // none, and for NOTIFIED.  A warm app brought back by such a tile is
+  // sent Welcome again, with only this and the fields above reason, just
+  // before Shown: its screen is then that view's, unless leaving the one
+  // it is on would lose the owner's changes.  14 is free.
+  string view = 13 [(nanopb).max_size = 17];
 }
 
 // What the owner did on a screen or a sheet
@@ -184,8 +215,10 @@ message UiInput {
     ROW_OPENED = 1;               // List, Detail: the primary action on a
                                   // row, or a tap on it
     OPTION_CHOSEN = 2;            // An option, with the row focused
-    MIDDLE = 3;                   // Empty: the primary action
-    BACK = 4;                     // Answered with Show, a Confirm or Leave
+    MIDDLE = 3;                   // Empty, a read-only Editor: the primary
+                                  // action
+    BACK = 4;                     // Answered with Show, a Confirm or Leave;
+                                  // an Editor's Cancel
     CONFIRMED = 5;                // Confirm
     CANCELLED = 6;                // Confirm, Busy, Choice's sheet, the
                                   // pickers
@@ -208,6 +241,10 @@ message UiInput {
     UiDay day = 7;
     uint32 minutes = 8;           // Since midnight
   }
+
+  // Back on an Editor: its text was typed into since its Show (the app
+  // asks before it throws the changes away)
+  bool edited = 23;
 }
 
 // A list wants rows from the index first on (from 0, in the list's
@@ -263,6 +300,26 @@ message UiText {
   string text = 2 [(nanopb).max_size = 481];
   bool live = 3;                  // Echoed, not submitted
   uint32 row = 4;                 // A Form's text row; 0: the composer
+}
+
+// An Editor's text sent up, kept for ReadText under this serial (never 0,
+// one more for each): after a pause in typing, on Done (always, typed into
+// or not), and before Back, an option chosen, its screen replaced, and the
+// app hidden or stopped (when typed into since it last sent).  The app
+// reads it from offset 0 until it has size bytes.
+message UiEdited {
+  enum Why {
+    PAUSE = 0;                    // The owner stopped typing for a while
+    DONE = 1;                     // Done: the app answers with a Show
+    LEAVING = 2;                  // Its screen or the app is going
+  }
+
+  uint32 screen = 1;
+  uint32 serial = 2;
+  uint32 size = 3;                // Bytes
+  Why why = 4;
+  bool edited = 5;                // Typed into since its Show
+  uint32 cursor = 6;              // Where typing was: a byte offset
 }
 
 // A day of the calendar, in the owner's zone
@@ -462,6 +519,65 @@ message UiConversation {
   optional UiField field = 3;
 }
 
+// A line of a Readout's history (CA1): a sum at the left, its result at
+// the right; drawn as the typed line is, in the Readout's mono font
+// (ASCII, the times, divide and minus signs, the ellipsis), any other
+// character as its bytes
+message UiReadoutLine {
+  string left = 1 [(nanopb).max_size = 97];
+  string right = 2 [(nanopb).max_size = 33];
+}
+
+// A key of a Readout's touch row (CA1): its label, which a tap types into
+// the line; or, enter, the primary action (a tap submits the line), drawn
+// inverted.  printed: a symbol a letter key prints, as the line would
+// type it ("*"), which types this key's label instead ("×").
+message UiReadoutKey {
+  string label = 1 [(nanopb).max_size = 9];
+  bool enter = 2;
+  string printed = 3 [(nanopb).max_size = 2];
+}
+
+// A Readout (RFC 0037; the canvas's CA1, the calculator, and PH1, the
+// dialler): large monospaced lines over the app's rows and touch keys.
+// From the top: the history, oldest first, as many of the newest as fit;
+// the typed line; the large line, with a small line under it (why the
+// line gives no result: "Can't divide by 0"); the rows; the hint; the
+// touch keys, four a row.  With a large line (result set, even empty),
+// the typed line is small and at the right above it (CA1); without, the
+// typed line is the large one, at the top, at the left, and the rows
+// follow it (PH1).  tag: a few words at the header's right ("PL · 1,5").
+//
+// The typed line is the system UI's, from the Show's typed on (Update's
+// typed replaces it): letter keys type what is printed on
+// them (the Q20's Alt layer: digits, * / + - ( ) . , #), a character
+// taken only when accept holds it (empty: the digits) or a key's printed
+// names it; Delete, and Alt and Backspace tapped (Clear) edit it; any edit
+// takes the small line off.  It holds max characters (0, or more than 64:
+// 64).  Enter, the primary action or the enter key submits it (empty,
+// only with a row), as a Text event, never live, whose row is the row
+// focused (0: none): what is called or calculated is what the owner saw,
+// never an echo older than the last key.  Live: it is echoed as typed, at
+// most every 0.5 s.  A tap on a row focuses it and submits the line with
+// it; W and S with Find held move the focus.  Show's focus: the row
+// focused (0: the first).  group: while the line holds digits alone, it
+// is drawn in threes from its start (PH1's "601 234 5"; Phone-Spec,
+// numbers grouped); drawn so only, echoed and submitted as typed.
+message UiReadout {
+  repeated UiReadoutLine lines = 1 [(nanopb).max_count = 6];
+  string typed = 2 [(nanopb).max_size = 193];
+  string accept = 3 [(nanopb).max_size = 33];
+  uint32 max = 4;
+  bool live = 5;
+  optional string result = 6 [(nanopb).max_size = 33];
+  string note = 7 [(nanopb).max_size = 65];
+  repeated UiRow rows = 8 [(nanopb).max_count = 4];
+  string hint = 9 [(nanopb).max_size = 97];
+  repeated UiReadoutKey keys = 10 [(nanopb).max_count = 8];
+  string tag = 11 [(nanopb).max_size = 17];
+  bool group = 12;
+}
+
 // Waiting: what for, a line of how it goes; whether the owner may cancel;
 // how far, when the app knows (Cat-Busy's bar of ten steps)
 message UiBusy {
@@ -469,6 +585,30 @@ message UiBusy {
   string text = 2 [(nanopb).max_size = 129];
   bool cancel = 3;
   optional uint32 progress = 4;   // Percent done, 0 to 100; none: no bar
+}
+
+// A long text, typed or read (Cat-Editor; Note-Edit, Note-Read), of up to
+// 32768 bytes of UTF-8 (no NUL).  The app shows it with its size alone,
+// then writes it with Text, in order, in chunks of up to 3072 bytes (none
+// for an empty one); the Editor shows it once all of it came, and takes no
+// key meanwhile.
+//
+// Typed: letters type, Enter makes a new line, Find held with W A S D
+// moves the cursor; Done is the middle softkey and Find+E (off while the
+// text is empty, if required), Cancel the right softkey and Find+Q (Back,
+// with edited).  The Editor sends its text up (Edited) and the app reads it
+// with ReadText.  Read-only: whole lines in pages (Space and Shift+Space,
+// W and S), no cursor, the page shown in the header from two on; the
+// primary action is the app's (Middle), and nothing is sent up.
+message UiEditor {
+  uint32 size = 1;                // The text's bytes
+  bool read_only = 2;
+  string line = 3 [(nanopb).max_size = 65];   // Under the text ("Not
+                                              // saved"); empty: its keys
+  string placeholder = 4 [(nanopb).max_size = 33];  // While empty
+  optional uint32 cursor = 5;     // Where typing starts, a byte offset;
+                                  // none: the end
+  bool required = 6;              // Done off while the text is empty
 }
 
 message UiShowRequest {
@@ -499,6 +639,8 @@ message UiShowRequest {
     UiDate date = 18;
     UiTime time = 19;
     UiNumber number = 20;
+    UiEditor editor = 21;         // Catalogue level 4
+    UiReadout readout = 22;
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -506,6 +648,10 @@ message UiShowRequest {
   // quiet with the next redraw anything causes
   bool now = 13;
   bool quiet = 14;
+
+  // The primary action as an icon of the system's set, by name (PH1's
+  // call), in place of its label; Update's middle leaves it
+  string middle_icon = 28 [(nanopb).max_size = 17];
 }
 
 // The primary action's label, or whether it is off
@@ -532,6 +678,14 @@ message UiUpdateRequest {
     string draft = 11 [(nanopb).max_size = 481];
 
     UiFormRow form_row = 12;      // The Form row of that id, replaced
+
+    // An Editor's line under its text; empty: its keys
+    string line = 13 [(nanopb).max_size = 65];
+    // A Readout replaced, all but its typed line, which stays as the
+    // owner typed it; the row focused kept by its id.  Its typed line
+    // replaced (cleared once submitted, a result carried on).
+    UiReadout readout = 16;
+    string typed = 17 [(nanopb).max_size = 193];
   }
 
   // As a Show's (e-paper)
@@ -560,4 +714,25 @@ message UiBubblesRequest {
 // An app's resume token: opaque to the system UI
 message UiResumeRequest {
   bytes token = 1 [(nanopb).max_size = 512];
+}
+
+// A chunk of an Editor's text written: its bytes from offset on (a chunk
+// may end inside a character, the next one goes on with it)
+message UiTextRequest {
+  uint32 screen = 1;
+  uint32 offset = 2;
+  bytes text = 3 [(nanopb).max_size = 3072];
+}
+
+// A chunk of the text an Edited sent up, asked by its serial: up to 3072
+// bytes from offset on
+message UiReadTextRequest {
+  uint32 serial = 1;
+  uint32 offset = 2;
+}
+
+// ... its bytes (fewer at the end: none at size), and the text's size
+message UiTextChunk {
+  bytes text = 1 [(nanopb).max_size = 3072];
+  uint32 size = 2;
 }

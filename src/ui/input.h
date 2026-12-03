@@ -125,6 +125,12 @@ void input_touch_point(FAR struct input_s *in, uint8_t id, bool down,
 
 void input_typing(FAR struct input_s *in, bool typing);
 
+/* The field typed is a Readout's line, or no longer (RFC 0037): Alt and
+ * Backspace tapped clears it.  Only while typing: typing off ends it.
+ */
+
+void input_line(FAR struct input_s *in, bool line);
+
 /* Make LVGL's keypad and pointer, once the screen is open: Input's start
  * does, if it is by then
  */

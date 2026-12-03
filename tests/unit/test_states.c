@@ -690,6 +690,33 @@ static FAR struct states_service_s *service(FAR struct fixture_s *f,
   return NULL;
 }
 
+#ifdef ETC_DIR
+/* A table of len bytes, a program on its first line and blank lines
+ * after, written to a file and loaded: ret expected
+ */
+
+static void programs_file(FAR char *text, size_t len,
+                          FAR struct programs_s *programs, int ret)
+{
+  char path[] = "/tmp/test_states_XXXXXX";
+  int fd;
+
+  memset(text, '\n', len);
+  memcpy(text, "system settings\n", 16);
+  fd = mkstemp(path);
+  assert_true(fd >= 0);
+  assert_int_equal(write(fd, text, len), (ssize_t)len);
+  close(fd);
+  assert_int_equal(programs_load(programs, path, NULL), ret);
+  unlink(path);
+  if (ret == 0)
+    {
+      assert_true(programs_runs(programs, "system", "settings"));
+    }
+}
+
+#endif
+
 /****************************************************************************
  * Name: test_states_programs
  *
@@ -706,8 +733,8 @@ static void test_states_programs(void **state)
     "system   states settings   # the first\n"
     "ui\tui\n"
     "runtime\n";
-  struct programs_s programs;
-  char big[PROGRAMS_TEXT_MAX + 1];
+  static struct programs_s programs;   /* Off the simulator's stack */
+  static char big[PROGRAMS_TEXT_MAX + 1];
   char name[65];
   int line = 0;
   int i;
@@ -745,6 +772,24 @@ static void test_states_programs(void **state)
 
   assert_int_equal(programs_load(&programs, "/nonexistent/programs", &line),
                    -ENOENT);
+
+#ifdef ETC_DIR
+  /* On the computer: a file filling the table's text but its NUL loads,
+   * one byte more is too long; the table the system ships loads, within
+   * the limits
+   */
+
+  programs_file(big, PROGRAMS_TEXT_MAX - 1, &programs, 0);
+  programs_file(big, PROGRAMS_TEXT_MAX, &programs, -E2BIG);
+  assert_int_equal(programs.nprograms, 0);
+
+  line = 0;
+  assert_int_equal(programs_load(&programs, ETC_DIR "/pnut/programs",
+                                 &line), 0);
+  assert_int_equal(line, 0);
+  assert_true(programs_runs(&programs, "system", "settings"));
+  assert_true(programs_has(&programs, "org.pnut.messages"));
+#endif
 
   /* A program and its service named by a reverse-DNS id of 63 bytes,
    * NxInit's longest name; one byte more is refused
