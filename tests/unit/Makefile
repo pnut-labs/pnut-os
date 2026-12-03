@@ -43,6 +43,10 @@ CFLAGS  += -I$(GEN) -I$(NANOPB) $(CMOCKA_CFLAGS)
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
 
+# The files the system ships (etc), which tests read as they are
+
+CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
+
 # The native apps' headers, each app's folder
 
 CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))

@@ -1,16 +1,19 @@
 # Which services each program runs (RFC 0007).  A program is a service of
 # NxInit's (etc/init.d/pnut.rc), named as there; its services name the
 # settings it owns (RFC 0025), so Settings lets a program reach its own
-# services' settings only.  A program not running yet is harmless here.
+# services' settings only.  Each module of a program giving its modules
+# log levels (the system's, not the apps) is one of its services: its
+# level is a setting it owns (tests/tools checks).
+# A program or a service not running yet is harmless here.
 #
 # program     services
 
-system        states settings power time alarms notifications log board
+system        states settings power time alarms notifications log board alarms-post
 telephony     telephony
 radios        radio bluetooth nfc
 network       wifi network
 sensors       location motion sensors health
-data          messages contacts packages storage
+data          messages contacts packages storage calls-feed phone-notify
 media         audio camera haptics
 security      security
 ui            ui input
