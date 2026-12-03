@@ -6,12 +6,17 @@
 // An app keeps up to 32 alarms, each by an id of its own; Time keeps them
 // in /var/lib/alarms, wakes for them, and announces each on the alarm
 // topic as it goes off; a notify alarm's notification is posted by Time's
-// program, not a reader of the topic.  One that rings starts Haptics'
-// alarm effect, and rings until stopped or snoozed, 10 minutes at most:
-// then it snoozes, if it may, or ends as missed.  After a restart, or a
-// step of the clock, one up to 15 minutes late still goes off; an older
-// one is missed.  One that went off by a clock that was ahead comes again
-// when the clock is put back.
+// program, not a reader of the topic: for the alarm's app, on its
+// channel, titled with its label (or the time it was due, "07:25"), no
+// text, a group of its own per alarm (a repeating one's replaces its
+// last); opened, it starts the app with the action "alarm", its data the
+// alarm's id, 4 bytes, least significant first.  One that rings starts
+// Haptics' alarm effect, and rings until stopped or snoozed, 10 minutes
+// at most: then it snoozes, if it may, or ends as missed.  After a
+// restart, or a step of the clock, one up to 15 minutes late still goes
+// off; an older one is missed (a notify alarm's notification posted
+// quietly).  One that went off by a clock that was ahead comes again when
+// the clock is put back.
 //
 // Callers are known by program (RFC 0006): an app reaches its own alarms
 // only; the system UI and the developer's shell reach any app's.
@@ -165,12 +170,13 @@ message AlarmEvent {
   enum What {
     DUE = 0;                      // Went off: a ring alarm rings until
                                   // STOPPED, SNOOZED or MISSED; a notify
-                                  // alarm's notification is to post
+                                  // alarm's notification is posted
     SNOOZED = 1;                  // Until until
     STOPPED = 2;                  // Stopped, removed or replaced
     MISSED = 3;                   // Went off more than 15 minutes late, or
                                   // rang 10 minutes unanswered with no
-                                  // snooze left: "Missed alarm"
+                                  // snooze left: "Missed alarm"; a notify
+                                  // alarm's notification posted quietly
   }
 
   What what = 1;

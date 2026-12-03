@@ -40,39 +40,50 @@
 #define ALARMS_POST_RETRY   2000
 #define ALARMS_POST_TRIES   5
 
-/* The channels of a ring alarm's app's manifest it posts on */
+/* The channels of a ring alarm's app's manifest it posts on; a notify
+ * alarm's is its own (Alarm.channel)
+ */
 
 #define ALARMS_POST_SNOOZED "snoozed"
 #define ALARMS_POST_MISSED  "missed"
 
 /* The notifications' actions, each with the alarm's id (4 bytes,
- * little-endian): the alarm opened; its snooze stopped (the Stop button)
+ * little-endian): a ring alarm opened; its snooze stopped (the Stop
+ * button); a notify alarm's notification opened (Calendar's CALAPP_ACTION,
+ * Reminders' REMAPP_ACTION_OPEN), which is also its group's name before
+ * the id ("alarm-7")
  */
 
 #define ALARMS_POST_OPEN    "open"
 #define ALARMS_POST_STOP    "stop"
+#define ALARMS_POST_ALARM   "alarm"
 
 /****************************************************************************
  * Public Types
  ****************************************************************************/
 
-/* The poster of a ring alarm's notifications (Clock 5, clock.md): Time's
- * alarms tell it of each event as it happens (alarms_config_s's event),
- * and it posts for the alarm's app, through Notifications: "Snoozed until
- * 07:25", ongoing, with a Stop button, while one is snoozed; "Missed
- * alarm" for one missed.  Ringing again, stopped, removed or replaced:
- * the snoozed one taken back.  Timers (countdown) and notify alarms are
- * not its own.  With Notifications not reached yet (Time's alarms start
- * first, and tell of the alarms missed meanwhile at once), they wait,
- * and are sent one at a time, each kept until it is answered: one not
- * taken now is sent again after a while.  A label is never logged.
+/* The poster of an alarm's notifications: Time's alarms tell it of each
+ * event as it happens (alarms_config_s's event), and it posts for the
+ * alarm's app, through Notifications.  A ring alarm's (Clock 5,
+ * clock.md): "Snoozed until 07:25", ongoing, with a Stop button, while
+ * one is snoozed; "Missed alarm" for one missed.  Ringing again, stopped,
+ * removed or replaced: the snoozed one taken back.  A timer's (countdown)
+ * are its app's own.  A notify alarm's (Calendar's reminders, Reminders'
+ * due alerts), as it goes off: on its channel, titled with its label, or
+ * the time it was due; quietly once more than 15 minutes late (missed).
+ * With Notifications not reached yet (Time's alarms start first, and tell
+ * of the alarms missed meanwhile at once), they wait, and are sent one at
+ * a time, each kept until it is answered: one not taken now is sent again
+ * after a while.  A label is never logged.
  */
 
 struct alarms_post_op_s
 {
   bool cancel;                    /* Take back the snoozed one, or post */
-  bool missed;                    /* Post: missed, or snoozed */
+  bool notify;                    /* Post: a notify alarm's, or a ring's */
+  bool missed;                    /* Post: missed, or snoozed (notify: due) */
   char app[sizeof(((FAR pnut_alarm_t *)0)->app)];
+  char channel[sizeof(((FAR pnut_alarm_t *)0)->channel)];  /* Notify */
   char label[sizeof(((FAR pnut_alarm_t *)0)->label)];
   uint32_t id;
   int64_t at;                     /* Snoozed until, or when it was due */

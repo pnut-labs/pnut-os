@@ -6,10 +6,13 @@
  *
  ****************************************************************************/
 
-/* A ring alarm's notifications (Clock 5): Time's real alarms, on a clock
- * of the test's in Warsaw's zone, tell the poster of each event, and it
- * posts to a fake Notifications what Clock's alarms need: "Snoozed until",
- * "Missed alarm", and the snoozed one taken back.  Made-up alarms only.
+/* An alarm's notifications: Time's real alarms, on a clock of the test's
+ * in Warsaw's zone, tell the poster of each event, and it posts to a fake
+ * Notifications what Clock's alarms need (Clock 5): "Snoozed until",
+ * "Missed alarm", and the snoozed one taken back; and what a notify
+ * alarm's app needs (Calendar's reminders, Reminders' due alerts): its
+ * notification as it goes off, quietly once more than 15 minutes late.
+ * Made-up alarms only.
  */
 
 /****************************************************************************
@@ -17,6 +20,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <inttypes.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -49,6 +53,8 @@
 #define T0        1792756800
 #define RULE      "CET-1CEST,M3.5.0,M10.5.0/3"
 #define CLOCK     "org.pnut.clock"
+#define CALENDAR  "org.pnut.calendar"
+#define REMINDERS "org.pnut.reminders"
 #define SEEN      24
 
 /****************************************************************************
@@ -190,6 +196,23 @@ static pnut_alarm_t alarm_of(uint32_t id, unsigned int minute, uint8_t days,
   return a;
 }
 
+/* A notify alarm of an app's, once at a wall time, on its channel
+ * (Calendar's "reminders", Reminders' "due")
+ */
+
+static pnut_alarm_t notify_of(FAR const char *app, uint32_t id,
+                              unsigned int minute, FAR const char *label,
+                              FAR const char *channel)
+{
+  pnut_alarm_t a = alarm_of(id, minute, 0, label);
+
+  strcpy(a.app, app);
+  strcpy(a.channel, channel);
+  a.kind   = PNUT_ALARM_KIND_NOTIFY;
+  a.snooze = 0;
+  return a;
+}
+
 static void keep(FAR const pnut_alarm_t *alarms, int n, int64_t at)
 {
   struct alarms_store_s store;
@@ -314,6 +337,35 @@ static uint32_t data_id(FAR const pnut_notification_action_t *a)
          (uint32_t)a->data.bytes[2] << 16 | (uint32_t)a->data.bytes[3] << 24;
 }
 
+/* A notify alarm's notification, as its app expects it: on its channel,
+ * a group of its own, titled, no text, opened with the action "alarm"
+ * and its id, no button, not ongoing; quiet or not
+ */
+
+static void seen_notify(FAR const struct seen_s *s, FAR const char *app,
+                        FAR const char *channel, uint32_t id,
+                        FAR const char *title, bool quiet)
+{
+  FAR const pnut_notification_t *n = &s->post.notification;
+  char group[24];
+
+  assert_false(s->cancel);
+  assert_true(s->post.has_notification);
+  assert_string_equal(n->app, app);
+  assert_string_equal(n->channel, channel);
+  snprintf(group, sizeof(group), "alarm-%" PRIu32, id);
+  assert_string_equal(n->group, group);
+  assert_string_equal(n->title, title);
+  assert_string_equal(n->text, "");
+  assert_true(n->has_main);
+  assert_string_equal(n->main.name, "alarm");
+  assert_string_equal(n->main.label, "");
+  assert_int_equal(data_id(&n->main), id);
+  assert_false(n->has_extra);
+  assert_false(n->ongoing);
+  assert_int_equal(s->post.quiet, quiet);
+}
+
 /****************************************************************************
  * Name: test_post_missed
  *
@@ -321,8 +373,9 @@ static uint32_t data_id(FAR const pnut_notification_action_t *a)
  *   Two alarms missed while the phone was off, told as Time's alarms
  *   start, before Notifications is reached: kept, then each one's snoozed
  *   notification taken back and "Missed alarm" posted, its time and
- *   label, on "missed", opening the alarm.  A missed timer and another
- *   app's notify alarm post nothing.
+ *   label, on "missed", opening the alarm.  A missed timer posts nothing;
+ *   another app's notify alarm, missed too, its own notification, quietly
+ *   (Calendar's, first: the alarms go by app).
  ****************************************************************************/
 
 static void test_post_missed(void **state)
@@ -343,36 +396,38 @@ static void test_post_missed(void **state)
   a[2] = alarm_of(101, 0, 0, "Tea");
   a[2].at = T0 + 600;
   a[2].countdown = true;
-  a[3] = alarm_of(7, 14 * 60 + 5, 0, "Ola's birthday");
-  strcpy(a[3].app, "org.pnut.calendar");
-  a[3].kind = PNUT_ALARM_KIND_NOTIFY;
+  a[3] = notify_of(CALENDAR, 7, 14 * 60 + 5, "Ola's birthday",
+                   "reminders");
   keep(a, 4, T0);
   g_offset = 40 * 60;
   run(steps, 2, false);
 
-  assert_int_equal(g_nseen, 4);
-  assert_true(g_seen[0].cancel);
-  assert_string_equal(g_seen[0].take.app, CLOCK);
-  assert_string_equal(g_seen[0].take.group, "snoozed-1");
-  assert_int_equal(g_seen[0].take.id, 0);
+  assert_int_equal(g_nseen, 5);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 7, "Ola's birthday",
+              true);
 
-  assert_false(g_seen[1].cancel);
-  n = &g_seen[1].post.notification;
+  assert_true(g_seen[1].cancel);
+  assert_string_equal(g_seen[1].take.app, CLOCK);
+  assert_string_equal(g_seen[1].take.group, "snoozed-1");
+  assert_int_equal(g_seen[1].take.id, 0);
+
+  assert_false(g_seen[2].cancel);
+  n = &g_seen[2].post.notification;
   assert_string_equal(n->app, CLOCK);
   assert_string_equal(n->channel, "missed");
   assert_string_equal(n->group, "missed-1");
   assert_string_equal(n->title, "Missed alarm");
   assert_string_equal(n->text, "14:05 \xc2\xb7 Work");
   assert_false(n->ongoing);
-  assert_false(g_seen[1].post.quiet);
+  assert_false(g_seen[2].post.quiet);
   assert_true(n->has_main);
   assert_string_equal(n->main.name, "open");
   assert_int_equal(data_id(&n->main), 1);
   assert_false(n->has_extra);
 
-  assert_true(g_seen[2].cancel);
-  assert_string_equal(g_seen[2].take.group, "snoozed-2");
-  n = &g_seen[3].post.notification;
+  assert_true(g_seen[3].cancel);
+  assert_string_equal(g_seen[3].take.group, "snoozed-2");
+  n = &g_seen[4].post.notification;
   assert_string_equal(n->text, "14:10");
   assert_int_equal(data_id(&n->main), 2);
 }
@@ -587,6 +642,202 @@ static void test_post_queue(void **state)
 }
 
 /****************************************************************************
+ * Name: test_post_notify_due
+ *
+ * Description:
+ *   Two notify alarms go off on time, 14:05: Calendar's, once at a wall
+ *   time, and Reminders', at an instant.  Each one's notification posted
+ *   for its app, on its channel ("reminders", "due"), a group of its own
+ *   ("alarm-<id>"), titled with its label, no text, not quiet; opened,
+ *   the app with the action "alarm", its data the alarm's id, 4 bytes,
+ *   least significant first.  No button, not ongoing.
+ ****************************************************************************/
+
+static void at_1405(void)
+{
+  g_offset = 5 * 60;
+  alarms_changed(g_alarms, 0);
+}
+
+static void test_post_notify_due(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, at_1405 },
+    { 600, NULL },
+  };
+
+  FAR const pnut_notification_t *n;
+  pnut_alarm_t a[2];
+
+  a[0] = notify_of(CALENDAR, 0x0a0b0c0d, 14 * 60 + 5, "Ola's birthday",
+                   "reminders");
+  a[1] = notify_of(REMINDERS, 42, 0, "Buy milk", "due");
+  a[1].at = T0 + 5 * 60;
+  keep(a, 2, T0);
+  run(steps, 2, true);
+
+  assert_int_equal(g_nseen, 2);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 0x0a0b0c0d,
+              "Ola's birthday", false);
+  n = &g_seen[0].post.notification;
+  assert_int_equal(n->main.data.bytes[0], 0x0d);
+  assert_int_equal(n->main.data.bytes[1], 0x0c);
+  assert_int_equal(n->main.data.bytes[2], 0x0b);
+  assert_int_equal(n->main.data.bytes[3], 0x0a);
+  seen_notify(&g_seen[1], REMINDERS, "due", 42, "Buy milk", false);
+}
+
+/****************************************************************************
+ * Name: test_post_notify_late
+ *
+ * Description:
+ *   Two of Calendar's notify alarms come due while the phone is off,
+ *   told as Time's alarms start at 14:40, before Notifications is
+ *   reached: kept, then posted.  The one 10 minutes late still alerts,
+ *   not quiet; the one 35 minutes late, missed, is posted quietly
+ *   (calendar.md, choice 1a).
+ ****************************************************************************/
+
+static void test_post_notify_late(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, serve },
+    { 900, NULL },
+  };
+
+  pnut_alarm_t a[2];
+
+  a[0] = notify_of(CALENDAR, 7, 14 * 60 + 5, "Ola's birthday",
+                   "reminders");
+  a[1] = notify_of(CALENDAR, 8, 14 * 60 + 30, "Dentist", "reminders");
+  keep(a, 2, T0);
+  g_offset = 40 * 60;
+  run(steps, 2, false);
+
+  assert_int_equal(g_nseen, 2);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 7, "Ola's birthday",
+              true);
+  seen_notify(&g_seen[1], CALENDAR, "reminders", 8, "Dentist", false);
+}
+
+/****************************************************************************
+ * Name: test_post_notify_no_label
+ *
+ * Description:
+ *   Notify alarms without a label, both going off at 14:10: titled with
+ *   the time each was due, in the phone's zone, as Clock's notifications
+ *   tell a time: Calendar's 14:05 (5 minutes late), and a counted-down
+ *   one's, 14:10.
+ ****************************************************************************/
+
+static void at_1410(void)
+{
+  g_offset = 10 * 60;
+  alarms_changed(g_alarms, 0);
+}
+
+static void test_post_notify_no_label(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, at_1410 },
+    { 600, NULL },
+  };
+
+  pnut_alarm_t a[2];
+
+  a[0] = notify_of(CALENDAR, 3, 14 * 60 + 5, "", "reminders");
+  a[1] = notify_of(REMINDERS, 9, 0, "", "due");
+  a[1].at        = T0 + 10 * 60;
+  a[1].countdown = true;
+  keep(a, 2, T0);
+  run(steps, 2, true);
+
+  assert_int_equal(g_nseen, 2);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 3, "14:05", false);
+  seen_notify(&g_seen[1], REMINDERS, "due", 9, "14:10", false);
+}
+
+/****************************************************************************
+ * Name: test_post_notify_events
+ *
+ * Description:
+ *   A notify alarm told snoozed, then stopped (Time neither snoozes nor
+ *   stops one; Reminders keeps a snooze of its own, as an alarm of its
+ *   own): nothing posted or taken back.  Then due: its notification, the
+ *   only one.
+ ****************************************************************************/
+
+static void told(void)
+{
+  pnut_alarm_t a;
+
+  a = notify_of(CALENDAR, 7, 14 * 60 + 5, "Ola's birthday", "reminders");
+  a.rang  = T0 + 5 * 60;
+  a.due   = T0 + 5 * 60;
+  a.until = T0 + 15 * 60;
+  alarms_post_event(g_post, &a, PNUT_ALARM_EVENT_WHAT_SNOOZED, a.due);
+  a.until = 0;
+  alarms_post_event(g_post, &a, PNUT_ALARM_EVENT_WHAT_STOPPED, a.due);
+  alarms_post_event(g_post, &a, PNUT_ALARM_EVENT_WHAT_DUE, a.due);
+}
+
+static void test_post_notify_events(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, told },
+    { 600, NULL },
+  };
+
+  keep(NULL, 0, T0);
+  run(steps, 2, true);
+
+  assert_int_equal(g_nseen, 1);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 7, "Ola's birthday",
+              false);
+}
+
+/****************************************************************************
+ * Name: test_post_notify_long_label
+ *
+ * Description:
+ *   A notify alarm's label as long as Time keeps one, 64 bytes, each
+ *   character 2 of them: the title the whole label.  A title holds 400
+ *   bytes, so a label always fits: cut on a character's start only if it
+ *   did not.
+ ****************************************************************************/
+
+static void test_post_notify_long_label(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, at_1405 },
+    { 600, NULL },
+  };
+
+  char label[sizeof(((FAR pnut_alarm_t *)0)->label)];
+  pnut_alarm_t a;
+  int i;
+
+  label[0] = '\0';
+  for (i = 0; i < 32; i++)
+    {
+      strcat(label, "\xc5\xbc");                /* U+017C, z with a dot */
+    }
+
+  assert_int_equal(strlen(label), sizeof(label) - 1);
+  a = notify_of(CALENDAR, 7, 14 * 60 + 5, label, "reminders");
+  keep(&a, 1, T0);
+  run(steps, 2, true);
+
+  assert_int_equal(g_nseen, 1);
+  seen_notify(&g_seen[0], CALENDAR, "reminders", 7, label, false);
+}
+
+/****************************************************************************
  * Name: test_post_real
  *
  * Description:
@@ -619,13 +870,27 @@ static bool real_clock_set(FAR void *arg)
   return true;
 }
 
-static void real_manifest(FAR const char *dir)
+static void real_write(FAR const char *dir, FAR const char *app,
+                       FAR const pnut_app_manifest_t *m)
 {
-  pnut_app_manifest_t m;
   uint8_t buf[PNUT_APP_MANIFEST_SIZE];
   pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
   char path[160];
   FILE *f;
+
+  assert_true(pb_encode(&stream, PNUT_APP_MANIFEST_FIELDS, m));
+  snprintf(path, sizeof(path), "%s/%s.manifest", dir, app);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  fwrite(buf, 1, stream.bytes_written, f);
+  fclose(f);
+}
+
+/* Clock's manifest, and Calendar's */
+
+static void real_manifest(FAR const char *dir)
+{
+  pnut_app_manifest_t m;
 
   memset(&m, 0, sizeof(m));
   strcpy(m.icon, "clock");
@@ -637,12 +902,16 @@ static void real_manifest(FAR const char *dir)
   strcpy(m.channels[1].name, "Missed alarms");
   m.channels[1].level = PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_NORMAL;
   m.channels_count = 2;
-  assert_true(pb_encode(&stream, PNUT_APP_MANIFEST_FIELDS, &m));
-  snprintf(path, sizeof(path), "%s/%s.manifest", dir, CLOCK);
-  f = fopen(path, "wb");
-  assert_non_null(f);
-  fwrite(buf, 1, stream.bytes_written, f);
-  fclose(f);
+  real_write(dir, CLOCK, &m);
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.icon, "calendar");
+  strcpy(m.name, "Calendar");
+  strcpy(m.channels[0].id, "reminders");
+  strcpy(m.channels[0].name, "Reminders");
+  m.channels[0].level = PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_NORMAL;
+  m.channels_count = 1;
+  real_write(dir, CALENDAR, &m);
 }
 
 static void ui_replied(FAR struct pnut_notifications_client_s *client,
@@ -712,34 +981,20 @@ static void real_list(void)
                    0);
 }
 
-static void test_post_real(void **state)
-{
-  static const struct step_s steps[] =
-  {
-    { 2600, real_ring },
-    { 2700, real_snooze },
-    { 3000, real_allow },
-    { 3300, real_list },
-    { 3500, NULL },
-  };
+/* The real Notifications, its Settings, Time's alarms, the poster and a
+ * client of the system UI's on a loop, run through the steps
+ */
 
+static void real_run(FAR const struct step_s *steps, int nsteps)
+{
   struct pnut_loop_config_s lconfig;
   struct settings_config_s sconfig;
   struct notifications_config_s nconfig;
   struct alarms_config_s aconfig;
   struct alarms_post_config_s pconfig;
-  FAR const pnut_notification_line_t *l;
   char apps[96];
   char store[96];
-  pnut_alarm_t a[2];
   int i;
-
-  /* 14:05, missed by 14:25; 14:30, to ring and be snoozed */
-
-  a[0] = alarm_of(1, 14 * 60 + 5, 0, "Work");
-  a[1] = alarm_of(2, 14 * 60 + 30, 0, "");
-  keep(a, 2, T0);
-  g_offset = 25 * 60;
 
   snprintf(apps, sizeof(apps), "%s/apps", g_dir);
   snprintf(store, sizeof(store), "%s/store", g_dir);
@@ -749,8 +1004,6 @@ static void test_post_real(void **state)
   g_notifications = calloc(1, sizeof(*g_notifications));
   assert_non_null(g_settings);
   assert_non_null(g_notifications);
-  g_program = "system";
-  g_unknown = 1;
 
   pnut_loop_defaults(&lconfig);
   lconfig.rundir = g_dir;
@@ -793,7 +1046,7 @@ static void test_post_real(void **state)
   g_test.start = real_test_start;
   g_test.stop  = real_test_stop;
   assert_int_equal(pnut_module_add(g_loop, &g_test), 0);
-  for (i = 0; i < 5; i++)
+  for (i = 0; i < nsteps; i++)
     {
       assert_int_equal(pnut_timer_start(g_loop, steps[i].at, 0,
                                         step_timer, (FAR void *)&steps[i],
@@ -807,6 +1060,31 @@ static void test_post_real(void **state)
   settings_deinit(g_settings);
   free(g_settings);
   free(g_notifications);
+}
+
+static void test_post_real(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 2600, real_ring },
+    { 2700, real_snooze },
+    { 3000, real_allow },
+    { 3300, real_list },
+    { 3500, NULL },
+  };
+
+  FAR const pnut_notification_line_t *l;
+  pnut_alarm_t a[2];
+
+  /* 14:05, missed by 14:25; 14:30, to ring and be snoozed */
+
+  a[0] = alarm_of(1, 14 * 60 + 5, 0, "Work");
+  a[1] = alarm_of(2, 14 * 60 + 30, 0, "");
+  keep(a, 2, T0);
+  g_offset  = 25 * 60;
+  g_program = "system";
+  g_unknown = 1;
+  real_run(steps, 5);
 
   /* The take-back sent again once the caller was known, and each of the
    * rest taken at once
@@ -835,6 +1113,84 @@ static void test_post_real(void **state)
 }
 
 /****************************************************************************
+ * Name: test_post_notify_real
+ *
+ * Description:
+ *   With the real Notifications, Calendar allowed: a notify alarm of
+ *   Calendar's, every day at 14:05, goes off, and again a day later.  Its
+ *   notification taken without a text, on Calendar's "reminders", and the
+ *   second replacing the first: one line, the newer.
+ ****************************************************************************/
+
+static void real_allow_calendar(void)
+{
+  pnut_notifications_answer_request_t in;
+
+  g_program = "ui";
+  memset(&in, 0, sizeof(in));
+  strcpy(in.app, CALENDAR);
+  in.answer = PNUT_NOTIFICATION_ANSWER_NOTIFICATION_ANSWER_ALLOW;
+  assert_int_equal(pnut_notifications_answer(&g_ui, &in, 0, ui_replied,
+                                             NULL), 0);
+}
+
+static void real_due(void)
+{
+  assert_int_equal(g_status, PNUT_STATUS_OK);
+  g_program = "system";
+  at_1405();
+}
+
+static void real_next_day(void)
+{
+  g_offset += 24 * 60 * 60;
+  alarms_changed(g_alarms, 0);
+}
+
+static void real_list_ui(void)
+{
+  g_program = "ui";
+  real_list();
+}
+
+static void test_post_notify_real(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, real_allow_calendar },
+    { 500, real_due },
+    { 800, real_next_day },
+    { 1100, real_list_ui },
+    { 1300, NULL },
+  };
+
+  FAR const pnut_notification_line_t *l;
+  pnut_alarm_t a;
+
+  a = notify_of(CALENDAR, 7, 14 * 60 + 5, "Dentist", "reminders");
+  a.days = 0x7f;
+  keep(&a, 1, T0);
+  g_status  = -1;
+  g_program = "system";
+  g_unknown = 0;
+  real_run(steps, 5);
+
+  assert_int_equal(g_post->count, 0);
+  assert_int_equal(g_post->tries, 0);
+  assert_int_equal(g_status, PNUT_STATUS_OK);
+  assert_int_equal(g_page.lines_count, 1);
+  l = &g_page.lines[0];
+  assert_string_equal(l->app, CALENDAR);
+  assert_string_equal(l->channel, "reminders");
+  assert_string_equal(l->group, "alarm-7");
+  assert_string_equal(l->title, "Dentist");
+  assert_string_equal(l->text, "");
+  assert_string_equal(l->extra, "");
+  assert_false(l->ongoing);
+  assert_int_equal(l->time, T0 + 24 * 60 * 60 + 5 * 60);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -848,7 +1204,17 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_post_missed_snoozed, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_post_queue, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_due, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_late, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_no_label, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_events, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_long_label, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_post_real, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_post_notify_real, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("alarms_post", tests, NULL, NULL);

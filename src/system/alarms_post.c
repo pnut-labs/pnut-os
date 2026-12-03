@@ -6,8 +6,9 @@
  *
  ****************************************************************************/
 
-/* A ring alarm's notifications (Clock 5, clock.md; RFC 0020), posted by
- * Time's program for the alarm's app, as Time's alarms tell of each event:
+/* An alarm's notifications (RFC 0020), posted by Time's program for the
+ * alarm's app, as Time's alarms tell of each event.  A ring alarm's
+ * (Clock 5, clock.md):
  *
  *   - Snoozed: "Snoozed until 07:25", titled with its label (or "Alarm"),
  *     ongoing, on the app's "snoozed" channel, posted quietly (the owner
@@ -19,9 +20,25 @@
  *   - Ringing again, stopped, removed or replaced: the snoozed one taken
  *     back.
  *
+ * A notify alarm's (Calendar's reminders, calendar.md choice 1a;
+ * Reminders' due alerts), which no reader of the alarm topic can post:
+ * the alarm gone from List once it went off.
+ *
+ *   - Due: on the alarm's own channel, titled with its label (or, without
+ *     one, the time it was due: "07:25"), no text; opened, it starts the
+ *     app with the action "alarm", its data the alarm's id.  No button
+ *     (Reminders' Done would need the alarm to say so: a field of its
+ *     own), not ongoing.  A group of its own per alarm: a repeating one's
+ *     replaces its last.
+ *   - Missed (more than 15 minutes late: after a restart, or a step of
+ *     the clock): the same, posted quietly.
+ *   - Snoozed, stopped: nothing.  Time neither rings nor snoozes one;
+ *     Reminders keeps a snooze of its own, as a one-off alarm.
+ *
  * Their words are the app's, from its catalogue (RFC 0037: a service
  * posting for an app uses the app's domain, as Messages' does); the
- * Clock app's lists this file.  A label is never logged.
+ * Clock app's lists this file.  A notify alarm's carry none of this
+ * file's.  A label is never logged.
  */
 
 /****************************************************************************
@@ -255,8 +272,21 @@ static int post_send(FAR struct alarms_post_s *p,
   strlcpy(n->app, op->app, sizeof(n->app));
   post_hhmm(p, op->at, at, sizeof(at));
   n->has_main = true;
-  post_action(&n->main, ALARMS_POST_OPEN, "", op->id);
-  if (op->missed)
+  post_action(&n->main, op->notify ? ALARMS_POST_ALARM : ALARMS_POST_OPEN,
+              "", op->id);
+  if (op->notify)
+    {
+      /* A notify alarm's: its label, or the time it was due; quiet once
+       * it went off late
+       */
+
+      strlcpy(n->channel, op->channel, sizeof(n->channel));
+      post_group(ALARMS_POST_ALARM, op->id, n->group, sizeof(n->group));
+      post_cut(op->label[0] != '\0' ? op->label : at, n->title,
+               sizeof(n->title));
+      r->quiet = op->missed;
+    }
+  else if (op->missed)
     {
       strlcpy(n->channel, ALARMS_POST_MISSED, sizeof(n->channel));
       post_group(ALARMS_POST_MISSED, op->id, n->group, sizeof(n->group));
@@ -352,11 +382,16 @@ static void post_queue(FAR struct alarms_post_s *p,
   p->count++;
   memset(op, 0, sizeof(*op));
   op->cancel = cancel;
+  op->notify = alarm->kind == PNUT_ALARM_KIND_NOTIFY;
   op->missed = missed;
   op->id     = alarm->id;
   op->at     = at;
   strlcpy(op->app, alarm->app, sizeof(op->app));
   strlcpy(op->label, alarm->label, sizeof(op->label));
+  if (op->notify)
+    {
+      strlcpy(op->channel, alarm->channel, sizeof(op->channel));
+    }
 }
 
 static void post_state(FAR struct pnut_notifications_client_s *client,
@@ -444,12 +479,33 @@ void alarms_post_event(FAR void *arg, FAR const pnut_alarm_t *alarm,
 {
   FAR struct alarms_post_s *p = arg;
 
-  /* Ring alarms of a wall time alone: a timer's, and a notify alarm's,
-   * are their apps' own
+  if (p == NULL || alarm->id == 0)
+    {
+      return;
+    }
+
+  /* A notify alarm's (a counted-down one's too), as it goes off: due, or
+   * missed, more than 15 minutes late, posted quietly.  Time neither
+   * rings nor snoozes one: nothing else.
    */
 
-  if (p == NULL || alarm->kind != PNUT_ALARM_KIND_RING ||
-      alarm->countdown || alarm->id == 0)
+  if (alarm->kind == PNUT_ALARM_KIND_NOTIFY)
+    {
+      if (what != PNUT_ALARM_EVENT_WHAT_DUE &&
+          what != PNUT_ALARM_EVENT_WHAT_MISSED)
+        {
+          return;
+        }
+
+      post_queue(p, alarm, false, what == PNUT_ALARM_EVENT_WHAT_MISSED,
+                 due);
+      post_pump(p);
+      return;
+    }
+
+  /* Ring alarms of a wall time alone: a timer's are its app's own */
+
+  if (alarm->kind != PNUT_ALARM_KIND_RING || alarm->countdown)
     {
       return;
     }
