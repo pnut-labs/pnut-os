@@ -295,6 +295,33 @@ struct tpl_date_s
   FAR lv_obj_t *area;
 };
 
+/* The Month's (Cal-Month): the day focused and today, as a Date sheet's;
+ * the month's marks as the app last gave them, each day's dots and bar;
+ * its day's events' ids, by their rows; a move told (DAY_FOCUSED) and not
+ * answered, and the day told last; its parts
+ */
+
+#define TPL_MONTH_DAYS    31
+#define TPL_MONTH_EVENTS \
+  (sizeof(((FAR pnut_ui_month_t *)0)->events) / \
+   sizeof(((FAR pnut_ui_month_t *)0)->events[0]))
+
+struct tpl_month_s
+{
+  struct tpl_date_s date;
+  uint8_t dots[TPL_MONTH_DAYS];
+  uint8_t bars[TPL_MONTH_DAYS];
+  uint32_t ids[TPL_MONTH_EVENTS];
+  bool asked;
+  pnut_ui_day_t told;
+  FAR lv_obj_t *grid;
+  FAR lv_obj_t *cells[TPL_MONTH_DAYS];
+  FAR lv_obj_t *heading;
+  FAR lv_obj_t *count;
+  FAR lv_obj_t *events;
+  uint8_t weeks;
+};
+
 /* What a key or a tap did to a Date sheet */
 
 #define TPL_DATE_OTHER   0        /* Not its own: Cancel, Back from days */
@@ -392,6 +419,7 @@ struct app_scr_s
       struct tpl_choice_s choice;
       struct tpl_editor_s editor;
       struct tpl_readout_s readout;
+      struct tpl_month_s month;
     } t;
 };
 
@@ -430,6 +458,7 @@ extern const struct app_tpl_s g_tpl_form;
 extern const struct app_tpl_s g_tpl_choice;
 extern const struct app_tpl_s g_tpl_editor;
 extern const struct app_tpl_s g_tpl_readout;
+extern const struct app_tpl_s g_tpl_month;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -500,6 +529,13 @@ int tpl_date_tap(FAR struct screen_s *s, FAR struct tpl_date_s *d,
                  uint16_t id);
 bool tpl_date_days(FAR const struct tpl_date_s *d);
 void tpl_date_value(FAR const struct tpl_date_s *d, FAR pnut_ui_day_t *out);
+
+/* A Date's day moved by months, then by days, across months and years, in
+ * its range (the Month's moves); whether a day is one of the range
+ */
+
+void tpl_date_step(FAR struct tpl_date_s *d, int days, int months);
+bool tpl_date_valid(FAR const pnut_ui_day_t *day);
 
 #define TPL_DATE_TAP  0x200       /* Its blocks' ids, apart from others */
 

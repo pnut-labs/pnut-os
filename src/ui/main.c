@@ -44,6 +44,12 @@
 #define UI_APPS      "/etc/apps"
 #define UI_SERVICES  "services"
 
+/* Time's alarms (the system program's), whose topic rings the ringing
+ * screen
+ */
+
+#define UI_ALARMS    "alarms"
+
 /* A handler's budget: drawing a screen on the loop takes tens of ms on
  * the ESP32-S3 (25-60 ms measured), building one as long; over this the
  * library logs it
@@ -58,14 +64,15 @@
 
 #define UI_TIMERS     48
 
-/* Descriptors, 19 beside the apps' connections: the log levels' Settings
+/* Descriptors, 21 beside the apps' connections: the log levels' Settings
  * link (2), the input devices (3), the header's topics (4),
- * Notifications' client and topic (RFC 0020), Service states' client and
+ * Notifications' client and topic (RFC 0020), Time's alarm topic and its
+ * Alarms client (the ringing screen's), Service states' client and
  * services topic, the apps' service's socket, the screens' clients
  * (Wi-Fi, Power, Telephony: 3, kept once opened) and one screen's
  * Settings watch (2: Wi-Fi's, Mobile network's or Focus's, never two of
  * them on the stack).  Then the connections the apps' service takes
- * (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 29 in all),
+ * (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 31 in all),
  * and 2 to spare: a descriptor closed in a handler frees its slot once
  * the batch of events is done (Board's client as the input devices open,
  * an app's connection gone as another comes).  Past that a watch fails
@@ -73,7 +80,7 @@
  * nothing, and the app tries again later.
  */
 
-#define UI_FDS        (19 + CONFIG_PNUT_LIB_CONNS + 2)
+#define UI_FDS        (21 + CONFIG_PNUT_LIB_CONNS + 2)
 
 /****************************************************************************
  * Public Functions
@@ -136,6 +143,7 @@ int main(int argc, FAR char *argv[])
   uconfig.open_input  = input_dev_open;
   uconfig.apps        = UI_APPS;
   uconfig.notifications = "notifications";
+  uconfig.alarms      = UI_ALARMS;
   uconfig.services    = UI_SERVICES;
   ui_init(ui, &uconfig);
 

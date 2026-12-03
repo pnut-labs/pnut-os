@@ -261,6 +261,12 @@ static CODE void (*g_before)(FAR struct pnut_loop_s *loop);
 static CODE void (*g_after)(void);
 static FAR const char *g_notifications;
 
+/* Time's alarms' service the UI reaches, the ringing screen's (NULL:
+ * none)
+ */
+
+static FAR const char *g_alarms;
+
 /****************************************************************************
  * Inline Functions
  ****************************************************************************/
@@ -1106,6 +1112,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.services = "services";
   uconfig.times    = g_times;
   uconfig.notifications = g_notifications;
+  uconfig.alarms   = g_alarms;
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(g_loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(g_loop, &g_input.module), 0);
@@ -1156,6 +1163,7 @@ static int fake_setup(void **state)
   g_before = NULL;
   g_after = NULL;
   g_notifications = NULL;
+  g_alarms = NULL;
   return 0;
 }
 

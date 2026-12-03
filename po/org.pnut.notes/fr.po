@@ -1,0 +1,73 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t pin the note"
+msgstr "Impossible d’épingler la note"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t delete the note"
+msgstr "Impossible de supprimer la note"
+
+#: src/apps/notes/notesapp.c
+msgid "The phone’s storage is full."
+msgstr "La mémoire du téléphone est pleine."
+
+#: src/apps/notes/notesapp.c
+msgid "Try again in a moment."
+msgstr "Réessayez dans un instant."
+
+#: src/apps/notes/notesapp.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/notes/notesapp.c
+msgid "Delete %s?"
+msgstr "Supprimer %s ?"
+
+#: src/apps/notes/notesapp.c
+msgid "The note is removed from this phone. This can’t be undone."
+msgstr "La note est supprimée de ce téléphone. Impossible d’annuler."
+
+#: src/apps/notes/notesapp.c
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/apps/notes/notesapp.c
+msgid "Notes"
+msgstr "Notes"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t read notes"
+msgstr "Impossible de lire les notes"
+
+#: src/apps/notes/notesapp.c
+msgid "They are read again when you come back."
+msgstr "Elles seront relues à votre retour."
+
+#: src/apps/notes/notesapp.c
+msgid "New"
+msgstr "Nouvelle"
+
+#: src/apps/notes/notesapp.c
+msgid "No notes"
+msgstr "Aucune note"
+
+#: src/apps/notes/notesapp.c
+msgid "Notes you write are kept here."
+msgstr "Les notes que vous écrivez sont gardées ici."
+
+#: src/apps/notes/notesapp.c
+msgid "New note"
+msgstr "Nouvelle note"
+
+#: src/apps/notes/notesapp.c
+msgid "Pin"
+msgstr "Épingler"
+
+#: src/apps/notes/notesapp.c
+msgid "Writing and editing come with the editor, still being built."
+msgstr "L’écriture et la modification viendront avec l’éditeur, encore en cours."

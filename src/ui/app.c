@@ -131,6 +131,8 @@ app_template(FAR const pnut_ui_show_request_t *in)
         return &g_tpl_editor;
       case PNUT_UI_SHOW_REQUEST_READOUT_TAG:
         return &g_tpl_readout;
+      case PNUT_UI_SHOW_REQUEST_MONTH_TAG:
+        return &g_tpl_month;
 
       default:
         return NULL;
@@ -1571,8 +1573,8 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
     }
 
   /* The first screen goes on top, or in place of the UI's Busy while
-   * the app opened; beneath the SIM PIN, which is the system's (RFC 0037,
-   * layer 5)
+   * the app opened; beneath the SIM PIN or an alarm ringing, which are the
+   * system's (RFC 0037, layer 5)
    */
 
   s = app_screen(ui);
@@ -1585,7 +1587,7 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
     {
       ret = ui_replace(ui, s, &g_scr_app, in);
     }
-  else if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
+  else if (ui_over(ui))
     {
       ret = ui_insert(ui, ui->depth - 1, &g_scr_app, in);
     }

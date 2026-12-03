@@ -45,6 +45,7 @@
 #include "pnut/wifi.topics.h"
 
 #include "describe.h"
+#include "full.h"
 #include "input.h"
 #include "keymap.h"
 #include "text.h"
@@ -421,6 +422,81 @@ static void test_langs_french(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_ring
+ *
+ * Description:
+ *   An alarm ringing in Polish and in French, its label the owner's
+ *   ("Si\xc5\x82ownia", "R\xc3\xa9union"), drawn in capitals, as Time's
+ *   List would leave the ringing screen (Time not asked here); the Month's
+ *   day in capitals, the languages' short names.
+ ****************************************************************************/
+
+static void img_ring(void)
+{
+  FAR struct ring_s *r = &g_ui.ring;
+
+  memset(r, 0, sizeof(*r));
+  r->ui = &g_ui;
+  strcpy(r->alarms[0].app, "org.pnut.clock");
+  r->alarms[0].id = 1;
+  strcpy(r->alarms[0].label, strcmp(g_lang, "pl") == 0 ?
+         "Si\xc5\x82ownia" : "R\xc3\xa9union");
+  r->alarms[0].at = LANGS_NOW;
+  r->alarms[0].snooze = true;
+  r->count = 1;
+  ring_check(r);
+  assert_string_equal(top(), "ring");
+  save("ring");
+
+  r->count = 0;
+  ring_check(r);
+  assert_string_equal(top(), "home");
+}
+
+static void test_langs_ring(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_ring },
+    { 900, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  static FAR const char * const days[] =
+  {
+    "WT. 20 PA\xc5\xb9", "MAR. 20 OCT."
+  };
+
+  struct tm tm;
+  char text[48];
+  char caps[48];
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 3);
+
+      memset(&tm, 0, sizeof(tm));
+      tm.tm_year = 126;
+      tm.tm_mon  = 9;
+      tm.tm_mday = 20;
+      tm.tm_wday = 2;
+      describe_heading(&tm, text, sizeof(text));
+      full_caps(caps, sizeof(caps), text);
+      assert_string_equal(caps, days[i]);
+    }
+
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -526,6 +602,7 @@ int main(void)
   {
     cmocka_unit_test(test_langs_polish),
     cmocka_unit_test(test_langs_french),
+    cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

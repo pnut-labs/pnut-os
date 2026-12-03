@@ -26,3 +26,6 @@ org.pnut.messages   org.pnut.messages
 org.pnut.phone      org.pnut.phone
 org.pnut.calendar   org.pnut.calendar
 org.pnut.clock      org.pnut.clock
+org.pnut.notes      org.pnut.notes
+org.pnut.files      org.pnut.files
+org.pnut.reminders  org.pnut.reminders

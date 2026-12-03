@@ -289,6 +289,10 @@ UI_FONTS  += mono_bold_15:IBMPlexMono-Bold:15:sums \
 .PHONY: ui-assets
 ui-assets: $(UIGEN)/.stamp
 
+# An alarm ringing's time (Clock-Ringing)
+
+UI_FONTS  += mono_bold_58:IBMPlexMono-Bold:58:digits
+
 # The list of fonts and of the theme's files, rewritten only when it
 # changes: a font added or resized, an icon removed, makes them again
 
@@ -354,8 +358,11 @@ I18N_DOMAINS := pnut-ui:src/ui \
                 org.pnut.messages:src/apps/messages,src/data/messages.c \
                 org.pnut.phone:src/apps/phone,src/data/contacts_notify.c \
                 org.pnut.calendar:src/apps/calendar \
-                org.pnut.clock:src/apps/clock,src/system/alarms_post.c
+                org.pnut.clock:src/apps/clock,src/system/alarms_post.c \
+                org.pnut.notes:src/apps/notes \
+                org.pnut.files:src/apps/files
 I18N_DOMAINS += pnut:src/lib/daynames.c
+I18N_DOMAINS += org.pnut.reminders:src/apps/reminders
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs
 

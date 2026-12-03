@@ -48,9 +48,14 @@ static int remstore_write(FAR struct remstore_s *s)
   return ret;
 }
 
+/* Whether a reminder is done, in the list *arg points to (0: any) */
+
 static bool remstore_is_done(FAR const void *item, FAR void *arg)
 {
-  return ((FAR const pnut_reminder_t *)item)->completed != 0;
+  FAR const pnut_reminder_t *r = item;
+  uint32_t list = *(FAR const uint32_t *)arg;
+
+  return r->completed != 0 && (list == 0 || r->list == list);
 }
 
 /****************************************************************************
@@ -269,19 +274,27 @@ int remstore_undone(FAR struct remstore_s *s, uint64_t id)
   return remstore_save(s, &r);
 }
 
-int remstore_delete_done(FAR struct remstore_s *s)
+uint32_t remstore_count_done(FAR struct remstore_s *s, uint32_t list)
 {
+  uint32_t n = 0;
   uint32_t i;
 
   for (i = 0; i < s->j.n; i++)
     {
-      if (remstore_at(s, i)->completed != 0)
-        {
-          return journal_rewrite(&s->j, remstore_is_done, NULL);
-        }
+      n += remstore_is_done(remstore_at(s, i), &list);
     }
 
-  return OK;
+  return n;
+}
+
+int remstore_delete_done(FAR struct remstore_s *s, uint32_t list)
+{
+  if (remstore_count_done(s, list) == 0)
+    {
+      return OK;
+    }
+
+  return journal_rewrite(&s->j, remstore_is_done, &list);
 }
 
 int remstore_delete_list(FAR struct remstore_s *s, uint32_t list)
@@ -326,6 +339,15 @@ uint32_t remstore_adopt(FAR struct remstore_s *s,
       r = journal_at(&s->j, i);
       if (remlists_find(lists, r->list) == NULL)
         {
+          /* Its list's id never given again: it keeps it on the flash
+           * until written
+           */
+
+          if (r->list >= lists->next && r->list < UINT32_MAX)
+            {
+              lists->next = r->list + 1;
+            }
+
           r->list = REMLISTS_INBOX;
           moved++;
         }

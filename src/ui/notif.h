@@ -196,7 +196,9 @@ void notif_drawn(FAR struct notif_s *n, uint64_t glass);
 
 void notif_key(FAR struct notif_s *n);
 
-/* An Options menu closed: an app waiting is asked now */
+/* An Options menu closed, or a screen of layer 5 went (the SIM PIN, an
+ * alarm ringing): an app waiting is asked now
+ */
 
 void notif_options_closed(FAR struct notif_s *n);
 

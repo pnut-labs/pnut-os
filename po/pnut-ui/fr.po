@@ -442,6 +442,7 @@ msgstr "Langue"
 
 #: src/ui/text.h
 #: src/ui/tpl_choice.c
+#: src/ui/tpl_month.c
 msgid "Select"
 msgstr "Choisir"
 
@@ -820,6 +821,47 @@ msgstr "Sym+W A S D déplace · Sym+E fini"
 #: src/ui/text.h
 msgid "Full: 32 KB at most"
 msgstr "Plein : 32 Ko au plus"
+
+#: src/ui/text.h
+msgid "Alarm"
+msgstr "Alarme"
+
+#: src/ui/text.h
+msgid "Timer"
+msgstr "Minuteur"
+
+#: src/ui/text.h
+msgid "Snooze: any key or tap. Stop: hold Enter or the softkey, so a sleepy press doesn’t end it."
+msgstr "Répéter : n’importe quelle touche ou un appui. Arrêter : maintenez Entrée ou la touche, pour qu’un appui endormi ne l’arrête pas."
+
+#: src/ui/text.h
+msgid "Stop: hold Enter or the softkey."
+msgstr "Arrêter : maintenez Entrée ou la touche."
+
+#: src/ui/text.h
+msgid "Stop: any key or tap."
+msgstr "Arrêter : n’importe quelle touche ou un appui."
+
+#: src/ui/text.h
+msgid "Snooze"
+msgstr "Répéter"
+
+#: src/ui/text.h
+msgid "Hold"
+msgstr "Tenir"
+
+#: src/ui/text.h
+msgid "Stop"
+msgstr "Arrêter"
+
+#: src/ui/text.h
+msgid "ALL DAY"
+msgstr "JOUR ENTIER"
+
+#: src/ui/text.h
+msgctxt "day-heading"
+msgid "%s %d %s"
+msgstr "%s %d %s"
 
 #: src/ui/tpl_editor.c
 msgid "Done"

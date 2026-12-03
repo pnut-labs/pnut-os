@@ -451,6 +451,74 @@ static void test_home_chord(void **state)
   assert_int_equal(keyrepeat_release(&k), UI_ACT_NONE);
 }
 
+/* A screen that takes holds (the ringing screen): Enter and the middle
+ * softkey, held a second, are its hold; let go sooner, their press, owed.
+ * Alt and Enter stays the options, Enter in a text field confirms, and
+ * nothing holds once the screen no longer takes holds.
+ */
+
+static void test_holding(void **state)
+{
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+  struct keyrepeat_s k;
+
+  memset(&s, 0, sizeof(s));
+  memset(&k, 0, sizeof(k));
+
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_ENTER);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+
+  s.holding = true;
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_ENTER);
+  assert_int_equal(r.hold, UI_ACT_HOLD);
+  assert_false(r.repeats);
+
+  keyrepeat_press(&k, 0, &r);
+  assert_false(keyrepeat_fire(&k, KEYMAP_DELAY_MS));
+  assert_false(keyrepeat_fire(&k, KEYMAP_HOLD_MS - 1));
+  assert_true(keyrepeat_fire(&k, KEYMAP_HOLD_MS));
+  assert_int_equal(k.action, UI_ACT_HOLD);
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_NONE);
+
+  /* Let go sooner: the primary action (Enter, as ui.c gives it) */
+
+  keyrepeat_press(&k, 5000, &r);
+  assert_false(keyrepeat_fire(&k, 5200));
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_ENTER);
+
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_MIDDLE);
+  assert_int_equal(r.hold, UI_ACT_HOLD);
+  keyrepeat_press(&k, 8000, &r);
+  assert_int_equal(keyrepeat_release(&k), UI_ACT_SOFT_MIDDLE);
+
+  /* The other function keys and letters are as ever */
+
+  keymap_key(&s, KEYMAP_F1, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_LEFT);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  press(&s, 'w', false, UI_ACT_UP, true);
+
+  hold(&s, KEYMAP_ALT, true);
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_OPTIONS);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  hold(&s, KEYMAP_ALT, false);
+
+  s.typing = true;
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CONFIRM);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  s.typing = false;
+
+  s.holding = false;
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -471,6 +539,7 @@ int main(void)
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),
     cmocka_unit_test(test_alt_n),
+    cmocka_unit_test(test_holding),
   };
 
   return cmocka_run_group_tests_name("ui_keymap", tests, NULL, NULL);

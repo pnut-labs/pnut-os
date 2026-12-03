@@ -919,3 +919,23 @@ void tpl_date_value(FAR const struct tpl_date_s *d, FAR pnut_ui_day_t *out)
   out->month = d->month;
   out->day   = d->day;
 }
+
+void tpl_date_step(FAR struct tpl_date_s *d, int days, int months)
+{
+  if (months != 0)
+    {
+      date_months(d, months);
+    }
+
+  if (days != 0)
+    {
+      date_add(d, days);
+    }
+}
+
+bool tpl_date_valid(FAR const pnut_ui_day_t *day)
+{
+  return day->year >= DATE_FIRST && day->year <= DATE_LAST &&
+         day->month >= 1 && day->month <= 12 && day->day >= 1 &&
+         day->day <= describe_days_in(day->year, day->month);
+}

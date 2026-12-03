@@ -34,6 +34,7 @@
 #include "host.h"
 #include "input.h"
 #include "notif.h"
+#include "ring.h"
 #include "status.h"
 
 /****************************************************************************
@@ -44,6 +45,13 @@
 
 #define UI_DEPTH    8
 #define UI_OPTIONS  8
+
+/* Room on the stack past UI_DEPTH for the screens of layer 5 (RFC 0037):
+ * the ringing screen, and the SIM PIN under it, never refused for want of
+ * room
+ */
+
+#define UI_DEPTH_OVER  2
 
 /* Room for an app's text as drawn, every byte perhaps \xNN (app.c): the
  * short texts (titles, lines, labels, values, up to 64 bytes), four at
@@ -176,6 +184,12 @@ struct ui_config_s
   FAR const char *notifications;
   uint32_t notif_gather;
 
+  /* Time's alarms' service (pnut/alarms.proto), whose topic rings the
+   * ringing screen; NULL: none
+   */
+
+  FAR const char *alarms;
+
   /* A question over the screen (an app asked before it notifies) takes no
    * key or tap so long after it appears (0: UI_ARMED_MS)
    */
@@ -226,9 +240,16 @@ struct ui_s
   struct display_s display;
   struct ui_status_s status;
   bool status_open;
-  FAR struct screen_s *stack[UI_DEPTH];
+  FAR struct screen_s *stack[UI_DEPTH + UI_DEPTH_OVER];
   uint8_t depth;
   struct ui_options_s options;    /* Open when box is not NULL */
+
+  /* A full screen went (an alarm answered): the screen beneath takes no
+   * key or tap until the glass shows it and UI_ARMED_MS more, ms (0: no
+   * full screen went)
+   */
+
+  uint64_t armed;
 
   /* The screen refreshes one update at a time; one sent meanwhile waits,
    * and all those go in the next together: when the refresh running ends,
@@ -256,6 +277,8 @@ struct ui_s
   struct host_s host;             /* Apps' connections */
   struct notif_s notif;           /* Notifications' banner, indicator */
   bool notif_open;
+  struct ring_s ring;             /* Time's alarms, the ringing screen */
+  bool ring_open;
   bool host_open;
 
   /* An app's text as drawn: a template draws from these, one screen at a
@@ -275,7 +298,12 @@ struct ui_s
 
 /* A kind of screen: what it builds, how it takes keys and taps on its
  * blocks (true: handled; else Back and the right softkey pop it), what it
- * does when the device's state changes, what it wipes as it goes
+ * does when the device's state changes, what it wipes as it goes.  A full
+ * one is the system's own of layer 5 that takes every key (RFC 0037: the
+ * ringing screen; later a call): over every other screen, which goes
+ * beneath it, and never under one; Home and the centre's keys are its own,
+ * Enter and the middle softkey held its UI_ACT_HOLD (keymap.h); a key or
+ * a tap is not taken while it is new (ui_arm()).
  */
 
 struct screen_class_s
@@ -287,6 +315,7 @@ struct screen_class_s
   CODE void (*status)(FAR struct screen_s *s, uint8_t what);
   CODE void (*leave)(FAR struct screen_s *s);
   size_t size;                    /* Its state, zeroed */
+  bool full;
 };
 
 /* A screen on the stack */
@@ -304,6 +333,7 @@ struct screen_s
   bool typing;                    /* A field of it has the keys */
   bool line;                      /* ... a Readout's line */
   FAR void *state;                /* The class's, size bytes */
+  uint64_t armed;                 /* A full one's: no input before (ms) */
 };
 
 /****************************************************************************
@@ -361,6 +391,21 @@ void ui_pop(FAR struct ui_s *ui);
 void ui_home(FAR struct ui_s *ui);
 FAR struct screen_s *ui_top(FAR struct ui_s *ui);
 
+/* Whether the top screen is one of layer 5 (RFC 0037), the SIM PIN or a
+ * full one: a screen that comes meanwhile (an app's first, its opening)
+ * goes beneath it
+ */
+
+bool ui_over(FAR struct ui_s *ui);
+
+/* A full screen's content changed (another alarm rings): new again, no
+ * key or tap taken until the glass shows it and UI_ARMED_MS more.  As one
+ * goes, the screen beneath is new the same way (ui_s's armed): the glass
+ * still shows the full one.
+ */
+
+void ui_arm(FAR struct screen_s *s);
+
 /* A screen of the stack replaced, in its place, by a new one of a class
  * (shown if it is on top); a screen taken off wherever it is (not Home).
  * -ENOENT for a screen not on the stack.
@@ -380,7 +425,8 @@ int ui_insert(FAR struct ui_s *ui, int index,
 
 /* A screen's options, over it (Proto-Options): W and S move, E, Enter and
  * the middle softkey choose, Back, the options' keys and a tap outside
- * close them.  chosen is told the index.
+ * close them.  chosen is told the index.  None over a full screen (an
+ * alarm ringing): -EPERM.
  */
 
 int ui_options(FAR struct screen_s *s, FAR const char * const *items,

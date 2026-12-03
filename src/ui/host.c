@@ -1379,6 +1379,8 @@ static int host_template(FAR const pnut_ui_show_request_t *in)
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_EDITOR;
       case PNUT_UI_SHOW_REQUEST_READOUT_TAG:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_READOUT;
+      case PNUT_UI_SHOW_REQUEST_MONTH_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_MONTH;
 
       default:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE;

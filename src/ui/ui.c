@@ -64,7 +64,9 @@
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 
-/* A question's options take no input before: not yet drawn */
+/* A question's options, a full screen, or the screen beneath one gone,
+ * take no input before: not yet drawn
+ */
 
 #define UI_ARMED_UNDRAWN    UINT64_MAX
 
@@ -163,6 +165,14 @@ static void ui_pin_check(FAR struct ui_s *ui)
         {
           return;
         }
+    }
+
+  /* Beneath a full screen (an alarm ringing), shown once it goes */
+
+  if (ui_top(ui)->cls->full)
+    {
+      ui_insert(ui, ui->depth - 1, &g_scr_pin, NULL);
+      return;
     }
 
   ui_push(ui, &g_scr_pin, NULL);
@@ -429,6 +439,30 @@ static void ui_key_event(FAR lv_event_t *e)
       action = UI_ACT_OPEN;
     }
 
+  /* A full screen (an alarm ringing) takes every key, Home and the
+   * centre's too, once it is no longer new
+   */
+
+  if (s->cls->full)
+    {
+      if (ui_ms() >= s->armed && s->cls->key != NULL)
+        {
+          s->cls->key(s, action, action == UI_ACT_CHAR ? key : 0);
+        }
+
+      ui_place(s->ui);
+      return;
+    }
+
+  /* A full screen just went: the glass still shows it, the key was meant
+   * for it (another sleepy press after the snooze)
+   */
+
+  if (ui_ms() < s->ui->armed)
+    {
+      return;
+    }
+
   if (action == UI_ACT_HOME)
     {
       ui_home(s->ui);             /* Never the screen's, nor the app's */
@@ -481,6 +515,15 @@ static void ui_block_event(FAR lv_event_t *e)
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint16_t id = (uint16_t)(uintptr_t)lv_event_get_param(e);
 
+  /* A full screen just went: the tap was meant for it, the glass still
+   * shows it
+   */
+
+  if (s == ui_top(s->ui) && !s->cls->full && ui_ms() < s->ui->armed)
+    {
+      return;
+    }
+
   /* While the options are open a tap is theirs, or closes them */
 
   if (s == ui_top(s->ui) && ui_options_open(s->ui))
@@ -503,6 +546,11 @@ static void ui_block_event(FAR lv_event_t *e)
       return;
     }
 
+  if (s == ui_top(s->ui) && s->cls->full && ui_ms() < s->armed)
+    {
+      return;                     /* New: meant for the screen beneath */
+    }
+
   if (s == ui_top(s->ui) && s->cls->event != NULL)
     {
       s->cls->event(s, (uint16_t)(uintptr_t)lv_event_get_param(e));
@@ -516,6 +564,16 @@ static void ui_block_event(FAR lv_event_t *e)
 
 static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
 {
+  if (ui->config.input != NULL)
+    {
+      input_holding(ui->config.input, s->cls->full);
+    }
+
+  if (s->cls->full)
+    {
+      s->armed = UI_ARMED_UNDRAWN;
+    }
+
   ui_header_update(ui, s);
   lv_group_focus_obj(s->root);
   lv_screen_load(s->root);
@@ -585,6 +643,18 @@ static void ui_drawn(FAR void *arg, bool full, bool sent)
                                    ui->config.armed : UI_ARMED_MS);
     }
 
+  if (s != NULL && s->cls->full && s->armed == UI_ARMED_UNDRAWN)
+    {
+      s->armed = glass + (ui->config.armed != 0 ? ui->config.armed :
+                                                  UI_ARMED_MS);
+    }
+
+  if (ui->armed == UI_ARMED_UNDRAWN)
+    {
+      ui->armed = glass + (ui->config.armed != 0 ? ui->config.armed :
+                                                   UI_ARMED_MS);
+    }
+
   if (ui->notif_open && s != NULL && s->header != NULL)
     {
       notif_drawn(&ui->notif, glass);
@@ -635,6 +705,11 @@ static int ui_show(FAR struct ui_s *ui,
 
   ret = ui_push(ui, &g_scr_home, NULL);
   ui_pin_check(ui);
+  if (ui->ring_open)
+    {
+      ring_check(&ui->ring);      /* An alarm rang before the screen */
+    }
+
   return ret;
 }
 
@@ -932,6 +1007,19 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (ui->config.alarms != NULL)
+    {
+      ret = ring_start(&ui->ring, ui, ui->config.alarms);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING, "No alarms: %d", ret);
+        }
+      else
+        {
+          ui->ring_open = true;
+        }
+    }
+
   pnut_module_ready(module);
   if (ui->config.board == NULL)
     {
@@ -966,6 +1054,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
     {
       notif_stop(&ui->notif);
       ui->notif_open = false;
+    }
+
+  if (ui->ring_open)
+    {
+      ring_stop(&ui->ring);
+      ui->ring_open = false;
     }
 
   if (ui->retry != NULL)
@@ -1060,7 +1154,7 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
 
   ui_options_close(ui);
 
-  if (ui->depth == UI_DEPTH)
+  if (ui->depth >= (cls->full ? UI_DEPTH + UI_DEPTH_OVER : UI_DEPTH))
     {
       return -ENOSPC;
     }
@@ -1092,9 +1186,9 @@ void ui_home(FAR struct ui_s *ui)
 {
   bool away;
 
-  if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
+  if (ui_over(ui))
     {
-      return;
+      return;                     /* The SIM PIN, an alarm ringing */
     }
 
   /* Home from any screen above it is a full refresh (the owner, L1), told
@@ -1125,14 +1219,25 @@ void ui_home(FAR struct ui_s *ui)
 void ui_pop(FAR struct ui_s *ui)
 {
   FAR struct screen_s *below;
+  bool over;
 
   if (ui->depth <= 1)
     {
       return;
     }
 
+  /* A full one going: the screen beneath takes nothing until the glass
+   * shows it (ui_drawn)
+   */
+
+  if (ui_top(ui)->cls->full)
+    {
+      ui->armed = UI_ARMED_UNDRAWN;
+    }
+
   /* The one below on screen first: the top one is deleted after */
 
+  over  = ui_over(ui);
   ui_options_close(ui);
   below = ui->stack[ui->depth - 2];
   ui_load(ui, below);
@@ -1149,11 +1254,32 @@ void ui_pop(FAR struct ui_s *ui)
     }
 
   host_top(&ui->host);            /* The open app on top again (R36) */
+
+  /* Layer 5 gone (the SIM PIN, an alarm ringing): a question that waited
+   * for it is asked now
+   */
+
+  if (over && !ui_over(ui) && ui->notif_open)
+    {
+      notif_options_closed(&ui->notif);
+    }
 }
 
 FAR struct screen_s *ui_top(FAR struct ui_s *ui)
 {
   return ui->depth > 0 ? ui->stack[ui->depth - 1] : NULL;
+}
+
+bool ui_over(FAR struct ui_s *ui)
+{
+  FAR struct screen_s *s = ui_top(ui);
+
+  return s != NULL && (s->cls == &g_scr_pin || s->cls->full);
+}
+
+void ui_arm(FAR struct screen_s *s)
+{
+  s->armed = UI_ARMED_UNDRAWN;
 }
 
 int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
@@ -1214,7 +1340,7 @@ int ui_insert(FAR struct ui_s *ui, int index,
       return ui_push(ui, cls, arg);
     }
 
-  if (ui->depth == UI_DEPTH)
+  if (ui->depth >= UI_DEPTH + UI_DEPTH_OVER)
     {
       return -ENOSPC;
     }
@@ -1328,6 +1454,15 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
   if (count == 0 || count > UI_OPTIONS)
     {
       return -EINVAL;
+    }
+
+  /* Never over a full screen (an alarm ringing): its keys and taps are
+   * its own
+   */
+
+  if (s->cls->full)
+    {
+      return -EPERM;
     }
 
   ui_options_close(s->ui);
