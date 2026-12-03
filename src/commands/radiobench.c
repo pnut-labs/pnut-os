@@ -588,12 +588,14 @@ static int bench_play(FAR const char *url, int seconds)
         }
     }
 
+  /* The heap while play's thread still runs, its stack counted */
+
+  mi = mallinfo();
   b->stop = true;
   pnut_http_cancel(&b->http);
   pthread_join(b->thread, NULL);
   g_cancel = NULL;
 
-  mi = mallinfo();
   s = b->stats;
   elapsed = bench_now() - b->start_us;
   if (s.bytes == 0 && (s.error < 0 || g_interrupted))
