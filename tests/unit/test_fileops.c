@@ -436,6 +436,87 @@ static void test_fileops_jobs(void **state)
 }
 
 /****************************************************************************
+ * Name: test_fileops_text
+ *
+ * Description:
+ *   A text file is known by its name's end, letters' case aside, after a
+ *   name; read whole up to the buffer's size less its NUL, a byte more
+ *   refused, a folder too; its line ends made "\n"; read on the worker.
+ ****************************************************************************/
+
+static void text_done(FAR struct files_text_s *t, int ret, FAR void *arg)
+{
+  FAR struct pnut_loop_s *loop = arg;
+
+  assert_int_equal(ret, 0);
+  pnut_loop_stop(loop, 0);
+}
+
+static void test_fileops_text(void **state)
+{
+  static char buf[FILES_TEXT_MAX + 1];
+  static char big[FILES_TEXT_MAX + 2];
+  FAR struct pnut_loop_s *loop;
+  struct files_text_s t;
+  char path[FILES_PATH_MAX];
+  size_t len;
+
+  assert_true(files_is_text("notes.txt"));
+  assert_true(files_is_text("README.TXT"));
+  assert_true(files_is_text("Trip.md"));
+  assert_true(files_is_text("data.Csv"));
+  assert_true(files_is_text("boot.log"));
+  assert_false(files_is_text(".txt"));
+  assert_false(files_is_text("zakopane.gpx"));
+  assert_false(files_is_text("md"));
+  assert_false(files_is_text("notes.txt.gz"));
+
+  put("Trip.md", "# Trip\r\nDay one\r\n");
+  path_of(path, sizeof(path), "Trip.md");
+  assert_int_equal(files_read_text(path, buf, sizeof(buf), &len), 0);
+  assert_int_equal(len, 17);
+  assert_string_equal(buf, "# Trip\r\nDay one\r\n");
+
+  memset(big, 'x', FILES_TEXT_MAX);
+  put("full.txt", big);
+  path_of(path, sizeof(path), "full.txt");
+  assert_int_equal(files_read_text(path, buf, sizeof(buf), &len), 0);
+  assert_int_equal(len, FILES_TEXT_MAX);
+  assert_int_equal(strlen(buf), FILES_TEXT_MAX);
+
+  big[FILES_TEXT_MAX] = 'x';
+  put("over.txt", big);
+  path_of(path, sizeof(path), "over.txt");
+  assert_int_equal(files_read_text(path, buf, sizeof(buf), &len), -EFBIG);
+  assert_int_equal(len, 0);
+
+  folder("dir.txt");
+  path_of(path, sizeof(path), "dir.txt");
+  assert_int_equal(files_read_text(path, buf, sizeof(buf), &len),
+                   -EISDIR);
+  path_of(path, sizeof(path), "gone.txt");
+  assert_int_equal(files_read_text(path, buf, sizeof(buf), &len),
+                   -ENOENT);
+
+  strcpy(buf, "a\r\nb\rc\n\r\r\nd\r");
+  assert_int_equal(files_text_lines(buf, strlen(buf)), 10);
+  assert_string_equal(buf, "a\nb\nc\n\n\nd\n");
+
+  memset(&t, 0, sizeof(t));
+  assert_int_equal(pnut_loop_create(NULL, &loop), 0);
+  path_of(path, sizeof(path), "Trip.md");
+  assert_int_equal(files_start_read_text(loop, &t, path, buf, sizeof(buf),
+                                         text_done, loop), 0);
+  assert_true(t.busy);
+  assert_int_equal(files_start_read_text(loop, &t, path, buf, sizeof(buf),
+                                         text_done, loop), -EBUSY);
+  assert_int_equal(pnut_loop_run(loop), 0);
+  pnut_loop_destroy(loop);
+  assert_false(t.busy);
+  assert_int_equal(t.len, 17);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -451,6 +532,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fileops_remove_fails, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_fileops_jobs, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fileops_text, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("fileops", tests, NULL, NULL);

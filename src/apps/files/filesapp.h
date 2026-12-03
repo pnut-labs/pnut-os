@@ -26,6 +26,7 @@
 #include "pnut/time.topics.h"
 #include "pnut/ui.pnut.h"
 
+#include "edtext.h"
 #include "filelist.h"
 #include "fileops.h"
 
@@ -53,6 +54,7 @@
 #define FILESAPP_DETAILS 3        /* A name's Details */
 #define FILESAPP_RENAME  4        /* Rename's Form */
 #define FILESAPP_SHEET   5        /* A Confirm or a Busy over one */
+#define FILESAPP_TEXT    6        /* A text file read (choice 2B) */
 
 /* Options' ids (F3: Rename R, Details I, Delete X); a Confirm that only
  * says something
@@ -176,10 +178,22 @@ struct filesapp_s
   uint32_t asking;
   bool relist_after;
 
+  /* A text file opened (the subject, choice 2B): read whole on the
+   * worker (text_wanted: still to show, not once another name or folder
+   * is chosen), then shown in the Editor's read-only mode, its text kept
+   * while it is (Shown shows it again)
+   */
+
+  struct files_text_s text_job;
+  bool text_wanted;
+  struct edtext_s ed;
+  size_t text_len;
+
   struct files_op_s op;
   struct files_s list;
   pnut_ui_show_request_t show;
   pnut_ui_rows_request_t rows;
+  char text[FILES_TEXT_MAX + 1];
 };
 
 /****************************************************************************
@@ -197,7 +211,8 @@ void filesapp_init(FAR struct filesapp_s *d, FAR const char *root);
  * the volumes (F1); the folder listed (F2), or Empty for what it shows
  * (no card, can't read, can't open, empty); Busy while it is read;
  * Details of the subject; Rename's Form; a Confirm sheet; Busy's sheet
- * while a folder is deleted
+ * while a folder is deleted; the subject, a text file, in the Editor's
+ * read-only mode (its Show names the text's size: d->text_len)
  */
 
 void filesapp_build_volumes(FAR struct filesapp_s *d);
@@ -210,6 +225,7 @@ void filesapp_build_confirm(FAR struct filesapp_s *d, uint32_t option,
                             FAR const char *detail,
                             FAR const char *confirm);
 void filesapp_build_deleting(FAR struct filesapp_s *d);
+void filesapp_build_text(FAR struct filesapp_s *d);
 
 /* A listed name's row; the index of the name a row's id names, or -1
  * (also while the app goes to another folder: a row of the one left)

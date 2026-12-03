@@ -10,6 +10,7 @@ templates = [
   "ui_template_confirm",
   "ui_template_empty",
   "ui_template_busy",
+  "ui_template_editor",
 ]
 
 # Notification channels (RFC 0020): the level each starts at, which the

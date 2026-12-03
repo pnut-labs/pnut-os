@@ -55,7 +55,7 @@ int main(int argc, FAR char *argv[])
   pnut_loop_defaults(&config);
   config.name      = FILESAPP_ID;
   config.workers   = 1;
-  config.jobs      = 2;
+  config.jobs      = 3;           /* A listing, a change, a text file */
   config.stacksize = CONFIG_PNUT_APP_FILES_WORKER_STACKSIZE;
 
   ret = pnut_loop_create(&config, &loop);

@@ -10,7 +10,7 @@
  * never replaces a name, and a delete of a folder walked without
  * recursion: a folder's files go as it is read, then the first folder
  * found in it is entered; a folder found empty goes, and its parent is
- * read again.
+ * read again.  Also a text file read whole, for the Editor.
  */
 
 /****************************************************************************
@@ -19,8 +19,10 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -213,6 +215,23 @@ static int files_op_submit(FAR struct pnut_loop_s *loop,
   return ret;
 }
 
+/* A text file read on the worker */
+
+static void files_text_run(FAR void *arg)
+{
+  FAR struct files_text_s *t = arg;
+
+  t->ret = files_read_text(t->path, t->buf, t->size, &t->len);
+}
+
+static void files_text_done(FAR struct pnut_loop_s *loop, FAR void *arg)
+{
+  FAR struct files_text_s *t = arg;
+
+  t->busy = false;
+  t->done(t, t->ret, t->arg);
+}
+
 /* The path a name is renamed to: in from's folder */
 
 static int files_target(FAR struct files_op_s *o, FAR const char *from,
@@ -261,6 +280,118 @@ bool files_name_ok(FAR const char *name)
     }
 
   return true;
+}
+
+bool files_is_text(FAR const char *name)
+{
+  static FAR const char * const exts[] =
+  {
+    FILES_TEXT_EXTS
+  };
+
+  size_t len = strlen(name);
+  size_t n;
+  size_t i;
+
+  for (i = 0; i < sizeof(exts) / sizeof(exts[0]); i++)
+    {
+      n = strlen(exts[i]);
+      if (len > n && strcasecmp(name + len - n, exts[i]) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+int files_read_text(FAR const char *path, FAR char *buf, size_t size,
+                    FAR size_t *len)
+{
+  struct stat st;
+  size_t got = 0;
+  ssize_t n;
+  char more;
+  int ret = OK;
+  int fd;
+
+  *len = 0;
+  fd = open(path, O_RDONLY);
+  if (fd < 0)
+    {
+      return -errno;
+    }
+
+  if (fstat(fd, &st) < 0)
+    {
+      ret = -errno;
+    }
+  else if (!S_ISREG(st.st_mode))
+    {
+      ret = -EISDIR;
+    }
+  else if ((uint64_t)st.st_size >= size)
+    {
+      ret = -EFBIG;
+    }
+
+  /* Read to its end, which may have come nearer or gone further since:
+   * with the buffer full, one byte more says it grew past it
+   */
+
+  while (ret == OK)
+    {
+      n = got < size - 1 ? read(fd, buf + got, size - 1 - got) :
+                           read(fd, &more, 1);
+      if (n < 0 && errno == EINTR)
+        {
+          continue;
+        }
+
+      if (n < 0)
+        {
+          ret = -errno;
+        }
+      else if (n == 0)
+        {
+          break;
+        }
+      else if (got == size - 1)
+        {
+          ret = -EFBIG;
+        }
+      else
+        {
+          got += n;
+        }
+    }
+
+  close(fd);
+  buf[ret == OK ? got : 0] = '\0';
+  *len = ret == OK ? got : 0;
+  return ret;
+}
+
+size_t files_text_lines(FAR char *text, size_t len)
+{
+  size_t out = 0;
+  size_t i;
+
+  for (i = 0; i < len; i++)
+    {
+      if (text[i] == '\r')
+        {
+          text[out++] = '\n';
+          i += i + 1 < len && text[i + 1] == '\n';
+        }
+      else
+        {
+          text[out++] = text[i];
+        }
+    }
+
+  text[out] = '\0';
+  return out;
 }
 
 int files_rename(FAR struct files_op_s *o, FAR const char *from,
@@ -373,4 +504,37 @@ int files_start_remove(FAR struct pnut_loop_s *loop,
   strlcpy(o->path, path, sizeof(o->path));
   o->cancel = false;
   return files_op_submit(loop, o, FILES_REMOVE, done, arg);
+}
+
+int files_start_read_text(FAR struct pnut_loop_s *loop,
+                          FAR struct files_text_s *t, FAR const char *path,
+                          FAR char *buf, size_t size,
+                          files_text_done_t done, FAR void *arg)
+{
+  int ret;
+
+  if (t->busy)
+    {
+      return -EBUSY;
+    }
+
+  if (strlen(path) >= sizeof(t->path))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  strlcpy(t->path, path, sizeof(t->path));
+  t->buf  = buf;
+  t->size = size;
+  t->len  = 0;
+  t->ret  = OK;
+  t->done = done;
+  t->arg  = arg;
+  ret = pnut_job_submit(loop, files_text_run, files_text_done, t);
+  if (ret == OK)
+    {
+      t->busy = true;
+    }
+
+  return ret;
 }

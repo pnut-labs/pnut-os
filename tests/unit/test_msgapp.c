@@ -80,6 +80,19 @@ static pnut_ui_resume_request_t g_resume;
 static int g_resumes;
 static int g_leaves;
 
+/* The Editor's text written down after its Show (Text) */
+
+static char g_down[1531];
+static size_t g_down_len;
+static uint32_t g_down_size;
+static int g_editors;                     /* Editors shown */
+
+/* The Editor's Text answered at a step (true: the next one held) */
+
+static bool g_hold_text;
+static bool g_text_held;
+static struct pnut_request_s g_text_req;
+
 /* The fake Messages: its conversations, what the app asked */
 
 static struct pnut_messages_server_s g_msgs;
@@ -106,6 +119,11 @@ static struct pnut_request_s g_held[4];
 static pnut_messages_read_request_t g_held_in[4];
 static int g_nheld;
 
+/* Each read's after, in the order asked */
+
+static uint64_t g_afters[64];
+static int g_nreads;
+
 /* A message arrived: each conversation's tenth, the owner's to read */
 
 static bool g_arrived;
@@ -113,6 +131,10 @@ static bool g_arrived;
 /* Each message's text long: 150 letters of two bytes each */
 
 static bool g_long;
+
+/* One message's text longer than a bubble holds (0: none) */
+
+static uint64_t g_longer;
 
 /* Each conversation's messages before one arrived (nine, or up to 98); a
  * message deleted, no longer read (0: none)
@@ -189,9 +211,49 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
       strlcpy(g_detail, in->content.confirm.detail, sizeof(g_detail));
     }
 
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_EDITOR_TAG)
+    {
+      g_editors++;
+      g_down_len  = 0;
+      g_down_size = in->content.editor.size;
+      g_down[0]   = '\0';
+    }
+
   g_show = *in;
   g_shows++;
   ui_ok(req, pnut_ui_show_reply);
+}
+
+/* A chunk of the Editor's text written down: in order, up to its size */
+
+static void ui_text(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_text_request_t *in, FAR void *arg)
+{
+  assert_int_equal(in->screen, g_show.screen);
+  assert_int_equal(in->offset, g_down_len);
+  assert_true(g_down_len + in->text.size <= g_down_size);
+  memcpy(g_down + g_down_len, in->text.bytes, in->text.size);
+  g_down_len += in->text.size;
+  g_down[g_down_len] = '\0';
+  if (g_hold_text)
+    {
+      g_hold_text = false;
+      g_text_held = true;
+      g_text_req  = *req;
+      return;
+    }
+
+  ui_ok(req, pnut_ui_text_reply);
+}
+
+/* The Text held answered */
+
+static void release_text(void)
+{
+  assert_true(g_text_held);
+  g_text_held = false;
+  ui_ok(&g_text_req, pnut_ui_text_reply);
 }
 
 static void ui_update(FAR struct pnut_ui_server_s *server,
@@ -248,7 +310,8 @@ static const struct pnut_ui_handlers_s g_ui_handlers =
   .rows    = ui_rows,
   .leave   = ui_leave,
   .resume  = ui_resume,
-  .bubbles = ui_bubbles
+  .bubbles = ui_bubbles,
+  .text    = ui_text
 };
 
 /* The fake Messages: conversations 1 to g_nconvs, the newest first, each
@@ -296,6 +359,20 @@ static void msgs_convs(FAR struct pnut_messages_server_s *server,
   pnut_messages_conversations_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
+/* The longer message's text: 700 bytes, its id first */
+
+static void longer(uint64_t id, FAR char *text)
+{
+  int n = snprintf(text, 32, "Message %lu:", (unsigned long)id);
+
+  while (n < 700)
+    {
+      n += snprintf(text + n, 701 - n, " on the mesh");
+    }
+
+  text[700] = '\0';
+}
+
 static void msgs_page(FAR const pnut_messages_read_request_t *in,
                       FAR pnut_messages_page_t *out)
 {
@@ -328,6 +405,11 @@ static void msgs_page(FAR const pnut_messages_read_request_t *in,
           m->text[300] = '\0';
         }
 
+      if (id == g_longer)
+        {
+          longer(id, m->text);
+        }
+
       m->stored = NOW - (base + g_length - id) * 60;
       m->status = m->out ? PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED :
                   id == base + g_length + 1 ?
@@ -344,6 +426,11 @@ static void msgs_read(FAR struct pnut_messages_server_s *server,
                       FAR void *arg)
 {
   pnut_messages_page_t out;
+
+  if (g_nreads < 64)
+    {
+      g_afters[g_nreads++] = in->after;
+    }
 
   if (in->conversation == g_read_fail)
     {
@@ -567,6 +654,11 @@ static int setup(void **state)
   g_nheld = 0;
   g_arrived = false;
   g_long = false;
+  g_longer = 0;
+  g_down_len = g_down_size = 0;
+  g_editors = 0;
+  g_hold_text = g_text_held = false;
+  g_nreads = 0;
   g_length = 9;
   g_gone = 0;
   return 0;
@@ -2656,6 +2748,338 @@ static void test_msgapp_changed(void **state)
 }
 
 /****************************************************************************
+ * Name: test_msgapp_whole
+ *
+ * Description:
+ *   Enter on a bubble (the owner's decision, 2026-12): its message read
+ *   again, whole, from the page that starts with it, shown in the
+ *   Editor's read-only mode, titled by the peer, its 700 bytes written
+ *   down after the Show (the bubble held 320); Shown: shown again; Back:
+ *   the thread again.  The newest bubble's: read from the newest.
+ ****************************************************************************/
+
+static char g_expect[701];
+
+static void open_1006(void)
+{
+  assert_int_equal(g_show.screen, MSGAPP_THREAD);
+  assert_true(g_show.content.conversation.bubbles[2].cut);
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1006, 0);
+}
+
+static void whole_shown(void)
+{
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  assert_string_equal(g_show.title, "+10000000010");
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_EDITOR_TAG);
+  assert_true(g_show.content.editor.read_only);
+  assert_int_equal(g_show.content.editor.size, 700);
+  longer(1006, g_expect);
+  assert_string_equal(g_down, g_expect);
+  hide();
+  show_again();
+}
+
+static void whole_back(void)
+{
+  assert_int_equal(g_shows - g_shows_hidden, 1);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  assert_string_equal(g_down, g_expect);
+  input(MSGAPP_MESSAGE, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static void open_newest(void)
+{
+  assert_int_equal(g_show.screen, MSGAPP_THREAD);
+  assert_int_equal(g_show.content.conversation.bubbles_count, 6);
+  assert_int_equal(g_leaves, 0);
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1009, 0);
+}
+
+static void test_msgapp_whole(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, open_1006 },
+    { 500, whole_shown },
+    { 600, whole_back },
+    { 700, open_newest },
+    { 900, NULL },
+  };
+
+  g_longer = 1006;
+  run(steps, 6);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  assert_string_equal(g_down, "Message 1009");
+}
+
+/****************************************************************************
+ * Name: test_msgapp_whole_window
+ *
+ * Description:
+ *   The newest bubble held while newer ones were dropped for older pages:
+ *   its message read after the last dropped, in one page.  Enter while
+ *   another read is out (the newest read again, as one arrived): read
+ *   once that is done.
+ ****************************************************************************/
+
+static void open_1034(void)
+{
+  assert_int_equal(g_nbubbles, 5);      /* The newest six dropped */
+  g_hold_reads = 1;
+  arrive_far();                         /* The newest read again: held */
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1034, 0);
+}
+
+static void release_one(void)
+{
+  assert_int_equal(g_nheld, 1);
+  assert_int_equal(g_held_in[0].after, 0);
+  release_reads();
+}
+
+static void test_msgapp_whole_window(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, older_6 },
+    { 500, older_12 },
+    { 600, older_18 },
+    { 700, older_24 },
+    { 800, older_30 },
+    { 900, open_1034 },
+    { 1000, release_one },
+    { 1300, NULL },
+  };
+
+  g_length = 40;
+  g_longer = 1034;
+  run(steps, 9);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  longer(1034, g_expect);
+  assert_string_equal(g_down, g_expect);
+  assert_int_equal(g_afters[g_nreads - 1], 1035);   /* One page */
+}
+
+/****************************************************************************
+ * Name: test_msgapp_whole_left
+ *
+ * Description:
+ *   The thread left (Back) while its message is read whole: the read's
+ *   answer dropped, nothing shown over the inbox, and a Mark read chosen
+ *   in the inbox meanwhile still done.  Enter while another read is out,
+ *   then Back: never read (the owed one forgotten).
+ ****************************************************************************/
+
+static void open_1006_held(void)
+{
+  g_hold_reads = 1;
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1006, 0);
+}
+
+static void back_held(void)
+{
+  assert_int_equal(g_nheld, 1);
+  assert_int_equal(g_held_in[0].after, 1007);     /* From the next newer */
+  back_thread();
+}
+
+static void mark_ninth(void)
+{
+  assert_int_equal(g_show.screen, MSGAPP_INBOX);
+  input(MSGAPP_INBOX, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, row_at(1),
+        MSGAPP_OPT_READ);
+}
+
+static void test_msgapp_whole_left(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, open_1006_held },
+    { 500, back_held },
+    { 550, mark_ninth },
+    { 600, release_reads },
+    { 800, NULL },
+  };
+
+  g_longer = 1006;
+  g_unread = 2;
+  run(steps, 6);
+  assert_int_equal(g_show.screen, MSGAPP_INBOX);
+  assert_int_equal(g_editors, 0);
+  assert_int_equal(g_mark.conversation, 9);
+  assert_int_equal(g_mark.upto, 909);
+}
+
+static int g_reads_owed;
+
+static void fresh_held(void)
+{
+  g_hold_reads = 1;
+  arrive_far();                         /* The newest read again: held */
+}
+
+static void owe_1006(void)
+{
+  assert_int_equal(g_nheld, 1);
+  g_reads_owed = g_nreads;
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1006, 0);
+}
+
+static void test_msgapp_whole_owed_left(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, fresh_held },
+    { 450, owe_1006 },
+    { 500, back_thread },
+    { 600, release_reads },
+    { 800, NULL },
+  };
+
+  int n = 0;
+  int i;
+
+  g_longer = 1006;
+  run(steps, 6);
+  assert_int_equal(g_show.screen, MSGAPP_INBOX);
+  assert_int_equal(g_editors, 0);
+
+  /* The newest read again: its pages after 0 (held), 1009 and 1007; the
+   * message owed (after 1007 too) never read
+   */
+
+  for (i = g_reads_owed; i < g_nreads; i++)
+    {
+      n += g_afters[i] == 1007;
+    }
+
+  assert_int_equal(n, 1);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_whole_asking
+ *
+ * Description:
+ *   Options > Remove on a bubble while a message is read whole: the
+ *   question stays, the message never shown over it.
+ ****************************************************************************/
+
+static void remove_held(void)
+{
+  assert_int_equal(g_nheld, 1);
+  remove_message();
+}
+
+static void test_msgapp_whole_asking(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, open_1006_held },
+    { 500, remove_held },
+    { 600, release_reads },
+    { 800, NULL },
+  };
+
+  g_longer = 1006;
+  run(steps, 5);
+  assert_int_equal(g_show.screen, MSGAPP_SHEET);
+  assert_int_equal(g_editors, 0);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_whole_writing
+ *
+ * Description:
+ *   The text of a message read whole still being written down: Enter on
+ *   another bubble meanwhile (after Back) reads it again once the text
+ *   is down, and shows it; Shown meanwhile shows the message again once
+ *   it is down.
+ ****************************************************************************/
+
+static void open_1006_slow(void)
+{
+  g_hold_text = true;
+  open_1006();
+}
+
+static void back_writing(void)
+{
+  assert_true(g_text_held);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  input(MSGAPP_MESSAGE, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static void open_1005(void)
+{
+  assert_int_equal(g_show.screen, MSGAPP_THREAD);
+  assert_int_equal(g_editors, 1);
+  input(MSGAPP_THREAD, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1005, 0);
+}
+
+static void release_1005(void)
+{
+  assert_int_equal(g_editors, 1);       /* Waiting for the text before */
+  release_text();
+}
+
+static void test_msgapp_whole_writing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, open_1006_slow },
+    { 500, back_writing },
+    { 600, open_1005 },
+    { 700, release_1005 },
+    { 900, NULL },
+  };
+
+  g_longer = 1006;
+  run(steps, 6);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  assert_int_equal(g_editors, 2);
+  assert_string_equal(g_down, "Message 1005");
+}
+
+static void hidden_writing(void)
+{
+  assert_true(g_text_held);
+  hide();
+  show_again();
+}
+
+static void release_shown(void)
+{
+  assert_int_equal(g_editors, 1);       /* Not while it is written */
+  release_text();
+}
+
+static void test_msgapp_whole_shown_writing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, open_1006_slow },
+    { 500, hidden_writing },
+    { 600, release_shown },
+    { 800, NULL },
+  };
+
+  g_longer = 1006;
+  run(steps, 5);
+  assert_int_equal(g_show.screen, MSGAPP_MESSAGE);
+  assert_int_equal(g_editors, 2);
+  longer(1006, g_expect);
+  assert_string_equal(g_down, g_expect);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2690,6 +3114,19 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_msgapp_remove_fresh, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_window, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_window, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_left, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_owed_left, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_asking, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_writing, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_whole_shown_writing, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_page_not_taken, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_page_busy, setup, teardown),

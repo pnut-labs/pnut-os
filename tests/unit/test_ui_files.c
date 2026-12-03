@@ -8,8 +8,9 @@
 
 /* The Files app's screens as the system UI draws them: each built by the
  * app's own code (filesapp_build_*) from a made-up card, a folder of the
- * test's listed by Files' listing, sent by a fake app, drawn, and kept as
- * tests/screens/files-*.
+ * test's listed by Files' listing, sent by a fake app (a text file's text
+ * written down after the Editor's Show, as the app's edtext.c does),
+ * drawn, and kept as tests/screens/files-*.
  */
 
 /****************************************************************************
@@ -44,13 +45,34 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_BUSY,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EDITOR
 };
 
-/* The app's state its screens are built from, made up for each test */
+/* The app's state its screens are built from, made up for each test; a
+ * text file's text written down
+ */
 
 static FAR struct filesapp_s *g_d;
 static char g_card[96];
+static struct edtext_s g_ed;
+static int g_written;
+
+/* A trip's log, as a computer wrote it: lines ended "\r\n", two pages */
+
+#define TRIP_LOG \
+  "# Tatry, 21-27 Sep\r\n" \
+  "\r\n" \
+  "Mon: Zakopane to Morskie Oko, 9 km, 3 h.\r\n" \
+  "Tue: Rysy from the Polish side, turned back at the chains, ice.\r\n" \
+  "Wed: rest day, maps and the LoRa node charged.\r\n" \
+  "Thu: Kasprowy Wierch, Czerwone Wierchy, down by Kondratowa.\r\n" \
+  "Fri: rain, the museum.\r\n" \
+  "Sat: Dolina Pi\xc4\x99" "ciu Staw\xc3\xb3" "w, 14 km.\r\n" \
+  "Sun: bus home at 06:40.\r\n" \
+  "\r\n" \
+  "Kit to fix: head torch, the tent's poles, power bank.\r\n" \
+  "Ask Ada Example for the hut's number, +10005550100.\r\n"
 
 /****************************************************************************
  * Private Functions
@@ -74,6 +96,11 @@ static void open_app(void)
 static void send(void)
 {
   app_send_show(&g_app, &g_d->show);
+}
+
+static void written(FAR struct edtext_s *ed, int status)
+{
+  g_written = status;
 }
 
 static void put(FAR const char *name, size_t size, time_t mtime)
@@ -367,12 +394,42 @@ static void img_taken(void)
   save("files-taken");
 }
 
+/* A text file read (choice 2B): its first page, then its second */
+
+static void show_text(void)
+{
+  strcpy(g_d->subject, "tatry-2026-09.log");
+  strlcpy(g_d->subject_dir, g_d->path, sizeof(g_d->subject_dir));
+  g_d->subject_kind = FILES_FILE;
+  strcpy(g_d->text, TRIP_LOG);
+  g_d->text_len = files_text_lines(g_d->text, strlen(TRIP_LOG));
+  filesapp_build_text(g_d);
+  edtext_init(&g_ed, &g_app.client, NULL, 0, written, NULL, NULL);
+  assert_int_equal(edtext_show(&g_ed, &g_d->show, g_d->text,
+                               g_d->text_len), 0);
+}
+
+static void page_on(void)
+{
+  key(' ', false);
+}
+
+static void img_text(void)
+{
+  save("files-text");
+}
+
+static void img_text_2(void)
+{
+  save("files-text-2");
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
   strcpy(g_named, FILES);
   g_manifest_name = "Files";
-  write_manifest(FILES, "files", 6, g_templates);
+  write_manifest(FILES, "files", 7, g_templates);
   snprintf(g_card, sizeof(g_card), "%s/sd0", g_dir);
   assert_int_equal(mkdir(g_card, 0700), 0);
   g_d = calloc(1, sizeof(*g_d));
@@ -484,6 +541,34 @@ static void test_files_details(void **state)
 }
 
 /****************************************************************************
+ * Name: test_files_text
+ *
+ * Description:
+ *   A text file read in the Editor (choice 2B): its name the title, its
+ *   lines (ended "\r\n" by a computer, made "\n" as the app reads it)
+ *   in pages, the page in the header; Space turns it.
+ ****************************************************************************/
+
+static void test_files_text(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_text },
+    { 900, img_text },
+    { 950, page_on },
+    { 1900, img_text_2 },
+    { 1950, NULL },
+  };
+
+  g_written = -1;
+  run(steps, 7);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_written, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -494,6 +579,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_files_volumes, setup, teardown),
     cmocka_unit_test_setup_teardown(test_files_folder, setup, teardown),
     cmocka_unit_test_setup_teardown(test_files_details, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_files_text, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_files", tests, NULL, NULL);

@@ -87,6 +87,12 @@ static pnut_ui_rows_request_t g_rows;
 static int g_nrows;
 static int g_leaves;
 
+/* The Editor's text written down after its Show (Text) */
+
+static char g_down[FILES_TEXT_MAX + 1];
+static size_t g_down_len;
+static uint32_t g_down_size;
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -120,13 +126,13 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
 {
   pnut_ui_event_t ev;
 
-  assert_int_equal(in->level, 3);
+  assert_int_equal(in->level, 4);
   assert_int_equal(pnut_ui_open_accept(server, req, &g_stream, ui_ready,
                                        ui_closed, NULL), 0);
   g_streaming = true;
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
-  ev.kind.welcome.level = 3;
+  ev.kind.welcome.level = 4;
   ev.kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
   push(&ev);
 }
@@ -160,6 +166,13 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
       g_screen = *in;
     }
 
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_EDITOR_TAG)
+    {
+      g_down_len  = 0;
+      g_down_size = in->content.editor.size;
+      g_down[0]   = '\0';
+    }
+
   g_show = *in;
   g_shows++;
   ui_ok(req, pnut_ui_show_reply);
@@ -180,6 +193,21 @@ static void ui_rows(FAR struct pnut_ui_server_s *server,
   g_rows = *in;
   g_nrows++;
   ui_ok(req, pnut_ui_rows_reply);
+}
+
+/* A chunk of the Editor's text written down: in order, up to its size */
+
+static void ui_text(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_text_request_t *in, FAR void *arg)
+{
+  assert_int_equal(in->screen, g_screen.screen);
+  assert_int_equal(in->offset, g_down_len);
+  assert_true(g_down_len + in->text.size <= g_down_size);
+  memcpy(g_down + g_down_len, in->text.bytes, in->text.size);
+  g_down_len += in->text.size;
+  g_down[g_down_len] = '\0';
+  ui_ok(req, pnut_ui_text_reply);
 }
 
 static void ui_resume(FAR struct pnut_ui_server_s *server,
@@ -205,6 +233,7 @@ static const struct pnut_ui_handlers_s g_ui_handlers =
   .rows    = ui_rows,
   .leave   = ui_leave,
   .resume  = ui_resume,
+  .text    = ui_text,
 };
 
 /* Events the fake system UI sends */
@@ -295,6 +324,20 @@ static void put(FAR const char *name, size_t size, time_t mtime)
   ts[0].tv_nsec = 0;
   ts[1] = ts[0];
   assert_int_equal(utimensat(AT_FDCWD, path, ts, 0), 0);
+}
+
+/* A text file on the card */
+
+static void put_text(FAR const char *name, FAR const char *text)
+{
+  char path[sizeof(g_card) + FILES_PATH_MAX];
+  FILE *f;
+
+  snprintf(path, sizeof(path), "%s/%s", g_card, name);
+  f = fopen(path, "w");
+  assert_non_null(f);
+  fputs(text, f);
+  fclose(f);
 }
 
 static void folder(FAR const char *name)
@@ -843,10 +886,16 @@ static void open_readme(void)
   open_row(2);
 }
 
+/* A text file: read in the Editor (choice 2B) */
+
 static void readme_details(void)
 {
+  assert_int_equal(g_screen.screen, FILESAPP_TEXT);
   assert_string_equal(g_screen.title, "README.txt");
-  assert_string_equal(item(1), "2 kB");
+  assert_int_equal(g_screen.which_content, PNUT_UI_SHOW_REQUEST_EDITOR_TAG);
+  assert_true(g_screen.content.editor.read_only);
+  assert_int_equal(g_screen.content.editor.size, 2048);
+  assert_int_equal(g_down_len, 2048);
   back();
 }
 
@@ -874,6 +923,95 @@ static void test_filesapp_details(void **state)
   assert_int_equal(g_screen.content.detail.items_count, 3);
   assert_string_equal(item(0), "Folder");
   assert_string_equal(g_screen.content.detail.items[1].label, "Modified");
+}
+
+/****************************************************************************
+ * Name: test_filesapp_text
+ *
+ * Description:
+ *   A text file opened (choice 2B: .txt, .md, .csv, .log, letters' case
+ *   aside): read whole, then shown in the Editor's read-only mode, titled
+ *   by its name, no primary action, its text written down as the card
+ *   holds it but for its lines' ends ("\r\n" made "\n"); Shown: shown
+ *   again; Back: the folder, focused on it.  One over 32 KB: its Details.
+ ****************************************************************************/
+
+#define TRIP     "# Trip\r\nDay one: Morskie Oko\r\n- [x] map\r\n"
+#define TRIP_LF  "# Trip\nDay one: Morskie Oko\n- [x] map\n"
+
+static void open_trip(void)
+{
+  assert_string_equal(row_at(4)->title, "trip.MD");
+  open_row(4);
+}
+
+static void trip_shown(void)
+{
+  assert_int_equal(g_screen.screen, FILESAPP_TEXT);
+  assert_string_equal(g_screen.title, "trip.MD");
+  assert_true(g_screen.content.editor.read_only);
+  assert_string_equal(g_screen.middle, "");
+  assert_int_equal(g_screen.options_count, 0);
+  assert_string_equal(g_down, TRIP_LF);
+  g_shows = 0;
+  g_down[0] = '\0';
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void trip_back(void)
+{
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_screen.screen, FILESAPP_TEXT);
+  assert_string_equal(g_down, TRIP_LF);
+  back();
+}
+
+static void open_big(void)
+{
+  assert_int_equal(g_screen.screen, FILESAPP_FOLDER);
+  assert_int_equal(g_screen.focus, row_at(4)->id);
+  assert_string_equal(row_at(0)->title, "big.log");
+  open_row(0);
+}
+
+static void big_details(void)
+{
+  assert_int_equal(g_screen.screen, FILESAPP_DETAILS);
+  assert_string_equal(g_screen.title, "big.log");
+  assert_string_equal(item(1), "40 kB");
+  back();
+}
+
+static void open_csv(void)
+{
+  assert_string_equal(row_at(1)->title, "data.CSV");
+  open_row(1);
+}
+
+static void test_filesapp_text(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_card },
+    { 500, open_trip },
+    { 700, trip_shown },
+    { 800, trip_back },
+    { 1000, open_big },
+    { 1200, big_details },
+    { 1400, open_csv },
+    { 1600, NULL },
+  };
+
+  put("big.log", 40000, NOW);
+  put_text("data.CSV", "when,where\n2026-09-21,Zakopane\n");
+  put_text("trip.MD", TRIP);
+  put("route.gpx", 100, NOW);
+  put_text("tatry.txt", "");
+  run(steps, 8);
+  assert_int_equal(g_screen.screen, FILESAPP_TEXT);
+  assert_string_equal(g_screen.title, "data.CSV");
+  assert_string_equal(g_down, "when,where\n2026-09-21,Zakopane\n");
 }
 
 /****************************************************************************
@@ -1660,6 +1798,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_filesapp_empty, setup, teardown),
     cmocka_unit_test_setup_teardown(test_filesapp_details, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_filesapp_text, setup, teardown),
     cmocka_unit_test_setup_teardown(test_filesapp_rename, setup, teardown),
     cmocka_unit_test_setup_teardown(test_filesapp_delete, setup, teardown),
     cmocka_unit_test_setup_teardown(test_filesapp_delete_folder, setup,

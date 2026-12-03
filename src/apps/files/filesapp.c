@@ -13,11 +13,14 @@
  * card, a card it can't read, a folder it can't open and an empty
  * folder.  Options (F3, choice 1B): Rename, Details, Delete, which asks
  * first; a folder is deleted under Busy, which Cancel stops.  Opening a
- * file shows its Details (choice 2A) until the Editor reads text.
+ * text file (.txt, .md, .csv, .log) up to 32 KB reads it in the Editor's
+ * read-only mode (choice 2B); any other file, or one that can't be read
+ * so, shows its Details.
  *
  * The card is read and changed on the loop's worker (filelist.c,
  * fileops.c): a listing, then its first page's sizes and dates; a page
- * the system UI asks for; a rename; a delete.  Names are never logged.
+ * the system UI asks for; a rename; a delete; a text file.  Names and
+ * texts are never logged.
  */
 
 /****************************************************************************
@@ -45,7 +48,7 @@
 
 #define FILESAPP_CREDIT   8
 #define FILESAPP_TIMEOUT  5000
-#define FILESAPP_LEVEL    3       /* Form: catalogue level 3 */
+#define FILESAPP_LEVEL    4       /* The Editor: catalogue level 4 */
 
 /* Its strings, English, translated in its own domain, its id (RFC 0037):
  * as Messages' (msgapp.h); in a context, as the system UI's (text.h)
@@ -361,6 +364,7 @@ static void filesapp_busy_start(FAR struct filesapp_s *d)
 
 static void filesapp_show_volumes(FAR struct filesapp_s *d)
 {
+  d->text_wanted = false;
   filesapp_busy_stop(d);
   filesapp_build_volumes(d);
   d->screen = FILESAPP_VOLUMES;
@@ -388,6 +392,7 @@ static void filesapp_open(FAR struct filesapp_s *d, FAR const char *path,
 
   strlcpy(want, path, sizeof(want));  /* path may be d->path */
   strlcpy(d->want, want, sizeof(d->want));
+  d->text_wanted = false;
   strlcpy(d->focus, focus != NULL ? focus : "", sizeof(d->focus));
   d->want_set  = true;
   d->page_owed = false;
@@ -664,6 +669,7 @@ static void filesapp_subject(FAR struct filesapp_s *d, int i)
   d->subject_kind = d->list.entries[i].kind;
   memset(&d->subject_detail, 0, sizeof(d->subject_detail));
   d->details_wanted = false;      /* Details of another, not shown */
+  d->text_wanted = false;         /* ... nor its text */
 }
 
 /* Details of the listed name at i: its size and date read first */
@@ -680,6 +686,104 @@ static void filesapp_open_details(FAR struct filesapp_s *d, int i)
     }
 
   filesapp_details(d, FILESAPP_FOR_DETAILS, (uint32_t)i, 1);
+}
+
+/* A text written down to the Editor, or not */
+
+static void filesapp_written(FAR struct edtext_s *ed, int status)
+{
+  FAR struct filesapp_s *d = ed->arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "text not written: %d",
+               status);
+    }
+}
+
+/* The subject, a text file, read in the Editor (choice 2B), its text
+ * written down after the Show
+ */
+
+static void filesapp_show_text(FAR struct filesapp_s *d)
+{
+  int ret;
+
+  filesapp_build_text(d);
+  d->screen = FILESAPP_TEXT;
+  ret = edtext_show(&d->ed, &d->show, d->text, d->text_len);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "text: %d", ret);
+    }
+}
+
+/* A text file read: shown, unless another name or folder was chosen
+ * meanwhile; one that could not be read so (over 32 KB, or gone), its
+ * Details
+ */
+
+static void filesapp_text_read(FAR struct files_text_s *t, int ret,
+                               FAR void *arg)
+{
+  FAR struct filesapp_s *d = arg;
+  int i;
+
+  if (d->leaving || !d->text_wanted)
+    {
+      return;
+    }
+
+  d->text_wanted = false;
+  if (ret == OK)
+    {
+      d->text_len = files_text_lines(d->text, t->len);
+      filesapp_show_text(d);
+      return;
+    }
+
+  if (ret != -EFBIG)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "text: %d", ret);
+    }
+
+  i = filesapp_subject_here(d) ? filesapp_find(d, d->subject) : -1;
+  if (i >= 0)
+    {
+      filesapp_open_details(d, i);
+    }
+}
+
+/* A text file opened: read whole first; not while the one before is
+ * read, or still written down to the Editor (the same buffer)
+ */
+
+static void filesapp_open_text(FAR struct filesapp_s *d, int i)
+{
+  char path[FILES_PATH_MAX];
+  int ret;
+
+  if (d->text_job.busy || d->ed.writing)
+    {
+      pnut_log(&d->module, PNUT_LOG_DEBUG, "a text is read: dropped");
+      return;
+    }
+
+  filesapp_subject(d, i);
+  strlcpy(d->focus, d->subject, sizeof(d->focus));  /* Back: there */
+  d->text_wanted = true;
+  ret = filesapp_subject_path(d, path);
+  if (ret == OK)
+    {
+      ret = files_start_read_text(d->module.loop, &d->text_job, path,
+                                  d->text, sizeof(d->text),
+                                  filesapp_text_read, d);
+    }
+
+  if (ret < 0)
+    {
+      filesapp_text_read(&d->text_job, ret, d);
+    }
 }
 
 static void filesapp_open_rename(FAR struct filesapp_s *d, uint8_t back)
@@ -919,6 +1023,7 @@ static void filesapp_back(FAR struct filesapp_s *d, uint32_t screen)
         break;
 
       case FILESAPP_DETAILS:
+      case FILESAPP_TEXT:
         filesapp_open(d, d->path, d->subject);
         break;
 
@@ -1021,9 +1126,13 @@ static void filesapp_input(FAR struct filesapp_s *d,
                 filesapp_open(d, path, NULL);
               }
           }
+        else if (files_is_text(files_name(&d->list, (uint16_t)i)))
+          {
+            filesapp_open_text(d, i);       /* Choice 2B */
+          }
         else
           {
-            filesapp_open_details(d, i);    /* Choice 2A */
+            filesapp_open_details(d, i);
           }
 
         break;
@@ -1104,6 +1213,14 @@ static void filesapp_again(FAR struct filesapp_s *d)
       case FILESAPP_RENAME:
         filesapp_build_rename(d);
         filesapp_send(d);
+        break;
+
+      case FILESAPP_TEXT:
+        if (!d->ed.writing)
+          {
+            filesapp_show_text(d);
+          }
+
         break;
 
       default:
@@ -1327,6 +1444,7 @@ void filesapp_init(FAR struct filesapp_s *d, FAR const char *root)
   strlcpy(d->root, root != NULL ? root : FILES_ROOT, sizeof(d->root));
   strlcpy(d->path, d->root, sizeof(d->path));
   pnut_tz_parse("UTC0", &d->tz);
+  edtext_init(&d->ed, &d->ui, NULL, 0, filesapp_written, NULL, d);
 }
 
 void filesapp_day(FAR struct filesapp_s *d, int64_t at, int64_t now,
@@ -1618,6 +1736,22 @@ void filesapp_build_details(FAR struct filesapp_s *d)
 
   filesapp_option(in, FILESAPP_OPT_RENAME, _("Rename"), "r");
   filesapp_option(in, FILESAPP_OPT_DELETE, _("Delete"), "x");
+}
+
+/* A text file read (choice 2B): its name the title, its text in pages,
+ * no primary action
+ */
+
+void filesapp_build_text(FAR struct filesapp_s *d)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = FILESAPP_TEXT;
+  filesapp_short(d->subject, in->title);
+  in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
+  in->content.editor.size = d->text_len;
+  in->content.editor.read_only = true;
 }
 
 void filesapp_build_rename(FAR struct filesapp_s *d)
