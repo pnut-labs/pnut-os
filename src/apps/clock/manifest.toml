@@ -1,0 +1,30 @@
+# The Clock app's manifest (RFC 0037), encoded by tools/app-manifest into
+# /etc/apps/org.pnut.clock.manifest
+
+id = "org.pnut.clock"
+icon = "clock"
+name = "Clock"
+templates = [
+  "ui_template_list",
+  "ui_template_empty",
+  "ui_template_form",
+  "ui_template_choice",
+  "ui_template_time",
+  "ui_template_confirm",
+]
+
+# Notification channels (RFC 0020), posted on by Time's program for its
+# alarms (src/system/alarms_post.c): the level each starts at, which the
+# owner can change in Settings
+
+[[channels]]
+id = "snoozed"
+name = "Snoozed alarms"
+description = "Until they ring again"
+level = "notification_level_quiet"
+
+[[channels]]
+id = "missed"
+name = "Missed alarms"
+description = "Alarms nobody stopped"
+level = "notification_level_normal"

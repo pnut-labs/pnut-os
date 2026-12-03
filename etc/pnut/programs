@@ -25,3 +25,4 @@ runtime       runtime
 org.pnut.messages   org.pnut.messages
 org.pnut.phone      org.pnut.phone
 org.pnut.calendar   org.pnut.calendar
+org.pnut.clock      org.pnut.clock

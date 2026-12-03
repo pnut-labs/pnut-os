@@ -1,0 +1,11 @@
+############################################################################
+# pnut-os/src/apps/clock/Make.defs
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+ifneq ($(CONFIG_PNUT_APP_CLOCK),)
+CONFIGURED_APPS += $(APPDIR)/external/apps/clock
+endif

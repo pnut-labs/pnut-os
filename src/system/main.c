@@ -40,6 +40,7 @@
 #include <pnut/module.h>
 
 #include "alarms.h"
+#include "alarms_post.h"
 #include "board.h"
 #include "firmware.h"
 #include "logs.h"
@@ -248,6 +249,7 @@ int main(int argc, FAR char *argv[])
   struct power_config_s pconfig;
   struct wallclock_config_s wconfig;
   struct alarms_config_s aconfig;
+  struct alarms_post_config_s oconfig;
   struct logs_config_s lconfig;
   struct notifications_config_s nconfig;
   FAR struct notifications_s *notifs;
@@ -257,6 +259,7 @@ int main(int argc, FAR char *argv[])
   FAR struct power_s *power;
   FAR struct wallclock_s *wall;
   FAR struct alarms_s *alarms;
+  FAR struct alarms_post_s *post;
   FAR struct logs_s *logs;
   FAR struct pnut_loop_s *loop;
   bool alarms_ok;
@@ -304,6 +307,13 @@ int main(int argc, FAR char *argv[])
 
   config.fds    += 2;
   config.timers += 4;
+
+  /* Their notifications' poster: its client of Notifications (its
+   * accepted end one of Notifications' own), and its timer to try again
+   */
+
+  config.fds    += 1;
+  config.timers += 2;
 
 #ifdef CONFIG_PNUT_TIME_NTP
   /* Two workers: Time's NTP question may wait half a minute for a name
@@ -394,6 +404,23 @@ int main(int argc, FAR char *argv[])
 #endif
   aconfig.zone     = system_zone;
   aconfig.clock    = wall;
+
+  /* Their notifications (Clock 5): the poster, told of each event; without
+   * room for it, the alarms go on without
+   */
+
+  post = calloc(1, sizeof(*post));
+  if (post != NULL)
+    {
+      memset(&oconfig, 0, sizeof(oconfig));
+      oconfig.notifications = "notifications";
+      oconfig.zone          = system_zone;
+      oconfig.clock         = wall;
+      alarms_post_init(post, &oconfig);
+      aconfig.event         = alarms_post_event;
+      aconfig.event_arg     = post;
+    }
+
   ret = alarms_init(alarms, &aconfig);
   if (ret < 0)
     {
@@ -488,6 +515,11 @@ int main(int argc, FAR char *argv[])
       ret = pnut_module_add(loop, &alarms->module);
     }
 
+  if (ret >= 0 && alarms_ok && post != NULL)
+    {
+      ret = pnut_module_add(loop, &post->module);
+    }
+
   if (ret >= 0)
     {
       ret = pnut_module_add(loop, &logs->module);
@@ -523,6 +555,7 @@ int main(int argc, FAR char *argv[])
   free(power);
   free(wall);
   free(alarms);
+  free(post);
   free(logs);
   free(notifs);
 

@@ -197,3 +197,18 @@ service org.pnut.calendar pnut_calapp
 #endif
    gentle_kill
 #endif
+
+#ifdef CONFIG_PNUT_APP_CLOCK
+
+/* The Clock app (RFC 0037): as Messages, started by the system UI when
+ * the owner opens its tile in Tools.  Its alarms ring without it: Time
+ * keeps them, in the system program.
+ */
+
+service org.pnut.clock pnut_clockapp
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
