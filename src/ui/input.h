@@ -94,6 +94,14 @@ struct input_s
   char layout[33];                /* The keyboard's, from Board */
   struct input_dev_s devs[INPUT_DEVICES];
   uint8_t ndevs;
+
+  /* The keys already waiting on the keyboards, read at once (input_dev.c
+   * sets it; a test may): before a held key's timer acts, so that a key
+   * let go while the loop was busy is let go first, never taken as held.
+   * NULL: none to read.
+   */
+
+  CODE void (*pending)(FAR struct input_s *in);
 };
 
 /****************************************************************************

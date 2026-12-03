@@ -24,8 +24,12 @@
  * edit takes the small line off.  Enter, the primary action and the enter
  * key submit it with the row focused (an empty line only with a row); a
  * tap on a row focuses it and submits; W and S with Find held move the
- * focus.  A live line echoes its text at most every 0.5 s, the first 0.5 s
- * after the first key.  An Update replaces all but the typed line, the
+ * focus.  Enter or the middle softkey's key (F2) held half a second
+ * submits it held (keymap.c), let go sooner as ever; with a row the app
+ * marks (hold: Dial's row of an emergency number, one key must not reach
+ * it) focused, only so, until the next edit takes the marks off.
+ * A live line echoes its text at most every 0.5 s, the first 0.5 s after
+ * the first key.  An Update replaces all but the typed line, the
  * focus kept on the row of the same id, or replaces the typed line alone.
  * Grouped, a line of digits alone is drawn in threes from its start (PH1's
  * "601 234 5"), drawn so only: echoed and submitted as typed.
@@ -490,6 +494,23 @@ static void readout_fit(FAR struct screen_s *s)
     }
 }
 
+/* Whether the app marks the row of that id: submitted only held */
+
+static bool readout_marked(FAR const pnut_ui_readout_t *r, uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < r->hold_count; i++)
+    {
+      if (r->hold[i] == id)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
 /* The parts, from the app's description, in the area: all but what the
  * typed line holds
  */
@@ -513,6 +534,12 @@ static void readout_draw(FAR struct screen_s *s,
   t->max   = r->max == 0 || r->max > READOUT_MAX ? READOUT_MAX : r->max;
   t->nkeys = r->keys_count;
   t->nrows = r->rows_count;
+  memset(t->holds, 0, sizeof(t->holds));
+  for (i = 0; i < r->rows_count; i++)
+    {
+      t->holds[i] = readout_marked(r, r->rows[i].id);
+    }
+
   memcpy(t->keys, r->keys, r->keys_count * sizeof(r->keys[0]));
   strlcpy(t->accept, r->accept[0] != '\0' ? r->accept : "0123456789",
           sizeof(t->accept));
@@ -750,12 +777,16 @@ static void readout_echo_due(FAR struct pnut_loop_s *loop,
     }
 }
 
-/* The line edited by the owner: drawn, its small line off, echoed */
+/* The line edited by the owner: drawn, its small line and the app's marks
+ * for a held Enter off (the app marks again for the line as echoed, and
+ * judges the line submitted), echoed
+ */
 
 static void readout_edited(FAR struct screen_s *s)
 {
   FAR struct tpl_readout_s *t = readout_of(s);
 
+  memset(t->holds, 0, sizeof(t->holds));
   readout_show_typed(s);
   if (!lv_obj_has_flag(t->note, LV_OBJ_FLAG_HIDDEN))
     {
@@ -869,22 +900,24 @@ static void readout_type(FAR struct screen_s *s, uint32_t ch)
     }
 }
 
-/* The line submitted, with the row focused: never empty without a row,
- * nor while the primary action is off
+/* The line submitted, with the row focused, held or not: never empty
+ * without a row, nor while the primary action is off, nor but held with a
+ * row the app marks so
  */
 
-static void readout_submit(FAR struct screen_s *s)
+static void readout_submit(FAR struct screen_s *s, bool held)
 {
   FAR struct tpl_readout_s *t = readout_of(s);
   uint32_t row = t->focus >= 0 ? t->ids[t->focus] : 0;
 
-  if (!app_primary_on(s) || (t->len == 0 && row == 0))
+  if (!app_primary_on(s) || (t->len == 0 && row == 0) ||
+      (t->focus >= 0 && t->holds[t->focus] && !held))
     {
       return;
     }
 
   t->typing = false;              /* Submitted: no echo owed */
-  app_text_row(s, row, t->typed);
+  app_text_row(s, row, t->typed, held);
 }
 
 /* Whether a Readout holds together: its rows of ids, never two alike */
@@ -975,7 +1008,11 @@ static bool readout_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       case UI_ACT_CONFIRM:
       case UI_ACT_OPEN:
       case UI_ACT_SOFT_MIDDLE:
-        readout_submit(s);
+        readout_submit(s, false);
+        return true;
+
+      case UI_ACT_CONFIRM_HELD:
+        readout_submit(s, true);
         return true;
 
       case UI_ACT_UP:
@@ -1020,7 +1057,7 @@ static void readout_event(FAR struct screen_s *s, uint16_t id)
       i = id - READOUT_KEY_ID;
       if (t->keys[i].enter)
         {
-          readout_submit(s);
+          readout_submit(s, false);
         }
       else if (readout_put(s, t->keys[i].label))
         {
@@ -1030,7 +1067,7 @@ static void readout_event(FAR struct screen_s *s, uint16_t id)
   else if (id >= READOUT_ROW_ID && id < READOUT_ROW_ID + t->fit)
     {
       readout_focus(s, id - READOUT_ROW_ID);
-      readout_submit(s);
+      readout_submit(s, false);
     }
 }
 

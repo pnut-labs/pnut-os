@@ -15,13 +15,16 @@
  *                typing, deletes as Backspace alone does; in a Readout's
  *                line, tapped clears it, held goes Home
  *   Enter        the primary action; while typing, confirms the field;
- *                apart from E on a List's row of its own action
+ *                apart from E on a List's row of its own action; in a
+ *                Readout's line, held submits it held, let go sooner as
+ *                ever (choice 2B, phone.md: an emergency number)
  *   Alt Enter    the options, while typing too
  *   Space        the next page; with Shift, the previous one
  *   Find held    W S A D steer, Q back, E the primary action, while typing
  *                too (Q leaves the field, its text kept; W S A D move an
  *                Editor's cursor)
- *   F1 F2 F3     the function keys: options, primary action, back
+ *   F1 F2 F3     the function keys: options, primary action, back; in a
+ *                Readout's line F2 held submits it held, as Enter
  *   Enter, F2    on a screen that takes holds (the ringing screen), held a
  *                second: its hold (Stop); let go sooner, as ever
  *   A letter     another, a command letter, lowercase (RFC 0037): the
@@ -107,6 +110,15 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
             out->hold = UI_ACT_HOLD;
           }
 
+        /* In a Readout's line, as Enter there (choice 2B: Enter or the
+         * middle softkey held): held, submitted held; tapped, once let go
+         */
+
+        if (s->typing && s->line)
+          {
+            out->hold = UI_ACT_CONFIRM_HELD;
+          }
+
         break;
 
       case KEYMAP_F3:
@@ -124,6 +136,15 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
         if (s->holding && !s->alt && !s->typing)
           {
             out->hold = UI_ACT_HOLD;
+          }
+
+        /* In a Readout's line: held, submitted held, whether the app asks
+         * for it or has not yet said so; tapped, as ever, once let go
+         */
+
+        if (s->typing && s->line && !s->alt)
+          {
+            out->hold = UI_ACT_CONFIRM_HELD;
           }
 
         break;

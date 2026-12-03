@@ -724,6 +724,21 @@ static void dial_text(FAR const char *t, bool live, uint32_t row)
   push(&ev);
 }
 
+/* Dial's line submitted by Enter held (choice 2B) */
+
+static void dial_held(FAR const char *t, uint32_t row)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = PHONEAPP_DIAL;
+  ev.kind.text.row = row;
+  ev.kind.text.held = true;
+  strcpy(ev.kind.text.text, t);
+  push(&ev);
+}
+
 static void text(uint32_t row, FAR const char *t)
 {
   pnut_ui_event_t ev;
@@ -1369,8 +1384,9 @@ static void test_phoneapp_dial_call(void **state)
  *   When no call can be made, the Call row says why (Telephony's topic):
  *   SIM locked, Airplane mode, No SIM, No network, Phone off; Enter does
  *   nothing.  A code ending in # waits: "Codes come later".  An emergency
- *   number is asked for whatever the state; with the modem on, its row
- *   says the state and that the call may fail (Phone-Spec, emergency 07).
+ *   number says the state and that the call may fail (Phone-Spec,
+ *   emergency 07), with the modem on; Enter tapped calls no one, and held
+ *   it is called whatever the state, at once.
  ****************************************************************************/
 
 static char g_whys[8][49];
@@ -1456,7 +1472,15 @@ static void cant_code_enter(void)
 static void cant_emergency(void)
 {
   why_seen();
+  g_rows_seen[1] = g_nupdates;
   dial_text("112", false, PHONEAPP_ROW_CALL);
+}
+
+static void cant_emergency_held(void)
+{
+  g_rows_seen[0] = g_dials;
+  g_rows_seen[1] = g_nupdates - g_rows_seen[1];
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void test_phoneapp_dial_cant(void **state)
@@ -1472,12 +1496,15 @@ static void test_phoneapp_dial_cant(void **state)
     { 800, cant_code },
     { 900, cant_code_enter },
     { 1000, cant_emergency },
-    { 1200, NULL },
+    { 1100, cant_emergency_held },
+    { 1300, NULL },
   };
+
+  int i;
 
   g_why = 0;
   strcpy(g_view, "dial");
-  run(steps, 10);
+  run(steps, 11);
   assert_string_equal(g_whys[0], "Number as typed");
   assert_string_equal(g_whys[1], "SIM locked");
   assert_string_equal(g_whys[2], "Airplane mode");
@@ -1485,11 +1512,19 @@ static void test_phoneapp_dial_cant(void **state)
   assert_string_equal(g_whys[4], "No network");
   assert_string_equal(g_whys[5], "Phone off");
   assert_string_equal(g_whys[6], "Codes come later");
+  assert_string_equal(g_whys[7], "Airplane mode, the call may fail");
   assert_string_equal(dial_readout()->rows[0].detail,
                       "Airplane mode, the call may fail");
-  assert_int_equal(g_dials, 0);
-  assert_true(g_show.sheet);              /* 112 asked for, not called */
-  assert_string_equal(g_show.content.confirm.question, "Call 112?");
+  assert_int_equal(dial_readout()->hold_count, 1);
+  assert_int_equal(dial_readout()->hold[0], PHONEAPP_ROW_CALL);
+  assert_int_equal(g_rows_seen[0], 0);    /* Enter tapped: no call, */
+  assert_int_equal(g_rows_seen[1], 1);    /* ... the line marked again */
+  assert_int_equal(g_dials, 1);           /* Held, in airplane mode */
+  assert_string_equal(g_dialed, "112");
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      assert_false(g_shows[i].sheet);     /* Never asked */
+    }
 }
 
 /****************************************************************************
@@ -1501,7 +1536,8 @@ static void test_phoneapp_dial_cant(void **state)
  *   call may fail.  No SIM as Telephony tells it: the SIM read absent, the
  *   modem still on (a try reaches the modem), then the modem going off
  *   for it, a change of the modem's alone.  Back on, a try again.  Enter
- *   still asks: Telephony, not the app, refuses.
+ *   held still calls (tapped, no one, as ever): Telephony, not the app,
+ *   refuses.
  ****************************************************************************/
 
 static void off_no_sim(void)
@@ -1558,6 +1594,12 @@ static void off_enter(void)
   dial_text("112", false, PHONEAPP_ROW_CALL);
 }
 
+static void off_held(void)
+{
+  g_rows_seen[0] = g_dials;
+  dial_held("112", PHONEAPP_ROW_CALL);
+}
+
 static void test_phoneapp_dial_emergency_off(void **state)
 {
   static const struct step_s steps[] =
@@ -1570,70 +1612,299 @@ static void test_phoneapp_dial_emergency_off(void **state)
     { 700, off_back },
     { 800, off_again },
     { 900, off_enter },
-    { 1100, NULL },
+    { 1000, off_held },
+    { 1200, NULL },
   };
+
+  int i;
 
   g_why = 0;
   strcpy(g_view, "dial");
-  run(steps, 9);
+  run(steps, 10);
   assert_string_equal(g_whys[0], "No SIM, the call may fail");
   assert_string_equal(g_whys[1], "No SIM \xc2\xb7 can\xe2\x80\x99t call");
   assert_string_equal(g_whys[2], "No SIM \xc2\xb7 can\xe2\x80\x99t call");
   assert_string_equal(g_whys[3], "Phone off \xc2\xb7 can\xe2\x80\x99t call");
   assert_string_equal(g_whys[4], "No network, the call may fail");
   assert_string_equal(g_whys[5], "No SIM \xc2\xb7 can\xe2\x80\x99t call");
-  assert_int_equal(g_dials, 0);
-  assert_true(g_show.sheet);              /* 112 asked for, not called */
-  assert_string_equal(g_show.content.confirm.question, "Call 112?");
+  assert_int_equal(g_rows_seen[0], 0);    /* Enter tapped: no call */
+  assert_int_equal(g_dials, 1);           /* Held: Telephony decides */
+  assert_string_equal(g_dialed, "112");
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      assert_false(g_shows[i].sheet);     /* Never asked */
+    }
 }
 
 /****************************************************************************
  * Name: test_phoneapp_emergency
  *
  * Description:
- *   112 and 911 (choice 2, phone.md: one key must not reach them): Enter
- *   asks first, a Confirm; Cancel calls no one; confirmed, dialled.  From
- *   Recent too.
+ *   112 and 911 typed in Dial (choice 2B, phone.md: one key must not reach
+ *   them): the Readout asks for Enter held, its hint says so.  Enter
+ *   tapped on 911 before any echo told it calls no one, and the line is
+ *   marked; Enter held on 112 calls it at once, no Confirm.  Typed on to
+ *   an ordinary number the ask is off, back to 112 on again; Enter held
+ *   on an ordinary number calls it, as Enter tapped does.
  ****************************************************************************/
 
-static void emergency_enter(void)
+static bool g_marked[3];
+static char g_hints[3][100];
+
+static void marked(int i)
 {
-  dial_text("911", false, PHONEAPP_ROW_CALL);
+  FAR const pnut_ui_readout_t *r = dial_readout();
+
+  g_marked[i] = r->hold_count == 1 && r->hold[0] == PHONEAPP_ROW_CALL;
+  strlcpy(g_hints[i], r->hint, sizeof(g_hints[i]));
 }
 
-static void emergency_cancel(void)
+static void emergency_tapped(void)
 {
+  dial_text("911", false, PHONEAPP_ROW_CALL);   /* No echo of it first */
+}
+
+static void emergency_held(void)
+{
+  marked(0);
   g_rows_seen[0] = g_dials;
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CANCELLED, 0, 0);
-  dial_text("112", false, PHONEAPP_ROW_CALL);
+  g_rows_seen[1] = g_nupdates;
+  strlcpy(g_whys[0], dial_readout()->rows[0].title, sizeof(g_whys[0]));
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
-static void emergency_confirm(void)
+static void emergency_typed_on(void)
 {
-  g_rows_seen[1] = g_dials;
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  g_rows_seen[2] = g_dials;
+  dial_text("1123", true, 0);
+}
+
+static void emergency_echo(void)
+{
+  marked(1);
+  dial_text("112", true, 0);
+}
+
+static void emergency_ordinary(void)
+{
+  marked(2);
+  dial_held("5550199", PHONEAPP_ROW_CALL);
 }
 
 static void test_phoneapp_emergency(void **state)
 {
   static const struct step_s steps[] =
   {
-    { 200, emergency_enter },
-    { 300, emergency_cancel },
-    { 400, emergency_confirm },
+    { 200, emergency_tapped },
+    { 300, emergency_held },
+    { 400, emergency_typed_on },
+    { 500, emergency_echo },
+    { 600, emergency_ordinary },
+    { 800, NULL },
+  };
+
+  int i;
+
+  strcpy(g_view, "dial");
+  run(steps, 6);
+  assert_int_equal(g_rows_seen[0], 0);    /* 911 tapped: no call */
+  assert_int_equal(g_rows_seen[1], 2);    /* Marked at once, then its
+                                           * contacts' rows */
+  assert_true(g_marked[0]);
+  assert_string_equal(g_hints[0], "Hold Enter to call.");
+  assert_string_equal(g_whys[0], "Call 911");
+  assert_int_equal(g_rows_seen[2], 1);    /* 112 held: called at once */
+  assert_false(g_marked[1]);              /* 1123: not marked */
+  assert_string_equal(g_hints[1], "Letter keys type their digit.");
+  assert_true(g_marked[2]);               /* Echoed 112: marked */
+  assert_string_equal(g_hints[2], "Hold Enter to call.");
+  assert_int_equal(g_dials, 2);           /* Held, an ordinary one */
+  assert_string_equal(g_dialed, "5550199");
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      assert_false(g_shows[i].sheet);     /* Never asked */
+    }
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_emergency_contact
+ *
+ * Description:
+ *   A contact whose number is 112 matches what is typed: Dial asks for
+ *   Enter held on its row alone; Enter tapped on that row calls no one,
+ *   held it calls 112; Enter tapped on the Call row calls what is typed,
+ *   as ever.
+ ****************************************************************************/
+
+static uint32_t g_marks[2][4];            /* The rows marked, as seen */
+static int g_nmarks[2];
+
+static void marks(int i)
+{
+  FAR const pnut_ui_readout_t *r = dial_readout();
+
+  g_nmarks[i] = r->hold_count;
+  memcpy(g_marks[i], r->hold, r->hold_count * sizeof(r->hold[0]));
+  strlcpy(g_hints[i], r->hint, sizeof(g_hints[i]));
+}
+
+static void contact_typed(void)
+{
+  dial_text("11", true, 0);
+}
+
+static void contact_tapped(void)
+{
+  marks(0);
+  g_rows_seen[0] = dial_readout()->rows_count;
+  dial_text("11", false, 1 + PHONEAPP_ROW_CONTACT);
+}
+
+static void contact_held(void)
+{
+  g_rows_seen[1] = g_dials;
+  dial_held("11", 1 + PHONEAPP_ROW_CONTACT);
+}
+
+static void contact_call_row(void)
+{
+  g_rows_seen[2] = g_dials;
+  dial_text("11", false, PHONEAPP_ROW_CALL);
+}
+
+static void test_phoneapp_emergency_contact(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, contact_typed },
+    { 300, contact_tapped },
+    { 400, contact_held },
+    { 600, contact_call_row },
+    { 800, NULL },
+  };
+
+  add_contact("Help", "Line", "112");
+  strcpy(g_view, "dial");
+  run(steps, 5);
+  assert_int_equal(g_rows_seen[0], 2);    /* Call 11, Help Line */
+  assert_int_equal(g_nmarks[0], 1);       /* Help Line's row alone */
+  assert_int_equal(g_marks[0][0], 1 + PHONEAPP_ROW_CONTACT);
+  assert_string_equal(g_hints[0], "Hold Enter to call.");
+  assert_int_equal(g_rows_seen[1], 0);    /* Tapped on it: no call */
+  assert_int_equal(g_rows_seen[2], 1);    /* Held: 112 */
+  assert_int_equal(g_dials, 2);           /* Call 11, tapped: 11 */
+  assert_string_equal(g_dialed, "11");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_emergency_typed_contact
+ *
+ * Description:
+ *   112 typed, and a contact whose ordinary number holds it (601 112
+ *   345): Dial asks for Enter held on the Call row alone; Enter tapped on
+ *   the contact's row calls that contact, never 112.
+ ****************************************************************************/
+
+static void typed_contact_typed(void)
+{
+  dial_text("112", true, 0);
+}
+
+static void typed_contact_tapped(void)
+{
+  marks(0);
+  g_rows_seen[0] = dial_readout()->rows_count;
+  dial_text("112", false, PHONEAPP_ROW_CALL);       /* No call */
+}
+
+static void typed_contact_row(void)
+{
+  g_rows_seen[1] = g_dials;
+  dial_text("112", false, 1 + PHONEAPP_ROW_CONTACT);
+}
+
+static void test_phoneapp_emergency_typed_contact(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, typed_contact_typed },
+    { 300, typed_contact_tapped },
+    { 400, typed_contact_row },
     { 600, NULL },
+  };
+
+  int i;
+
+  add_contact("Ola", "Example", "601 112 345");
+  strcpy(g_view, "dial");
+  run(steps, 4);
+  assert_int_equal(g_rows_seen[0], 2);    /* Call 112, Ola Example */
+  assert_int_equal(g_nmarks[0], 1);       /* The Call row alone */
+  assert_int_equal(g_marks[0][0], PHONEAPP_ROW_CALL);
+  assert_string_equal(g_hints[0], "Hold Enter to call.");
+  assert_int_equal(g_rows_seen[1], 0);    /* 112 tapped: no call */
+  assert_int_equal(g_dials, 1);           /* Ola's, tapped */
+  assert_string_equal(g_dialed, "601112345");
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      assert_false(g_shows[i].sheet);     /* Never asked */
+    }
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_emergency_row
+ *
+ * Description:
+ *   112 called back from Recent, which has no line to hold: asked first,
+ *   a Confirm; Cancel calls no one; confirmed, dialled.
+ ****************************************************************************/
+
+static void row_ask(void)
+{
+  input(PHONEAPP_RECENT, PNUT_UI_INPUT_ACTION_MIDDLE, 105, 0);
+}
+
+static void row_cancel(void)
+{
+  g_rows_seen[0] = g_dials;
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CANCELLED, 0, 0);
+  row_ask();
+}
+
+static void row_confirm(void)
+{
+  g_rows_seen[1] = g_dials;
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+}
+
+static void four_calls_112(void)
+{
+  four_calls();
+  add_call("112", 0, "", PNUT_CONTACTS_CALL_DIRECTION_OUT,
+           PNUT_CONTACTS_CALL_RESULT_ANSWERED, 40, NOW - 30);
+}
+
+static void test_phoneapp_emergency_row(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, row_ask },
+    { 400, row_cancel },
+    { 500, row_confirm },
+    { 700, NULL },
   };
 
   FAR const pnut_ui_show_request_t *s;
 
-  strcpy(g_view, "dial");
+  four_calls_112();
+  strcpy(g_view, "recent");
   run(steps, 4);
   assert_int_equal(g_rows_seen[0], 0);
   assert_int_equal(g_rows_seen[1], 0);
-  s = &g_shows[1];
+  s = shown(PHONEAPP_SHEET);
+  assert_non_null(s);
   assert_true(s->sheet);
-  assert_int_equal(s->screen, PHONEAPP_SHEET);
-  assert_string_equal(s->content.confirm.question, "Call 911?");
+  assert_string_equal(s->content.confirm.question, "Call 112?");
   assert_string_equal(s->content.confirm.detail,
                       "This calls the emergency services.");
   assert_string_equal(s->content.confirm.confirm, "Call");
@@ -1645,8 +1916,8 @@ static void test_phoneapp_emergency(void **state)
  * Name: test_phoneapp_emergency_left
  *
  * Description:
- *   112 asked, its Confirm left for a missed call's notification (Recent):
- *   another number is called from there.
+ *   112 asked from Recent, its Confirm left for a missed call's
+ *   notification (Recent): another number is called from there.
  ****************************************************************************/
 
 static void left_notified(void)
@@ -1671,16 +1942,17 @@ static void test_phoneapp_emergency_left(void **state)
 {
   static const struct step_s steps[] =
   {
-    { 200, emergency_enter },
-    { 300, left_notified },
-    { 500, left_call_back },
-    { 700, NULL },
+    { 300, row_ask },
+    { 400, left_notified },
+    { 600, left_call_back },
+    { 800, NULL },
   };
 
   three_contacts();
-  four_calls();
-  strcpy(g_view, "dial");
+  four_calls_112();
+  strcpy(g_view, "recent");
   run(steps, 4);
+  assert_true(shown(PHONEAPP_SHEET) != NULL);
   assert_int_equal(g_dials, 1);
   assert_string_equal(g_dialed, "+10005550101");
 }
@@ -1689,7 +1961,7 @@ static void test_phoneapp_emergency_left(void **state)
  * Name: test_phoneapp_emergency_in_call
  *
  * Description:
- *   112 confirmed while a call is under way: Telephony answers IN_CALL;
+ *   112 held while a call is under way: Telephony answers IN_CALL;
  *   that call is hung up, and 112 is dialled only once its end (ENDED on
  *   the call topic) comes; an end the topic told before, or another
  *   call's, does not count.  An ordinary number refused IN_CALL hangs
@@ -1707,12 +1979,7 @@ static void in_call_ordinary(void)
 static void in_call_112(void)
 {
   g_rows_seen[0] = g_hang_ups;
-  dial_text("112", false, PHONEAPP_ROW_CALL);
-}
-
-static void in_call_confirm(void)
-{
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void in_call_other_end(void)
@@ -1731,12 +1998,7 @@ static void no_call_any_more(void)
 {
   g_in_call = true;
   g_hang_up_fail = PNUT_TELEPHONY_ERROR_CODE_NO_CALL;
-  dial_text("112", false, PHONEAPP_ROW_CALL);
-}
-
-static void no_call_confirm(void)
-{
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void test_phoneapp_emergency_in_call(void **state)
@@ -1745,7 +2007,6 @@ static void test_phoneapp_emergency_in_call(void **state)
   {
     { 200, in_call_ordinary },
     { 300, in_call_112 },
-    { 400, in_call_confirm },
     { 600, in_call_other_end },
     { 700, in_call_ended },
     { 900, NULL },
@@ -1754,12 +2015,11 @@ static void test_phoneapp_emergency_in_call(void **state)
   static const struct step_s gone[] =
   {
     { 200, no_call_any_more },
-    { 300, no_call_confirm },
     { 600, NULL },
   };
 
   strcpy(g_view, "dial");
-  run(steps, 6);
+  run(steps, 5);
   assert_int_equal(g_rows_seen[0], 0);    /* Not for an ordinary one */
   assert_int_equal(g_rows_seen[1], 2);
   assert_int_equal(g_rows_seen[2], 2);    /* Another call's end: no */
@@ -1770,7 +2030,7 @@ static void test_phoneapp_emergency_in_call(void **state)
   g_dials = 0;
   g_hang_ups = 0;
   g_nshows = 0;
-  run(gone, 3);
+  run(gone, 2);
   assert_int_equal(g_hang_ups, 1);
   assert_int_equal(g_dials, 2);
   assert_string_equal(g_dialed, "112");
@@ -1780,21 +2040,16 @@ static void test_phoneapp_emergency_in_call(void **state)
  * Name: test_phoneapp_emergency_late
  *
  * Description:
- *   112 confirmed while a call is under way, and no end told for that
- *   call in time: 112 dialled anyway, the last time.
+ *   112 held while a call is under way, and no end told for that call
+ *   in time: 112 dialled anyway, the last time.
  ****************************************************************************/
 
 static void late_112(void)
 {
   g_in_call = true;
-  publish_call(5, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
-  dial_text("112", false, PHONEAPP_ROW_CALL);
-}
-
-static void late_confirm(void)
-{
   g_app->hang_up_ms = 300;
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  publish_call(5, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void late_waiting(void)
@@ -1807,13 +2062,12 @@ static void test_phoneapp_emergency_late(void **state)
   static const struct step_s steps[] =
   {
     { 200, late_112 },
-    { 300, late_confirm },
-    { 450, late_waiting },
-    { 900, NULL },
+    { 350, late_waiting },
+    { 800, NULL },
   };
 
   strcpy(g_view, "dial");
-  run(steps, 4);
+  run(steps, 3);
   assert_int_equal(g_rows_seen[0], 1);    /* Refused, waiting */
   assert_int_equal(g_hang_ups, 1);
   assert_int_equal(g_dials, 2);
@@ -1824,11 +2078,12 @@ static void test_phoneapp_emergency_late(void **state)
  * Name: test_phoneapp_emergency_refused
  *
  * Description:
- *   112 confirmed with no SIM, the modem off (as Telephony leaves it), and
- *   Telephony refuses it (NO_MODEM): Dial says so, "Couldn't call" and
- *   why, the number left in the line; once the line changes, it says what
- *   it says of any 112.  Refused for another reason (its commands queue
- *   full), with no state to tell: "Try again".
+ *   112 called by Enter held (Enter tapped first: no call) with no SIM,
+ *   the modem off (as Telephony leaves it), and Telephony refuses it
+ *   (NO_MODEM): Dial says so, "Couldn't call" and why, the number left in
+ *   the line; once the line changes, it says what it says of any 112.
+ *   Refused for another reason (its commands queue full), with no state
+ *   to tell: "Try again".
  ****************************************************************************/
 
 static void refused_type(void)
@@ -1841,14 +2096,14 @@ static void refused_type(void)
 static void refused_enter(void)
 {
   why_seen();
-  g_dial_fail = PNUT_TELEPHONY_ERROR_CODE_NO_MODEM;
   dial_text("112", false, PHONEAPP_ROW_CALL);
 }
 
-static void refused_confirm(void)
+static void refused_held(void)
 {
+  g_dial_fail = PNUT_TELEPHONY_ERROR_CODE_NO_MODEM;
   g_rows_seen[0] = g_nshows;
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void refused_seen(void)
@@ -1869,8 +2124,12 @@ static void refused_busy(void)
 {
   publish_info(PNUT_TELEPHONY_INFO_MODEM_ON, PNUT_TELEPHONY_INFO_SIM_READY,
                PNUT_TELEPHONY_INFO_REGISTRATION_HOME, 0);
+}
+
+static void refused_busy_held(void)
+{
   g_dial_fail = PNUT_TELEPHONY_ERROR_CODE_BUSY;
-  dial_text("911", false, PHONEAPP_ROW_CALL);
+  dial_held("911", PHONEAPP_ROW_CALL);
 }
 
 static void test_phoneapp_emergency_refused(void **state)
@@ -1879,7 +2138,7 @@ static void test_phoneapp_emergency_refused(void **state)
   {
     { 200, refused_type },
     { 300, refused_enter },
-    { 400, refused_confirm },
+    { 400, refused_held },
     { 600, refused_seen },
     { 700, refused_again },
     { 800, why_seen },
@@ -1889,7 +2148,7 @@ static void test_phoneapp_emergency_refused(void **state)
   static const struct step_s busy[] =
   {
     { 200, refused_busy },
-    { 300, refused_confirm },
+    { 300, refused_busy_held },
     { 500, NULL },
   };
 
@@ -1925,10 +2184,10 @@ static void test_phoneapp_emergency_refused(void **state)
  * Name: test_phoneapp_emergency_hang_up_refused
  *
  * Description:
- *   112 confirmed while a call is under way, and that call's hang-up
- *   refused (Telephony busy): the wait goes on, and at its end 112 is
- *   dialled anyway, the last time.  Refused again, the call still there,
- *   Dial says so; behind meanwhile, once on top again.
+ *   112 called by Enter held while a call is under way, and that call's
+ *   hang-up refused (Telephony busy): the wait goes on, and at its end 112
+ *   is dialled anyway, the last time.  Refused again, the call still
+ *   there, Dial says so; behind meanwhile, once on top again.
  ****************************************************************************/
 
 static void hung_112(void)
@@ -1936,13 +2195,12 @@ static void hung_112(void)
   g_in_call = true;
   g_hang_up_fail = PNUT_TELEPHONY_ERROR_CODE_BUSY;
   publish_call(5, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
-  dial_text("112", false, PHONEAPP_ROW_CALL);
 }
 
-static void hung_confirm(void)
+static void hung_held(void)
 {
   g_app->hang_up_ms = 300;
-  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+  dial_held("112", PHONEAPP_ROW_CALL);
 }
 
 static void hung_hidden(void)
@@ -1963,7 +2221,7 @@ static void test_phoneapp_emergency_hang_up_refused(void **state)
   static const struct step_s steps[] =
   {
     { 200, hung_112 },
-    { 300, hung_confirm },
+    { 300, hung_held },
     { 450, hung_hidden },
     { 900, hung_shown },
     { 1100, NULL },
@@ -3537,6 +3795,12 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_phoneapp_dial_emergency_off, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_emergency, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_emergency_typed_contact,
+                                    setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_emergency_contact,
+                                    setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_emergency_row, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_emergency_left, setup,
                                     teardown),

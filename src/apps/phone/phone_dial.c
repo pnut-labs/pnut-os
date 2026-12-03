@@ -21,15 +21,19 @@
  * airplane check and leaves the call to the modem; with the modem off (no
  * SIM turns it off, as do its setting and its failures) it places none,
  * so 112 cannot reach anyone without a SIM yet.  One key must not reach
- * it (choice 2, phone.md: held Enter).  Until the system UI tells a held
- * Enter from a pressed one, it is asked first, as a Confirm.  Its Call
- * row says the state it may fail in (Phone-Spec, emergency 07), or, with
- * the modem off, that it can't call.  Once confirmed, while
- * another call is under way (Telephony's IN_CALL), that call is hung up,
- * its end (ENDED on the call topic) waited for, 10 s at most, and the
- * number dialled again, once.  A call Telephony does not place is never
- * only logged: Dial comes up with the number in the line, its Call row
- * saying "Couldn't call" and why.  Numbers are never logged (RFC 0026).
+ * it (choice 2B, phone.md): on a row that would call one, the Readout
+ * asks for Enter held and its hint says so; Enter tapped there calls no
+ * one (the line then marked, if no echo had told it), Enter (or the
+ * middle softkey's key, F2) held 0.5 s calls it at once; the other rows
+ * call as ever.  From a row of Recent or a contact, with no line to
+ * hold, it is asked first, a Confirm (phoneapp_call()).  Its Call row
+ * says the state it may fail in (Phone-Spec, emergency 07), or, with the
+ * modem off, that it can't call.  Called, while another call is under
+ * way (Telephony's IN_CALL), that call is hung up, its end (ENDED on the
+ * call topic) waited for, 10 s at most, and the number dialled again,
+ * once.  A call Telephony does not place is never only logged: Dial comes
+ * up with the number in the line, its Call row saying "Couldn't call" and
+ * why.  Numbers are never logged (RFC 0026).
  */
 
 /****************************************************************************
@@ -315,10 +319,13 @@ static void dial_hang_up(FAR struct phoneapp_s *d)
            "emergency call: the call under way hung up first");
 }
 
-/* The line submitted with the row focused: what that row calls */
+/* The line submitted with the row focused: what that row calls; an
+ * emergency number only with Enter held.  Whether it was refused for want
+ * of the hold.
+ */
 
-static void dial_submit(FAR struct phoneapp_s *d, uint32_t row,
-                        FAR const char *text)
+static bool dial_submit(FAR struct phoneapp_s *d, uint32_t row,
+                        FAR const char *text, bool held)
 {
   char number[sizeof(d->dial_rows[0].number)];
   FAR const char *called = NULL;
@@ -342,20 +349,34 @@ static void dial_submit(FAR struct phoneapp_s *d, uint32_t row,
   if (called == NULL ||
       phoneapp_dialable(called, number, sizeof(number)) == 0)
     {
-      return;                     /* A row it never sent, or no digit */
+      return false;               /* A row it never sent, or no digit */
     }
 
-  /* Any number but an emergency one only when a call can be made, and
-   * no code yet: the Call row says why
+  /* An emergency number whatever the state, but only held (the system
+   * UI's mark may not have come yet, or an edit took it off)
    */
 
-  if (!phoneapp_emergency_number(number) &&
-      (phoneapp_cant_call(d) != NULL || dial_code(number)))
+  if (phoneapp_emergency_number(number))
     {
-      return;
+      if (!held)
+        {
+          return true;
+        }
+
+      phoneapp_emergency_call(d, number);
+      return false;
     }
 
-  phoneapp_call(d, number);
+  /* Any other only when a call can be made, and no code yet: the Call
+   * row says why
+   */
+
+  if (phoneapp_cant_call(d) == NULL && !dial_code(number))
+    {
+      phoneapp_call(d, number);
+    }
+
+  return false;
 }
 
 /* What the Call row says of an emergency number: its last call not
@@ -515,6 +536,19 @@ void phoneapp_dial_readout(FAR struct phoneapp_s *d,
           strlcpy(row->lead, "phone", sizeof(row->lead));
         }
     }
+
+  /* A row that would call an emergency number: Enter held for that row
+   * alone, and the hint says so (choice 2B); the others call as ever
+   */
+
+  for (i = 0; i < d->ndial_rows; i++)
+    {
+      if (phoneapp_emergency_number(d->dial_rows[i].number))
+        {
+          r->hold[r->hold_count++] = d->dial_rows[i].id;
+          strlcpy(r->hint, _("Hold Enter to call."), sizeof(r->hint));
+        }
+    }
 }
 
 void phoneapp_build_dial(FAR struct phoneapp_s *d)
@@ -598,7 +632,9 @@ void phoneapp_dial_refresh(FAR struct phoneapp_s *d)
 }
 
 /* The line: echoed as typed, its contacts asked; submitted, the row
- * focused called
+ * focused called.  An emergency number submitted with Enter tapped: the
+ * line marked again at once (no echo may have told it, or an edit took
+ * the mark off), then its contacts asked for the line as submitted.
  */
 
 void phoneapp_dial_text(FAR struct phoneapp_s *d,
@@ -614,8 +650,16 @@ void phoneapp_dial_text(FAR struct phoneapp_s *d,
 
   if (!t->live)
     {
-      dial_submit(d, t->row, t->text);
-      return;
+      if (!dial_submit(d, t->row, t->text, t->held))
+        {
+          return;                 /* Called, or nothing to call */
+        }
+
+      phoneapp_dial_refresh(d);   /* Not waiting on Contacts */
+      if (!changed)
+        {
+          return;
+        }
     }
 
   if (changed)
@@ -631,8 +675,8 @@ void phoneapp_dial_text(FAR struct phoneapp_s *d,
     }
 }
 
-/* An emergency number confirmed: dialled whatever the state, Telephony
- * deciding (it places none with the modem off)
+/* An emergency number confirmed (a row's Confirm): dialled whatever the
+ * state, Telephony deciding (it places none with the modem off)
  */
 
 void phoneapp_emergency_confirmed(FAR struct phoneapp_s *d)
@@ -643,6 +687,24 @@ void phoneapp_emergency_confirmed(FAR struct phoneapp_s *d)
     }
 
   pnut_log(&d->module, PNUT_LOG_INFO, "emergency call asked");
+  dial_emergency(d);
+}
+
+/* An emergency number called at once (Dial's Enter held), whatever the
+ * state; not while one is already on its way
+ */
+
+void phoneapp_emergency_call(FAR struct phoneapp_s *d,
+                             FAR const char *dialable)
+{
+  if (d->emergency > PHONEAPP_EMERGENCY_ASKED)
+    {
+      return;
+    }
+
+  strlcpy(d->emergency_number, dialable, sizeof(d->emergency_number));
+  d->emergency = PHONEAPP_EMERGENCY_NONE;
+  pnut_log(&d->module, PNUT_LOG_INFO, "emergency call held");
   dial_emergency(d);
 }
 

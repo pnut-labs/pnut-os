@@ -149,6 +149,10 @@ msgid "Number as typed"
 msgstr "Numéro tel que tapé"
 
 #: src/apps/phone/phone_dial.c
+msgid "Hold Enter to call."
+msgstr "Maintenez Entrée pour appeler."
+
+#: src/apps/phone/phone_dial.c
 #: src/apps/phone/phone_recent.c
 #: src/apps/phone/phoneapp.c
 msgid "Dial"

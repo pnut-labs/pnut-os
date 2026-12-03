@@ -1415,7 +1415,7 @@ void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live)
 }
 
 void app_text_row(FAR struct screen_s *s, uint32_t row,
-                  FAR const char *text)
+                  FAR const char *text, bool held)
 {
   pnut_ui_event_t ev;
 
@@ -1423,6 +1423,7 @@ void app_text_row(FAR struct screen_s *s, uint32_t row,
   ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
   ev.kind.text.screen = app_state(s)->screen;
   ev.kind.text.row    = row;
+  ev.kind.text.held   = held;
   strlcpy(ev.kind.text.text, text, sizeof(ev.kind.text.text));
   host_event(&s->ui->host, &ev);
 }

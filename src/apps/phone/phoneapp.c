@@ -977,9 +977,10 @@ void phoneapp_place(FAR struct phoneapp_s *d)
     }
 }
 
-/* A number called, from any screen: an emergency number asked first (a
- * Confirm, until a held Enter can be told apart: choice 2, phone.md); a
- * code ending in # not yet
+/* A number called from a row (Recent, a number's screen, a contact):
+ * an emergency number asked first, a Confirm, since a row has no line to
+ * hold Enter in (choice 2B, phone.md, holds Dial's; Dial's held Enter
+ * calls through phoneapp_emergency_call()); a code ending in # not yet
  */
 
 void phoneapp_call(FAR struct phoneapp_s *d, FAR const char *number)

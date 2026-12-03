@@ -89,11 +89,15 @@ enum ui_action_e
   UI_ACT_HOLD,                    /* Enter or the middle softkey held
                                    * KEYMAP_HOLD_MS, on a screen that
                                    * takes holds (an alarm's Stop) */
-  UI_ACT_ENTER                    /* Enter, outside a text field: the
+  UI_ACT_ENTER,                   /* Enter, outside a text field: the
                                    * primary action, as UI_ACT_OPEN,
                                    * which it is everywhere but on a
                                    * List's row of its own action (E
                                    * opens it, Rem-Spec) */
+  UI_ACT_CONFIRM_HELD             /* Enter or the middle softkey (F2)
+                                   * held in a Readout's line: it is
+                                   * submitted held (choice 2B, phone.md:
+                                   * an emergency number) */
 };
 
 /* The modifiers in effect, Find held, and whether a text field has the
@@ -109,7 +113,8 @@ struct keymap_state_s
   FAR const char *layout;         /* The keyboard's (Board's), or NULL */
   bool line;                      /* Typing in a Readout's line: Alt and
                                    * Backspace tapped clears it, held goes
-                                   * Home */
+                                   * Home; Enter or F2 held submits it
+                                   * held */
   bool holding;                   /* A screen takes holds: Enter and the
                                    * middle softkey held are UI_ACT_HOLD,
                                    * their press sent once let go */

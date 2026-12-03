@@ -168,15 +168,16 @@ struct phoneapp_dial_row_s
   char number[sizeof(((FAR pnut_telephony_dial_request_t *)0)->number)];
 };
 
-/* An emergency number (choice 2, phone.md): asked first, then dialled;
- * while a call is under way (IN_CALL), that call hung up and its end
- * waited for, then dialled again, once
+/* An emergency number (choice 2B, phone.md): dialled once Enter is held
+ * in Dial, or asked first from a row (a Confirm); while a call is under
+ * way (IN_CALL), that call hung up and its end waited for, then dialled
+ * again, once
  */
 
 enum phoneapp_emergency_e
 {
   PHONEAPP_EMERGENCY_NONE = 0,
-  PHONEAPP_EMERGENCY_ASKED,       /* Its Confirm open */
+  PHONEAPP_EMERGENCY_ASKED,       /* A row's Confirm open */
   PHONEAPP_EMERGENCY_DIALING,     /* Dial asked */
   PHONEAPP_EMERGENCY_HANGING_UP,  /* The call under way being ended */
   PHONEAPP_EMERGENCY_AGAIN        /* Dial asked again, the last time */
@@ -426,8 +427,8 @@ bool phoneapp_emergency_number(FAR const char *dialable);
 /* Between the app's files (phoneapp.c, phone_contacts.c, phone_edit.c,
  * phone_recent.c): sending a Show, an Update, a page of rows; the
  * header's views, on a view's first screen; a Confirm
- * or a Choice sheet; the place for the system UI to keep; a call (an
- * emergency number's asked first, phone_dial.c); dialling; going
+ * or a Choice sheet; the place for the system UI to keep; a call from a
+ * row (an emergency number's asked first, phone_dial.c); dialling; going
  * to a screen; leaving; each part's own work
  */
 
@@ -485,6 +486,8 @@ void phoneapp_dial_text(FAR struct phoneapp_s *d,
 void phoneapp_dial_match(FAR struct phoneapp_s *d);
 void phoneapp_dial_refresh(FAR struct phoneapp_s *d);
 void phoneapp_emergency_confirmed(FAR struct phoneapp_s *d);
+void phoneapp_emergency_call(FAR struct phoneapp_s *d,
+                             FAR const char *dialable);
 void phoneapp_dial_done(FAR struct phoneapp_s *d, int status,
                         FAR const pnut_error_t *err);
 void phoneapp_call_changed(FAR struct phoneapp_s *d,

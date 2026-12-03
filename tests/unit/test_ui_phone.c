@@ -248,6 +248,8 @@ static void show_dial_cant(void)
   send();
 }
 
+/* 112 typed (choice 2B): Enter held calls it, the hint says so */
+
 static void show_dial_112(void)
 {
   g_d->view = PHONEAPP_VIEW_DIAL;
@@ -255,6 +257,10 @@ static void show_dial_112(void)
   g_d->tel_info.registration = PNUT_TELEPHONY_INFO_REGISTRATION_HOME;
   strcpy(g_d->dial, "112");
   phoneapp_build_dial(g_d);
+  assert_int_equal(g_d->show.content.readout.hold_count, 1);
+  assert_int_equal(g_d->show.content.readout.hold[0], PHONEAPP_ROW_CALL);
+  assert_string_equal(g_d->show.content.readout.hint,
+                      "Hold Enter to call.");
   send();
 }
 
@@ -304,13 +310,6 @@ static void tap_title(void)
 }
 
 /* Sheets over a screen, as the app sends them */
-
-static void ask_emergency(void)
-{
-  phoneapp_build_confirm(g_d, PHONEAPP_OPT_EMERGENCY, 0, "Call 112?",
-                         "This calls the emergency services.", "Call");
-  send();
-}
 
 static void ask_delete(void)
 {
@@ -706,7 +705,8 @@ static void test_phone_dial_empty(void **state)
  *
  * Description:
  *   Dial, can't call (phone.md's missing designs): the Call row says why,
- *   "SIM locked".  112: "Emergency number", asked first (a Confirm).
+ *   "SIM locked".  112: "Emergency number", the hint "Hold Enter to
+ *   call." (choice 2B), no Confirm.
  ****************************************************************************/
 
 static void test_phone_dial_cant(void **state)
@@ -718,12 +718,11 @@ static void test_phone_dial_cant(void **state)
     { 200, show_dial_cant },
     { 900, img_dial_cant },
     { 950, show_dial_112 },
-    { 1100, ask_emergency },
     { 1900, img_emergency },
     { 1950, NULL },
   };
 
-  run(steps, 8);
+  run(steps, 7);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
 }
 

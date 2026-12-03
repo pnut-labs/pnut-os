@@ -303,12 +303,16 @@ message UiNotified {
 }
 
 // A field's text: submitted (Enter, or the middle softkey), or, for a
-// field the app marks live, echoed as it is typed, at most every 0.5 s
+// field the app marks live, echoed as it is typed, at most every 0.5 s.
+// held: a Readout's line submitted by Enter, or the middle softkey's key
+// (F2), held 0.5 s (UiReadout's hold), whether or not the app asked for
+// it.
 message UiText {
   uint32 screen = 1;
   string text = 2 [(nanopb).max_size = 481];
   bool live = 3;                  // Echoed, not submitted
   uint32 row = 4;                 // A Form's text row; 0: the composer
+  bool held = 5;                  // Submitted by Enter or F2 held
 }
 
 // An Editor's text sent up, kept for ReadText under this serial (never 0,
@@ -589,6 +593,17 @@ message UiReadoutKey {
 // focused (0: the first).  group: while the line holds digits alone, it
 // is drawn in threes from its start (PH1's "601 234 5"; Phone-Spec,
 // numbers grouped); drawn so only, echoed and submitted as typed.
+//
+// hold: the rows one key must not submit the line with (choice 2B,
+// phone.md: a row of Dial that would call an emergency number), by id.
+// While such a row is focused, Enter or the middle softkey's key (F2)
+// submits the line only held 0.5 s, the Text marked held; either tapped,
+// a tap on the middle softkey or on the enter key, a tap on that row and
+// Find and E submit nothing.  The other rows submit as ever.  Any edit
+// takes the marks off until the app's next Show or Update of the Readout,
+// set for the line as last echoed: the app judges what is submitted,
+// never the mark alone.  Marked or not, Enter or F2 held submits the line
+// held, once; tapped, it submits it as it is let go.
 message UiReadout {
   repeated UiReadoutLine lines = 1 [(nanopb).max_count = 6];
   string typed = 2 [(nanopb).max_size = 193];
@@ -602,6 +617,7 @@ message UiReadout {
   repeated UiReadoutKey keys = 10 [(nanopb).max_count = 8];
   string tag = 11 [(nanopb).max_size = 17];
   bool group = 12;
+  repeated uint32 hold = 13 [(nanopb).max_count = 4];  // Rows' ids
 }
 
 // A view of the app's (Cat-List-View): its name, an icon of the system's
