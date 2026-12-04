@@ -11,13 +11,13 @@ config PNUT_APP_NETRADIO
 	depends on PNUT_LIB && NET_TCP && LIBC_NETDB
 	select PNUT_LIB_MP3
 	---help---
-		The Radio app's library, org.pnut.netradio, before its screens:
-		the Radio Browser directory's client, over plain HTTP (libpnut's
-		pnut/http.h), and libpnut's MP3 decoder, minimp3 (RFC 0032,
-		pnut/mp3.h), which the top-level Makefile fetches.  The
-		shell's radiobench lists and searches stations with it, and
-		measures decoding a station's stream, its samples thrown
-		away.
+		The Radio app's library, org.pnut.netradio (the app itself is
+		PNUT_APP_NETRADIO_UI): the Radio Browser directory's client,
+		over plain HTTP (libpnut's pnut/http.h), and libpnut's MP3
+		decoder, minimp3 (RFC 0032, pnut/mp3.h), which the top-level
+		Makefile fetches.  The shell's radiobench lists and searches
+		stations with it, and measures decoding a station's stream,
+		its samples thrown away.
 
 config PNUT_APP_NETRADIO_UI
 	bool "Radio, the app"
