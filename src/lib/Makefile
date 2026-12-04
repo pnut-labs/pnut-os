@@ -15,6 +15,12 @@ CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
 CSRCS += daynames.c
 
+# A client of plain HTTP, for worker threads (pnut/http.h)
+
+ifeq ($(CONFIG_NET_TCP)$(CONFIG_LIBC_NETDB),yy)
+CSRCS += http.c
+endif
+
 # The interfaces' generated code (proto/pnut), once for every program that
 # serves or calls them, which needs nanopb; the top-level Makefile
 # generates it into build/gen.  The tests' interfaces, in pnut/test/, are

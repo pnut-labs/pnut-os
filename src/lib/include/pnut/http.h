@@ -1,0 +1,200 @@
+/****************************************************************************
+ * pnut-os/src/lib/include/pnut/http.h
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+#ifndef __PNUT_OS_LIB_PNUT_HTTP_H
+#define __PNUT_OS_LIB_PNUT_HTTP_H
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#include <pnut/compiler.h>
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define PNUT_HTTP_URL_MAX     512   /* A URL, with its NUL */
+#define PNUT_HTTP_HOST_MAX    128   /* A host's name, with its NUL */
+#define PNUT_HTTP_TYPE_MAX    64    /* Content-Type, cut short */
+#define PNUT_HTTP_NAME_MAX    64    /* icy-name, cut short */
+#define PNUT_HTTP_BUFFER      1024  /* Bytes read ahead */
+#define PNUT_HTTP_REDIRECTS   3     /* Redirects followed, at most */
+#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most */
+
+/****************************************************************************
+ * Public Types
+ ****************************************************************************/
+
+/* An http:// URL, taken apart */
+
+struct pnut_http_url_s
+{
+  char host[PNUT_HTTP_HOST_MAX];  /* A name or an address; an IPv6 address
+                                   * without its brackets */
+  uint16_t port;                  /* 80 unless the URL names one */
+  FAR const char *path;           /* Into the URL: from its "/", or "" for
+                                   * none ("/" is sent) */
+};
+
+/* A client of plain HTTP (HTTP/1.0 and 1.1, and ICY, SHOUTcast's), for a
+ * worker thread or a thread of its own: each call blocks, for the
+ * timeouts given at most, and none may run on an event loop.  It GETs one
+ * URL at a time, following redirects, and reads the body as it comes:
+ * with a length, chunked, or until the server closes.  It logs nothing:
+ * its caller has what it needs to.
+ *
+ * The caller allocates it (about 3 KB: on the heap) and keeps it from
+ * pnut_http_init() to pnut_http_deinit(); the fields below the comment
+ * "The response" are the last response's, to read after pnut_http_get().
+ */
+
+struct pnut_http_s
+{
+  FAR const char *agent;          /* User-Agent, the caller's */
+  int connect_ms;                 /* Waiting to connect, per address */
+  int read_ms;                    /* Waiting for each byte, at most */
+  int fd;                         /* The connection; -1 for none */
+  int wake;                       /* An eventfd: pnut_http_cancel() */
+  volatile bool cancelled;
+
+  /* The response */
+
+  int status;                     /* 200, 404, ... */
+  bool icy;                       /* "ICY 200 OK", not "HTTP/1.x" */
+  bool chunked;                   /* Transfer-Encoding: chunked */
+  int64_t length;                 /* Content-Length; -1 when not given */
+  int bitrate;                    /* icy-br, kbps; 0 when not given */
+  int redirects;                  /* Redirects followed to get here */
+  char type[PNUT_HTTP_TYPE_MAX];  /* Content-Type, or "" */
+  char name[PNUT_HTTP_NAME_MAX];  /* icy-name, or "" */
+  char url[PNUT_HTTP_URL_MAX];    /* The URL answered, after redirects */
+
+  /* The body's reading, the library's */
+
+  int64_t left;                   /* Of the body or the chunk */
+  uint8_t state;
+  uint16_t pos;
+  uint16_t len;
+  char location[PNUT_HTTP_URL_MAX];
+  char line[PNUT_HTTP_URL_MAX + 32];
+  char buf[PNUT_HTTP_BUFFER];
+};
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: pnut_http_init
+ *
+ * Description:
+ *   Make a client.
+ *
+ * Input Parameters:
+ *   http       - The client, the caller's.
+ *   agent      - Its User-Agent, kept by the caller; nothing else about the
+ *                device or its owner is sent.
+ *   connect_ms - The time to connect to each of the host's addresses.
+ *   read_ms    - The time to wait for the server to take or give a byte.
+ *
+ * Returned Value:
+ *   Zero (OK), or a negated errno value: its eventfd could not be made.
+ *
+ ****************************************************************************/
+
+int pnut_http_init(FAR struct pnut_http_s *http, FAR const char *agent,
+                   int connect_ms, int read_ms);
+
+/* Close its connection, and free what it holds */
+
+void pnut_http_deinit(FAR struct pnut_http_s *http);
+
+/****************************************************************************
+ * Name: pnut_http_get
+ *
+ * Description:
+ *   GET a URL, closing the connection before: look its host up
+ *   (getaddrinfo(), which no cancel interrupts: NuttX's lookup gives up
+ *   after its own timeouts), connect, send the request and read the
+ *   response's status and headers, following up to PNUT_HTTP_REDIRECTS
+ *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative).
+ *   The body is read with pnut_http_read() next.
+ *
+ * Returned Value:
+ *   Zero (OK) with a response, whatever its status (http->status);
+ *   otherwise a negated errno value:
+ *     -EPROTONOSUPPORT  the URL, or a redirect, is https://
+ *     -EINVAL           not an http:// URL
+ *     -ENAMETOOLONG     a URL, its host or the request too long
+ *     -ENXIO            the host's name has no address
+ *     -ETIMEDOUT        no connection, or no byte, in time
+ *     -ECANCELED        pnut_http_cancel() was called
+ *     -EPROTO           the answer is not HTTP, or its headers too long
+ *     -EIO              the connection ended before the headers did
+ *     -ELOOP            more redirects than PNUT_HTTP_REDIRECTS
+ *   or the socket's own error (-ECONNREFUSED, -ENETUNREACH, ...).
+ *
+ ****************************************************************************/
+
+int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
+
+/****************************************************************************
+ * Name: pnut_http_read
+ *
+ * Description:
+ *   Read the body of the response pnut_http_get() got: up to len bytes,
+ *   as soon as some have come.
+ *
+ * Returned Value:
+ *   The bytes read; 0 at the body's end (its length, its last chunk, or
+ *   the server closing, for a body of neither); or a negated errno value,
+ *   as pnut_http_get()'s, and -EIO when the connection ends before its
+ *   length or its last chunk.
+ *
+ ****************************************************************************/
+
+ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
+                       size_t len);
+
+/****************************************************************************
+ * Name: pnut_http_cancel
+ *
+ * Description:
+ *   Cancel what the client does, from any thread, between pnut_http_init()
+ *   and pnut_http_deinit(): a wait for a connection or a byte returns
+ *   -ECANCELED at once, and so does every later call.  It wakes the waiter
+ *   through the client's eventfd, which every wait polls with the socket:
+ *   closing a socket another thread waits on wakes no one on NuttX, whose
+ *   files stay open while a call uses them.
+ *
+ ****************************************************************************/
+
+void pnut_http_cancel(FAR struct pnut_http_s *http);
+
+/****************************************************************************
+ * Name: pnut_http_parse_url
+ *
+ * Description:
+ *   Take an http:// URL apart: "http://host[:port][/path]", the host a
+ *   name, an IPv4 address or an IPv6 one in brackets.
+ *
+ * Returned Value:
+ *   Zero (OK), or -EPROTONOSUPPORT (https://), -EINVAL or -ENAMETOOLONG,
+ *   as pnut_http_get().
+ *
+ ****************************************************************************/
+
+int pnut_http_parse_url(FAR const char *url,
+                        FAR struct pnut_http_url_s *parts);
+
+#endif /* __PNUT_OS_LIB_PNUT_HTTP_H */
