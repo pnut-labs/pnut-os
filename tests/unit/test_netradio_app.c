@@ -949,6 +949,73 @@ static void test_app_play(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_quiet
+ *
+ * Description:
+ *   A message of the audio topic that changes nothing Playing shows (here
+ *   its uses; on the device, the stream's buffer, told once a second) is
+ *   kept, but Playing is not built again: the clock two minutes on, no
+ *   Show says so.  One whose state changed shows it, the minutes with it
+ *   (#193).
+ ****************************************************************************/
+
+static int g_quiet;
+
+static void topic_uses(void)
+{
+  pnut_audio_info_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.uses         = 3;
+  msg.stream       = g_given;
+  msg.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
+  msg.stream_kbps  = 128;
+  assert_int_equal(pnut_audio_info_publish(g_info_pub, &msg), 0);
+}
+
+static void count_quiet(void)
+{
+  FAR const pnut_ui_show_request_t *in = last_of(NETRADIO_SCR_PLAYING);
+
+  assert_string_equal(item(in, "Now"), "Playing");
+  assert_string_equal(item(in, "Played"), "0 min");
+  g_quiet = shows_of(NETRADIO_SCR_PLAYING);
+}
+
+static void see_quiet(void)
+{
+  assert_int_equal(g_app->info.uses, 3);
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_quiet);
+}
+
+static void test_app_quiet(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1500, topic_playing },
+    { 1700, count_quiet },
+    { 1800, minutes_later },
+    { 1900, topic_uses },
+    { 2100, see_quiet },
+    { 2200, topic_buffering },
+    { 2400, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_quiet + 1);
+  in = last_of(NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
+  assert_string_equal(item(in, "Played"), "2 min");
+}
+
+/****************************************************************************
  * Name: test_app_reasons
  *
  * Description:
@@ -1489,6 +1556,27 @@ static void test_app_favourites_kept(void **state)
                       "Kiwi Jazz Lounge");
 }
 
+/* Fifty favourites kept: they are full */
+
+static void full_favourites(void)
+{
+  char line[96];
+  char *body = malloc(8192);
+  int i;
+
+  assert_non_null(body);
+  strcpy(body, "pnut-radio favourites 1\n");
+  for (i = 0; i < NETRADIO_FAVOURITES; i++)
+    {
+      snprintf(line, sizeof(line), "64\tZZ\t\thttp://f%d.example/\t\t"
+               "Favourite %d\n", i, i);
+      strcat(body, line);
+    }
+
+  write_text(g_favs, body);
+  free(body);
+}
+
 static void add_first(void)
 {
   input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1,
@@ -1509,21 +1597,7 @@ static void test_app_favourites_full(void **state)
     { 1900, NULL },
   };
 
-  char line[96];
-  char *body = malloc(8192);
-  int i;
-
-  assert_non_null(body);
-  strcpy(body, "pnut-radio favourites 1\n");
-  for (i = 0; i < NETRADIO_FAVOURITES; i++)
-    {
-      snprintf(line, sizeof(line), "64\tZZ\t\thttp://f%d.example/\t\t"
-               "Favourite %d\n", i, i);
-      strcat(body, line);
-    }
-
-  write_text(g_favs, body);
-  free(body);
+  full_favourites();
   directory(2);
   answer_five(1);
   fake_server_go(g_server);
@@ -1533,6 +1607,74 @@ static void test_app_favourites_full(void **state)
   assert_true(g_show.sheet);
   assert_string_equal(g_show.content.confirm.question,
                       "Favourites are full");
+}
+
+/****************************************************************************
+ * Name: test_app_full_sheet
+ *
+ * Description:
+ *   Add on Playing with the favourites full: the sheet says so.  The
+ *   stream fails while it is up: Playing is not built under it.  Its OK:
+ *   Playing shown again as it is now, for the system UI sends no Shown
+ *   when an app's own sheet goes (#193).  A sheet closed with nothing
+ *   changed sends no Show.
+ ****************************************************************************/
+
+static int g_before;
+
+static void add_playing(void)
+{
+  g_before = shows_of(NETRADIO_SCR_PLAYING);
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 0,
+        NETRADIO_OPT_ADD);
+}
+
+static void see_sheet(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_SHEET);
+  assert_string_equal(g_show.content.confirm.question,
+                      "Favourites are full");
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_before);
+}
+
+static void sheet_ok(void)
+{
+  input(NETRADIO_SCR_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+}
+
+static void see_sheet_gone(void)
+{
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_before + 1);
+  assert_string_equal(item(last_of(NETRADIO_SCR_PLAYING), "Now"),
+                      "Can\xe2\x80\x99t play this station");
+}
+
+static void test_app_full_sheet(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 600, popular_from_favourites },
+    { 1600, open_first },
+    { 1900, topic_playing },
+    { 2100, add_playing },
+    { 2300, see_sheet },
+    { 2400, topic_ended },
+    { 2600, see_sheet },
+    { 2700, sheet_ok },
+    { 2900, see_sheet_gone },
+    { 3000, add_playing },
+    { 3200, see_sheet },
+    { 3300, sheet_ok },
+    { 3500, NULL },
+  };
+
+  full_favourites();
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_before);
 }
 
 /****************************************************************************
@@ -2042,6 +2184,7 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_app_popular, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_play, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_quiet, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_reasons, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_no_audio, setup, teardown),
@@ -2056,6 +2199,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_favourites_full, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_app_full_sheet, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_pages, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_now, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_now_resumed, setup,

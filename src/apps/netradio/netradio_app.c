@@ -1105,7 +1105,13 @@ static void app_input(FAR struct netradio_app_s *d,
 {
   if (in->screen == NETRADIO_SCR_SHEET)
     {
-      d->asking = 0;              /* Its OK, or Back: the sheet is gone */
+      /* Its OK, or Back: the sheet is gone.  Playing is shown as it is
+       * now, if the stream changed under it: the system UI sends no
+       * Shown for an app's own sheet
+       */
+
+      d->asking = 0;
+      app_changed(d);
       return;
     }
 
@@ -1301,12 +1307,26 @@ static void app_audio_state(FAR struct pnut_audio_client_s *client,
 {
 }
 
-/* The audio topic: how the stream goes */
+/* The audio topic: how the stream goes.  Each message is kept, but
+ * Playing and the lists' marks show only the stream, its state, reason,
+ * HTTP status and bitrate (and whether the handle asked for was heard
+ * of): a message that changes none of them, as Audio's once a second
+ * about the stream's buffer, builds nothing again (#193)
+ */
 
 static void app_info(FAR struct pnut_audio_info_reader_s *reader,
                      FAR const pnut_audio_info_t *msg, FAR void *arg)
 {
   FAR struct netradio_app_s *d = arg;
+  bool heard = d->heard;
+  bool same;
+
+  same = d->info_known &&
+         msg->stream == d->info.stream &&
+         msg->stream_state == d->info.stream_state &&
+         msg->stream_reason == d->info.stream_reason &&
+         msg->stream_http == d->info.stream_http &&
+         msg->stream_kbps == d->info.stream_kbps;
 
   d->info = *msg;
   d->info_known = true;
@@ -1315,7 +1335,10 @@ static void app_info(FAR struct pnut_audio_info_reader_s *reader,
       d->heard = true;
     }
 
-  app_changed(d);
+  if (!same || d->heard != heard)
+    {
+      app_changed(d);
+    }
 }
 
 /* The network topic: whether Wi-Fi carries traffic; mobile data is no
