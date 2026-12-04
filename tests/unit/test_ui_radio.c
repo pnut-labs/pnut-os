@@ -55,6 +55,7 @@ static const int g_templates[] =
 
 static FAR struct netradio_app_s *g_d;
 static int64_t g_t;
+static int g_from;                /* The app's events before a key */
 
 /****************************************************************************
  * Private Functions
@@ -106,6 +107,26 @@ static void fill_popular(void)
           "\xac FM", "", "XQ", 112, "http://zhuravl.example/");
   station(&l->st[7], "No Tags Radio", "", "", 32, "http://notags.example/");
   l->count = 8;
+  l->state = NETRADIO_LIST_LOADED;
+}
+
+/* Popular, n stations: "Station 00" on */
+
+static void fill_many(int n)
+{
+  FAR struct netradio_list_s *l = &g_d->lists[0];
+  char name[16];
+  char url[32];
+  int i;
+
+  for (i = 0; i < n; i++)
+    {
+      snprintf(name, sizeof(name), "Station %02d", i);
+      snprintf(url, sizeof(url), "http://s%d.example/", i);
+      station(&l->st[i], name, "pop", "ZZ", 64 + i, url);
+    }
+
+  l->count = n;
   l->state = NETRADIO_LIST_LOADED;
 }
 
@@ -350,6 +371,51 @@ static void play_no_wifi(void)
   playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_NONE, 0, 0);
 }
 
+/* Thirty stations, the twenty-fifth playing on top; Back to the list,
+ * its focus as the app keeps it, on that row
+ */
+
+static void far_playing(void)
+{
+  fill_many(30);
+  station(&g_d->last.station, "Station 24", "pop", "ZZ", 88,
+          "http://s24.example/");
+  g_d->last.handle = 7;
+  g_d->last.asked  = g_t - 5000;
+  g_d->asked = true;
+  g_d->heard = true;
+  topic(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 88);
+  g_d->view   = NETRADIO_VIEW_POPULAR;
+  g_d->screen = NETRADIO_SCR_PLAYING;
+  send();
+}
+
+static void far_list(void)
+{
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  g_d->focus[NETRADIO_VIEW_POPULAR] = 25;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send();
+}
+
+static void far_taken(void)
+{
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_app.code, 0);
+  g_from = g_app.nevents;
+  key(KEYMAP_ENTER, true);
+}
+
+static void far_entered(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_ROW_OPENED, &in), 1);
+  assert_int_equal(in->screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->row, 1);
+}
+
 /* Each screen kept, as radio-<name> */
 
 #define IMG(name, file) \
@@ -532,6 +598,33 @@ static void test_radio_playing(void **state)
 }
 
 /****************************************************************************
+ * Name: test_radio_far_focus
+ *
+ * Description:
+ *   Thirty stations, the twenty-fifth opened, Playing on top, then the
+ *   list again (Back): the system UI takes it (its focus on a row the
+ *   Show carries), and Enter reaches the app from the list, not from
+ *   Playing.
+ ****************************************************************************/
+
+static void test_radio_far_focus(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, far_playing },
+    { 500, far_list },
+    { 900, far_taken },
+    { 1200, far_entered },
+    { 1250, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -544,6 +637,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_radio_favourites, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_radio_playing, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_radio_far_focus, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("ui_radio", tests, NULL, NULL);

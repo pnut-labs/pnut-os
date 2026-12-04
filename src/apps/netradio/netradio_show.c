@@ -66,23 +66,8 @@ static FAR const char *show_view_name(uint8_t view)
 static void show_views(FAR struct netradio_app_s *d,
                        FAR pnut_ui_show_request_t *in)
 {
-  FAR pnut_ui_views_t *v = &in->views;
-  int i;
-
   in->has_views = true;
-  for (i = 0; i < NETRADIO_VIEWS; i++)
-    {
-      v->views[i].id = i + 1;
-      strlcpy(v->views[i].label, show_view_name(i + 1),
-              sizeof(v->views[i].label));
-    }
-
-  strlcpy(v->views[0].icon, "netradio", sizeof(v->views[0].icon));
-  strlcpy(v->views[2].icon, "pin", sizeof(v->views[2].icon));
-  v->views[2].has_count = true;
-  v->views[2].count = netradio_app_list(d, NETRADIO_VIEW_FAVOURITES)->count;
-  v->views_count = NETRADIO_VIEWS;
-  v->view = d->view;
+  netradio_app_views(d, &in->views);
 }
 
 static void show_option(FAR pnut_ui_show_request_t *in, uint32_t id,
@@ -305,7 +290,6 @@ static void show_view(FAR struct netradio_app_s *d,
 
   d->shown = NETRADIO_SHOWN_LIST;
   in->which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
-  in->focus = d->focus[view] <= (uint32_t)l->count ? d->focus[view] : 0;
   strlcpy(in->middle, _("Play"), sizeof(in->middle));
   if (view == NETRADIO_VIEW_FAVOURITES)
     {
@@ -332,6 +316,14 @@ static void show_view(FAR struct netradio_app_s *d,
     }
 
   in->content.list.rows_count = i;
+
+  /* The row focused, if the Show carries it (the system UI refuses a
+   * focus on a row it does not hold); past them, the first: the place is
+   * lost (a Show carries the first rows only)
+   */
+
+  in->focus = d->focus[view] <= (uint32_t)i ? d->focus[view] : 0;
+  d->focus[view] = in->focus;
   strlcpy(d->marked, netradio_app_active(d) ? d->last.station.url : "",
           sizeof(d->marked));
 }
@@ -464,6 +456,27 @@ FAR struct netradio_list_s *netradio_app_list(FAR struct netradio_app_s *d,
                                               uint8_t view)
 {
   return &d->lists[(view >= 1 && view <= NETRADIO_VIEWS ? view : 1) - 1];
+}
+
+void netradio_app_views(FAR struct netradio_app_s *d,
+                        FAR pnut_ui_views_t *v)
+{
+  int i;
+
+  memset(v, 0, sizeof(*v));
+  for (i = 0; i < NETRADIO_VIEWS; i++)
+    {
+      v->views[i].id = i + 1;
+      strlcpy(v->views[i].label, show_view_name(i + 1),
+              sizeof(v->views[i].label));
+    }
+
+  strlcpy(v->views[0].icon, "netradio", sizeof(v->views[0].icon));
+  strlcpy(v->views[2].icon, "pin", sizeof(v->views[2].icon));
+  v->views[2].has_count = true;
+  v->views[2].count = netradio_app_list(d, NETRADIO_VIEW_FAVOURITES)->count;
+  v->views_count = NETRADIO_VIEWS;
+  v->view = d->view;
 }
 
 int netradio_app_state(FAR struct netradio_app_s *d, FAR uint16_t *why,

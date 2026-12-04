@@ -278,6 +278,13 @@ void netradio_app_build_full(FAR struct netradio_app_s *d);
 void netradio_app_row(FAR struct netradio_app_s *d, uint8_t view, int i,
                       FAR pnut_ui_row_t *row);
 
+/* The header's views (a Show's, or an Update's when only the favourites'
+ * count changed)
+ */
+
+void netradio_app_views(FAR struct netradio_app_s *d,
+                        FAR pnut_ui_views_t *v);
+
 /* A view's screen, Playing or the Form shown (netradio_app.c): its list
  * read first when it is due; Playing's minute timer armed or stopped
  */

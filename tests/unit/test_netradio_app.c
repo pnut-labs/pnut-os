@@ -32,6 +32,7 @@
 #include <pnut/loop.h>
 #include <pnut/timer.h>
 
+#include "applist.h"
 #include "fake_server.h"
 #include "netradio_app.h"
 
@@ -66,7 +67,11 @@ static FAR struct pnut_loop_s *g_loop;
 static FAR struct netradio_app_s *g_app;
 static int64_t g_now;
 
-/* The fake system UI: what it says in Welcome, what the app sent */
+/* The fake system UI: what it says in Welcome, what the app sent (every
+ * Show, and the last one it took), the Shows it refused: a List it would
+ * not take (the system UI's own rule, applist.c), or the next ones the
+ * test asks it to refuse
+ */
 
 static struct pnut_ui_server_s g_ui;
 static struct pnut_stream_s g_stream;
@@ -76,7 +81,9 @@ static int g_reason;
 static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_shows[FAKE_SHOWS];
 static int g_nshows;
-static pnut_ui_show_request_t g_show;     /* The last Show */
+static pnut_ui_show_request_t g_show;     /* The last Show taken */
+static int g_refused;
+static int g_refuse_shows;
 static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
 static int g_nupdates;
 static pnut_ui_rows_request_t g_rows;
@@ -169,13 +176,25 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
                     FAR const struct pnut_request_s *req,
                     FAR const pnut_ui_show_request_t *in, FAR void *arg)
 {
-  g_show = *in;
   if (g_nshows < FAKE_SHOWS)
     {
       g_shows[g_nshows] = *in;
     }
 
   g_nshows++;
+  if (g_refuse_shows > 0 ||
+      (in->which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG &&
+       applist_check(in->content.list.count, in->content.list.rows,
+                     in->content.list.rows_count, in->focus) < 0))
+    {
+      g_refuse_shows -= g_refuse_shows > 0;
+      g_refused++;
+      pnut_ui_fail(server, req, PNUT_STATUS_INVALID,
+                   PNUT_UI_ERROR_CODE_MALFORMED, "malformed");
+      return;
+    }
+
+  g_show = *in;
   ui_ok(req, pnut_ui_show_reply);
 }
 
@@ -516,6 +535,7 @@ static int setup(void **state)
   g_reason = PNUT_UI_WELCOME_REASON_OPENED;
   memset(&g_token, 0, sizeof(g_token));
   g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
+  g_refused = g_refuse_shows = 0;
   g_nstreams = g_nstops = 0;
   g_handle = 7;
   g_given = 0;
@@ -530,11 +550,18 @@ static int setup(void **state)
 
 static int teardown(void **state)
 {
+  int refused = g_refused;
   char cmd[64];
 
   free(g_app);
   snprintf(cmd, sizeof(cmd), "rm -rf %s", g_dir);
   assert_int_equal(system(cmd), 0);
+
+  /* Every Show taken, unless the test made the fake refuse it (and set
+   * g_refused back once it checked)
+   */
+
+  assert_int_equal(refused, 0);
   return 0;
 }
 
@@ -555,6 +582,21 @@ static FAR const pnut_ui_show_request_t *last_of(uint32_t screen)
 
   fail_msg("no Show of screen %u", (unsigned)screen);
   return NULL;
+}
+
+/* How many Shows of a screen were sent */
+
+static int shows_of(uint32_t screen)
+{
+  int n = 0;
+  int i;
+
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      n += g_shows[i].screen == screen;
+    }
+
+  return n;
 }
 
 /* A Detail's item by its label, or NULL */
@@ -1538,6 +1580,129 @@ static void test_app_pages(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_far_row
+ *
+ * Description:
+ *   Fifty stations, the twenty-fifth opened (past the twenty rows a Show
+ *   carries), then Back: the list shown again is one the system UI takes,
+ *   its focus on a row it carries (the first), so that the keys go on
+ *   reaching the app (Back leaves).  Before, its focus was the row opened,
+ *   the system UI refused the list, and Playing stayed, its keys dropped.
+ *   Added to favourites from that row: the views' count updated, the list
+ *   not shown again, its focus where the owner left it.
+ ****************************************************************************/
+
+static int g_lists_before;
+
+static void open_far(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_ROW_OPENED, 25, 0);
+}
+
+static void count_lists(void)
+{
+  g_lists_before = shows_of(NETRADIO_SCR_POPULAR);
+}
+
+static void add_far(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 25,
+        NETRADIO_OPT_ADD);
+}
+
+static void test_app_far_row(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1500, open_far },
+    { 1700, back_to_list },
+    { 1900, count_lists },
+    { 2000, add_far },
+    { 2200, press_back },
+    { 2500, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+  FAR const pnut_ui_update_request_t *up = NULL;
+  struct netradio_station_s got[2];
+  int i;
+
+  directory(2);
+  answer_many(1, 50);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(g_streams[0].url, "http://s24.example/");
+
+  /* Back on the list, taken: its focus the first row */
+
+  assert_int_equal(g_refused, 0);
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.rows_count, 20);
+  assert_int_equal(in->focus, 0);
+
+  /* Added: the views' count, no Show */
+
+  assert_int_equal(shows_of(NETRADIO_SCR_POPULAR), g_lists_before);
+  for (i = 0; i < g_nupdates; i++)
+    {
+      if (g_updates[i].which_change == PNUT_UI_UPDATE_REQUEST_VIEWS_TAG)
+        {
+          up = &g_updates[i];
+        }
+    }
+
+  assert_non_null(up);
+  assert_int_equal(up->screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(up->change.views.views_count, 3);
+  assert_int_equal(up->change.views.view, NETRADIO_VIEW_POPULAR);
+  assert_int_equal(up->change.views.views[2].count, 1);
+  assert_int_equal(netradio_store_read(g_favs, got, 2), 1);
+  assert_string_equal(got[0].name, "Station 24");
+
+  /* The keys reach it: Back left */
+
+  assert_int_equal(g_leaves, 1);
+}
+
+/****************************************************************************
+ * Name: test_app_show_again
+ *
+ * Description:
+ *   A Show the system UI refused is not taken for shown: the same screen,
+ *   built again, is sent again.
+ ****************************************************************************/
+
+static void refuse_next(void)
+{
+  g_refuse_shows = 1;
+}
+
+static void test_app_show_again(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1100, refuse_next },
+    { 1200, open_first },
+    { 1500, topic_connecting },
+    { 1800, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(g_refused, 1);
+  g_refused = 0;
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 2);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+}
+
+/****************************************************************************
  * Name: test_app_place
  *
  * Description:
@@ -1616,6 +1781,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_favourites_full, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_pages, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_far_row, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_show_again, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_app_place, setup, teardown),
   };
 

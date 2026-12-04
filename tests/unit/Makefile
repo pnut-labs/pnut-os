@@ -201,10 +201,13 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
-# The Radio app's: its directory a server of the tests' own too
+# The Radio app's: its directory a server of the tests' own too; its
+# fake system UI takes a List as the system UI does (applist.c)
 
-$(BUILD)/test_netradio_app: fake_server.c fake_server.h
-$(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c
+$(BUILD)/test_netradio_app: fake_server.c fake_server.h $(UI)/applist.c \
+                            $(UI)/applist.h
+$(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c $(UI)/applist.c
+$(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI)
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

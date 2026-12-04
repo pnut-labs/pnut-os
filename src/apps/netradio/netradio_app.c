@@ -92,6 +92,24 @@ static void app_done(FAR struct pnut_ui_client_s *client, int status,
     }
 }
 
+/* A Show answered: one refused is not shown, so that the next one is
+ * sent even if it is the same
+ */
+
+static void app_shown(FAR struct pnut_ui_client_s *client, int status,
+                      FAR const pnut_ui_reply_t *out,
+                      FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      memset(&d->sent, 0, sizeof(d->sent));
+    }
+
+  app_done(client, status, out, err, arg);
+}
+
 /* Leave: the app is done; its loop stops once the system UI answers */
 
 static void app_left(FAR struct pnut_ui_client_s *client, int status,
@@ -149,7 +167,7 @@ static void app_send(FAR struct netradio_app_s *d, bool force)
       return;
     }
 
-  ret = pnut_ui_show(&d->ui, &d->show, APP_TIMEOUT, app_done, d);
+  ret = pnut_ui_show(&d->ui, &d->show, APP_TIMEOUT, app_shown, d);
   if (ret < 0)
     {
       pnut_log(&d->module, PNUT_LOG_WARNING, "show: %d", ret);
@@ -611,7 +629,11 @@ static void app_toggle(FAR struct netradio_app_s *d)
  * Favourites
  ****************************************************************************/
 
-static void app_add(FAR struct netradio_app_s *d,
+/* A station added to the favourites: whether it was (not if it was one
+ * already, or they are full: a sheet says so)
+ */
+
+static bool app_add(FAR struct netradio_app_s *d,
                     FAR const struct netradio_station_s *st)
 {
   FAR struct netradio_list_s *l =
@@ -620,7 +642,7 @@ static void app_add(FAR struct netradio_app_s *d,
   if (st->url[0] == '\0' ||
       netradio_store_find(l->st, l->count, st->url) >= 0)
     {
-      return;
+      return false;
     }
 
   if (l->count >= NETRADIO_FAVOURITES)
@@ -632,11 +654,34 @@ static void app_add(FAR struct netradio_app_s *d,
           d->asking = 0;
         }
 
-      return;
+      return false;
     }
 
   l->st[l->count++] = *st;
   app_save_favs(d);
+  return true;
+}
+
+/* The favourites' count in the views of the list on top, without showing
+ * the list again (which would lose the owner's place in it)
+ */
+
+static void app_count(FAR struct netradio_app_s *d)
+{
+  FAR pnut_ui_update_request_t *up = &d->update;
+
+  memset(up, 0, sizeof(*up));
+  up->screen = d->screen;
+  up->which_change = PNUT_UI_UPDATE_REQUEST_VIEWS_TAG;
+  netradio_app_views(d, &up->change.views);
+  if (pnut_ui_update(&d->ui, up, APP_TIMEOUT, app_done, d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "count not shown");
+      memset(&d->sent, 0, sizeof(d->sent));
+      return;
+    }
+
+  d->sent.views = up->change.views;   /* The Show as it now stands */
 }
 
 static void app_remove(FAR struct netradio_app_s *d, FAR const char *url)
@@ -898,7 +943,12 @@ static void app_view_input(FAR struct netradio_app_s *d,
           case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
             if (in->option == NETRADIO_OPT_ADD && in->row != 0)
               {
-                app_add(d, &l->st[i]);
+                if (app_add(d, &l->st[i]))
+                  {
+                    app_count(d);
+                  }
+
+                return;
               }
             else if (in->option == NETRADIO_OPT_REMOVE && in->row != 0)
               {
