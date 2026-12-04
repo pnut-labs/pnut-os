@@ -34,6 +34,7 @@
 #define UI_ID_FILES     "org.pnut.files"
 #define UI_ID_REMINDERS "org.pnut.reminders"
 #define UI_ID_CALCULATOR  "org.pnut.calculator"
+#define UI_ID_NETRADIO  "org.pnut.netradio"
 
 /****************************************************************************
  * Private Data
@@ -89,6 +90,7 @@ static const struct ui_app_s g_menu[] =
   { N_("Settings"),   UI_ICON_SETTINGS,   NULL,        true },
   { N_("Podcasts"),   UI_ICON_PODCASTS,   NULL,        false },
   { N_("Music"),      UI_ICON_MUSIC,      NULL,        false },
+  { N_("Radio"),      UI_ICON_NETRADIO,   NULL,   false, UI_ID_NETRADIO },
   { N_("AI chat"),    UI_ICON_AI_CHAT,    NULL,        false },
   { N_("Passwords"),  UI_ICON_PASSWORDS,  NULL,        false },
   { N_("Wallet"),     UI_ICON_WALLET,     NULL,        false },

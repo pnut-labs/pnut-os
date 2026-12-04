@@ -270,10 +270,10 @@ static void test_menu_order(void **state)
     "Notes", "Maps", "Weather", "Reader", "Read later", "Settings"
   };
 
-  static const char * const page2[7] =
+  static const char * const page2[8] =
   {
-    "Podcasts", "Music", "AI chat", "Passwords", "Wallet", "Tools",
-    "Games"
+    "Podcasts", "Music", "Radio", "AI chat", "Passwords", "Wallet",
+    "Tools", "Games"
   };
 
   static const char * const tools[4] =
@@ -288,27 +288,27 @@ static void test_menu_order(void **state)
 
   int i;
 
-  assert_int_equal(g_ui_menu.count, 19);
+  assert_int_equal(g_ui_menu.count, 20);
   for (i = 0; i < 12; i++)
     {
       assert_string_equal(g_ui_menu.apps[i].name, page1[i]);
     }
 
-  for (i = 0; i < 7; i++)
+  for (i = 0; i < 8; i++)
     {
       assert_string_equal(g_ui_menu.apps[12 + i].name, page2[i]);
     }
 
-  assert_non_null(g_ui_menu.apps[17].folder);
-  assert_int_equal(g_ui_menu.apps[17].folder->count, 4);
+  assert_non_null(g_ui_menu.apps[18].folder);
+  assert_int_equal(g_ui_menu.apps[18].folder->count, 4);
   for (i = 0; i < 4; i++)
     {
-      assert_string_equal(g_ui_menu.apps[17].folder->apps[i].name,
+      assert_string_equal(g_ui_menu.apps[18].folder->apps[i].name,
                           tools[i]);
     }
 
-  assert_string_equal(g_ui_menu.apps[18].folder->apps[0].name, "Chess");
-  assert_string_equal(g_ui_menu.apps[18].folder->apps[1].name, "2048");
+  assert_string_equal(g_ui_menu.apps[19].folder->apps[0].name, "Chess");
+  assert_string_equal(g_ui_menu.apps[19].folder->apps[1].name, "2048");
 
   assert_int_equal(g_ui_shortcuts.count, 6);
   for (i = 0; i < 6; i++)
@@ -355,8 +355,7 @@ static void keys_page2(void)
 {
   assert_int_equal(ui_top(&g_ui)->focus, 12);
   key('s', false);
-  key('d', false);
-  key('d', false);
+  key('s', false);
   key('e', false);
 }
 
@@ -502,8 +501,7 @@ static void img_menu2(void)
 {
   save("menu-2");
   key('s', false);
-  key('d', false);
-  key('d', false);
+  key('s', false);
   key('e', false);
 }
 
