@@ -174,11 +174,34 @@ screens: $(SCREEN_TESTS)
 	@failed=0; for t in $(SCREEN_TESTS); do $$t || failed=1; done; \
 	exit $$failed
 
+# The sources, compiled once into objects for all the tests that compile
+# them the same way (#185): the tests' (obj/plain) and the system UI's
+# tests', with LVGL's flags and the UI's (obj/ui).  An object's path is
+# its source's, under its folder; -MMD -MP name the headers it reads, so
+# that an edit compiles it again and links the tests again.  A test with
+# flags of its own (TEST_CFLAGS: gettext on) compiles the sources itself,
+# with them; a test's own files (TEST_SRCS) are compiled with it.  A
+# test's flags go in TEST_CFLAGS, never in a CFLAGS of its target: the
+# objects it links would take them up.
+
+UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
+UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
+               $(abspath $(SRCS) $(UI_SRCS)))
+
+$(OBJS): $(BUILD)/obj/plain/%.o: /%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+$(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c | $(BUILD)/inc/lvgl
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c -o $@ $<
+
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
-                    $(LVGL_LIB) | $(BUILD)/inc/lvgl
-	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) -I$(UI) -I$(UIGEN) \
-	  -DSCREENS_DIR=\"$(BUILD)/screens\" -o $@ $< $(TEST_SRCS) $(SRCS) \
-	  $(UI_SRCS) $(LVGL_LIB) $(LDLIBS)
+                    $(UI_OBJS) $(LVGL_LIB) | $(BUILD)/inc/lvgl
+	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
+	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
+	  $(LVGL_LIB) $(LDLIBS)
 
 # The system UI in the packs' languages (#88): gettext on, as on the
 # device, its slot a folder of the build holding links to the packs that
@@ -238,9 +261,10 @@ endif
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
-$(BUILD)/%: %.c $(SRCS) $(HDRS)
+$(BUILD)/%: %.c $(SRCS) $(HDRS) $(OBJS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
+	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.
@@ -258,3 +282,8 @@ $(BUILD)/inc/lvgl:
 $(BUILD)/$(LVGL_NAME)/%.o: $(LVGL)/%.c lv_conf.h
 	@mkdir -p $(dir $@)
 	@$(CC) $(LVGL_CFLAGS) -c -o $@ $<
+
+# The headers each object reads (-MMD -MP): after run, which stays the
+# first rule, the one `make test` makes
+
+-include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d))
