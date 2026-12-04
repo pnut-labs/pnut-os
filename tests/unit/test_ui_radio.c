@@ -1,0 +1,550 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_ui_radio.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The Radio app's screens as the system UI draws them: built by the app's
+ * own code (netradio_app_build) from a made-up state, sent by a fake app,
+ * drawn, and kept as tests/screens/radio-*.  Every station is made up;
+ * their names in Cyrillic and Arabic too, and what the app sends of them
+ * is what the system UI draws as it is (describe_name changes nothing).
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+
+#include <cmocka.h>
+
+#include "fake_app.h"
+
+#include "describe.h"
+#include "keymap.h"
+
+#include "netradio_app.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define RADIO       "org.pnut.netradio"
+#define KIWI_URL    "http://kiwi.example:8000/jazz"
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static const int g_templates[] =
+{
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_DETAIL,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_BUSY,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM
+};
+
+/* The app's state its screens are built from, made up for each test */
+
+static FAR struct netradio_app_s *g_d;
+static int64_t g_t;
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int64_t clock_now(FAR void *arg)
+{
+  return g_t;
+}
+
+static void station(FAR struct netradio_station_s *st, FAR const char *name,
+                    FAR const char *tags, FAR const char *country,
+                    unsigned int kbps, FAR const char *url)
+{
+  memset(st, 0, sizeof(*st));
+  strlcpy(st->name, name, sizeof(st->name));
+  strlcpy(st->tags, tags, sizeof(st->tags));
+  strlcpy(st->country, country, sizeof(st->country));
+  strlcpy(st->url, url, sizeof(st->url));
+  st->bitrate = kbps;
+}
+
+/* Popular, made up: Latin, Latin-1, Cyrillic (Radio Kedr, Zhuravl FM in
+ * capitals), Arabic alone (Idhaat al-Nakhil), Arabic with Latin (Radio
+ * al-Nakhil - Palm Radio), a bitrate not known, no tags
+ */
+
+static void fill_popular(void)
+{
+  FAR struct netradio_list_s *l = &g_d->lists[0];
+
+  station(&l->st[0], "Kiwi Jazz Lounge", "jazz,lounge,smooth", "ZZ", 128,
+          KIWI_URL);
+  station(&l->st[1], "Caf\xc3\xa9 \xc5\x81\xc3\xb3" "d\xc5\xba FM",
+          "chanson,pop", "YY", 96, "http://cafe.example/live");
+  station(&l->st[2], "\xd0\xa0\xd0\xb0\xd0\xb4\xd0\xb8\xd0\xbe "
+          "\xd0\x9a\xd0\xb5\xd0\xb4\xd1\x80",
+          "\xd0\xbd\xd0\xbe\xd0\xb2\xd0\xbe\xd1\x81\xd1\x82\xd0\xb8,pop",
+          "XQ", 128, "http://kedr.example/mp3");
+  station(&l->st[3], "\xd8\xa5\xd8\xb0\xd8\xa7\xd8\xb9\xd8\xa9 "
+          "\xd8\xa7\xd9\x84\xd9\x86\xd8\xae\xd9\x8a\xd9\x84", "news,talk",
+          "XP", 64, "http://palm.example/live");
+  station(&l->st[4], "\xd8\xb1\xd8\xa7\xd8\xaf\xd9\x8a\xd9\x88 "
+          "\xd8\xa7\xd9\x84\xd9\x86\xd8\xae\xd9\x8a\xd9\x84 - Palm Radio",
+          "arabic,music", "XP", 128, "http://palmradio.example/");
+  station(&l->st[5], "Fjord Talk", "talk,news,culture,science", "YY", 0,
+          "http://fjord.example/talk");
+  station(&l->st[6], "\xd0\x96\xd0\xa3\xd0\xa0\xd0\x90\xd0\x92\xd0\x9b\xd0"
+          "\xac FM", "", "XQ", 112, "http://zhuravl.example/");
+  station(&l->st[7], "No Tags Radio", "", "", 32, "http://notags.example/");
+  l->count = 8;
+  l->state = NETRADIO_LIST_LOADED;
+}
+
+static void fill_favourites(void)
+{
+  FAR struct netradio_list_s *l = &g_d->lists[2];
+
+  station(&l->st[0], "Kiwi Jazz Lounge", "jazz,lounge,smooth", "ZZ", 128,
+          KIWI_URL);
+  station(&l->st[1], "\xd0\xa0\xd0\xb0\xd0\xb4\xd0\xb8\xd0\xbe "
+          "\xd0\x9a\xd0\xb5\xd0\xb4\xd1\x80", "pop", "XQ", 128,
+          "http://kedr.example/mp3");
+  station(&l->st[2], "Fjord Talk", "talk", "YY", 0,
+          "http://fjord.example/talk");
+  l->count = 3;
+  l->state = NETRADIO_LIST_LOADED;
+}
+
+/* Kiwi Jazz Lounge asked of Audio, 12 minutes ago, as stream 7 */
+
+static void asked_kiwi(void)
+{
+  station(&g_d->last.station, "Kiwi Jazz Lounge", "jazz,lounge,smooth",
+          "ZZ", 128, KIWI_URL);
+  g_d->last.handle = 7;
+  g_d->last.asked  = g_t - 12 * 60000 - 5000;
+  g_d->asked = true;
+  g_d->heard = true;
+}
+
+static void topic(int state, int reason, uint32_t http, uint32_t kbps)
+{
+  memset(&g_d->info, 0, sizeof(g_d->info));
+  g_d->info.stream        = 7;
+  g_d->info.stream_state  = state;
+  g_d->info.stream_reason = reason;
+  g_d->info.stream_http   = http;
+  g_d->info.stream_kbps   = kbps;
+  g_d->info_known = true;
+}
+
+/* Everything the app sends the system UI draws as it is */
+
+static void check_drawn(FAR const pnut_ui_show_request_t *in)
+{
+  char out[UI_TEXT_MAX];
+  int i;
+
+  describe_name(in->title, out, sizeof(out));
+  assert_string_equal(out, in->title);
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG)
+    {
+      for (i = 0; i < in->content.list.rows_count; i++)
+        {
+          describe_name(in->content.list.rows[i].title, out, sizeof(out));
+          assert_string_equal(out, in->content.list.rows[i].title);
+          describe_name(in->content.list.rows[i].detail, out, sizeof(out));
+          assert_string_equal(out, in->content.list.rows[i].detail);
+        }
+    }
+
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG)
+    {
+      for (i = 0; i < in->content.detail.items_count; i++)
+        {
+          describe_name(in->content.detail.items[i].value.text, out,
+                        sizeof(out));
+          assert_string_equal(out, in->content.detail.items[i].value.text);
+        }
+    }
+}
+
+static void send(void)
+{
+  netradio_app_build(g_d);
+  check_drawn(&g_d->show);
+  app_send_show(&g_app, &g_d->show);
+}
+
+static void connect_app(void)
+{
+  input_set_layout(&g_input, "blackberry-q20");
+  app_connect(&g_app);
+}
+
+static void open_app(void)
+{
+  app_open(&g_app, NULL, 32);
+}
+
+static void options(void)
+{
+  key(KEYMAP_F1, true);
+}
+
+static void views_menu(void)
+{
+  tap(60, 3 + 13 + 13);           /* The title */
+}
+
+/* The screens' states */
+
+static void popular(void)
+{
+  fill_popular();
+  asked_kiwi();
+  topic(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 128);
+  g_d->view   = NETRADIO_VIEW_POPULAR;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send();
+  assert_string_equal(g_d->show.content.list.rows[2].title, "Radio Kedr");
+  assert_string_equal(g_d->show.content.list.rows[3].title,
+                      "XP \xc2\xb7 news, talk");
+  assert_string_equal(g_d->show.content.list.rows[4].title, "Palm Radio");
+}
+
+static void busy(void)
+{
+  g_d->lists[0].state = NETRADIO_LIST_LOADING;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send();
+}
+
+static void unreachable(void)
+{
+  g_d->lists[0].state = NETRADIO_LIST_FAILED;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send();
+}
+
+static void no_wifi(void)
+{
+  g_d->wifi   = false;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send();
+}
+
+static void search_form(void)
+{
+  strcpy(g_d->words, "jazz");
+  g_d->view   = NETRADIO_VIEW_SEARCH;
+  g_d->screen = NETRADIO_SCR_FORM;
+  send();
+}
+
+static void search_results(void)
+{
+  FAR struct netradio_list_s *l = &g_d->lists[1];
+
+  station(&l->st[0], "Kiwi Jazz Lounge", "jazz,lounge,smooth", "ZZ", 128,
+          KIWI_URL);
+  station(&l->st[1], "Late Jazz Nights", "jazz,blues", "YY", 64,
+          "http://late.example/jazz");
+  l->count = 2;
+  l->state = NETRADIO_LIST_LOADED;
+  strcpy(g_d->words, "jazz");
+  g_d->view   = NETRADIO_VIEW_SEARCH;
+  g_d->screen = NETRADIO_SCR_SEARCH;
+  send();
+}
+
+static void search_none(void)
+{
+  g_d->lists[1].count = 0;
+  g_d->lists[1].state = NETRADIO_LIST_LOADED;
+  strcpy(g_d->words, "zzyzx");
+  g_d->view   = NETRADIO_VIEW_SEARCH;
+  g_d->screen = NETRADIO_SCR_SEARCH;
+  send();
+}
+
+static void favourites_empty(void)
+{
+  g_d->lists[2].count = 0;
+  g_d->lists[2].state = NETRADIO_LIST_LOADED;
+  g_d->view   = NETRADIO_VIEW_FAVOURITES;
+  g_d->screen = NETRADIO_SCR_FAVOURITES;
+  send();
+}
+
+static void favourites(void)
+{
+  fill_favourites();
+  g_d->view   = NETRADIO_VIEW_FAVOURITES;
+  g_d->screen = NETRADIO_SCR_FAVOURITES;
+  send();
+}
+
+static void favourites_full(void)
+{
+  netradio_app_build_full(g_d);
+  app_send_show(&g_app, &g_d->show);
+}
+
+static void playing_in(int state, int reason, uint32_t http)
+{
+  asked_kiwi();
+  topic(state, reason, http, 128);
+  g_d->screen = NETRADIO_SCR_PLAYING;
+  send();
+}
+
+static void play_connecting(void)
+{
+  asked_kiwi();
+  g_d->waiting = true;
+  g_d->screen  = NETRADIO_SCR_PLAYING;
+  send();
+  g_d->waiting = false;
+}
+
+static void play_playing(void)
+{
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0);
+}
+
+static void play_buffering(void)
+{
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING, 0, 0);
+}
+
+static void play_stopped(void)
+{
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_NONE, 0, 0);
+}
+
+static void play_failed(void)
+{
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED,
+             PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTP, 404);
+}
+
+static void play_https(void)
+{
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED,
+             PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS, 0);
+}
+
+static void play_no_wifi(void)
+{
+  g_d->wifi = false;
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_NONE, 0, 0);
+}
+
+/* Each screen kept, as radio-<name> */
+
+#define IMG(name, file) \
+  static void img_##name(void) \
+  { \
+    save(file); \
+  }
+
+IMG(popular, "radio-popular")
+IMG(popular_options, "radio-popular-options")
+IMG(views, "radio-views")
+IMG(busy, "radio-busy")
+IMG(unreachable, "radio-unreachable")
+IMG(no_wifi, "radio-no-wifi")
+IMG(search, "radio-search")
+IMG(results, "radio-search-results")
+IMG(none, "radio-search-none")
+IMG(fav_empty, "radio-favourites-empty")
+IMG(favs, "radio-favourites")
+IMG(fav_full, "radio-favourites-full")
+IMG(connecting, "radio-playing-connecting")
+IMG(playing, "radio-playing")
+IMG(playing_options, "radio-playing-options")
+IMG(buffering, "radio-playing-buffering")
+IMG(stopped, "radio-playing-stopped")
+IMG(failed, "radio-playing-failed")
+IMG(https, "radio-playing-https")
+IMG(play_no_wifi, "radio-playing-no-wifi")
+
+static int setup(void **state)
+{
+  fake_setup(state);
+  strcpy(g_named, RADIO);
+  g_manifest_name = "Radio";
+  write_manifest(RADIO, "netradio",
+                 sizeof(g_templates) / sizeof(g_templates[0]),
+                 g_templates);
+  g_d = calloc(1, sizeof(*g_d));
+  assert_non_null(g_d);
+  netradio_app_init(g_d);
+  g_d->now  = clock_now;
+  g_d->wifi = true;
+  g_d->lists[2].state = NETRADIO_LIST_LOADED;
+  g_t = 50000000;
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  free(g_d);
+  return fake_teardown(state);
+}
+
+/****************************************************************************
+ * Name: test_radio_lists
+ *
+ * Description:
+ *   Popular: names the fonts draw (Cyrillic spelled, Arabic alone told by
+ *   country and tags, Arabic with Latin its Latin), "tags · kbps", the
+ *   station playing marked; its Options; the header's views; Busy while
+ *   the directory answers; the directory unreached; no Wi-Fi.
+ ****************************************************************************/
+
+static void test_radio_lists(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, popular },
+    { 900, img_popular },
+    { 950, options },
+    { 1900, img_popular_options },
+    { 1950, options },
+    { 2000, views_menu },
+    { 2900, img_views },
+    { 2950, views_menu },
+    { 3000, busy },
+    { 3900, img_busy },
+    { 4000, unreachable },
+    { 4900, img_unreachable },
+    { 5000, no_wifi },
+    { 5900, img_no_wifi },
+    { 5950, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_radio_search
+ *
+ * Description:
+ *   Search's Form, one field; its results, the Search view; none found.
+ ****************************************************************************/
+
+static void test_radio_search(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, search_form },
+    { 900, img_search },
+    { 1000, search_results },
+    { 1900, img_results },
+    { 2000, search_none },
+    { 2900, img_none },
+    { 2950, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_radio_favourites
+ *
+ * Description:
+ *   No favourites yet; three; full, the sheet that says so.
+ ****************************************************************************/
+
+static void test_radio_favourites(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, favourites_empty },
+    { 900, img_fav_empty },
+    { 1000, favourites },
+    { 1900, img_favs },
+    { 2000, favourites_full },
+    { 2900, img_fav_full },
+    { 2950, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_radio_playing
+ *
+ * Description:
+ *   Playing in each state: Connecting..., Playing (bitrate as decoded,
+ *   time played), its Options, Buffering..., Stopped, Can't play this
+ *   station (the station answered 404; https), Stopped without Wi-Fi.
+ ****************************************************************************/
+
+static void test_radio_playing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, play_connecting },
+    { 900, img_connecting },
+    { 1000, play_playing },
+    { 1900, img_playing },
+    { 1950, options },
+    { 2900, img_playing_options },
+    { 2950, options },
+    { 3000, play_buffering },
+    { 3900, img_buffering },
+    { 4000, play_stopped },
+    { 4900, img_stopped },
+    { 5000, play_failed },
+    { 5900, img_failed },
+    { 6000, play_https },
+    { 6900, img_https },
+    { 7000, play_no_wifi },
+    { 7900, img_play_no_wifi },
+    { 7950, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test_setup_teardown(test_radio_lists, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_radio_search, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_radio_favourites, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_radio_playing, setup, teardown),
+  };
+
+  return cmocka_run_group_tests_name("ui_radio", tests, NULL, NULL);
+}

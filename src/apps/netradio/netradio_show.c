@@ -33,6 +33,15 @@
 #define SHOW_DOT        " \xc2\xb7 "
 #define SHOW_ROWS       20        /* A Show's rows, then pages */
 
+/* A row's tags, in bytes with their NUL, so that its second line fits the
+ * screen's width (the system UI cuts it, the bitrate first): beside the
+ * bitrate, beside it on the row marked playing, alone
+ */
+
+#define SHOW_TAGS_RATE    27
+#define SHOW_TAGS_MARKED  17
+#define SHOW_TAGS_ALONE   35
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -156,7 +165,7 @@ static void show_why(uint16_t why, uint32_t http, FAR char *buf,
         break;
 
       case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS:
-        text = _("It needs https, which Radio can\xe2\x80\x99t play yet");
+        text = _("It needs https: not yet");
         break;
 
       case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_ENDED:
@@ -274,14 +283,13 @@ static void show_view(FAR struct netradio_app_s *d,
       if (view == NETRADIO_VIEW_FAVOURITES)
         {
           show_empty(in, _("No favourites yet"),
-                     _("On a station\xe2\x80\x99s screen, Options "
-                       "\xe2\x80\xba Add to favourites."), "pin",
-                     _("Popular"));
+                     _("On a station\xe2\x80\x99s screen: Options, then "
+                       "Add to favourites."), "pin", _("Popular"));
         }
       else if (view == NETRADIO_VIEW_SEARCH)
         {
           show_empty(in, _("No stations found"),
-                     _("Only stations in MP3 over plain http:// are "
+                     _("Only stations that send MP3 without https are "
                        "found. Try other words."), "netradio",
                      _("New search"));
         }
@@ -538,6 +546,8 @@ void netradio_app_row(FAR struct netradio_app_s *d, uint8_t view, int i,
   char rate[24];
   char tags[sizeof(row->detail)];
   size_t room;
+  size_t cap;
+  bool marked;
   bool named;
 
   memset(row, 0, sizeof(*row));
@@ -555,9 +565,14 @@ void netradio_app_row(FAR struct netradio_app_s *d, uint8_t view, int i,
       show_kbps(st->bitrate, rate, sizeof(rate));
     }
 
+  marked = netradio_app_active(d) &&
+           strcmp(st->url, d->last.station.url) == 0;
   tags[0] = '\0';
   room = sizeof(row->detail) - strlen(rate) -
          (rate[0] != '\0' ? strlen(SHOW_DOT) : 0);
+  cap  = marked ? SHOW_TAGS_MARKED : rate[0] != '\0' ? SHOW_TAGS_RATE :
+         SHOW_TAGS_ALONE;
+  room = room < cap ? room : cap;
   if (named && room > 4)
     {
       netradio_name_tags(st->tags, tags, room);
@@ -571,7 +586,7 @@ void netradio_app_row(FAR struct netradio_app_s *d, uint8_t view, int i,
 
   strlcat(row->detail, rate, sizeof(row->detail));
 
-  if (netradio_app_active(d) && strcmp(st->url, d->last.station.url) == 0)
+  if (marked)
     {
       row->which_value = PNUT_UI_ROW_TEXT_TAG;
       strlcpy(row->value.text, _("Playing"), sizeof(row->value.text));

@@ -907,7 +907,7 @@ static FAR const char *const g_reason_words[] =
   "The station didn\xe2\x80\x99t answer",
   "The station answered 404",
   "It doesn\xe2\x80\x99t send MP3",
-  "It needs https, which Radio can\xe2\x80\x99t play yet",
+  "It needs https: not yet",
   "The station ended the stream",
   "The speaker isn\xe2\x80\x99t working",
 };
