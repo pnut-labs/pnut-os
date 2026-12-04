@@ -300,8 +300,7 @@ static void img_menu(void)
   save("menu-1");
   key(' ', false);
   key('s', false);
-  key('d', false);
-  key('d', false);
+  key('s', false);
   key('e', false);
 }
 
