@@ -9,7 +9,9 @@
 /* A client of plain HTTP for worker threads (pnut/http.h): one blocking
  * GET at a time, its body read as it comes.  The socket does not block;
  * every wait polls it and the client's eventfd, which pnut_http_cancel()
- * writes, with the wait's timeout.
+ * writes, with the wait's timeout.  Each address the host's name gives is
+ * checked before a socket is made for it, the address connected to: no
+ * second lookup can give another.
  */
 
 /****************************************************************************
@@ -27,6 +29,7 @@
 #include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
 
 #include <pnut/http.h>
 
@@ -41,6 +44,8 @@
 #ifndef MSG_NOSIGNAL
 #  define MSG_NOSIGNAL   0
 #endif
+
+#define HTTP_COUNT(a)    (sizeof(a) / sizeof((a)[0]))
 
 /****************************************************************************
  * Private Types
@@ -60,9 +65,98 @@ enum http_state_e
   HTTP_DONE                       /* The body's end */
 };
 
+/* IPv4 addresses whose first bits are net's */
+
+struct http_range_s
+{
+  uint32_t net;
+  uint8_t bits;
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The IPv4 addresses that are not public (pnut_http_public()), from
+ * IANA's registry of special-purpose addresses
+ */
+
+static const struct http_range_s g_http_local4[] =
+{
+  { 0x00000000, 8 },              /* 0/8: "this network" */
+  { 0x0a000000, 8 },              /* 10/8: private */
+  { 0x64400000, 10 },             /* 100.64/10: an operator's NAT */
+  { 0x7f000000, 8 },              /* 127/8: loopback */
+  { 0xa9fe0000, 16 },             /* 169.254/16: link-local */
+  { 0xac100000, 12 },             /* 172.16/12: private */
+  { 0xc0000000, 24 },             /* 192.0.0/24: the IETF's protocols */
+  { 0xc0a80000, 16 },             /* 192.168/16: private */
+  { 0xc6120000, 15 },             /* 198.18/15: benchmarking */
+  { 0xe0000000, 4 },              /* 224/4: multicast */
+  { 0xf0000000, 4 },              /* 240/4: reserved; the broadcast */
+};
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* Whether an IPv4 address, its 4 bytes, is public */
+
+static bool http_public4(FAR const uint8_t *a)
+{
+  uint32_t addr;
+  size_t i;
+
+  addr = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 |
+         (uint32_t)a[2] << 8 | a[3];
+  for (i = 0; i < HTTP_COUNT(g_http_local4); i++)
+    {
+      if (((addr ^ g_http_local4[i].net) >>
+           (32 - g_http_local4[i].bits)) == 0)
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/* Whether an IPv6 address, its 16 bytes, is public */
+
+static bool http_public6(FAR const uint8_t *a)
+{
+  static const uint8_t mapped[12] =
+  {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff
+  };
+
+  static const uint8_t nat64[12] =
+  {
+    0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0
+  };
+
+  static const uint8_t zero[12];
+
+  /* An IPv4 address in its last 4 bytes, mapped (::ffff:0:0/96) or
+   * NAT64's (64:ff9b::/96): as that address
+   */
+
+  if (memcmp(a, mapped, 12) == 0 || memcmp(a, nat64, 12) == 0)
+    {
+      return http_public4(a + 12);
+    }
+
+  /* ::/96: ::, ::1 and the IPv4-compatible addresses (old); fe80::/10,
+   * link-local; fec0::/10, site-local (old); fc00::/7, unique local;
+   * ff00::/8, multicast
+   */
+
+  return memcmp(a, zero, 12) != 0 &&
+         !(a[0] == 0xfe && (a[1] & 0xc0) == 0x80) &&
+         !(a[0] == 0xfe && (a[1] & 0xc0) == 0xc0) &&
+         (a[0] & 0xfe) != 0xfc &&
+         a[0] != 0xff;
+}
 
 static void http_close(FAR struct pnut_http_s *http)
 {
@@ -528,6 +622,7 @@ static int http_connect(FAR struct pnut_http_s *http,
   struct addrinfo hints;
   socklen_t optlen;
   char port[8];
+  bool tried = false;
   int err = -ENXIO;
   int soerr;
   int fd;
@@ -556,6 +651,21 @@ static int http_connect(FAR struct pnut_http_s *http,
 
   for (ai = res; ai != NULL; ai = ai->ai_next)
     {
+      /* An address that is not public is skipped unless the caller allows
+       * it; -EACCES when no address was left to try
+       */
+
+      if (!http->local && !pnut_http_public(ai->ai_addr, ai->ai_addrlen))
+        {
+          if (!tried)
+            {
+              err = -EACCES;
+            }
+
+          continue;
+        }
+
+      tried = true;
       fd = socket(ai->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
                   0);
       if (fd < 0)
@@ -866,6 +976,26 @@ int pnut_http_parse_url(FAR const char *url,
 
   parts->path = p;
   return OK;
+}
+
+bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      return http_public4((FAR const uint8_t *)&in.sin_addr);
+    }
+
+  if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
+    {
+      memcpy(&in6, addr, sizeof(in6));
+      return http_public6(in6.sin6_addr.s6_addr);
+    }
+
+  return false;
 }
 
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
