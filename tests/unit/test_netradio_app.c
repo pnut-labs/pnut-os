@@ -885,7 +885,7 @@ static void test_app_play(void **state)
   assert_true(has_option(in, NETRADIO_OPT_ADD));
   assert_true(has_option(in, NETRADIO_OPT_STOP));
   assert_string_equal(item(in, "Tags"), "jazz, lounge, smooth");
-  assert_string_equal(item(in, "Volume"), "Set in Settings, not here");
+  assert_null(item(in, "Volume"));       /* No way to set it here yet */
 
   in = g_seen[1];
   assert_string_equal(item(in, "Now"), "Playing");

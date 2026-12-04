@@ -437,12 +437,10 @@ static void show_playing(FAR struct netradio_app_s *d,
       show_item(dt, _("Wi-Fi"), _("Connect to Wi-Fi to play radio"));
     }
 
-  /* Apps may not set Audio's volumes (Settings: they read public
-   * settings, never write them); the media volume is the owner's, in
-   * Settings
+  /* No volume: apps may not set Audio's (Settings lets them read public
+   * settings, never write them), and Settings has no page for it yet;
+   * nothing points the owner where there is nothing
    */
-
-  show_item(dt, _("Volume"), _("Set in Settings, not here"));
 
   strlcpy(in->middle, active ? _("Stop") : _("Play"), sizeof(in->middle));
   in->middle_off = !active && (!d->wifi || st->url[0] == '\0');

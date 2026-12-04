@@ -199,14 +199,6 @@ msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
 #: src/apps/netradio/netradio_show.c
-msgid "Volume"
-msgstr "Głośność"
-
-#: src/apps/netradio/netradio_show.c
-msgid "Set in Settings, not here"
-msgstr "W Ustawieniach, nie tutaj"
-
-#: src/apps/netradio/netradio_show.c
 msgid "Stop"
 msgstr "Zatrzymaj"
 
@@ -221,3 +213,9 @@ msgstr "Mieszczą 50 stacji. Usuń jedną, by dodać inną."
 #: src/apps/netradio/netradio_show.c
 msgid "OK"
 msgstr "OK"
+
+#~ msgid "Volume"
+#~ msgstr "Głośność"
+
+#~ msgid "Set in Settings, not here"
+#~ msgstr "W Ustawieniach, nie tutaj"
