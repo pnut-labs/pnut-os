@@ -109,6 +109,56 @@ static void make_sound(FAR struct mixer_sound_s *s, FAR int16_t *samples,
   s->channels = 1;
 }
 
+/* A stream's ring of n frames (one always empty), its use */
+
+static void make_ring(FAR struct mixer_stream_s *r, FAR int16_t *frames,
+                      uint32_t n, uint8_t use)
+{
+  memset(r, 0, sizeof(*r));
+  r->frames = frames;
+  r->size   = n;
+  r->use    = use;
+}
+
+/* Frames written into a ring as its producer does, every sample v */
+
+static void ring_put(FAR struct mixer_stream_s *r, uint32_t n, int16_t v)
+{
+  uint32_t i;
+
+  assert_true(mixer_stream_room(r) >= n);
+  for (i = 0; i < n; i++)
+    {
+      r->frames[r->head * MIXER_CHANNELS]     = v;
+      r->frames[r->head * MIXER_CHANNELS + 1] = v;
+      r->head = r->head + 1 == r->size ? 0 : r->head + 1;
+    }
+}
+
+/* A stream's sample i, channel c: a ramp up (0) or down (1), wrapping
+ * every 16000 frames
+ */
+
+static int16_t ramp(uint32_t i, int c)
+{
+  int32_t v = (int32_t)(i % 16000) * 2;
+
+  return (int16_t)(c == 0 ? v : -v);
+}
+
+/* What a resampler should give at its output frame n: the input
+ * interpolated linearly at n * rate / MIXER_RATE
+ */
+
+static double ramp_at(uint64_t n, uint32_t rate, int c)
+{
+  uint64_t num = n * rate;
+  uint32_t k = (uint32_t)(num / MIXER_RATE);
+  double frac = (double)(num % MIXER_RATE) / MIXER_RATE;
+
+  return ramp(k, c) + (ramp(k + 1, c) - ramp(k, c)) * frac;
+}
+
 /****************************************************************************
  * Name: test_wav_formats
  ****************************************************************************/
@@ -359,6 +409,240 @@ static void test_mixer_limits(void **state)
 }
 
 /****************************************************************************
+ * Name: test_mixer_resample
+ *
+ * Description:
+ *   A stream's frames resampled into its ring: 44.1 kHz stereo in MP3's
+ *   frames of 1152, interpolated across them, a second of it 48000 frames
+ *   (give or take one); 22.05 kHz and 32 kHz mono, each channel the same;
+ *   48 kHz as it is; a block at another rate starts afresh.
+ *
+ ****************************************************************************/
+
+static void test_mixer_resample(void **state)
+{
+  static const uint32_t rates[] =
+  {
+    44100, 22050, 32000, 48000
+  };
+
+  struct mixer_resampler_s rs;
+  struct mixer_stream_s r;
+  FAR int16_t *ring;
+  int16_t in[1152 * 2];
+  uint64_t out;                   /* Output frames so far */
+  uint32_t total;                 /* Input frames so far */
+  uint32_t got;
+  uint32_t i;
+  uint32_t j;
+  int channels;
+  int k;
+  int c;
+
+  ring = malloc(4096 * MIXER_CHANNELS * sizeof(int16_t));
+  assert_non_null(ring);
+
+  for (k = 0; k < (int)(sizeof(rates) / sizeof(rates[0])); k++)
+    {
+      channels = rates[k] == 44100 ? 2 : 1;
+      memset(&rs, 0, sizeof(rs));
+      make_ring(&r, ring, 4096, USE_MEDIA);
+      out   = 0;
+      total = 0;
+
+      /* A second, a frame of 1152 at a time */
+
+      while (total < rates[k])
+        {
+          for (i = 0; i < 1152; i++)
+            {
+              for (c = 0; c < channels; c++)
+                {
+                  in[i * channels + c] = ramp(total + i, c);
+                }
+            }
+
+          assert_true(mixer_resample_most(1152, rates[k]) <=
+                      mixer_stream_room(&r));
+          got = mixer_resample(&rs, in, 1152, rates[k], channels, &r);
+          assert_true(got <= mixer_resample_most(1152, rates[k]));
+          assert_int_equal(mixer_stream_level(&r), got);
+
+          /* Each frame as the ramp has it, both channels (mono's the
+           * same)
+           */
+
+          for (j = 0; j < got; j++)
+            {
+              for (c = 0; c < MIXER_CHANNELS; c++)
+                {
+                  double want = ramp_at(out + j, rates[k],
+                                        channels == 2 ? c : 0);
+                  int16_t v = r.frames[((r.tail + j) % r.size) *
+                                       MIXER_CHANNELS + c];
+
+                  assert_true(v - want < 1.5 && want - v < 1.5);
+                }
+            }
+
+          /* Taken, as the mixer would */
+
+          r.tail = (r.tail + got) % r.size;
+          out   += got;
+          total += 1152;
+        }
+
+      /* As many as the rates say, give or take one: up to the last
+       * frame but one, which waits for the next block to be interpolated
+       * to
+       */
+
+      j = (uint32_t)((uint64_t)(total - 1) * MIXER_RATE / rates[k]);
+      assert_true(out + 1 >= j && out <= j + 1);
+    }
+
+  /* Another rate: afresh, at the block's first frame */
+
+  memset(&rs, 0, sizeof(rs));
+  make_ring(&r, ring, 4096, USE_MEDIA);
+  for (i = 0; i < 1152; i++)
+    {
+      in[i] = 1000;
+    }
+
+  got = mixer_resample(&rs, in, 1152, 24000, 1, &r);
+  assert_int_equal(got, 2302);       /* 1151 frames' worth, twice */
+  for (i = 0; i < 1152; i++)
+    {
+      in[i] = -500;
+    }
+
+  r.tail = r.head;
+  got = mixer_resample(&rs, in, 1152, 48000, 1, &r);
+  assert_int_equal(got, 1151);
+  assert_int_equal(r.frames[r.tail * MIXER_CHANNELS], -500);
+  assert_int_equal(r.frames[r.tail * MIXER_CHANNELS + 1], -500);
+  free(ring);
+}
+
+/****************************************************************************
+ * Name: test_mixer_stream
+ *
+ * Description:
+ *   A stream mixed in: nothing taken until it runs; scaled by its use's
+ *   volume; muted under a ring, ducked under a notification, and read at
+ *   the output's pace all the same; run dry, it plays what it has, then
+ *   silence, stops and counts an underrun, but not once ended; its use
+ *   plays once heard; detached, it is no longer read.
+ *
+ ****************************************************************************/
+
+static void test_mixer_stream(void **state)
+{
+  struct mixer_stream_s r;
+  struct mixer_sound_s b;
+  struct mixer_s m;
+  int16_t frames[64 * MIXER_CHANNELS];
+  int16_t sb[64];
+  int16_t out[16 * MIXER_CHANNELS];
+  uint32_t ended[MIXER_VOICES];
+
+  mixer_init(&m, 0);
+  make_ring(&r, frames, 64, USE_MEDIA);
+  make_sound(&b, sb, 64, MIXER_RATE, 1000);
+  ring_put(&r, 40, 8000);
+  assert_int_equal(mixer_stream_level(&r), 40);
+  assert_int_equal(mixer_stream_room(&r), 23);
+
+  assert_int_equal(mixer_attach(&m, &r), 0);
+  assert_int_equal(mixer_attach(&m, &r), -EBUSY);
+  assert_int_equal(mixer_uses(&m), 0);
+
+  /* Not running: silent, nothing taken */
+
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 0);
+  assert_int_equal(mixer_stream_level(&r), 40);
+
+  /* Running, heard: media at 6 */
+
+  r.run   = true;
+  r.heard = true;
+  assert_int_equal(mixer_uses(&m), 1u << USE_MEDIA);
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 8000 * 8231 / 32768);
+  assert_int_equal(out[7], 8000 * 8231 / 32768);
+  assert_int_equal(mixer_stream_level(&r), 36);
+
+  m.volume[USE_MEDIA] = 10;
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 8000 * 32767 / 32768);
+
+  /* Under a ring: muted, still taken */
+
+  m.volume[USE_RING] = 10;
+  assert_int_equal(mixer_add(&m, &b, USE_RING, true, 2), 0);
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 999);
+  assert_int_equal(mixer_stream_level(&r), 28);
+  assert_int_equal(mixer_remove(&m, 2), 0);
+
+  /* Under a notification: ducked by 12 dB */
+
+  m.volume[USE_NOTIFICATION] = 10;
+  assert_int_equal(mixer_add(&m, &b, USE_NOTIFICATION, true, 3), 0);
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 8000 * (32767 * 8192 / 32768) / 32768 + 999);
+  assert_int_equal(mixer_stream_level(&r), 24);
+  assert_int_equal(mixer_remove(&m, 3), 0);
+
+  /* Run dry: 24 frames for 16 and 16: the last 8, then silence, stopped,
+   * one underrun; its use still plays
+   */
+
+  mixer_fill(&m, out, 16, ended);
+  assert_int_equal(r.underruns, 0);
+  mixer_fill(&m, out, 16, ended);
+  assert_int_equal(out[7 * MIXER_CHANNELS], 8000 * 32767 / 32768);
+  assert_int_equal(out[8 * MIXER_CHANNELS], 0);
+  assert_int_equal(out[15 * MIXER_CHANNELS + 1], 0);
+  assert_false(r.run);
+  assert_int_equal(r.underruns, 1);
+  assert_int_equal(mixer_stream_level(&r), 0);
+  assert_int_equal(mixer_uses(&m), 1u << USE_MEDIA);
+
+  /* Filled again across the ring's end, running again: then dry at its
+   * end, not counted
+   */
+
+  ring_put(&r, 30, -4000);
+  r.run = true;
+  mixer_fill(&m, out, 16, ended);
+  assert_int_equal(out[15 * MIXER_CHANNELS], (-4000 * 32767) >> 15);
+  r.ended = true;
+  mixer_fill(&m, out, 16, ended);
+  assert_int_equal(out[13 * MIXER_CHANNELS], (-4000 * 32767) >> 15);
+  assert_int_equal(out[14 * MIXER_CHANNELS], 0);
+  assert_false(r.run);
+  assert_int_equal(r.underruns, 1);
+
+  /* Detached: not read, not playing */
+
+  ring_put(&r, 10, 100);
+  r.run = true;
+  mixer_detach(&m);
+  assert_int_equal(mixer_uses(&m), 0);
+  mixer_fill(&m, out, 4, ended);
+  assert_int_equal(out[0], 0);
+  assert_int_equal(mixer_stream_level(&r), 10);
+
+  /* A use there is not */
+
+  r.use = MIXER_USES;
+  assert_int_equal(mixer_attach(&m, &r), -EINVAL);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -370,6 +654,8 @@ int main(void)
     cmocka_unit_test(test_mixer_basic),
     cmocka_unit_test(test_mixer_uses),
     cmocka_unit_test(test_mixer_limits),
+    cmocka_unit_test(test_mixer_resample),
+    cmocka_unit_test(test_mixer_stream),
   };
 
   return cmocka_run_group_tests_name("mixer", tests, NULL, NULL);

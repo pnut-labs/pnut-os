@@ -66,9 +66,53 @@ struct mixer_hp_s
   float y2[MIXER_CHANNELS];
 };
 
+/* A stream's sound (a stream from the network): a ring of frames at
+ * MIXER_RATE, stereo, which a producer (the stream's decoding thread)
+ * writes and the mixer reads, neither waiting on the other.  head is the
+ * producer's, tail the mixer's, each the other's to read: atomic loads
+ * and stores, one frame always empty.  The mixer reads the ring only
+ * while run is set: when it holds fewer frames than a fill takes, the
+ * mixer plays them, then silence, clears run and counts an underrun (but
+ * not once ended is set: the stream played out).  Muted, ducked or not,
+ * the ring is read at the output's pace.  Once heard is set, its use
+ * plays (mixer_uses()), silent or not.
+ */
+
+struct mixer_stream_s
+{
+  FAR int16_t *frames;            /* size frames, stereo, interleaved */
+  uint32_t size;
+  uint32_t head;                  /* The next to write */
+  uint32_t tail;                  /* The next to read */
+  uint32_t underruns;             /* The mixer's count */
+  uint8_t use;
+  bool run;                       /* Set by the producer, cleared by the
+                                   * mixer */
+  bool heard;                     /* Set by the producer */
+  bool ended;                     /* Set by the producer */
+};
+
+/* The producer's resampler: a stream's frames at its rate, mono or
+ * stereo, into a ring at MIXER_RATE, stereo, interpolated linearly across
+ * the blocks it is given
+ */
+
+struct mixer_resampler_s
+{
+  uint64_t pos;                   /* 32.32: from the last block's last
+                                   * frame (0) into this block's (1...) */
+  uint64_t step;
+  uint32_t rate;                  /* 0: none yet */
+  int16_t last[MIXER_CHANNELS];   /* The last block's last frame */
+};
+
 struct mixer_s
 {
   struct mixer_voice_s voices[MIXER_VOICES];
+
+  /* A stream's ring mixed in; NULL: none */
+
+  FAR struct mixer_stream_s *stream;
   uint8_t volume[MIXER_USES];     /* 0 to 10, each use's */
   bool hp;                        /* The high-pass on */
   struct mixer_hp_s filter;
@@ -117,10 +161,63 @@ int mixer_add(FAR struct mixer_s *m, FAR const struct mixer_sound_s *sound,
 int mixer_remove(FAR struct mixer_s *m, uint32_t handle);
 
 /****************************************************************************
+ * Name: mixer_attach, mixer_detach
+ *
+ * Description:
+ *   Mix a stream's ring in, as one more sound, until it is detached; once
+ *   detached, the mixer no longer reads it.  One stream at a time.
+ *
+ * Returned Value:
+ *   OK; -EINVAL for a use there is not, or no ring; -EBUSY with a stream
+ *   attached.
+ *
+ ****************************************************************************/
+
+int mixer_attach(FAR struct mixer_s *m, FAR struct mixer_stream_s *s);
+void mixer_detach(FAR struct mixer_s *m);
+
+/****************************************************************************
+ * Name: mixer_stream_level, mixer_stream_room
+ *
+ * Description:
+ *   The frames a stream's ring holds, and those it has room for, from
+ *   either side.
+ *
+ ****************************************************************************/
+
+uint32_t mixer_stream_level(FAR const struct mixer_stream_s *s);
+uint32_t mixer_stream_room(FAR const struct mixer_stream_s *s);
+
+/****************************************************************************
+ * Name: mixer_resample
+ *
+ * Description:
+ *   The producer's: a block of a stream's frames, at its rate (8 to
+ *   48 kHz), 1 or 2 channels, resampled to MIXER_RATE by linear
+ *   interpolation and written to the ring, which has room for
+ *   mixer_resample_most() frames.  The first block, or one at another
+ *   rate, starts afresh at its first frame.
+ *
+ * Returned Value:
+ *   The frames written.
+ *
+ ****************************************************************************/
+
+uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
+                        FAR const int16_t *in, uint32_t frames,
+                        uint32_t rate, uint8_t channels,
+                        FAR struct mixer_stream_s *s);
+
+/* The frames mixer_resample() writes for so many at a rate, at most */
+
+uint32_t mixer_resample_most(uint32_t frames, uint32_t rate);
+
+/****************************************************************************
  * Name: mixer_uses
  *
  * Description:
- *   A bit for each use playing (1 << use).
+ *   A bit for each use playing (1 << use): the sounds', and a stream's
+ *   once heard.
  *
  ****************************************************************************/
 
@@ -132,9 +229,9 @@ uint32_t mixer_uses(FAR const struct mixer_s *m);
  * Description:
  *   Mix frames of the output: stereo, 16 bits, interleaved, at MIXER_RATE.
  *   Alarm and ring mute the lower uses while they play, a notification
- *   ducks them by 12 dB; each sound is scaled by its use's volume.  The
- *   sounds that end are freed, and their handles given in ended (up to
- *   MIXER_VOICES).
+ *   ducks them by 12 dB; each sound, and the stream, is scaled by its
+ *   use's volume.  The sounds that end are freed, and their handles given
+ *   in ended (up to MIXER_VOICES).
  *
  * Returned Value:
  *   How many ended.
