@@ -55,6 +55,17 @@
 
 #define BLOCK_ID_LEAD       0x4000
 
+/* A level's bar tapped (block_level()): on its left half this, on its
+ * right half the other, or'ed with the row's id
+ */
+
+#define BLOCK_ID_LESS       0x1000
+#define BLOCK_ID_MORE       0x2000
+
+/* A level's steps, at most */
+
+#define BLOCK_LEVEL_MAX     20
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -267,6 +278,20 @@ void block_info_set(FAR lv_obj_t *info, FAR const char *value);
 FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
                          FAR const char *label, FAR const char *value,
                          FAR const char *icon);
+
+/* A level of an app's detail (UiLevel), 40 px: a label in capitals over a
+ * bar of max steps (1 to BLOCK_LEVEL_MAX), value of them filled, and the
+ * value's number at its right; drawn in the row's ink, so that the focus
+ * inverts it.  Numbered (id not 0), it takes the focus and a tap, a tap on
+ * its bar's halves apart (BLOCK_ID_LESS, BLOCK_ID_MORE).  Set: its label
+ * (NULL: kept), value and max, drawn again only where they changed.
+ */
+
+FAR lv_obj_t *block_level(FAR lv_obj_t *parent, uint16_t id,
+                          FAR const char *label, uint8_t value,
+                          uint8_t max);
+void block_level_set(FAR lv_obj_t *row, FAR const char *label,
+                     uint8_t value, uint8_t max);
 
 /* A text field's row: its title, the text in a box */
 

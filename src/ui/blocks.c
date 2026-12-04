@@ -74,6 +74,14 @@
 #define BLOCK_TEXTROW_FLAG LV_OBJ_FLAG_USER_4   /* A Form's text row */
 #define BLOCK_BOX_PAD    6
 
+/* A level's steps (Cat-Busy's bar): 10 px high, 2 px apart, outlined, the
+ * filled ones solid; its number in Settings' values' font, as wide as two
+ * digits, so that the bar keeps its width
+ */
+
+#define BLOCK_LEVEL_STEP_H  10
+#define BLOCK_LEVEL_GAP     2
+
 /* The field's dot: U+2022 */
 
 #define BLOCK_DOT_UTF8   "\xe2\x80\xa2"
@@ -1176,6 +1184,142 @@ FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
     }
 
   return row;
+}
+
+/* A level's bar: its steps across its width, those up to the value
+ * filled, in its ink (the row's text colour, white while focused).  Its
+ * value and max are its user data, the max shifted by 8.
+ */
+
+static void block_level_draw(FAR lv_event_t *e)
+{
+  FAR lv_obj_t *bar = lv_event_get_current_target(e);
+  uintptr_t data = (uintptr_t)lv_obj_get_user_data(bar);
+  int32_t value = data & 0xff;
+  int32_t max = (data >> 8) & 0xff;
+  lv_draw_rect_dsc_t dsc;
+  lv_area_t area;
+  lv_area_t step;
+  int32_t w;
+  int32_t i;
+
+  if (max == 0)
+    {
+      return;
+    }
+
+  lv_obj_get_coords(bar, &area);
+  w = lv_area_get_width(&area) + BLOCK_LEVEL_GAP;
+  lv_draw_rect_dsc_init(&dsc);
+  dsc.radius       = 0;
+  dsc.bg_color     = lv_obj_get_style_text_color(bar, LV_PART_MAIN);
+  dsc.border_color = dsc.bg_color;
+  dsc.border_width = 1;
+  step.y1 = area.y1 + (lv_area_get_height(&area) - BLOCK_LEVEL_STEP_H) / 2;
+  step.y2 = step.y1 + BLOCK_LEVEL_STEP_H - 1;
+  for (i = 0; i < max; i++)
+    {
+      step.x1 = area.x1 + i * w / max;
+      step.x2 = area.x1 + (i + 1) * w / max - BLOCK_LEVEL_GAP - 1;
+      dsc.bg_opa = i < value ? LV_OPA_COVER : LV_OPA_TRANSP;
+      lv_draw_rect(lv_event_get_layer(e), &dsc, &step);
+    }
+}
+
+/* A tap on a level's bar: on its left half, or its right, to its screen */
+
+static void block_level_tapped(FAR lv_event_t *e)
+{
+  FAR lv_obj_t *bar = lv_event_get_current_target(e);
+  FAR lv_indev_t *indev = lv_indev_active();
+  uintptr_t id = (uintptr_t)lv_event_get_user_data(e);
+  lv_area_t area;
+  lv_point_t p;
+
+  if (indev == NULL)
+    {
+      return;
+    }
+
+  lv_indev_get_point(indev, &p);
+  lv_obj_get_coords(bar, &area);
+  id |= p.x < area.x1 + lv_area_get_width(&area) / 2 ? BLOCK_ID_LESS :
+                                                      BLOCK_ID_MORE;
+  lv_obj_send_event(lv_obj_get_screen(bar), g_ui_event_block,
+                    (FAR void *)id);
+}
+
+FAR lv_obj_t *block_level(FAR lv_obj_t *parent, uint16_t id,
+                          FAR const char *label, uint8_t value,
+                          uint8_t max)
+{
+  FAR lv_obj_t *row = block_row_frame(parent, id, BLOCK_ROW_H);
+  FAR lv_obj_t *col;
+  FAR lv_obj_t *line;
+  FAR lv_obj_t *bar;
+  FAR lv_obj_t *number;
+
+  /* Child 0 of the column, the label; 1, the bar and the number */
+
+  lv_obj_add_flag(row, BLOCK_ITEM_FLAG);
+  col = block_box(row, 0, 0, 10, LV_SIZE_CONTENT);
+  lv_obj_set_flex_grow(col, 1);
+  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(col, 3, 0);
+  block_line(col, &g_ui_mono_bold_10, "");
+
+  line = block_box(col, 0, 0, lv_pct(100),
+                   lv_font_get_line_height(&g_ui_sans_14));
+  lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(line, BLOCK_PAD, 0);
+
+  bar = block_box(line, 0, 0, 10, lv_pct(100));
+  lv_obj_set_flex_grow(bar, 1);
+  lv_obj_add_event_cb(bar, block_level_draw, LV_EVENT_DRAW_MAIN, NULL);
+
+  number = block_label(line, &g_ui_mono_bold_12, "");
+  lv_obj_set_width(number,
+                   2 * lv_font_get_glyph_width(&g_ui_mono_bold_12, '0',
+                                               '0'));
+  lv_obj_set_style_text_align(number, LV_TEXT_ALIGN_RIGHT, 0);
+
+  block_row_rule(row);
+  if (id != 0)
+    {
+      block_row_tapped(row, id);
+      lv_obj_add_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_add_event_cb(bar, block_level_tapped, LV_EVENT_CLICKED,
+                          (FAR void *)(uintptr_t)id);
+    }
+
+  block_level_set(row, label, value, max);
+  return row;
+}
+
+void block_level_set(FAR lv_obj_t *row, FAR const char *label,
+                     uint8_t value, uint8_t max)
+{
+  FAR lv_obj_t *col = lv_obj_get_child(row, 0);
+  FAR lv_obj_t *line = lv_obj_get_child(col, 1);
+  FAR lv_obj_t *bar = lv_obj_get_child(line, 0);
+  uintptr_t data = (uintptr_t)max << 8 | value;
+  char number[4];
+
+  if (label != NULL)
+    {
+      block_caps(lv_obj_get_child(col, 0), label);
+    }
+
+  if ((uintptr_t)lv_obj_get_user_data(bar) != data)
+    {
+      lv_obj_set_user_data(bar, (FAR void *)data);
+      lv_obj_invalidate(bar);
+    }
+
+  snprintf(number, sizeof(number), "%u", (unsigned int)value);
+  block_set_text(lv_obj_get_child(line, 1), number);
 }
 
 void block_info_set(FAR lv_obj_t *info, FAR const char *value)

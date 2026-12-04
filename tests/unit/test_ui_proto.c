@@ -338,13 +338,15 @@ static void test_readout_fits(void **state)
  * Name: test_detail_fits
  *
  * Description:
- *   A Detail's Show at every limit, twelve items, fits; so do Confirm,
- *   Empty and Busy.
+ *   A Detail's Show at every limit, twelve items, fits; so does one of
+ *   twelve levels, and an Update of an item; so do Confirm, Empty and
+ *   Busy.
  ****************************************************************************/
 
 static void test_detail_fits(void **state)
 {
   static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
   int i;
 
   memset(&in, 0, sizeof(in));
@@ -365,6 +367,27 @@ static void test_detail_fits(void **state)
 
   assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
               PNUT_UI_SHOW_REQUEST_SIZE);
+
+  for (i = 0; i < 12; i++)
+    {
+      in.content.detail.items[i].which_value = PNUT_UI_ITEM_LEVEL_TAG;
+      in.content.detail.items[i].value.level.value = 0xffffffff;
+      in.content.detail.items[i].value.level.max = 0xffffffff;
+    }
+
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_ITEM_TAG;
+  up.change.item = in.content.detail.items[0];
+  up.change.item.which_value = PNUT_UI_ITEM_TEXT_TAG;
+  FILL(up.change.item.value.text, 'v');
+  up.now = true;
+  up.quiet = true;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
 
   memset(&in.content, 0, sizeof(in.content));
   in.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
@@ -615,6 +638,15 @@ static void test_event_roundtrip(void **state)
   ev.kind.text.row = 2;
   strcpy(ev.kind.text.text, "jazz");
   ev.kind.text.submitted = true;
+  roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = 7;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  ev.kind.input.row = 2;
+  ev.kind.input.which_value = PNUT_UI_INPUT_NUMBER_TAG;
+  ev.kind.input.value.number = 20;
   roundtrip(&ev);
 }
 

@@ -53,7 +53,8 @@ struct tpl_list_s
 };
 
 /* The Detail template's: its items, in a column that scrolls; an item's
- * block is numbered by its index + 1 when the app numbered the item
+ * block is numbered by its index + 1 when the app numbered the item; a
+ * level's value and max as drawn (max 0: not a level)
  */
 
 #define TPL_DETAIL_ITEMS \
@@ -64,6 +65,9 @@ struct tpl_detail_s
 {
   struct list_s list;
   uint32_t ids[TPL_DETAIL_ITEMS];
+  uint8_t values[TPL_DETAIL_ITEMS];
+  uint8_t maxes[TPL_DETAIL_ITEMS];
+  uint8_t count;
 };
 
 /* A Busy's parts, on its screen or its sheet: the heading, the bar of
