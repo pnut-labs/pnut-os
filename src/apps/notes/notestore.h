@@ -261,6 +261,21 @@ int notes_start_delete(FAR struct pnut_loop_s *loop, FAR struct notes_s *n,
 int notes_find(FAR const struct notes_s *n, FAR const char *name);
 
 /****************************************************************************
+ * Name: notes_title
+ *
+ * Description:
+ *   A note's title as its row shows it, from its text: its first line
+ *   with text, # marks and spaces left out, cut to NOTES_LINE_MAX bytes on
+ *   a character's edge; empty when it has none.
+ *
+ * Input Parameters:
+ *   title - NOTES_LINE_MAX + 1 bytes.
+ *
+ ****************************************************************************/
+
+void notes_title(FAR const char *text, size_t len, FAR char *title);
+
+/****************************************************************************
  * Name: notes_base
  *
  * Description:

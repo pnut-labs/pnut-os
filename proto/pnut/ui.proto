@@ -22,6 +22,7 @@
 // Level 4: the Editor, its text written and read back with Text and
 // ReadText (UiEditor says how).
 // Level 4: Readout (the dialler's and the calculator's, #142).
+// Level 4: Month (Calendar's, and a date picker over the whole screen).
 
 syntax = "proto3";
 
@@ -119,6 +120,7 @@ enum UiTemplate {
   UI_TEMPLATE_NUMBER = 11;
   UI_TEMPLATE_EDITOR = 12;        // Catalogue level 4
   UI_TEMPLATE_READOUT = 13;       // Catalogue level 4
+  UI_TEMPLATE_MONTH = 14;         // Catalogue level 4
 }
 
 message UiReply {
@@ -231,6 +233,8 @@ message UiInput {
     VALUE_SET = 11;               // Number: number
     VIEW_CHOSEN = 12;             // The header's view menu (UiViews):
                                   // view, another than the one shown
+    DAY_FOCUSED = 22;             // Month: the grid's focus moved to day;
+                                  // answered with an Update of the month
   }
 
   uint32 screen = 1;              // The screen's or the sheet's id
@@ -299,12 +303,16 @@ message UiNotified {
 }
 
 // A field's text: submitted (Enter, or the middle softkey), or, for a
-// field the app marks live, echoed as it is typed, at most every 0.5 s
+// field the app marks live, echoed as it is typed, at most every 0.5 s.
+// held: a Readout's line submitted by Enter, or the middle softkey's key
+// (F2), held 0.5 s (UiReadout's hold), whether or not the app asked for
+// it.
 message UiText {
   uint32 screen = 1;
   string text = 2 [(nanopb).max_size = 481];
   bool live = 3;                  // Echoed, not submitted
   uint32 row = 4;                 // A Form's text row; 0: the composer
+  bool held = 5;                  // Submitted by Enter or F2 held
 }
 
 // An Editor's text sent up, kept for ReadText under this serial (never 0,
@@ -585,6 +593,17 @@ message UiReadoutKey {
 // focused (0: the first).  group: while the line holds digits alone, it
 // is drawn in threes from its start (PH1's "601 234 5"; Phone-Spec,
 // numbers grouped); drawn so only, echoed and submitted as typed.
+//
+// hold: the rows one key must not submit the line with (choice 2B,
+// phone.md: a row of Dial that would call an emergency number), by id.
+// While such a row is focused, Enter or the middle softkey's key (F2)
+// submits the line only held 0.5 s, the Text marked held; either tapped,
+// a tap on the middle softkey or on the enter key, a tap on that row and
+// Find and E submit nothing.  The other rows submit as ever.  Any edit
+// takes the marks off until the app's next Show or Update of the Readout,
+// set for the line as last echoed: the app judges what is submitted,
+// never the mark alone.  Marked or not, Enter or F2 held submits the line
+// held, once; tapped, it submits it as it is let go.
 message UiReadout {
   repeated UiReadoutLine lines = 1 [(nanopb).max_count = 6];
   string typed = 2 [(nanopb).max_size = 193];
@@ -598,6 +617,7 @@ message UiReadout {
   repeated UiReadoutKey keys = 10 [(nanopb).max_count = 8];
   string tag = 11 [(nanopb).max_size = 17];
   bool group = 12;
+  repeated uint32 hold = 13 [(nanopb).max_count = 4];  // Rows' ids
 }
 
 // A view of the app's (Cat-List-View): its name, an icon of the system's
@@ -655,6 +675,62 @@ message UiEditor {
   bool required = 6;              // Done off while the text is empty
 }
 
+// A month (Cal-Month; RFC 0037's Month): its grid, the weekdays from
+// Monday, today's number underlined, the day focused inverted; under each
+// day a dot for each of its events, three at most, and a bar for an
+// all-day or a multi-day one; under the grid, the day focused, named, and
+// as many of its events as fit, a count of the others at the heading's
+// right.  The header's title is the month's name, the year at its right
+// (the Show's title is not drawn; an Update's title is, until the month
+// changes).
+//
+// The grid is the system UI's: A and D move a day, W and S a week, Space
+// and Shift+Space a month, a tap focuses a day, across months and years
+// (1900 to 9999).  The app is told each move (DAY_FOCUSED, its day), at
+// most one unanswered: it answers with an Update of the month for that
+// day (month), and a day focused meanwhile is told once that comes.  At
+// a move the day's events go, until the app gives them; another month
+// shows no marks until it does.  An Update is taken for what it is about:
+// its marks when its focus is in the month shown, its events when its
+// focus is the day focused; the rest is dropped.  Enter, E, the primary
+// action and a tap on the day focused choose it (DATE_CHOSEN, its day); a
+// tap on an event opens it (ROW_OPENED, its id).  With no marks and no
+// events, a date picker over the whole screen.
+message UiMonth {
+  UiDay focus = 1;                // The day focused: its month shown
+  repeated UiMonthDay days = 2 [(nanopb).max_count = 31];
+  repeated UiMonthEvent events = 3 [(nanopb).max_count = 4];
+  uint32 more = 4;                // The day's events past these
+}
+
+// A day's marks, for a day with any (the others have none)
+message UiMonthDay {
+  enum Bar {
+    NONE = 0;
+    ONE = 1;                      // An event of that day alone
+    FIRST = 2;                    // ... of several days: the first, one
+    MIDDLE = 3;                   // between, the last; one bar across
+    LAST = 4;                     // them in a week
+  }
+
+  uint32 day = 1;                 // 1 to 31
+  uint32 dots = 2;                // Its events: three or more, three dots
+  Bar bar = 3;
+}
+
+// One of the day's events (Cal-Month's rows): all day, or its start and
+// end as times of day (the system UI formats them, as a Form's); its
+// title, a line under it (where), a few words at the right ("2 / 3")
+message UiMonthEvent {
+  uint32 id = 1;                  // The app's; 0: a tap opens nothing
+  bool all_day = 2;
+  uint32 start = 3;               // Minutes since midnight
+  optional uint32 end = 4;
+  string title = 5 [(nanopb).max_size = 49];
+  string detail = 6 [(nanopb).max_size = 49];
+  string value = 7 [(nanopb).max_size = 17];
+}
+
 message UiShowRequest {
   // The app's id for it; never 0.  A sheet's differs from the screen's
   // beneath (MALFORMED).
@@ -685,6 +761,7 @@ message UiShowRequest {
     UiNumber number = 20;
     UiEditor editor = 21;         // Catalogue level 4
     UiReadout readout = 22;
+    UiMonth month = 23;           // Catalogue level 4
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -733,6 +810,9 @@ message UiUpdateRequest {
     UiReadout readout = 16;
     string typed = 17 [(nanopb).max_size = 193];
     UiViews views = 21;           // The header's views, all, replaced
+    // A Month's marks and its day's events, for its focus (UiMonth says
+    // what is taken)
+    UiMonth month = 19;
   }
 
   // As a Show's (e-paper)

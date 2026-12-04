@@ -1,0 +1,25 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_REMINDERS
+	bool "Reminders"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI && PNUT_SYSTEM
+	---help---
+		The Reminders app (RFC 0037), org.pnut.reminders: lists of
+		reminders, Today and Scheduled, ticked in place, a reminder's
+		form and quick add; its due reminders handed to Time's alarms,
+		which post them as its notifications; a program of its own,
+		pnut_remapp, which the system UI starts when the owner opens it.
+
+if PNUT_APP_REMINDERS
+
+config PNUT_APP_REMINDERS_STACKSIZE
+	int "The program's stack, in bytes"
+	default 8192
+
+endif

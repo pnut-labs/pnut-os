@@ -12,8 +12,11 @@
  * removes its own.  The Alarms view (CL1) is a List of them by time, Add
  * an alarm last.  They are read whole from Time (24 at most) whenever
  * they may have changed: the app shown, an alarm's event on the alarm
- * topic, a change of the zone.  A label, the owner's text, is never
- * logged above debug (RFC 0026).
+ * topic, a change of the zone.  Its timers (clock_timer.c) are read with
+ * them: Time holds those that run.  Its views, Alarms, Timer and
+ * Stopwatch, are the header's (U-V, Cat-List-View): the title marked,
+ * their menu the system UI's.  A label, the owner's text, is never logged
+ * above debug (RFC 0026).
  */
 
 /****************************************************************************
@@ -135,6 +138,7 @@ static void clock_unreadable(FAR struct clockapp_s *d)
   memset(in, 0, sizeof(*in));
   in->screen = CLOCKAPP_ALARMS_SCR;
   strlcpy(in->title, _("Alarms"), sizeof(in->title));
+  clockapp_views(in, CLOCKAPP_ALARMS_SCR);
   in->middle_off = true;
   in->which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
   strlcpy(in->content.empty.heading, _("Couldn\xe2\x80\x99t read alarms"),
@@ -173,6 +177,35 @@ static int clock_cmp(FAR const void *a, FAR const void *b)
   return x->id < y->id ? -1 : x->id > y->id ? 1 : 0;
 }
 
+/* One of the timers, as Time holds it: its end (a +1 min's too) */
+
+static void clock_got_timer(FAR struct clockapp_s *d,
+                            FAR const pnut_alarm_t *in)
+{
+  FAR struct clockapp_tgot_s *g;
+  int64_t left;
+
+  if (!in->countdown || in->kind != PNUT_ALARM_KIND_RING ||
+      in->id < CLOCKAPP_TIMER_FIRST ||
+      in->id >= CLOCKAPP_TIMER_FIRST + CLOCKAPP_TIMERS)
+    {
+      return;
+    }
+
+  g = &d->tgot[in->id - CLOCKAPP_TIMER_FIRST];
+  memset(g, 0, sizeof(*g));
+  g->there   = true;
+  g->ringing = in->ringing;
+  g->end     = in->until != 0 ? in->until : in->at;
+  strlcpy(g->label, in->label, sizeof(g->label));
+
+  /* Its length, should the app have lost it: what is left, in minutes */
+
+  left = (g->end - clockapp_now(d) + 59) / 60;
+  g->minutes = (uint16_t)(left < 1 ? 1 : left > CLOCKAPP_TIMER_MAX ?
+                          CLOCKAPP_TIMER_MAX : left);
+}
+
 static void clock_listed(FAR struct pnut_alarms_client_s *client,
                          int status, FAR const pnut_alarms_page_t *out,
                          FAR const pnut_error_t *err, FAR void *arg)
@@ -202,6 +235,7 @@ static void clock_listed(FAR struct pnut_alarms_client_s *client,
   for (i = 0; i < out->alarms_count; i++)
     {
       in = &out->alarms[i];
+      clock_got_timer(d, in);
       if (in->at != 0 || in->kind != PNUT_ALARM_KIND_RING || in->id == 0 ||
           in->id > CLOCKAPP_MAX || d->ngot >= CLOCKAPP_MAX)
         {
@@ -244,6 +278,16 @@ static void clock_listed(FAR struct pnut_alarms_client_s *client,
   d->nlist   = d->ngot;
   d->loaded  = true;
   d->listing = false;
+
+  /* The timers as Time holds them, unless a request about them was out
+   * as this List began, or asked since: then a List after its answer
+   */
+
+  if (!d->tbusy_listing && d->tasked_listing == d->tasked)
+    {
+      clockapp_timers_sync(d);
+    }
+
   if (d->again)
     {
       d->again = false;
@@ -280,6 +324,9 @@ void clockapp_list(FAR struct clockapp_s *d)
 
   d->listing = true;
   d->ngot = 0;
+  memset(d->tgot, 0, sizeof(d->tgot));
+  d->tbusy_listing  = d->tbusy > 0;
+  d->tasked_listing = d->tasked;
   memset(&d->ask, 0, sizeof(d->ask));
   if (pnut_alarms_list(&d->alarms, &d->ask, CLOCK_TIMEOUT, clock_listed,
                        d) < 0)
@@ -288,24 +335,42 @@ void clockapp_list(FAR struct clockapp_s *d)
     }
 }
 
-/* What the owner did: Back on the view leaves; the rest is the screen's
- * own
+/* What the owner did: Back on a view leaves, another view chosen in the
+ * header's menu is shown; the rest is the screen's own
  */
 
 static void clock_input(FAR struct clockapp_s *d,
                         FAR const pnut_ui_input_t *in)
 {
-  if (in->action == PNUT_UI_INPUT_ACTION_BACK &&
-      (in->screen == CLOCKAPP_ALARMS_SCR ||
-       in->screen == CLOCKAPP_WATCH_SCR))
+  bool view = in->screen == CLOCKAPP_ALARMS_SCR ||
+              in->screen == CLOCKAPP_TIMER_SCR ||
+              in->screen == CLOCKAPP_WATCH_SCR;
+
+  if (view && in->action == PNUT_UI_INPUT_ACTION_BACK)
     {
       clock_leave(d);
+      return;
+    }
+
+  if (view && in->action == PNUT_UI_INPUT_ACTION_VIEW_CHOSEN)
+    {
+      if (in->screen == d->screen)
+        {
+          clockapp_view(d, in->view);
+        }
+
       return;
     }
 
   if (in->screen == CLOCKAPP_WATCH_SCR)
     {
       clockapp_watch_input(d, in);
+      return;
+    }
+
+  if (clockapp_timer_screen(d, in))
+    {
+      clockapp_timer_input(d, in);
       return;
     }
 
@@ -337,6 +402,17 @@ static void clock_shown(FAR struct clockapp_s *d)
 
       case CLOCKAPP_WATCH_SCR:
         clockapp_show_watch(d);
+        break;
+
+      case CLOCKAPP_TIMER_SCR:
+        clockapp_show_timers(d);
+        clockapp_list(d);
+        break;
+
+      case CLOCKAPP_TIMER_EDIT:
+        clockapp_build_timer(d);
+        clockapp_send(d);
+        clockapp_list(d);
         break;
 
       default:
@@ -373,6 +449,13 @@ static void clock_begin(FAR struct clockapp_s *d)
   if (view == CLOCKAPP_WATCH_SCR)
     {
       clockapp_show_watch(d);
+      return;
+    }
+
+  if (view == CLOCKAPP_TIMER_SCR)
+    {
+      clockapp_show_timers(d);
+      clockapp_list(d);
       return;
     }
 
@@ -441,11 +524,16 @@ static void clock_event(FAR struct pnut_ui_client_s *client, int status,
           {
             clockapp_watch_rows(d, ev->kind.page.first);
           }
+        else if (ev->kind.page.screen == CLOCKAPP_TIMER_SCR)
+          {
+            clockapp_timer_rows(d, ev->kind.page.first);
+          }
 
         break;
 
       case PNUT_UI_EVENT_TEXT_TAG:
         clockapp_alarms_text(d, &ev->kind.text);
+        clockapp_timer_text(d, &ev->kind.text);
         break;
 
       case PNUT_UI_EVENT_NOTIFIED_TAG:
@@ -454,6 +542,7 @@ static void clock_event(FAR struct pnut_ui_client_s *client, int status,
                               ev->kind.notified.action_data.size) == 0)
           {
             clockapp_watch_idle(d);
+            clockapp_timer_idle(d);
             clockapp_note(d);
           }
 
@@ -462,6 +551,7 @@ static void clock_event(FAR struct pnut_ui_client_s *client, int status,
       case PNUT_UI_EVENT_HIDDEN_TAG:
         d->hidden = true;
         clockapp_watch_idle(d);
+        clockapp_timer_idle(d);
         break;
 
       case PNUT_UI_EVENT_SHOWN_TAG:
@@ -578,6 +668,14 @@ static int clock_start(FAR struct pnut_module_s *module,
       pnut_log(&d->module, PNUT_LOG_WARNING, "stopwatch not read: %d", ret);
     }
 
+  /* The timers saved; those that ran, as Time says once it is reached */
+
+  ret = clockapp_timers_load(d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "timers not read: %d", ret);
+    }
+
   ret = pnut_alarms_connect(loop, CLOCKAPP_ALARMS, clock_alarms_state, d,
                             &d->alarms);
   if (ret >= 0)
@@ -629,6 +727,7 @@ static void clock_stop(FAR struct pnut_module_s *module,
     }
 
   clockapp_watch_idle(d);
+  clockapp_timer_idle(d);
   pnut_ui_disconnect(&d->ui);
   pnut_alarms_disconnect(&d->alarms);
 }
@@ -646,6 +745,7 @@ void clockapp_init(FAR struct clockapp_s *d)
   d->now          = clock_wall_ms;
   d->view         = CLOCKAPP_ALARMS_SCR;
   d->watch_path   = CLOCKAPP_WATCH_PATH;
+  d->timers_path  = CLOCKAPP_TIMERS_PATH;
   pnut_tz_parse("UTC0", &d->tz);
 }
 
@@ -706,6 +806,68 @@ void clockapp_place(FAR struct clockapp_s *d)
   if (pnut_ui_resume(&d->ui, in, CLOCK_TIMEOUT, clockapp_done, d) < 0)
     {
       pnut_log(&d->module, PNUT_LOG_WARNING, "place not kept");
+    }
+}
+
+/* The header's views (Cat-List-View): their names, the one shown marked;
+ * no icon of the system's set fits them yet
+ */
+
+void clockapp_views(FAR pnut_ui_show_request_t *in, uint8_t view)
+{
+  static const uint8_t ids[] =
+  {
+    CLOCKAPP_ALARMS_SCR, CLOCKAPP_TIMER_SCR, CLOCKAPP_WATCH_SCR
+  };
+
+  FAR const char *labels[sizeof(ids)];
+  FAR pnut_ui_view_t *v;
+  int i;
+
+  labels[0] = _("Alarms");
+  labels[1] = _("Timer");
+  labels[2] = _("Stopwatch");
+  in->has_views = true;
+  in->views.views_count = 0;
+  for (i = 0; i < sizeof(ids); i++)
+    {
+      v = &in->views.views[in->views.views_count++];
+      memset(v, 0, sizeof(*v));
+      v->id = ids[i];
+      strlcpy(v->label, labels[i], sizeof(v->label));
+    }
+
+  in->views.view = view;
+}
+
+/* Another view chosen in the header's menu: shown, the one left at rest
+ * (the stopwatch's and the timers' timers stopped); the timers read again
+ * from Time, as one may have rung meanwhile
+ */
+
+void clockapp_view(FAR struct clockapp_s *d, uint32_t view)
+{
+  switch (view)
+    {
+      case CLOCKAPP_ALARMS_SCR:
+        clockapp_watch_idle(d);
+        clockapp_timer_idle(d);
+        clockapp_show_alarms(d);
+        break;
+
+      case CLOCKAPP_TIMER_SCR:
+        clockapp_watch_idle(d);
+        clockapp_show_timers(d);
+        clockapp_list(d);
+        break;
+
+      case CLOCKAPP_WATCH_SCR:
+        clockapp_timer_idle(d);
+        clockapp_show_watch(d);
+        break;
+
+      default:
+        break;                    /* None of Clock's */
     }
 }
 

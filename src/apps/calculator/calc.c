@@ -9,7 +9,8 @@
 /* Calculator's evaluator: a sum read token by token, and worked out with
  * two stacks (operator precedence), so that a deep sum takes no more
  * stack than a flat one.  A value made by % remembers it until the next
- * operator, for the shop's a + b%.
+ * operator, for the shop's a + b%.  A result carried on into a sum is put
+ * on the stack by its value, and the rest read after it.
  */
 
 /****************************************************************************
@@ -515,25 +516,15 @@ static int calc_operator(FAR struct calc_stack_s *st,
     }
 }
 
-/****************************************************************************
- * Public Functions
- ****************************************************************************/
+/* A sum from p on, onto the stack as it stands: an operand next, or an
+ * operator after the one there
+ */
 
-int calc_eval(FAR const char *sum, FAR double *result)
+static int calc_run(FAR struct calc_stack_s *st, FAR const char *p,
+                    bool operand, FAR double *result)
 {
-  struct calc_stack_s st;
   struct calc_tok_s tok;
-  FAR const char *p = sum;
-  bool operand = true;
   int ret;
-
-  if (calc_chars(sum) > CALC_SUM_MAX)
-    {
-      return CALC_ELONG;
-    }
-
-  st.nvals = 0;
-  st.nops  = 0;
 
   for (; ; )
     {
@@ -548,8 +539,8 @@ int calc_eval(FAR const char *sum, FAR double *result)
           break;
         }
 
-      ret = operand ? calc_operand(&st, &tok, &operand) :
-                      calc_operator(&st, &tok, &operand);
+      ret = operand ? calc_operand(st, &tok, &operand) :
+                      calc_operator(st, &tok, &operand);
       if (ret < 0)
         {
           return ret;
@@ -558,22 +549,81 @@ int calc_eval(FAR const char *sum, FAR double *result)
 
   if (operand)
     {
-      return st.nvals == 0 && st.nops == 0 ? CALC_EEMPTY : CALC_ESYNTAX;
+      return st->nvals == 0 && st->nops == 0 ? CALC_EEMPTY : CALC_ESYNTAX;
     }
 
-  ret = calc_reduce_to(&st, 0);
+  ret = calc_reduce_to(st, 0);
   if (ret < 0)
     {
       return ret;
     }
 
-  if (st.nops > 0)
+  if (st->nops > 0)
     {
       return CALC_EBRACKET;       /* A ( left open */
     }
 
-  *result = st.vals[0];
+  *result = st->vals[0];
   return CALC_OK;
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int calc_eval(FAR const char *sum, FAR double *result)
+{
+  struct calc_stack_s st;
+
+  if (calc_chars(sum) > CALC_SUM_MAX)
+    {
+      return CALC_ELONG;
+    }
+
+  st.nvals = 0;
+  st.nops  = 0;
+  return calc_run(&st, sum, true, result);
+}
+
+size_t calc_carried(FAR const char *sum, FAR const char *text)
+{
+  size_t len = strlen(text);
+  char next;
+
+  if (len == 0 || strncmp(sum, text, len) != 0)
+    {
+      return 0;
+    }
+
+  next = sum[len];
+  return calc_digit(next) || next == ',' || next == '.' || next == 'E' ||
+         next == 'e' ? 0 : len;
+}
+
+int calc_eval_first(FAR const char *sum, size_t len, double first,
+                    FAR double *result)
+{
+  struct calc_stack_s st;
+
+  if (calc_chars(sum) > CALC_SUM_MAX)
+    {
+      return CALC_ELONG;
+    }
+
+  if (len > strlen(sum))
+    {
+      return CALC_ESYNTAX;
+    }
+
+  if (!calc_finite(first))
+    {
+      return CALC_ERANGE;
+    }
+
+  st.nvals = 0;
+  st.nops  = 0;
+  calc_push(&st, first, false);
+  return calc_run(&st, sum + len, false, result);
 }
 
 int calc_format(double value, char sep, FAR char *buf, size_t size)

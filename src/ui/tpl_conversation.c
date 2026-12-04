@@ -18,8 +18,10 @@
  * the newest bubble.  On the bubbles W and S move, S past the newest goes
  * back to the composer, W past the oldest asks the app for the older page
  * once, until it answers (an empty page, more still set, lets W ask
- * again); Options name the bubble focused.  A live composer echoes its
- * text at most every 0.5 s, the first echo 0.5 s after the first key.
+ * again); Enter or E opens the bubble focused (row opened, its id: the
+ * app shows the whole message), the middle softkey, the composer's, does
+ * nothing there; Options name the bubble focused.  A live composer echoes
+ * its text at most every 0.5 s, the first echo 0.5 s after the first key.
  *
  * It holds 30 bubbles: past them the far end makes room.  An older page
  * drops the newest, and while they are gone S past the newest held asks
@@ -593,6 +595,15 @@ static bool conv_key(FAR struct screen_s *s, uint8_t action)
           {
             t->asked = true;
             app_page_needed(s, t->count);
+          }
+
+        return true;
+
+      case UI_ACT_OPEN:
+        if (t->focus >= 0 && t->focus < t->count)
+          {
+            app_input(s, PNUT_UI_INPUT_ACTION_ROW_OPENED, t->ids[t->focus],
+                      0);
           }
 
         return true;

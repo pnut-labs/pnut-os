@@ -1,0 +1,136 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/notes/notesapp.c
+msgid "The phone’s storage is full."
+msgstr "Pamięć telefonu jest pełna."
+
+#: src/apps/notes/notesapp.c
+msgid "Try again in a moment."
+msgstr "Spróbuj ponownie za chwilę."
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t pin the note"
+msgstr "Nie udało się przypiąć notatki"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t delete the note"
+msgstr "Nie udało się usunąć notatki"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t open the note"
+msgstr "Nie udało się otworzyć notatki"
+
+#: src/apps/notes/notesapp.c
+msgid "A note holds 32 KB at most."
+msgstr "Notatka mieści najwyżej 32 KB."
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t discard the changes"
+msgstr "Nie udało się odrzucić zmian"
+
+#: src/apps/notes/notesapp.c
+msgid "The note keeps them."
+msgstr "Notatka je zachowuje."
+
+#: src/apps/notes/notesapp.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/notes/notesapp.c
+msgid "Not saved: no room"
+msgstr "Nie zapisano: brak miejsca"
+
+#: src/apps/notes/notesapp.c
+msgid "Full: a note holds 32 KB"
+msgstr "Pełna: notatka mieści 32 KB"
+
+#: src/apps/notes/notesapp.c
+msgid "Not saved: a note can’t be empty"
+msgstr "Nie zapisano: pusta notatka"
+
+#: src/apps/notes/notesapp.c
+msgid "Not saved: try again"
+msgstr "Nie zapisano: spróbuj ponownie"
+
+#: src/apps/notes/notesapp.c
+msgid "Discard this note?"
+msgstr "Odrzucić tę notatkę?"
+
+#: src/apps/notes/notesapp.c
+msgid "What you wrote isn’t kept."
+msgstr "To, co napisano, nie zostanie zachowane."
+
+#: src/apps/notes/notesapp.c
+msgid "Discard"
+msgstr "Odrzuć"
+
+#: src/apps/notes/notesapp.c
+msgid "Discard your changes?"
+msgstr "Odrzucić zmiany?"
+
+#: src/apps/notes/notesapp.c
+msgid "The note goes back to how it was when you opened it."
+msgstr "Notatka wróci do stanu z chwili otwarcia."
+
+#: src/apps/notes/notesapp.c
+msgid "Delete %s?"
+msgstr "Usunąć %s?"
+
+#: src/apps/notes/notesapp.c
+msgid "The note is removed from this phone. This can’t be undone."
+msgstr "Notatka zostanie usunięta z telefonu. Tego nie można cofnąć."
+
+#: src/apps/notes/notesapp.c
+msgid "Delete"
+msgstr "Usuń"
+
+#: src/apps/notes/notesapp.c
+msgid "Notes"
+msgstr "Notatki"
+
+#: src/apps/notes/notesapp.c
+msgid "Couldn’t read notes"
+msgstr "Nie udało się odczytać notatek"
+
+#: src/apps/notes/notesapp.c
+msgid "They are read again when you come back."
+msgstr "Zostaną odczytane ponownie, gdy tu wrócisz."
+
+#: src/apps/notes/notesapp.c
+msgid "New"
+msgstr "Nowa"
+
+#: src/apps/notes/notesapp.c
+msgid "No notes"
+msgstr "Brak notatek"
+
+#: src/apps/notes/notesapp.c
+msgid "Notes you write are kept here."
+msgstr "Tu są przechowywane twoje notatki."
+
+#: src/apps/notes/notesapp.c
+msgid "New note"
+msgstr "Nowa notatka"
+
+#: src/apps/notes/notesapp.c
+msgid "Pin"
+msgstr "Przypnij"
+
+#: src/apps/notes/notesapp.c
+msgid "Editing"
+msgstr "Edycja"
+
+#: src/apps/notes/notesapp.c
+msgid "Title on the first line"
+msgstr "Tytuł w pierwszym wierszu"
+
+#: src/apps/notes/notesapp.c
+msgid "Edit"
+msgstr "Edytuj"
+
+#~ msgid "Writing and editing come with the editor, still being built."
+#~ msgstr "Pisanie i edycja pojawią się wraz z edytorem, który wciąż powstaje."

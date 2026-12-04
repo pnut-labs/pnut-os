@@ -183,7 +183,7 @@ static void form_stop(FAR struct screen_s *s, bool commit)
     {
       strlcpy(r->value.text, t->field.text, sizeof(r->value.text));
       r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
-      app_text_row(s, r->id, r->value.text);
+      app_text_row(s, r->id, r->value.text, false);
     }
 
   lv_label_set_text(t->field.label,

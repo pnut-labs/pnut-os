@@ -346,7 +346,9 @@ static void notif_info(FAR struct pnut_notifications_info_reader_s *reader,
 
 /* Asking (Proto-Perm-Notif): the first app waiting that the owner did not
  * send away, asked over the top screen; never while typing, nor while an
- * Options menu is open (asked once it closes)
+ * Options menu is open (asked once it closes), nor over a screen of layer
+ * 5, the SIM PIN or an alarm ringing, whose keys and taps are its own
+ * (asked once it goes)
  */
 
 static void notif_reask_due(FAR struct pnut_loop_s *loop,
@@ -491,9 +493,9 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
 
   n->questioning = false;
   if (status != PNUT_STATUS_OK || out == NULL || s == NULL || n->typing ||
-      n->sheet || ui_options_open(n->ui))
+      n->sheet || ui_options_open(n->ui) || ui_over(n->ui))
     {
-      return;                     /* An Options menu open: once it closes */
+      return;                     /* Once the menu, or layer 5, goes */
     }
 
   /* One sent away is forgotten once it waits no more, or has posted
@@ -598,7 +600,7 @@ static void notif_ask(FAR struct notif_s *n)
   pnut_notifications_questions_request_t req;
 
   if (!n->open || !n->has_info || n->typing || n->sheet ||
-      n->questioning || ui_options_open(n->ui))
+      n->questioning || ui_options_open(n->ui) || ui_over(n->ui))
     {
       return;
     }

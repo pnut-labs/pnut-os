@@ -546,6 +546,7 @@ static int g_count_before;
 static int g_focus_before;
 
 static bool g_in_view_before;
+static bool g_typing_before;
 
 static void look_before(void)
 {
@@ -553,6 +554,7 @@ static void look_before(void)
   g_count_before = g_count;
   g_focus_before = g_focus;
   g_in_view_before = g_in_view;
+  g_typing_before = g_typing;
 }
 
 static void test_conv_older(void **state)
@@ -602,6 +604,93 @@ static void test_conv_older(void **state)
                               PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, &in), 1);
   assert_int_equal(in->row, 12);          /* Up from Ola's first: "Sure" */
   assert_int_equal(in->option, OPT_DELETE);
+  assert_int_equal(g_focus, -1);
+  assert_true(g_typing);
+}
+
+/****************************************************************************
+ * Name: test_conv_open
+ *
+ * Description:
+ *   Enter or E on a bubble opens it: the app is told its id (row opened),
+ *   and the bubble stays focused; the middle softkey, the composer's, does
+ *   nothing on a bubble; Enter in the composer still submits.
+ ****************************************************************************/
+
+static void key_e(void)
+{
+  key('e', false);
+}
+
+static void down3(void)
+{
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      key('s', false);
+    }
+}
+
+static void test_conv_open(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, mark },
+    { 310, steer_up },                    /* The newest bubble: 4 */
+    { 320, up },                          /* 3 */
+    { 330, enter },
+    { 340, soft_middle },
+    { 400, look_before },
+    { 410, up },                          /* 2 */
+    { 420, key_e },
+    { 500, down3 },                       /* 3, 4, the composer */
+    { 510, type_reply },
+    { 520, enter },
+    { 600, look },
+    { 700, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+  FAR const pnut_ui_text_t *t;
+  int i;
+
+  run(steps, 16);
+  assert_int_equal(g_focus_before, 2);    /* Still on it */
+  assert_false(g_typing_before);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_ROW_OPENED, &in), 2);
+  assert_int_equal(in->screen, THREAD);
+  assert_int_equal(in->row, 2);
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_INPUT_TAG &&
+          g_app.events[i].kind.input.action ==
+          PNUT_UI_INPUT_ACTION_ROW_OPENED)
+        {
+          assert_int_equal(g_app.events[i].kind.input.row, 3);
+          break;
+        }
+    }
+
+  /* Only the two bubbles opened, and the text submitted from the
+   * composer: the middle softkey sent nothing
+   */
+
+  assert_int_equal(app_texts(&g_app, g_from, false, &t), 1);
+  assert_string_equal(t->text, "See you th");
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_INPUT_TAG)
+        {
+          assert_int_equal(g_app.events[i].kind.input.action,
+                           PNUT_UI_INPUT_ACTION_ROW_OPENED);
+        }
+    }
+
   assert_int_equal(g_focus, -1);
   assert_true(g_typing);
 }
@@ -1195,6 +1284,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_conv_echo_drops, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_conv_older, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_open, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_updates, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_focus_replaced, setup,
                                     teardown),

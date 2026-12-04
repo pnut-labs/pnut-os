@@ -39,6 +39,7 @@
 
 #define FAKE_SHOWS    48
 #define FAKE_SETS     96
+#define FAKE_UPDATES  16
 #define NOW           1790078820  /* 2026-09-22 14:07 in Warsaw */
 #define WARSAW        "CET-1CEST,M3.5.0,M10.5.0/3"
 #define SEP22         1790028000  /* 2026-09-22 00:00 in Warsaw */
@@ -88,6 +89,8 @@ static uint32_t g_action_alarm;
 static bool g_action_data;
 static pnut_ui_show_request_t g_shows[FAKE_SHOWS];
 static int g_nshows;
+static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
+static int g_nupdates;
 static pnut_ui_resume_request_t g_resume;
 static int g_resumes;
 static int g_leaves;
@@ -153,7 +156,7 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
 {
   pnut_ui_event_t ev;
 
-  assert_int_equal(in->level, 3);
+  assert_int_equal(in->level, 4);
   assert_int_equal(pnut_ui_open_accept(server, req, &g_stream, ui_ready,
                                        ui_closed, NULL), 0);
   g_streaming = true;
@@ -207,6 +210,11 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
                       FAR const pnut_ui_update_request_t *in,
                       FAR void *arg)
 {
+  if (g_nupdates < FAKE_UPDATES)
+    {
+      g_updates[g_nupdates++] = *in;
+    }
+
   ui_ok(req, pnut_ui_update_reply);
 }
 
@@ -537,6 +545,7 @@ static int setup(void **state)
   g_action_alarm = 0;
   g_action_data = false;
   g_nshows = g_resumes = g_leaves = 0;
+  g_nupdates = 0;
   g_nsets = g_ncancels = 0;
   g_cancel_status = PNUT_STATUS_OK;
   g_back_on_day = false;
@@ -1035,9 +1044,10 @@ static void test_calapp_event(void **state)
   assert_int_equal(s->screen, CALAPP_DAY);
   assert_int_equal(s->focus, 3);
 
-  /* Its place: the event on its day */
+  /* Its place: the event on its day, in the Day view */
 
-  assert_int_equal(g_resume.token.size, 17);
+  assert_int_equal(g_resume.token.size, 18);
+  assert_int_equal(g_resume.token.bytes[17], CALAPP_DAY);
 }
 
 /****************************************************************************
@@ -2363,6 +2373,416 @@ static void test_calapp_cut(void **state)
 }
 
 /****************************************************************************
+ * Name: test_calapp_month
+ *
+ * Description:
+ *   The Month view (C3), from the header's menu (U-V): September focused
+ *   on today, the Day's and the Month's views, the middle Day, Options
+ *   Today (T), Go to date (G), New event (N); under each day a dot per
+ *   timed event, a bar under all-day and multi-day ones (one across Ada
+ *   away's three days, and the night train's two); today's four events.
+ *   A move of the grid answered with that day's events ("2 / 3" for the
+ *   second of three days); an event opened, and Back to the Month on its
+ *   day; a move to October; the day chosen shown in the Day view.
+ *
+ ****************************************************************************/
+
+/* Ada away, all day 23 to 25 September; the night train, 28 September
+ * 22:00 to 06:00 the day after
+ */
+
+static void more_events(void)
+{
+  pnut_calendar_event_t ev;
+  struct calstore_s s;
+  struct pnut_tz_s tz;
+
+  warsaw(&tz);
+  assert_int_equal(calstore_init(&s, g_events), 0);
+  assert_int_equal(calstore_load(&s), 0);
+
+  memset(&ev, 0, sizeof(ev));
+  strcpy(ev.title, "Ada away");
+  ev.all_day = true;
+  ev.start_date = 20260923;
+  ev.end_date = 20260926;
+  assert_int_equal(calstore_save(&s, &ev, &tz), 0);
+
+  memset(&ev, 0, sizeof(ev));
+  strcpy(ev.title, "Night train");
+  strcpy(ev.place, "Example Central");
+  strcpy(ev.zone, "Europe/Warsaw");
+  ev.start = AT(28, 22, 0);
+  ev.end   = AT(29, 6, 0);
+  assert_int_equal(calstore_save(&s, &ev, &tz), 0);
+  calstore_free(&s);
+}
+
+static void view(uint32_t screen, uint32_t which)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = screen;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VIEW_CHOSEN;
+  ev.kind.input.view = which;
+  push(&ev);
+}
+
+static void on_day(int action, int year, int month, int day)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = CALAPP_MONTH;
+  ev.kind.input.action = action;
+  ev.kind.input.which_value = PNUT_UI_INPUT_DAY_TAG;
+  ev.kind.input.value.day.year = year;
+  ev.kind.input.value.day.month = month;
+  ev.kind.input.value.day.day = day;
+  push(&ev);
+}
+
+static FAR const pnut_ui_month_day_t *marks_of(FAR const pnut_ui_month_t *m,
+                                              uint32_t day)
+{
+  int i;
+
+  for (i = 0; i < m->days_count; i++)
+    {
+      if (m->days[i].day == day)
+        {
+          return &m->days[i];
+        }
+    }
+
+  return NULL;
+}
+
+static void assert_cal_views(FAR const pnut_ui_show_request_t *s,
+                             uint32_t shown)
+{
+  assert_true(s->has_views);
+  assert_int_equal(s->views.views_count, 2);
+  assert_int_equal(s->views.views[0].id, CALAPP_DAY);
+  assert_string_equal(s->views.views[0].label, "Day");
+  assert_int_equal(s->views.views[1].id, CALAPP_MONTH);
+  assert_string_equal(s->views.views[1].label, "Month");
+  assert_int_equal(s->views.view, shown);
+}
+
+static pnut_ui_month_t g_month_29;
+static uint8_t g_token_month[2];
+
+static void to_month(void)
+{
+  view(CALAPP_DAY, CALAPP_MONTH);
+}
+
+static void focus_24(void)
+{
+  g_token_month[0] = g_resume.token.bytes[0];
+  g_token_month[1] = g_resume.token.bytes[17];
+  calapp_month_of(g_app, 20260929, &g_month_29);
+  on_day(PNUT_UI_INPUT_ACTION_DAY_FOCUSED, 2026, 9, 24);
+}
+
+static void open_standup(void)
+{
+  input(CALAPP_MONTH, PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void focus_oct(void)
+{
+  on_day(PNUT_UI_INPUT_ACTION_DAY_FOCUSED, 2026, 10, 1);
+}
+
+static void choose_oct(void)
+{
+  on_day(PNUT_UI_INPUT_ACTION_DATE_CHOSEN, 2026, 10, 1);
+}
+
+static void test_calapp_month(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, to_month },
+    { 400, focus_24 },
+    { 500, open_standup },
+    { 600, event_back },
+    { 700, focus_oct },
+    { 800, choose_oct },
+    { 1000, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  FAR const pnut_ui_month_t *m;
+  FAR const pnut_ui_month_day_t *md;
+
+  four_events();
+  more_events();
+  run(steps, 7);
+
+  /* September, focused on today */
+
+  s = shown(CALAPP_MONTH);
+  assert_non_null(s);
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_MONTH_TAG);
+  assert_string_equal(s->middle, "Day");
+  assert_int_equal(s->options_count, 3);
+  assert_int_equal(s->options[0].id, CALAPP_OPT_TODAY);
+  assert_string_equal(s->options[0].letter, "t");
+  assert_int_equal(s->options[1].id, CALAPP_OPT_GOTO);
+  assert_string_equal(s->options[1].letter, "g");
+  assert_int_equal(s->options[2].id, CALAPP_OPT_NEW);
+  assert_string_equal(s->options[2].letter, "n");
+  assert_cal_views(s, CALAPP_MONTH);
+  assert_cal_views(&g_shows[0], CALAPP_DAY);
+  assert_int_equal(g_token_month[0], 3);
+  assert_int_equal(g_token_month[1], CALAPP_MONTH);
+
+  m = &g_shows[1].content.month;
+  assert_int_equal(g_shows[1].screen, CALAPP_MONTH);
+  assert_true(m->has_focus);
+  assert_int_equal(m->focus.year, 2026);
+  assert_int_equal(m->focus.month, 9);
+  assert_int_equal(m->focus.day, 22);
+
+  /* The standup's weekdays from the 14th, a dot each; the 22nd's three
+   * timed ones and the birthday's bar; Ada away across three days; the
+   * night train across two
+   */
+
+  assert_null(marks_of(m, 11));
+  assert_null(marks_of(m, 13));
+  md = marks_of(m, 14);
+  assert_non_null(md);
+  assert_int_equal(md->dots, 1);
+  assert_int_equal(md->bar, PNUT_UI_MONTH_DAY_BAR_NONE);
+  assert_null(marks_of(m, 19));
+  md = marks_of(m, 22);
+  assert_int_equal(md->dots, 3);
+  assert_int_equal(md->bar, PNUT_UI_MONTH_DAY_BAR_ONE);
+  assert_int_equal(marks_of(m, 23)->bar, PNUT_UI_MONTH_DAY_BAR_FIRST);
+  assert_int_equal(marks_of(m, 24)->bar, PNUT_UI_MONTH_DAY_BAR_MIDDLE);
+  assert_int_equal(marks_of(m, 24)->dots, 1);
+  assert_int_equal(marks_of(m, 25)->bar, PNUT_UI_MONTH_DAY_BAR_LAST);
+  assert_null(marks_of(m, 26));
+  assert_int_equal(marks_of(m, 28)->bar, PNUT_UI_MONTH_DAY_BAR_FIRST);
+  assert_int_equal(marks_of(m, 28)->dots, 1);
+  assert_int_equal(marks_of(m, 29)->bar, PNUT_UI_MONTH_DAY_BAR_LAST);
+  assert_int_equal(marks_of(m, 30)->bar, PNUT_UI_MONTH_DAY_BAR_NONE);
+
+  /* Today's: the birthday all day, then the timed ones */
+
+  assert_int_equal(m->events_count, 4);
+  assert_int_equal(m->more, 0);
+  assert_true(m->events[0].all_day);
+  assert_string_equal(m->events[0].title, "Ada's birthday");
+  assert_string_equal(m->events[0].value, "");
+  assert_false(m->events[1].all_day);
+  assert_string_equal(m->events[1].title, "Lunch with Ada");
+  assert_string_equal(m->events[1].detail, "Bistro Example");
+  assert_int_equal(m->events[1].start, 12 * 60 + 30);
+  assert_true(m->events[1].has_end);
+  assert_int_equal(m->events[1].end, 13 * 60 + 30);
+  assert_int_equal(m->events[3].id, 4);
+
+  /* The night train's second day: from midnight, to 06:00, "2 / 2" */
+
+  assert_int_equal(g_month_29.events_count, 2);
+  assert_string_equal(g_month_29.events[0].title, "Night train");
+  assert_false(g_month_29.events[0].all_day);
+  assert_int_equal(g_month_29.events[0].start, 0);
+  assert_true(g_month_29.events[0].has_end);
+  assert_int_equal(g_month_29.events[0].end, 6 * 60);
+  assert_string_equal(g_month_29.events[0].value, "2 / 2");
+
+  /* The 24th, as an Update: Ada away's second day, the standup */
+
+  assert_true(g_nupdates >= 2);
+  assert_int_equal(g_updates[0].screen, CALAPP_MONTH);
+  assert_int_equal(g_updates[0].which_change,
+                   PNUT_UI_UPDATE_REQUEST_MONTH_TAG);
+  m = &g_updates[0].change.month;
+  assert_int_equal(m->focus.day, 24);
+  assert_int_equal(m->events_count, 2);
+  assert_true(m->events[0].all_day);
+  assert_string_equal(m->events[0].title, "Ada away");
+  assert_string_equal(m->events[0].value, "2 / 3");
+  assert_string_equal(m->events[1].title, "Standup");
+  assert_int_equal(m->events[1].start, 15 * 60);
+  assert_int_equal(marks_of(m, 24)->bar, PNUT_UI_MONTH_DAY_BAR_MIDDLE);
+
+  /* The standup opened on the 24th; Back to the Month, on the 24th */
+
+  s = shown(CALAPP_EVENT);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Standup");
+  assert_string_equal(s->content.detail.items[0].value.text,
+                      "Thu 24 Sep \xc2\xb7 15:00\xe2\x80\x93" "15:30");
+  assert_int_equal(g_shows[3].screen, CALAPP_MONTH);
+  assert_int_equal(g_shows[3].content.month.focus.day, 24);
+
+  /* October, by the grid: no Ada, the standup's weekdays */
+
+  m = &g_updates[1].change.month;
+  assert_int_equal(m->focus.month, 10);
+  assert_int_equal(m->focus.day, 1);
+  assert_null(marks_of(m, 3));
+  assert_int_equal(marks_of(m, 1)->dots, 1);
+  assert_int_equal(marks_of(m, 1)->bar, PNUT_UI_MONTH_DAY_BAR_NONE);
+
+  /* 1 October chosen: its Day */
+
+  s = last();
+  assert_int_equal(s->screen, CALAPP_DAY);
+  assert_string_equal(s->title, "Thu 1 Oct");
+  assert_cal_views(s, CALAPP_DAY);
+  assert_int_equal(g_resume.token.bytes[17], CALAPP_DAY);
+}
+
+/****************************************************************************
+ * Name: test_calapp_month_more
+ *
+ * Description:
+ *   On the Month: Today and Go to date move its focus with a Show of
+ *   their own; New event's Form, saved, comes back to the Month on its
+ *   day; started again behind, the Month it was on.  A day with more
+ *   events than the Month takes counts the others.
+ *
+ ****************************************************************************/
+
+static void month_go_to(void)
+{
+  option(CALAPP_MONTH, CALAPP_OPT_GOTO);
+}
+
+static void month_go_to_chosen(void)
+{
+  assert_true(last()->sheet);
+  date(2026, 11, 3);
+}
+
+static void month_today(void)
+{
+  option(CALAPP_MONTH, CALAPP_OPT_TODAY);
+}
+
+static void month_new(void)
+{
+  on_day(PNUT_UI_INPUT_ACTION_DAY_FOCUSED, 2026, 9, 30);
+  option(CALAPP_MONTH, CALAPP_OPT_NEW);
+}
+
+static void month_title(void)
+{
+  text(CALAPP_ROW_TITLE, "Dentist");
+}
+
+static void month_save(void)
+{
+  option(CALAPP_EDIT, CALAPP_OPT_SAVE);
+}
+
+static void month_keep_token(void)
+{
+  keep_token();
+}
+
+static void test_calapp_month_more(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, to_month },
+    { 400, month_go_to },
+    { 500, month_go_to_chosen },
+    { 600, month_today },
+    { 700, month_new },
+    { 800, month_title },
+    { 900, month_save },
+    { 1000, month_keep_token },
+    { 1200, NULL },
+  };
+
+  static const struct step_s again[] =
+  {
+    { 400, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  pnut_calendar_event_t ev;
+  struct calstore_s st;
+  struct pnut_tz_s tz;
+  int i;
+
+  /* Six more on the 30th: the Month takes four, two counted */
+
+  four_events();
+  warsaw(&tz);
+  assert_int_equal(calstore_init(&st, g_events), 0);
+  assert_int_equal(calstore_load(&st), 0);
+  for (i = 0; i < 6; i++)
+    {
+      memset(&ev, 0, sizeof(ev));
+      snprintf(ev.title, sizeof(ev.title), "Call %d", i + 1);
+      strcpy(ev.zone, "Europe/Warsaw");
+      ev.start = AT(30, 8 + i, 0);
+      ev.end   = AT(30, 8 + i, 30);
+      assert_int_equal(calstore_save(&st, &ev, &tz), 0);
+    }
+
+  calstore_free(&st);
+  run(steps, 9);
+
+  /* Go to date: 3 November, a Show of the Month there */
+
+  for (i = 0; i < g_nshows; i++)
+    {
+      if (g_shows[i].screen == CALAPP_MONTH &&
+          g_shows[i].content.month.focus.month == 11)
+        {
+          break;
+        }
+    }
+
+  assert_true(i < g_nshows);
+  assert_int_equal(g_shows[i].content.month.focus.day, 3);
+
+  /* Today: back to the 22nd, a Show */
+
+  assert_int_equal(g_shows[i + 1].screen, CALAPP_MONTH);
+  assert_int_equal(g_shows[i + 1].content.month.focus.month, 9);
+  assert_int_equal(g_shows[i + 1].content.month.focus.day, 22);
+
+  /* The 30th's ten events: four, six counted (its standup among them) */
+
+  assert_int_equal(g_updates[0].change.month.focus.day, 30);
+  assert_int_equal(g_updates[0].change.month.events_count, 4);
+  assert_int_equal(g_updates[0].change.month.more, 3);
+  assert_int_equal(marks_of(&g_updates[0].change.month, 30)->dots, 7);
+
+  /* Saved: the Month, on the 30th, with one more */
+
+  s = last();
+  assert_int_equal(s->screen, CALAPP_MONTH);
+  assert_int_equal(s->content.month.focus.day, 30);
+  assert_int_equal(s->content.month.more, 4);
+  assert_int_equal(g_token.bytes[17], CALAPP_MONTH);
+
+  /* Started again behind: the Month it was on */
+
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  g_nshows = 0;
+  run(again, 1);
+  assert_int_equal(g_nshows, 1);
+  assert_int_equal(last()->screen, CALAPP_MONTH);
+  assert_int_equal(last()->content.month.focus.day, 30);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2410,6 +2830,9 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_calapp_resumed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_calapp_cut, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_calapp_month, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_calapp_month_more, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("calapp", tests, NULL, NULL);

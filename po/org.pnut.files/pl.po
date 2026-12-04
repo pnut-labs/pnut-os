@@ -1,0 +1,272 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/files/filesapp.c
+msgctxt "file-day"
+msgid "%s %d %s"
+msgstr "%s %d %s"
+
+#: src/apps/files/filesapp.c
+msgctxt "file-day-year"
+msgid "%d %s %d"
+msgstr "%d %s %d"
+
+#: src/apps/files/filesapp.c
+msgctxt "file-modified"
+msgid "%s %d %s %d, %02d:%02d"
+msgstr "%s %d %s %d, %02d:%02d"
+
+#: src/apps/files/filesapp.c
+msgctxt "decimal-separator"
+msgid "."
+msgstr ","
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Sun"
+msgstr "niedz."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Mon"
+msgstr "pon."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Tue"
+msgstr "wt."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Wed"
+msgstr "śr."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Thu"
+msgstr "czw."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Fri"
+msgstr "pt."
+
+#: src/apps/files/filesapp.c
+msgctxt "weekday-short"
+msgid "Sat"
+msgstr "sob."
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Jan"
+msgstr "sty"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Feb"
+msgstr "lut"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Mar"
+msgstr "mar"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Apr"
+msgstr "kwi"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "May"
+msgstr "maj"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Jun"
+msgstr "cze"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Jul"
+msgstr "lip"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Aug"
+msgstr "sie"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Sep"
+msgstr "wrz"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Oct"
+msgstr "paź"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Nov"
+msgstr "lis"
+
+#: src/apps/files/filesapp.c
+msgctxt "month-short"
+msgid "Dec"
+msgstr "gru"
+
+#: src/apps/files/filesapp.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/files/filesapp.c
+msgid "Delete the folder %s and everything in it?"
+msgstr "Usunąć folder %s z całą zawartością?"
+
+#: src/apps/files/filesapp.c
+msgid "Delete %s?"
+msgstr "Usunąć %s?"
+
+#: src/apps/files/filesapp.c
+msgid "It is removed from the SD card. This can’t be undone."
+msgstr "Zostanie usunięty z karty SD. Tego nie można cofnąć."
+
+#: src/apps/files/filesapp.c
+msgid "Delete"
+msgstr "Usuń"
+
+#: src/apps/files/filesapp.c
+msgid "Couldn’t delete %s"
+msgstr "Nie udało się usunąć %s"
+
+#: src/apps/files/filesapp.c
+msgid "The SD card can’t be read. Was it taken out?"
+msgstr "Nie można odczytać karty SD. Czy została wyjęta?"
+
+#: src/apps/files/filesapp.c
+msgid "Some of it may be left. Try again in a moment."
+msgstr "Część mogła zostać. Spróbuj ponownie za chwilę."
+
+#: src/apps/files/filesapp.c
+msgid "A folder named %s is already here."
+msgstr "Folder %s już tu jest."
+
+#: src/apps/files/filesapp.c
+msgid "A file named %s is already here."
+msgstr "Plik %s już tu jest."
+
+#: src/apps/files/filesapp.c
+msgid "Name taken"
+msgstr "Nazwa zajęta"
+
+#: src/apps/files/filesapp.c
+msgid "Can’t use this name"
+msgstr "Nie można użyć tej nazwy"
+
+#: src/apps/files/filesapp.c
+msgid "A name can’t start or end with a dot or a space, or hold / \\ : * ? \" < > |."
+msgstr "Nazwa nie może zaczynać się ani kończyć kropką lub spacją ani zawierać / \\ : * ? \" < > |."
+
+#: src/apps/files/filesapp.c
+msgid "Couldn’t rename it"
+msgstr "Nie udało się zmienić nazwy"
+
+#: src/apps/files/filesapp.c
+msgid "Try again in a moment."
+msgstr "Spróbuj ponownie za chwilę."
+
+#: src/apps/files/filesapp.c
+msgid "SD card"
+msgstr "Karta SD"
+
+#: src/apps/files/filesapp.c
+msgid "Folder"
+msgstr "Folder"
+
+#: src/apps/files/filesapp.c
+msgid "Files"
+msgstr "Pliki"
+
+#: src/apps/files/filesapp.c
+msgid "Can’t read"
+msgstr "Nie można odczytać"
+
+#: src/apps/files/filesapp.c
+msgid "Not in"
+msgstr "Nie włożona"
+
+#: src/apps/files/filesapp.c
+msgid "No SD card"
+msgstr "Brak karty SD"
+
+#: src/apps/files/filesapp.c
+msgid "Put a card in and restart the phone. It looks for a card only as it starts."
+msgstr "Włóż kartę i uruchom telefon ponownie. Szuka karty tylko przy uruchamianiu."
+
+#: src/apps/files/filesapp.c
+msgid "Can’t read this card"
+msgstr "Nie można odczytać tej karty"
+
+#: src/apps/files/filesapp.c
+msgid "It isn’t FAT, or it failed. Files never formats a card."
+msgstr "To nie jest FAT albo karta uległa awarii. Pliki nigdy nie formatują karty."
+
+#: src/apps/files/filesapp.c
+msgid "Can’t open this folder"
+msgstr "Nie można otworzyć tego folderu"
+
+#: src/apps/files/filesapp.c
+msgid "It may have been removed. Go back and try again."
+msgstr "Mógł zostać usunięty. Wróć i spróbuj ponownie."
+
+#: src/apps/files/filesapp.c
+msgid "Empty folder"
+msgstr "Pusty folder"
+
+#: src/apps/files/filesapp.c
+msgid "Copy files here from a computer."
+msgstr "Skopiuj tu pliki z komputera."
+
+#: src/apps/files/filesapp.c
+msgid "Rename"
+msgstr "Zmień nazwę"
+
+#: src/apps/files/filesapp.c
+msgid "Details"
+msgstr "Szczegóły"
+
+#: src/apps/files/filesapp.c
+msgid "Reading the card"
+msgstr "Odczytywanie karty"
+
+#: src/apps/files/filesapp.c
+msgid "Kind"
+msgstr "Rodzaj"
+
+#: src/apps/files/filesapp.c
+msgid "File"
+msgstr "Plik"
+
+#: src/apps/files/filesapp.c
+msgid "Size"
+msgstr "Rozmiar"
+
+#: src/apps/files/filesapp.c
+msgid "Modified"
+msgstr "Zmieniono"
+
+#: src/apps/files/filesapp.c
+msgid "Where"
+msgstr "Położenie"
+
+#: src/apps/files/filesapp.c
+msgid "Name"
+msgstr "Nazwa"
+
+#: src/apps/files/filesapp.c
+msgid "Deleting"
+msgstr "Usuwanie"

@@ -456,8 +456,9 @@ int main(int argc, FAR char *argv[])
   aconfig.zone     = system_zone;
   aconfig.clock    = wall;
 
-  /* Their notifications (Clock 5): the poster, told of each event; without
-   * room for it, the alarms go on without
+  /* Their notifications (Clock 5; a notify alarm's, Calendar's and
+   * Reminders'): the poster, told of each event; without room for it, the
+   * alarms go on without
    */
 
   post = calloc(1, sizeof(*post));

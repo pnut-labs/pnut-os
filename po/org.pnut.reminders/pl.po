@@ -1,0 +1,464 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/reminders/remapp.c
+msgid "Done today · %u"
+msgstr "Zrobione dziś · %u"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remwords.c
+msgid "Today"
+msgstr "Dziś"
+
+#: src/apps/reminders/remapp.c
+msgid "Scheduled"
+msgstr "Zaplanowane"
+
+#: src/apps/reminders/remapp.c
+msgid "Done"
+msgstr "Zrobione"
+
+#: src/apps/reminders/remapp.c
+msgid "Choose one of your lists"
+msgstr "Wybierz jedną ze swoich list"
+
+#: src/apps/reminders/remapp.c
+msgid "Rename and Delete work on the lists under Today and Scheduled."
+msgstr "Zmiana nazwy i usuwanie działają na listach pod Dziś i Zaplanowane."
+
+#: src/apps/reminders/remapp.c
+msgid "Inbox stays"
+msgstr "Skrzynka zostaje"
+
+#: src/apps/reminders/remapp.c
+msgid "Inbox can't be renamed or deleted. Its reminders can."
+msgstr "Skrzynki nie można przemianować ani usunąć. Jej przypomnienia – tak."
+
+#: src/apps/reminders/remapp.c
+msgid "Delete %s and its %lu reminder?"
+msgid_plural "Delete %s and its %lu reminders?"
+msgstr[0] "Usunąć %s i jej %lu przypomnienie?"
+msgstr[1] "Usunąć %s i jej %lu przypomnienia?"
+msgstr[2] "Usunąć %s i jej %lu przypomnień?"
+
+#: src/apps/reminders/remapp.c
+msgid "They are removed from this phone."
+msgstr "Zostaną usunięte z tego telefonu."
+
+#: src/apps/reminders/remapp.c
+msgid "Delete"
+msgstr "Usuń"
+
+#: src/apps/reminders/remapp.c
+msgid "Delete “%s”?"
+msgstr "Usunąć „%s”?"
+
+#: src/apps/reminders/remapp.c
+msgid "It is removed from this phone."
+msgstr "Zostanie usunięte z tego telefonu."
+
+#: src/apps/reminders/remapp.c
+msgid "%lu done reminder is removed from this phone."
+msgid_plural "%lu done reminders are removed from this phone."
+msgstr[0] "%lu zrobione przypomnienie zostanie usunięte z tego telefonu."
+msgstr[1] "%lu zrobione przypomnienia zostaną usunięte z tego telefonu."
+msgstr[2] "%lu zrobionych przypomnień zostanie usuniętych z tego telefonu."
+
+#: src/apps/reminders/remapp.c
+msgid "Delete all done?"
+msgstr "Usunąć wszystkie zrobione?"
+
+#: src/apps/reminders/remapp.c
+msgid "Reminders"
+msgstr "Przypomnienia"
+
+#: src/apps/reminders/remapp.c
+msgid "Couldn’t read reminders"
+msgstr "Nie udało się odczytać przypomnień"
+
+#: src/apps/reminders/remapp.c
+msgid "Nothing was changed. Open Reminders again to try once more."
+msgstr "Nic nie zostało zmienione. Otwórz Przypomnienia ponownie, aby spróbować jeszcze raz."
+
+#: src/apps/reminders/remapp.c
+msgid "Open"
+msgstr "Otwórz"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "New reminder"
+msgstr "Nowe przypomnienie"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "New list"
+msgstr "Nowa lista"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "Rename list"
+msgstr "Zmień nazwę listy"
+
+#: src/apps/reminders/remapp.c
+msgid "Delete list"
+msgstr "Usuń listę"
+
+#: src/apps/reminders/remapp.c
+msgid "%lu overdue"
+msgid_plural "%lu overdue"
+msgstr[0] "%lu zaległe"
+msgstr[1] "%lu zaległe"
+msgstr[2] "%lu zaległych"
+
+#: src/apps/reminders/remapp.c
+msgctxt "next"
+msgid "Next: %s"
+msgstr "Następne: %s"
+
+#: src/apps/reminders/remapp.c
+msgid "Deleted"
+msgstr "Usunięte"
+
+#: src/apps/reminders/remapp.c
+msgid "Today %s"
+msgstr "Dziś %s"
+
+#: src/apps/reminders/remapp.c
+msgid "Done just now"
+msgstr "Zrobione przed chwilą"
+
+#: src/apps/reminders/remapp.c
+msgid "New"
+msgstr "Nowe"
+
+#: src/apps/reminders/remapp.c
+msgid "Nothing due today"
+msgstr "Nic na dziś"
+
+#: src/apps/reminders/remapp.c
+msgid "Reminders due today and overdue ones show here."
+msgstr "Tu pojawiają się przypomnienia na dziś i zaległe."
+
+#: src/apps/reminders/remapp.c
+msgid "Nothing scheduled"
+msgstr "Nic zaplanowanego"
+
+#: src/apps/reminders/remapp.c
+msgid "Reminders due after today show here."
+msgstr "Tu pojawiają się przypomnienia na kolejne dni."
+
+#: src/apps/reminders/remapp.c
+msgid "No reminders in %s"
+msgstr "Brak przypomnień na liście %s"
+
+#: src/apps/reminders/remapp.c
+msgid "New adds one to this list."
+msgstr "Nowe dodaje przypomnienie do tej listy."
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "Delete reminder"
+msgstr "Usuń przypomnienie"
+
+#: src/apps/reminders/remapp.c
+msgid "Nothing done yet"
+msgstr "Nic jeszcze nie zrobiono"
+
+#: src/apps/reminders/remapp.c
+msgid "Reminders you tick stay here until you delete them."
+msgstr "Odhaczone przypomnienia zostają tu, dopóki ich nie usuniesz."
+
+#: src/apps/reminders/remapp.c
+msgid "Undo"
+msgstr "Cofnij"
+
+#: src/apps/reminders/remapp.c
+msgid "Delete all done"
+msgstr "Usuń wszystkie zrobione"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "Reminder"
+msgstr "Przypomnienie"
+
+#: src/apps/reminders/remapp.c
+msgid "Snooze 10 minutes"
+msgstr "Odłóż o 10 minut"
+
+#: src/apps/reminders/remapp.c
+msgid "Snooze 1 hour"
+msgstr "Odłóż o godzinę"
+
+#: src/apps/reminders/remapp.c
+msgid "Snooze until tomorrow 09:00"
+msgstr "Odłóż do jutra 09:00"
+
+#: src/apps/reminders/remapp.c
+msgid "Open reminder"
+msgstr "Otwórz przypomnienie"
+
+#: src/apps/reminders/remapp.c
+msgid "Due now · %s"
+msgstr "Na teraz · %s"
+
+#: src/apps/reminders/remapp.c
+msgid "Due today"
+msgstr "Na dziś"
+
+#: src/apps/reminders/remapp.c
+#: src/apps/reminders/remedit.c
+msgid "List"
+msgstr "Lista"
+
+#: src/apps/reminders/remapp.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/reminders/remapp.c
+msgid "Reminders are full"
+msgstr "Brak miejsca na przypomnienia"
+
+#: src/apps/reminders/remapp.c
+msgid "The phone keeps 400 reminders, done ones included. Delete all done to make room."
+msgstr "Telefon mieści 400 przypomnień, razem ze zrobionymi. Usuń zrobione, aby zrobić miejsce."
+
+#: src/apps/reminders/remapp.c
+msgid "Not saved"
+msgstr "Nie zapisano"
+
+#: src/apps/reminders/remapp.c
+msgid "The phone's storage didn't take it. Try again."
+msgstr "Pamięć telefonu tego nie przyjęła. Spróbuj ponownie."
+
+#: src/apps/reminders/remedit.c
+msgid "Every day"
+msgstr "Codziennie"
+
+#: src/apps/reminders/remedit.c
+msgid "Every week on %s"
+msgstr "Co tydzień, %s"
+
+#: src/apps/reminders/remedit.c
+msgid "Every month on day %d"
+msgstr "Co miesiąc, %d. dnia"
+
+#: src/apps/reminders/remedit.c
+msgctxt "day-month"
+msgid "%d %s"
+msgstr "%d %s"
+
+#: src/apps/reminders/remedit.c
+msgid "Every year on %s"
+msgstr "Co roku, %s"
+
+#: src/apps/reminders/remedit.c
+msgid "Never"
+msgstr "Nigdy"
+
+#: src/apps/reminders/remedit.c
+msgid "Title"
+msgstr "Tytuł"
+
+#: src/apps/reminders/remedit.c
+msgid "Due"
+msgstr "Termin"
+
+#: src/apps/reminders/remedit.c
+msgid "Repeat"
+msgstr "Powtarzanie"
+
+#: src/apps/reminders/remedit.c
+msgid "Priority · from “!”"
+msgstr "Priorytet · z „!”"
+
+#: src/apps/reminders/remedit.c
+msgid "Priority"
+msgstr "Priorytet"
+
+#: src/apps/reminders/remedit.c
+msgid "%s · change in Options"
+msgstr "%s · zmień w Opcjach"
+
+#: src/apps/reminders/remedit.c
+msgid "Name"
+msgstr "Nazwa"
+
+#: src/apps/reminders/remedit.c
+msgid "A reminder needs a title"
+msgstr "Przypomnienie musi mieć tytuł"
+
+#: src/apps/reminders/remedit.c
+msgid "Type it in the line at the top."
+msgstr "Wpisz go w wierszu na górze."
+
+#: src/apps/reminders/remedit.c
+msgid "Type one in the Title row."
+msgstr "Wpisz go w wierszu Tytuł."
+
+#: src/apps/reminders/remedit.c
+msgid "A list named %s is already here."
+msgstr "Lista o nazwie %s już istnieje."
+
+#: src/apps/reminders/remedit.c
+msgid "Name taken"
+msgstr "Nazwa zajęta"
+
+#: src/apps/reminders/remedit.c
+msgid "Lists are full"
+msgstr "Brak miejsca na listy"
+
+#: src/apps/reminders/remedit.c
+msgid "The phone keeps 16 lists, Inbox among them."
+msgstr "Telefon mieści 16 list, razem ze Skrzynką."
+
+#: src/apps/reminders/remedit.c
+msgid "A list needs a name"
+msgstr "Lista musi mieć nazwę"
+
+#: src/apps/reminders/remedit.c
+msgid "Type one in the Name row."
+msgstr "Wpisz ją w wierszu Nazwa."
+
+#: src/apps/reminders/remedit.c
+msgid "Save"
+msgstr "Zapisz"
+
+#: src/apps/reminders/remedit.c
+msgid "No due date"
+msgstr "Bez terminu"
+
+#: src/apps/reminders/remedit.c
+msgid "Add"
+msgstr "Dodaj"
+
+#: src/apps/reminders/remedit.c
+msgid "Change list"
+msgstr "Zmień listę"
+
+#: src/apps/reminders/remedit.c
+msgid "More details"
+msgstr "Więcej szczegółów"
+
+#: src/apps/reminders/remedit.c
+msgid "Time"
+msgstr "Godzina"
+
+#: src/apps/reminders/remedit.c
+msgid "No time"
+msgstr "Bez godziny"
+
+#: src/apps/reminders/remedit.c
+msgid "It alerts at 09:00"
+msgstr "Przypomni o 09:00"
+
+#: src/apps/reminders/remedit.c
+msgid "At a time"
+msgstr "O godzinie"
+
+#: src/apps/reminders/remedit.c
+#: src/apps/reminders/remwords.c
+msgid "High"
+msgstr "Wysoki"
+
+#: src/apps/reminders/remedit.c
+msgid "Shows “!!”"
+msgstr "Pokazuje „!!”"
+
+#: src/apps/reminders/remedit.c
+#: src/apps/reminders/remwords.c
+msgid "Normal"
+msgstr "Normalny"
+
+#: src/apps/reminders/remedit.c
+#: src/apps/reminders/remwords.c
+msgid "Low"
+msgstr "Niski"
+
+#: src/apps/reminders/remedit.c
+msgid "Sorts lower"
+msgstr "Niżej na liście"
+
+#: src/apps/reminders/remedit.c
+msgid "Discard your changes?"
+msgstr "Odrzucić zmiany?"
+
+#: src/apps/reminders/remedit.c
+msgid "Discard"
+msgstr "Odrzuć"
+
+#: src/apps/reminders/remwords.c
+msgid "Inbox"
+msgstr "Skrzynka"
+
+#: src/apps/reminders/remwords.c
+msgctxt "date"
+msgid "%s %d %s"
+msgstr "%s %d %s"
+
+#: src/apps/reminders/remwords.c
+msgctxt "weekday-day"
+msgid "%s %d"
+msgstr "%s %d"
+
+#: src/apps/reminders/remwords.c
+msgid "Overdue"
+msgstr "Zaległe"
+
+#: src/apps/reminders/remwords.c
+msgid "None"
+msgstr "Brak"
+
+#: src/apps/reminders/remwords.c
+msgid "no time"
+msgstr "bez godziny"
+
+#: src/apps/reminders/remwords.c
+msgid "every day"
+msgstr "codziennie"
+
+#: src/apps/reminders/remwords.c
+msgid "every %lu day"
+msgid_plural "every %lu days"
+msgstr[0] "co %lu dzień"
+msgstr[1] "co %lu dni"
+msgstr[2] "co %lu dni"
+
+#: src/apps/reminders/remwords.c
+msgid "every week"
+msgstr "co tydzień"
+
+#: src/apps/reminders/remwords.c
+msgid "every %lu week"
+msgid_plural "every %lu weeks"
+msgstr[0] "co %lu tydzień"
+msgstr[1] "co %lu tygodnie"
+msgstr[2] "co %lu tygodni"
+
+#: src/apps/reminders/remwords.c
+msgid "every month"
+msgstr "co miesiąc"
+
+#: src/apps/reminders/remwords.c
+msgid "every %lu month"
+msgid_plural "every %lu months"
+msgstr[0] "co %lu miesiąc"
+msgstr[1] "co %lu miesiące"
+msgstr[2] "co %lu miesięcy"
+
+#: src/apps/reminders/remwords.c
+msgid "every year"
+msgstr "co roku"
+
+#: src/apps/reminders/remwords.c
+msgid "every %lu year"
+msgid_plural "every %lu years"
+msgstr[0] "co %lu rok"
+msgstr[1] "co %lu lata"
+msgstr[2] "co %lu lat"
+
+#: src/apps/reminders/remwords.c
+msgid "never"
+msgstr "nigdy"

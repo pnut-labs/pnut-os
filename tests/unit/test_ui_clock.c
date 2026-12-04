@@ -43,7 +43,8 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_NUMBER
 };
 
 /* The app's state its screens are built from, made up for each test */
@@ -206,6 +207,77 @@ static void show_watch_stopped(void)
   send();
 }
 
+/* The timers (CL4): Tea running, to 14:11; Pasta, 9 min, and Laundry,
+ * 1 h 20 min, saved; or Tea paused, Pasta ringing
+ */
+
+static void add_timer(int slot, FAR const char *label, unsigned int minutes,
+                      uint8_t state)
+{
+  FAR struct clockapp_timer_s *t = &g_d->timers[slot];
+
+  memset(t, 0, sizeof(*t));
+  t->used = true;
+  t->minutes = minutes;
+  t->state = state;
+  strcpy(t->label, label);
+  if (state == CLOCKAPP_TIMER_RUNNING || state == CLOCKAPP_TIMER_RINGING)
+    {
+      t->start = FAKE_NOW;
+      t->end = FAKE_NOW + minutes * 60;
+    }
+  else if (state == CLOCKAPP_TIMER_PAUSED)
+    {
+      t->left = 170;
+    }
+}
+
+static void show_timers(void)
+{
+  add_timer(0, "Pasta", 9, CLOCKAPP_TIMER_IDLE);
+  add_timer(1, "Laundry", 80, CLOCKAPP_TIMER_IDLE);
+  add_timer(2, "Tea", 4, CLOCKAPP_TIMER_RUNNING);
+  g_d->tfocus = CLOCKAPP_TIMER_FIRST + 2;
+  clockapp_build_timers(g_d);
+  send();
+}
+
+static void show_timer_states(void)
+{
+  add_timer(0, "Pasta", 9, CLOCKAPP_TIMER_RINGING);
+  add_timer(1, "", 80, CLOCKAPP_TIMER_IDLE);
+  add_timer(2, "Tea", 4, CLOCKAPP_TIMER_PAUSED);
+  g_d->tfocus = CLOCKAPP_TIMER_FIRST + 2;
+  clockapp_build_timers(g_d);
+  send();
+}
+
+static void show_timer_edit(void)
+{
+  memset(&g_d->tedit, 0, sizeof(g_d->tedit));
+  g_d->tedit.slot = 0;
+  g_d->tedit.minutes = 9;
+  g_d->tedit.row = CLOCKAPP_ROW_MINUTES;
+  strcpy(g_d->tedit.label, "Pasta");
+  clockapp_build_timer(g_d);
+  send();
+}
+
+static void show_timer_new(void)
+{
+  g_d->screen = CLOCKAPP_TIMER_SCR;
+  clockapp_build_minutes(g_d, CLOCKAPP_TIMER_NEW);
+  send();
+}
+
+static void ask_timer_delete(void)
+{
+  clockapp_build_confirm(g_d, "Delete the \xe2\x80\x9cPasta\xe2\x80\x9d "
+                         "timer?", "Its minutes and label go from this "
+                         "phone.", "Delete");
+  send();
+}
+
 static void options(void)
 {
   key(KEYMAP_F1, true);
@@ -232,19 +304,31 @@ static void look_options(void)
 
 /* An option's letter, pressed while the options are open */
 
-static void letter_t(void)
-{
-  key('t', false);
-}
-
 static void letter_v(void)
 {
   key('v', false);
 }
 
-static void letter_l(void)
+static void letter_p(void)
 {
-  key('l', false);
+  key('p', false);
+}
+
+/* The header's view menu, open: its second view focused and chosen */
+
+static void down(void)
+{
+  key('s', false);
+}
+
+static void up(void)
+{
+  key('w', false);
+}
+
+static void enter(void)
+{
+  key(KEYMAP_ENTER, true);
 }
 
 static void img_alarms(void)
@@ -322,6 +406,46 @@ static void img_watch_stopped(void)
   save("clock-watch-stopped");
 }
 
+static void img_views(void)
+{
+  save("clock-views");
+}
+
+static void img_timers(void)
+{
+  save("clock-timer");
+}
+
+static void img_timers_options(void)
+{
+  save("clock-timer-options");
+}
+
+static void img_timer_states(void)
+{
+  save("clock-timer-states");
+}
+
+static void img_timer_edit(void)
+{
+  save("clock-timer-edit");
+}
+
+static void img_timer_new(void)
+{
+  save("clock-timer-new");
+}
+
+static void img_timer_delete(void)
+{
+  save("clock-timer-delete");
+}
+
+static void letter_c(void)
+{
+  key('c', false);
+}
+
 /* Each option drawn with the letter the app gave, none of them a
  * steering one (W A S D Q E) that the system UI leaves off; the letter
  * pressed chose the option named
@@ -343,12 +467,36 @@ static void assert_letters(FAR const char *letters, uint32_t option)
   assert_int_equal(in->option, option);
 }
 
+/* The app's options drawn with their letters, none of them V, which the
+ * view menu's own, Options › View, took: no option of the app's chosen,
+ * the view named chosen in the menu
+ */
+
+static void assert_view_letters(FAR const char *letters, uint32_t view)
+{
+  FAR const pnut_ui_input_t *in;
+  int i;
+
+  assert_int_equal(g_noptions, strlen(letters));
+  for (i = 0; i < g_noptions; i++)
+    {
+      assert_int_equal(g_letters[i], letters[i]);
+    }
+
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, &in), 0);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_VIEW_CHOSEN, &in), 1);
+  assert_int_equal(in->view, view);
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
   strcpy(g_named, CLOCK);
   g_manifest_name = "Clock";
-  write_manifest(CLOCK, "clock", 6, g_templates);
+  write_manifest(CLOCK, "clock",
+                 sizeof(g_templates) / sizeof(g_templates[0]), g_templates);
   g_d = calloc(1, sizeof(*g_d));
   assert_non_null(g_d);
   clockapp_init(g_d);
@@ -368,8 +516,10 @@ static int teardown(void **state)
  *
  * Description:
  *   Alarms (CL1): each alarm's time, repeat and label, On or Off; Add an
- *   alarm last; Options: Turn on/off (O), Delete alarm (X), Stopwatch
- *   (T), each with its letter, T choosing Stopwatch.  None: Add alone.
+ *   alarm last; the title marked ▾ for the header's views (U-V); Options:
+ *   Turn on/off (O), Delete alarm (X), each with its letter, then the
+ *   system UI's View (V), which opens the views' menu (Cat-List-View):
+ *   Stopwatch chosen in it.  None: Add alone.
  ****************************************************************************/
 
 static void test_clock_alarms(void **state)
@@ -383,13 +533,19 @@ static void test_clock_alarms(void **state)
     { 950, options },
     { 1900, img_options },
     { 1910, look_options },
-    { 1950, letter_t },
-    { 2150, NULL },
+    { 1950, letter_v },
+    { 2900, img_views },
+    { 2950, down },
+    { 3000, up },
+    { 3050, down },
+    { 3060, down },
+    { 3100, enter },
+    { 3300, NULL },
   };
 
-  run(steps, 9);
+  run(steps, 15);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
-  assert_letters("oxt", CLOCKAPP_OPT_WATCH);
+  assert_view_letters("ox", CLOCKAPP_WATCH_SCR);
 }
 
 static void test_clock_none(void **state)
@@ -480,8 +636,8 @@ static void test_clock_sheets(void **state)
  * Description:
  *   The stopwatch (CL5, as clock.md has it): idle "0:00.0", middle Start;
  *   running: minutes, since when, the laps newest first, middle Lap,
- *   Options › Stop (P) and Alarms (L), L choosing Alarms; stopped: the
- *   exact total, middle Resume.
+ *   Options › Stop (P) and the system UI's View, P choosing Stop;
+ *   stopped: the exact total, middle Resume.
  ****************************************************************************/
 
 static void test_clock_watch(void **state)
@@ -497,7 +653,7 @@ static void test_clock_watch(void **state)
     { 1950, options },
     { 2900, img_watch_options },
     { 2910, look_options },
-    { 2950, letter_l },
+    { 2950, letter_p },
     { 3000, show_watch_stopped },
     { 3900, img_watch_stopped },
     { 3950, NULL },
@@ -505,7 +661,47 @@ static void test_clock_watch(void **state)
 
   run(steps, 13);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
-  assert_letters("pl", CLOCKAPP_OPT_ALARMS);
+  assert_letters("p", CLOCKAPP_OPT_STOP);
+}
+
+/****************************************************************************
+ * Name: test_clock_timers
+ *
+ * Description:
+ *   The timers (CL4 on the List): Tea running first, bold, when it ends
+ *   and about how long is left; Pasta and Laundry not started, so the
+ *   middle Go/Stop, true of each; New timer last; Options › Cancel
+ *   timer (C), Delete timer (X), View.  Pasta ringing, Tea paused, a
+ *   timer with no label named by its length; New timer's Number sheet; a
+ *   timer's Form; Delete's Confirm.
+ ****************************************************************************/
+
+static void test_clock_timers(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_timers },
+    { 900, img_timers },
+    { 950, options },
+    { 1900, img_timers_options },
+    { 1910, look_options },
+    { 1950, letter_c },
+    { 2000, show_timer_states },
+    { 2900, img_timer_states },
+    { 2950, show_timer_new },
+    { 3900, img_timer_new },
+    { 3950, show_timer_edit },
+    { 4900, img_timer_edit },
+    { 4950, ask_timer_delete },
+    { 5900, img_timer_delete },
+    { 5950, NULL },
+  };
+
+  run(steps, 17);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_letters("cx", CLOCKAPP_OPT_CANCEL);
 }
 
 /****************************************************************************
@@ -521,6 +717,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_clock_edit, setup, teardown),
     cmocka_unit_test_setup_teardown(test_clock_sheets, setup, teardown),
     cmocka_unit_test_setup_teardown(test_clock_watch, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_clock_timers, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_clock", tests, NULL, NULL);

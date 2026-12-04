@@ -86,6 +86,8 @@ static bool g_off;
 static uint32_t g_max;
 static char g_given[200];
 static FAR const char *g_first;   /* The oldest sum; NULL: a product */
+static bool g_views;              /* The dialler's header views */
+static char g_closed[200];        /* The line once the menu closed */
 
 /****************************************************************************
  * Private Functions
@@ -269,6 +271,22 @@ static void dial_show(int rows, uint32_t focus)
            "home \xc2\xb7 +1 000 555 0199");
   strcpy(r->hint, "Letter keys type their digit. Sym searches contacts "
          "by name.");
+  if (g_views)
+    {
+      in.has_views = true;
+      in.views.views_count = 3;
+      in.views.views[0].id = 1;
+      strcpy(in.views.views[0].label, "Dial");
+      strcpy(in.views.views[0].icon, "phone");
+      in.views.views[1].id = 2;
+      strcpy(in.views.views[1].label, "Recent");
+      strcpy(in.views.views[1].icon, "clock");
+      in.views.views[2].id = 3;
+      strcpy(in.views.views[2].label, "Contacts");
+      strcpy(in.views.views[2].icon, "contacts");
+      in.views.view = 1;
+    }
+
   app_send_show(&g_app, &in);
 }
 
@@ -377,6 +395,7 @@ static int setup(void **state)
   g_off = false;
   g_max = 0;
   g_first = NULL;
+  g_views = false;
   memset(g_seen, 0, sizeof(g_seen));
   g_manifest_name = "Calculator";
   write_manifest(FAKE_NOTES, "calculator", 2, g_all);
@@ -1206,6 +1225,417 @@ static void test_readout_update(void **state)
 }
 
 /****************************************************************************
+ * Name: test_readout_hold
+ *
+ * Description:
+ *   A row the app marks to be held (choice 2B, phone.md: Dial's Call row
+ *   of 112): with it focused, Enter tapped, the primary action, Find and
+ *   E submit nothing, nor does a tap on it.  A tap on a row not marked
+ *   (Ada's ordinary number, which holds 112) submits the line with it at
+ *   once, not held.  Enter held half a second submits it once, held, with
+ *   the marked row focused, and nothing more when let go.  An edit takes
+ *   the marks off until the app's next Update: Enter tapped submits again,
+ *   not held.
+ ****************************************************************************/
+
+static int g_tapped;              /* Submitted by the keys that may not */
+static int g_by_hold;             /* ... by Enter held, before let go */
+static pnut_ui_text_t g_text;     /* The held submit */
+static int g_by_ada;              /* ... by a tap on Ada's row */
+static pnut_ui_text_t g_ada;
+static char g_hint[200];
+
+static void hold_readout(FAR pnut_ui_readout_t *r)
+{
+  strcpy(r->accept, "0123456789*#+");
+  r->max = 32;
+  r->live = true;
+  r->group = true;
+  r->hold_count = 1;
+  r->hold[0] = ROW_CALL;
+  r->rows_count = 2;
+  dial_row(&r->rows[0], ROW_CALL, "phone", false, "Call 112",
+           "Emergency number");
+  dial_row(&r->rows[1], ROW_ADA, "AE", true, "Ada Example",
+           "mobile \xc2\xb7 555 112 100");
+  strcpy(r->hint, "Hold Enter to call.");
+}
+
+static void show_hold(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = DIAL;
+  strcpy(in.title, "Dial");
+  strcpy(in.middle_icon, "phone");
+  in.which_content = PNUT_UI_SHOW_REQUEST_READOUT_TAG;
+  hold_readout(&in.content.readout);
+  strcpy(in.content.readout.typed, "112");
+  app_send_show(&g_app, &in);
+}
+
+/* The keys that may not submit the Call row's line; what they sent is
+ * counted a step later, once it has reached the app
+ */
+
+static void hold_tapped(void)
+{
+  g_seen[0] = shows("Hold Enter to call.");
+  mark();
+  enter();
+  tap(120, 304);                  /* The middle softkey */
+  steer('e');
+}
+
+static void hold_tap_ada(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_tapped = app_texts(&g_app, g_from, false, &t);
+  mark();
+  tap(120, BLOCK_HEADER_H + 48 + BLOCK_ROW_H + BLOCK_ROW_H / 2);  /* Ada */
+  look();
+  g_seen[1] = g_focus == 1;
+}
+
+static void hold_tap_call(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_by_ada = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      g_ada = *t;
+    }
+
+  mark();
+  tap(120, BLOCK_HEADER_H + 48 + BLOCK_ROW_H / 2);   /* Call 112 */
+  look();
+  g_seen[2] = g_focus == 0;       /* Focused by the tap, not submitted */
+}
+
+static void hold_press(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_tapped += app_texts(&g_app, g_from, false, &t);
+  mark();
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void hold_fired(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_by_hold = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      g_text = *t;
+    }
+
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+}
+
+/* Typed on: the ask off, though the app has not answered yet */
+
+static void hold_edited(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_lines = app_texts(&g_app, g_from, false, &t);
+  mark();
+  type("w");                      /* 1121 */
+  enter();
+}
+
+static void test_readout_hold(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_hold },
+    { 300, hold_tapped },
+    { 400, hold_tap_ada },
+    { 500, hold_tap_call },
+    { 600, hold_press },                  /* Due at 1100 */
+    { 1400, hold_fired },
+    { 1500, hold_edited },
+    { 1600, NULL },
+  };
+
+  FAR const pnut_ui_text_t *t;
+
+  g_manifest_name = "Phone";
+  write_manifest(FAKE_NOTES, "phone", 2, g_all);
+  run(steps, 10);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+  assert_int_equal(g_tapped, 0);
+  assert_int_equal(g_by_ada, 1);          /* Not marked: submitted */
+  assert_false(g_ada.held);
+  assert_int_equal(g_ada.row, ROW_ADA);
+  assert_string_equal(g_ada.text, "112");
+  assert_int_equal(g_by_hold, 1);
+  assert_true(g_text.held);
+  assert_int_equal(g_text.row, ROW_CALL);
+  assert_string_equal(g_text.text, "112");
+  assert_int_equal(g_text.screen, DIAL);
+  assert_int_equal(g_lines, 1);           /* Let go: nothing more */
+  assert_int_equal(app_texts(&g_app, g_from, false, &t), 1);
+  assert_false(t->held);
+  assert_string_equal(t->text, "1121");
+}
+
+/****************************************************************************
+ * Name: test_readout_hold_any
+ *
+ * Description:
+ *   A line the app does not ask to be held (the calculator's): Enter held
+ *   submits it held all the same, once, the app free to take it as Enter;
+ *   tapped, as ever.  Another key down before Enter is let go: Enter was
+ *   tapped, submitted first, then the key typed.  Options over the line:
+ *   Enter held chooses, as tapped.
+ ****************************************************************************/
+
+static void any_held(void)
+{
+  type("we");                     /* 12 */
+  mark();
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void any_released(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_by_hold = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      g_text = *t;
+    }
+
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+}
+
+static void any_rolled(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_tapped = app_texts(&g_app, g_from, false, &t);
+  mark();
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+  input_key(&g_input, 'r', false, true);  /* 3, Enter still down */
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+  input_key(&g_input, 'r', false, false);
+  look();
+}
+
+static void any_options(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_lines = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      strlcpy(g_hint, t->text, sizeof(g_hint));
+      g_seen[0] = t->held;
+    }
+
+  mark();
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  key(KEYMAP_ENTER, true);        /* The options */
+  input_key(&g_input, KEYMAP_ALT, true, false);
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void any_chosen(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+  g_seen[1] = ui_options_open(&g_ui);
+}
+
+static void test_readout_hold_any(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_first },
+    { 300, any_held },
+    { 1100, any_released },
+    { 1200, any_rolled },
+    { 1300, any_options },
+    { 2100, any_chosen },
+    { 2200, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  g_seen[0] = true;
+  g_seen[1] = true;
+  run(steps, 9);
+  assert_int_equal(g_by_hold, 1);
+  assert_true(g_text.held);
+  assert_string_equal(g_text.text, "12");
+  assert_int_equal(g_tapped, 1);          /* Let go: nothing more */
+  assert_int_equal(g_lines, 1);           /* Enter, before the 3 */
+  assert_string_equal(g_hint, "12");
+  assert_false(g_seen[0]);
+  assert_string_equal(g_typed, "123");
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, &in), 1);
+  assert_int_equal(in->option, OPT_CLEAR);
+  assert_false(g_seen[1]);
+}
+
+/****************************************************************************
+ * Name: test_readout_hold_waiting
+ *
+ * Description:
+ *   Dial's 112, Enter tapped while the loop was busy: its release still
+ *   waits on the keyboard when the hold comes due.  Read first (Input's
+ *   pending), it was a tap, and the line asks for Enter held: nothing is
+ *   submitted, held or not, then or when the waiting key is gone.
+ ****************************************************************************/
+
+static bool g_let_go;             /* Enter's release waiting */
+
+static void hold_waiting_read(FAR struct input_s *in)
+{
+  if (g_let_go)
+    {
+      g_let_go = false;
+      input_key(in, KEYMAP_ENTER, true, false);
+    }
+}
+
+static void hold_waiting_press(void)
+{
+  g_let_go = false;
+  g_input.pending = hold_waiting_read;
+  mark();
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void hold_waiting_let_go(void)
+{
+  g_let_go = true;                /* Let go, not read yet */
+}
+
+static void hold_waiting_check(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_by_hold = app_texts(&g_app, g_from, false, &t);
+  g_seen[0] = g_let_go;
+}
+
+static void test_readout_hold_waiting(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_hold },
+    { 300, hold_waiting_press },          /* Due at 800 */
+    { 400, hold_waiting_let_go },
+    { 1300, hold_waiting_check },
+    { 1400, NULL },
+  };
+
+  g_manifest_name = "Phone";
+  write_manifest(FAKE_NOTES, "phone", 2, g_all);
+  g_by_hold = -1;
+  g_seen[0] = true;
+  run(steps, 7);
+  assert_int_equal(g_by_hold, 0);
+  assert_false(g_seen[0]);                /* Read when the hold was due */
+}
+
+/****************************************************************************
+ * Name: test_readout_hold_f2
+ *
+ * Description:
+ *   The middle softkey's key (F2) on Dial's marked Call row, as Enter
+ *   (choice 2B: "Enter or the middle softkey held"): tapped, nothing is
+ *   submitted; held half a second, the line is submitted held, once, with
+ *   that row.  On a line with no row marked, F2 tapped submits it, as it
+ *   is let go.
+ ****************************************************************************/
+
+static void f2_tapped(void)
+{
+  mark();
+  key(KEYMAP_F2, true);
+}
+
+static void f2_press(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_tapped = app_texts(&g_app, g_from, false, &t);
+  mark();
+  input_key(&g_input, KEYMAP_F2, true, true);
+}
+
+static void f2_fired(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_by_hold = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      g_text = *t;
+    }
+
+  input_key(&g_input, KEYMAP_F2, true, false);
+  mark();
+  type("w");                      /* 1121: the marks off */
+  key(KEYMAP_F2, true);
+}
+
+static void f2_after(void)
+{
+  FAR const pnut_ui_text_t *t;
+
+  g_lines = app_texts(&g_app, g_from, false, &t);
+  if (t != NULL)
+    {
+      g_ada = *t;
+    }
+}
+
+static void test_readout_hold_f2(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_hold },
+    { 300, f2_tapped },
+    { 400, f2_press },                    /* Due at 900 */
+    { 1200, f2_fired },
+    { 1300, f2_after },
+    { 1400, NULL },
+  };
+
+  g_manifest_name = "Phone";
+  write_manifest(FAKE_NOTES, "phone", 2, g_all);
+  run(steps, 8);
+  assert_int_equal(g_tapped, 0);
+  assert_int_equal(g_by_hold, 1);
+  assert_true(g_text.held);
+  assert_int_equal(g_text.row, ROW_CALL);
+  assert_string_equal(g_text.text, "112");
+  assert_int_equal(g_lines, 1);           /* Tapped, the marks off */
+  assert_false(g_ada.held);
+  assert_string_equal(g_ada.text, "1121");
+}
+
+/****************************************************************************
  * Name: test_readout_sheet
  *
  * Description:
@@ -1394,6 +1824,95 @@ static void test_readout_restored(void **state)
 }
 
 /****************************************************************************
+ * Name: test_readout_views
+ *
+ * Description:
+ *   The header's view menu over the dialler's line, opened by a tap on
+ *   the title and by Options' View, takes the keys while open; once
+ *   closed, the line has them again as a Readout's: Alt and Backspace
+ *   tapped clears it, a letter key types its digit.
+ ****************************************************************************/
+
+static bool menu_open(void)
+{
+  return ((FAR struct app_scr_s *)ui_top(&g_ui)->state)->menu.box != NULL;
+}
+
+static void views_show(void)
+{
+  g_views = true;
+  dial_show(3, 0);
+}
+
+static void views_tap(void)
+{
+  tap(60, 3 + 13 + 13);
+}
+
+static void views_open(void)
+{
+  g_seen[0] = menu_open() &&
+              !g_input.state.typing;
+  type("q");                      /* Back: the menu closes */
+}
+
+static void views_closed(void)
+{
+  g_seen[1] = !menu_open();
+  clear();
+  type("w");                      /* 1 */
+}
+
+static void views_options(void)
+{
+  look();
+  strlcpy(g_closed, g_typed, sizeof(g_closed));
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  key(KEYMAP_ENTER, true);
+  input_key(&g_input, KEYMAP_ALT, true, false);
+  key('v', false);                /* View */
+}
+
+static void views_cancel(void)
+{
+  g_seen[2] = menu_open();
+  key(KEYMAP_F3, true);           /* Cancel */
+}
+
+static void views_again(void)
+{
+  clear();
+  type("e");                      /* 2 */
+}
+
+static void test_readout_views(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, views_show },
+    { 300, views_tap },
+    { 400, views_open },
+    { 500, views_closed },
+    { 600, views_options },
+    { 700, views_cancel },
+    { 800, views_again },
+    { 900, look },
+    { 950, NULL },
+  };
+
+  run(steps, 11);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+  assert_string_equal(g_closed, "1");     /* Cleared, then 1 */
+  assert_true(g_line);
+  assert_true(g_typing);
+  assert_string_equal(g_typed, "2");
+}
+
+/****************************************************************************
  * Name: test_readout_invalid
  *
  * Description:
@@ -1501,10 +2020,17 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_readout_grouped, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_readout_update, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_readout_hold, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_readout_hold_any, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_readout_hold_waiting, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_readout_hold_f2, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_sheet, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_options, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_restored, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_readout_views, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_invalid, setup, teardown),
   };
 

@@ -221,6 +221,9 @@ struct tpl_readout_s
   pnut_ui_readout_key_t keys[TPL_READOUT_KEYS];
   uint8_t nkeys;
   uint32_t ids[TPL_READOUT_ROWS];
+  bool holds[TPL_READOUT_ROWS];   /* A row submitted only by Enter or F2
+                                   * held, as the app asks, until the
+                                   * next edit */
   uint8_t nrows;
   uint8_t fit;                    /* Rows shown */
   int8_t focus;
@@ -293,6 +296,33 @@ struct tpl_date_s
   uint8_t today_month;
   uint8_t today_day;
   FAR lv_obj_t *area;
+};
+
+/* The Month's (Cal-Month): the day focused and today, as a Date sheet's;
+ * the month's marks as the app last gave them, each day's dots and bar;
+ * its day's events' ids, by their rows; a move told (DAY_FOCUSED) and not
+ * answered, and the day told last; its parts
+ */
+
+#define TPL_MONTH_DAYS    31
+#define TPL_MONTH_EVENTS \
+  (sizeof(((FAR pnut_ui_month_t *)0)->events) / \
+   sizeof(((FAR pnut_ui_month_t *)0)->events[0]))
+
+struct tpl_month_s
+{
+  struct tpl_date_s date;
+  uint8_t dots[TPL_MONTH_DAYS];
+  uint8_t bars[TPL_MONTH_DAYS];
+  uint32_t ids[TPL_MONTH_EVENTS];
+  bool asked;
+  pnut_ui_day_t told;
+  FAR lv_obj_t *grid;
+  FAR lv_obj_t *cells[TPL_MONTH_DAYS];
+  FAR lv_obj_t *heading;
+  FAR lv_obj_t *count;
+  FAR lv_obj_t *events;
+  uint8_t weeks;
 };
 
 /* What a key or a tap did to a Date sheet */
@@ -392,6 +422,7 @@ struct app_scr_s
       struct tpl_choice_s choice;
       struct tpl_editor_s editor;
       struct tpl_readout_s readout;
+      struct tpl_month_s month;
     } t;
 };
 
@@ -430,6 +461,7 @@ extern const struct app_tpl_s g_tpl_form;
 extern const struct app_tpl_s g_tpl_choice;
 extern const struct app_tpl_s g_tpl_editor;
 extern const struct app_tpl_s g_tpl_readout;
+extern const struct app_tpl_s g_tpl_month;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -501,6 +533,13 @@ int tpl_date_tap(FAR struct screen_s *s, FAR struct tpl_date_s *d,
 bool tpl_date_days(FAR const struct tpl_date_s *d);
 void tpl_date_value(FAR const struct tpl_date_s *d, FAR pnut_ui_day_t *out);
 
+/* A Date's day moved by months, then by days, across months and years, in
+ * its range (the Month's moves); whether a day is one of the range
+ */
+
+void tpl_date_step(FAR struct tpl_date_s *d, int days, int months);
+bool tpl_date_valid(FAR const pnut_ui_day_t *day);
+
 #define TPL_DATE_TAP  0x200       /* Its blocks' ids, apart from others */
 
 /* A Readout's: the row focused's id (0: none); its line has the keys, or
@@ -514,12 +553,13 @@ void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
 void tpl_form_commit(FAR struct screen_s *s);
 
-/* A Form's text row committed; an event with what was set (its screen 0:
- * the app's screen's)
+/* A Form's text row committed, or a Readout's line submitted (held: by
+ * Enter or F2 held); an event with what was set (its screen 0: the app's
+ * screen's)
  */
 
 void app_text_row(FAR struct screen_s *s, uint32_t row,
-                  FAR const char *text);
+                  FAR const char *text, bool held);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 
 /* The middle softkey's label changed with the focus (a List's opens) */

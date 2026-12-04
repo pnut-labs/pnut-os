@@ -23,6 +23,8 @@
  *                     words); Done shows it read-only, whose Edit types
  *                     again
  *   uidemo reader     the same, read-only first
+ *   uidemo month      a Month (Cal-Month) of made-up events: each day the
+ *                     grid moves to answered with its marks and events
  */
 
 /****************************************************************************
@@ -73,6 +75,7 @@
 #define UIDEMO_CHOICE   9
 #define UIDEMO_EDITOR   10        /* The note typed, and read */
 #define UIDEMO_READER   11
+#define UIDEMO_MONTH    12
 
 #define UIDEMO_ROW_NAME    1
 #define UIDEMO_ROW_REGION  2
@@ -135,6 +138,7 @@ static void uidemo_form(FAR struct uidemo_s *d);
 static void uidemo_choice(FAR struct uidemo_s *d);
 static void uidemo_editor(FAR struct uidemo_s *d, bool read_only);
 static void uidemo_change(FAR struct uidemo_s *d);
+static void uidemo_month(FAR struct uidemo_s *d);
 
 /****************************************************************************
  * Private Data
@@ -515,6 +519,10 @@ static void uidemo_first(FAR struct uidemo_s *d)
     {
       uidemo_detail(d);
     }
+  else if (strcmp(d->what, "month") == 0)
+    {
+      uidemo_month(d);
+    }
   else if (strcmp(d->what, "empty") == 0)
     {
       uidemo_empty(d);
@@ -795,6 +803,101 @@ static void uidemo_edited(FAR struct uidemo_s *d,
     }
 }
 
+/* The Month (Cal-Month): a month's made-up marks, a day's events, as
+ * a calendar would give them for the day the grid moved to
+ */
+
+static void uidemo_month_of(FAR pnut_ui_month_t *m, FAR const pnut_ui_day_t
+                            *day)
+{
+  FAR pnut_ui_month_event_t *e;
+  uint32_t i;
+
+  memset(m, 0, sizeof(*m));
+  m->has_focus = true;
+  m->focus = *day;
+  for (i = 1; i <= 28; i++)
+    {
+      if (i % 2 == 0 || i % 3 == 0 || i % 5 == 0)
+        {
+          m->days[m->days_count].day  = i;
+          m->days[m->days_count].dots = (i % 2 == 0) + (i % 5 == 0);
+          m->days[m->days_count].bar  = i % 3 != 0 ?
+            PNUT_UI_MONTH_DAY_BAR_NONE :
+            i % 6 == 0 ? PNUT_UI_MONTH_DAY_BAR_LAST :
+                         PNUT_UI_MONTH_DAY_BAR_FIRST;
+          m->days_count++;
+        }
+    }
+
+  i = day->day;
+  if (i <= 28 && i % 3 == 0)
+    {
+      e = &m->events[m->events_count++];
+      e->id = 1000 + i;
+      e->all_day = true;
+      strcpy(e->title, "Ada away");
+      strcpy(e->value, i % 6 == 0 ? "2 / 2" : "1 / 2");
+    }
+
+  if (i <= 28 && i % 5 == 0)
+    {
+      e = &m->events[m->events_count++];
+      e->id = 2000 + i;
+      e->start = 9 * 60 + 30;
+      e->has_end = true;
+      e->end = 10 * 60;
+      strcpy(e->title, "Dentist");
+      strcpy(e->detail, "1 Example Street");
+    }
+
+  if (i <= 28 && i % 2 == 0)
+    {
+      e = &m->events[m->events_count++];
+      e->id = 3000 + i;
+      e->start = 18 * 60;
+      e->has_end = true;
+      e->end = 19 * 60;
+      strcpy(e->title, "Meet Ada Example");
+      strcpy(e->detail, "The station");
+    }
+}
+
+static void uidemo_month(FAR struct uidemo_s *d)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_MONTH;
+  strcpy(in->title, "Calendar");
+  strcpy(in->middle, "Day");
+  in->options_count = 1;
+  in->options[0].id = 1;
+  strcpy(in->options[0].label, "New event");
+  strcpy(in->options[0].letter, "n");
+  in->which_content = PNUT_UI_SHOW_REQUEST_MONTH_TAG;
+  uidemo_month_of(&in->content.month, &d->day);
+  uidemo_send(d);
+}
+
+static void uidemo_month_day(FAR struct uidemo_s *d,
+                             FAR const pnut_ui_day_t *day)
+{
+  FAR pnut_ui_update_request_t *in = &d->update;
+
+  printf("uidemo: day %u-%02u-%02u focused\n", (unsigned)day->year,
+         (unsigned)day->month, (unsigned)day->day);
+  d->day = *day;
+  memset(in, 0, sizeof(*in));
+  in->screen = UIDEMO_MONTH;
+  in->which_change = PNUT_UI_UPDATE_REQUEST_MONTH_TAG;
+  uidemo_month_of(&in->change.month, day);
+  if (pnut_ui_update(&d->client, in, 3000, uidemo_done, d) < 0)
+    {
+      printf("uidemo: update not sent\n");
+    }
+}
+
 static void uidemo_leave(FAR struct uidemo_s *d)
 {
   pnut_ui_leave_request_t in;
@@ -883,7 +986,19 @@ static void uidemo_input(FAR struct uidemo_s *d,
 
       case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
         d->day = in->value.day;
+        if (in->screen == UIDEMO_MONTH)
+          {
+            printf("uidemo: day %u-%02u-%02u chosen\n",
+                   (unsigned)d->day.year, (unsigned)d->day.month,
+                   (unsigned)d->day.day);
+            break;
+          }
+
         uidemo_picked(d, UIDEMO_ROW_DAY);
+        break;
+
+      case PNUT_UI_INPUT_ACTION_DAY_FOCUSED:
+        uidemo_month_day(d, &in->value.day);
         break;
 
       case PNUT_UI_INPUT_ACTION_TIME_SET:
@@ -1083,10 +1198,11 @@ int main(int argc, FAR char *argv[])
                     strcmp(argv[1], "form") != 0 &&
                     strcmp(argv[1], "choice") != 0 &&
                     strcmp(argv[1], "editor") != 0 &&
-                    strcmp(argv[1], "reader") != 0))
+                    strcmp(argv[1], "reader") != 0 &&
+                    strcmp(argv[1], "month") != 0))
     {
       fprintf(stderr, "usage: uidemo list|detail|empty|confirm|busy|"
-              "conversation|form|choice|editor|reader\n");
+              "conversation|form|choice|editor|reader|month\n");
       return EXIT_FAILURE;
     }
 

@@ -13,16 +13,19 @@ msgid "Previous day"
 msgstr "Jour précédent"
 
 #: src/apps/calendar/calapp.c
+#: src/apps/calendar/calmonth.c
 #: src/apps/calendar/calwords.c
 msgid "Today"
 msgstr "Aujourd’hui"
 
 #: src/apps/calendar/calapp.c
+#: src/apps/calendar/calmonth.c
 msgid "Go to date"
 msgstr "Aller à la date"
 
 #: src/apps/calendar/calapp.c
 #: src/apps/calendar/caledit.c
+#: src/apps/calendar/calmonth.c
 msgid "New event"
 msgstr "Nouvel évènement"
 
@@ -84,6 +87,15 @@ msgstr "Abandonner vos modifications ?"
 #: src/apps/calendar/caledit.c
 msgid "Discard"
 msgstr "Abandonner"
+
+#: src/apps/calendar/calapp.c
+#: src/apps/calendar/calmonth.c
+msgid "Day"
+msgstr "Jour"
+
+#: src/apps/calendar/calapp.c
+msgid "Month"
+msgstr "Mois"
 
 #: src/apps/calendar/calapp.c
 msgid "The calendar is full"

@@ -54,9 +54,9 @@ typedef CODE int (*alarms_who_t)(FAR void *arg, pid_t pid,
  * and again whenever Time tells of a step of the clock or a change of the
  * zone (alarms_clock()); each going off, snoozing, stopping or missed on
  * the alarm topic, and told to the program's poster first; Haptics' alarm
- * effect while one rings.  The poster, of a notify alarm's notification,
- * comes with Notifications, and the ringing screen, the topic's reader,
- * later.
+ * effect while one rings.  The poster (alarms_post.h) posts their
+ * notifications, a notify alarm's too; the ringing screen reads the
+ * topic.
  */
 
 struct alarms_config_s

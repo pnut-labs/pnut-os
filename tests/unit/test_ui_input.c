@@ -661,6 +661,133 @@ static void test_input_fingers(void **state)
   run(steps, 4);
 }
 
+/* test_input_hold_waiting: a key let go while the loop was busy, its
+ * release still waiting on the keyboard when its hold comes due (choice
+ * 2B: a tap on Enter must never be taken as held, and call 112).  The
+ * keys waiting are read first (Input's pending): Enter in a Readout's
+ * line was tapped, not held; a release and a new press waiting, the new
+ * press is held from when it is read; Alt and Backspace tapped there
+ * clear, never Home; the middle softkey (F2) tapped there is its own,
+ * never held.  Held with nothing waiting: held, once.
+ */
+
+static uint32_t g_waiting[4][3];  /* A key's code, special, pressed */
+static int g_nwaiting;
+
+static void wait_key(uint32_t code, bool special, bool press)
+{
+  g_waiting[g_nwaiting][0] = code;
+  g_waiting[g_nwaiting][1] = special;
+  g_waiting[g_nwaiting][2] = press;
+  g_nwaiting++;
+}
+
+static void waiting_read(FAR struct input_s *in)
+{
+  int i;
+
+  for (i = 0; i < g_nwaiting; i++)
+    {
+      input_key(in, g_waiting[i][0], g_waiting[i][1], g_waiting[i][2]);
+    }
+
+  g_nwaiting = 0;
+}
+
+static void waiting_line(void)
+{
+  input_typing(&g_input, true);
+  input_line(&g_input, true);
+  g_nwaiting = 0;
+  g_input.pending = waiting_read;
+}
+
+static void waiting_press(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void waiting_release(void)
+{
+  wait_key(KEYMAP_ENTER, true, false);    /* Let go, not read yet */
+}
+
+static void waiting_tapped(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 0);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 1);
+}
+
+static void waiting_again(void)
+{
+  wait_key(KEYMAP_ENTER, true, false);
+  wait_key(KEYMAP_ENTER, true, true);
+}
+
+static void waiting_moved(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 0);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 2);
+}
+
+static void waiting_held(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 1);
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void waiting_home_release(void)
+{
+  wait_key(KEYMAP_BACKSPACE, true, false);
+  wait_key(KEYMAP_ALT, true, false);
+}
+
+static void waiting_f2(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_HOME)), 0);
+  assert_int_equal(count(UI_KEY(UI_ACT_CLEAR)), 1);
+  input_key(&g_input, KEYMAP_F2, true, true);
+}
+
+static void waiting_f2_release(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_SOFT_MIDDLE)), 0);  /* Not yet */
+  wait_key(KEYMAP_F2, true, false);
+}
+
+static void waiting_check(void)
+{
+  assert_int_equal(count(UI_KEY(UI_ACT_SOFT_MIDDLE)), 1);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 2);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 1);
+  assert_int_equal(g_nkeys, 5);
+}
+
+static void test_input_hold_waiting(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, waiting_line },
+    { 50, waiting_press },                /* Due at 550 */
+    { 300, waiting_release },
+    { 900, waiting_tapped },
+    { 950, waiting_press },               /* Due at 1450 */
+    { 1100, waiting_again },              /* Read at 1450: due at 1950 */
+    { 1700, waiting_moved },
+    { 2300, waiting_held },               /* Due at 2800 */
+    { 2500, waiting_home_release },
+    { 3100, waiting_f2 },                 /* Due at 3600 */
+    { 3200, waiting_f2_release },
+    { 3900, waiting_check },
+    { 3920, NULL },
+  };
+
+  run(steps, 14);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -681,6 +808,7 @@ int main(void)
     cmocka_unit_test(test_input_other_release),
     cmocka_unit_test(test_input_unattached),
     cmocka_unit_test(test_input_fingers),
+    cmocka_unit_test(test_input_hold_waiting),
   };
 
   return cmocka_run_group_tests_name("ui_input", tests, NULL, NULL);

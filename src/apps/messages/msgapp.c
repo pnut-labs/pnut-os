@@ -16,7 +16,9 @@
  * first, and the messages topic says what changed.  The reply typed in a
  * thread is kept for it from the composer's echoes and given back with
  * each Show of it, until it is sent, the conversation is deleted, or
- * another thread is opened (R54).  Deleting asks first.
+ * another thread is opened (R54).  Deleting asks first.  Enter on a
+ * bubble reads its message again and shows it whole, in the Editor's
+ * read-only mode (a bubble holds 320 bytes of up to 1530).
  * A message's text, a peer and a number are never logged (RFC 0026).
  */
 
@@ -50,6 +52,7 @@
 #define MSGAPP_READ_OLDER  2      /* An older page the system UI asked */
 #define MSGAPP_READ_FRESH  3      /* The newest again: something changed */
 #define MSGAPP_READ_MARK   4      /* The newest's id, to mark read */
+#define MSGAPP_READ_WHOLE  5      /* A message to read whole */
 
 /****************************************************************************
  * Private Function Prototypes
@@ -60,6 +63,10 @@ static void msgapp_open_thread(FAR struct msgapp_s *d,
                                FAR const struct msgapp_conv_s *c);
 static void msgapp_read_page(FAR struct msgapp_s *d, uint64_t after);
 static void msgapp_ask_remove(FAR struct msgapp_s *d, uint32_t row);
+static void msgapp_read(FAR struct msgapp_s *d, uint8_t what,
+                        uint64_t after);
+static void msgapp_whole_next(FAR struct msgapp_s *d);
+static void msgapp_drop_read(FAR struct msgapp_s *d);
 
 /****************************************************************************
  * Private Functions
@@ -442,6 +449,15 @@ static void msgapp_inbox(FAR struct msgapp_s *d)
   pnut_messages_page_request_t in;
   int ret;
 
+  /* The thread left: a message to read whole no longer shown */
+
+  d->whole_owed = false;
+  d->whole_wait = false;
+  if (d->reading == MSGAPP_READ_WHOLE)
+    {
+      msgapp_drop_read(d);
+    }
+
   if (d->loading)
     {
       d->again = true;
@@ -462,11 +478,8 @@ static void msgapp_inbox(FAR struct msgapp_s *d)
 }
 
 /* A message as a bubble: its text cut on a character's start, its time,
- * its mark.
- *
- * TODO: a message over 320 bytes (RFC 0029 allows 1530) is cut with an
- * ellipsis and cannot be read whole: open it whole in Notes' read-only
- * Editor once that lands (the owner's decision, 2026-12).
+ * its mark.  One over 320 bytes (RFC 0029 allows 1530) is cut with an
+ * ellipsis; Enter on it reads it whole (msgapp_open_whole()).
  */
 
 static void msgapp_bubble(FAR struct msgapp_s *d, FAR pnut_ui_bubble_t *b,
@@ -782,6 +795,7 @@ static void msgapp_older_done(FAR struct msgapp_s *d, bool more)
         {
           if (d->nseen == MSGAPP_KEPT)
             {
+              d->dropped = d->seen[d->nseen - 1].id;
               msgapp_seen_drop(d, d->nseen - 1);
               d->newer = true;
             }
@@ -833,6 +847,139 @@ static void msgapp_fresh_done(FAR struct msgapp_s *d)
     }
 }
 
+/* A message read whole shown: the Editor's read-only mode, its text
+ * written after the Show (kept: not while the one before is written)
+ */
+
+static void msgapp_show_whole(FAR struct msgapp_s *d)
+{
+  uint8_t was = d->screen;
+  int ret;
+
+  msgapp_build_whole(d);
+  d->screen = MSGAPP_MESSAGE;
+  ret = edtext_show(&d->ed, &d->show, d->whole, strlen(d->whole));
+  if (ret < 0)
+    {
+      msgapp_log(d, PNUT_LOG_WARNING, "whole", ret);
+      d->screen = was;            /* Not sent: still what it was */
+    }
+}
+
+/* The text written down (or not): a message to read whole that waited
+ * for it now read (from the thread), or shown again (Shown meanwhile)
+ */
+
+static void msgapp_written(FAR struct edtext_s *ed, int status)
+{
+  FAR struct msgapp_s *d = ed->arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      msgapp_log(d, PNUT_LOG_WARNING, "text not written", status);
+    }
+
+  if (!d->whole_wait)
+    {
+      return;
+    }
+
+  d->whole_wait = false;
+  if (d->screen == MSGAPP_THREAD)
+    {
+      d->whole_owed = true;
+      msgapp_whole_next(d);
+    }
+  else if (d->screen == MSGAPP_MESSAGE)
+    {
+      msgapp_show_whole(d);
+    }
+}
+
+/* A message to read whole asked while another read was out: read now */
+
+static void msgapp_whole_next(FAR struct msgapp_s *d)
+{
+  if (d->whole_owed && d->reading == 0)
+    {
+      d->whole_owed  = false;
+      d->whole_pages = 0;
+      msgapp_read(d, MSGAPP_READ_WHOLE, d->whole_after);
+    }
+}
+
+/* A page read for the message to read whole: shown once found, from the
+ * thread still on screen with no question over it; else the next page,
+ * while it may still come
+ */
+
+static void msgapp_whole_page(FAR struct msgapp_s *d,
+                              FAR const pnut_messages_page_t *out)
+{
+  int i;
+
+  for (i = 0; i < out->messages_count; i++)
+    {
+      if ((uint32_t)out->messages[i].id != d->whole_row)
+        {
+          continue;
+        }
+
+      d->reading = 0;
+      if (d->screen == MSGAPP_THREAD && d->ed.writing)
+        {
+          d->whole_wait = true;   /* Read again once the text is down */
+        }
+      else if (d->screen == MSGAPP_THREAD && d->asking == 0)
+        {
+          strlcpy(d->whole, out->messages[i].text, sizeof(d->whole));
+          msgapp_show_whole(d);
+        }
+
+      msgapp_whole_next(d);
+      return;
+    }
+
+  if (d->screen == MSGAPP_THREAD && out->more &&
+      out->messages_count > 0 &&
+      ++d->whole_pages < MSGAPP_WHOLE_PAGES)
+    {
+      msgapp_read_page(d, out->messages[out->messages_count - 1].id);
+      return;
+    }
+
+  d->reading = 0;
+  if (d->screen == MSGAPP_THREAD)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "message to read not found");
+    }
+
+  msgapp_whole_next(d);
+}
+
+/* Enter on a bubble: its message read again, whole, from the page that
+ * starts with it, after the next newer bubble's (the newest held's: after
+ * the last dropped for older pages, else from the newest, on through
+ * pages while new ones came since); once the read out is done
+ */
+
+static void msgapp_open_whole(FAR struct msgapp_s *d, uint32_t row)
+{
+  int k = msgapp_seen_find(d, row);
+
+  if (k < 0 || d->screen != MSGAPP_THREAD || d->loading ||
+      d->asking != 0)
+    {
+      return;                     /* Not the thread's, or it is left */
+    }
+
+  d->whole_row   = row;
+  d->whole_after = k + 1 < d->nseen ? d->seen[k + 1].id :
+                   d->newer ? d->dropped : 0;
+  d->whole_owed  = true;
+  msgapp_whole_next(d);
+}
+
 /* The read out failed (refused, not answered in time, or not even asked):
  * a thread that cannot be read gives the inbox, read again (it may be gone
  * meanwhile); an older page asked is answered all the same, empty
@@ -851,6 +998,8 @@ static void msgapp_read_failed(FAR struct msgapp_s *d)
     {
       msgapp_no_page(d, d->first);
     }
+
+  msgapp_whole_next(d);
 }
 
 /* A page of messages read: kept, the next asked until six, then used */
@@ -889,6 +1038,12 @@ static void msgapp_page(FAR struct pnut_messages_client_s *client,
     {
       msgapp_log(d, PNUT_LOG_WARNING, "read", status);
       msgapp_read_failed(d);
+      return;
+    }
+
+  if (reading == MSGAPP_READ_WHOLE)
+    {
+      msgapp_whole_page(d, out);
       return;
     }
 
@@ -943,6 +1098,8 @@ static void msgapp_page(FAR struct pnut_messages_client_s *client,
       default:
         break;
     }
+
+  msgapp_whole_next(d);
 }
 
 static void msgapp_read_page(FAR struct msgapp_s *d, uint64_t after)
@@ -1012,6 +1169,8 @@ static void msgapp_open_thread(FAR struct msgapp_s *d,
     }
 
   msgapp_drop_read(d);
+  d->whole_owed = false;
+  d->whole_wait = false;
   d->thread = *c;
   d->focus  = c->id;
   msgapp_read(d, MSGAPP_READ_SHOW, 0);
@@ -1228,7 +1387,19 @@ static void msgapp_input(FAR struct msgapp_s *d,
   switch (in->action)
     {
       case PNUT_UI_INPUT_ACTION_BACK:
-        if (in->screen == MSGAPP_THREAD)
+        if (in->screen == MSGAPP_MESSAGE)
+          {
+            /* The thread again, its newest (a read out dropped) */
+
+            if (d->screen == MSGAPP_MESSAGE)
+              {
+                d->whole_owed = false;
+                d->whole_wait = false;
+                msgapp_drop_read(d);
+                msgapp_read(d, MSGAPP_READ_SHOW, 0);
+              }
+          }
+        else if (in->screen == MSGAPP_THREAD)
           {
             d->focus = d->thread.id;
             msgapp_inbox(d);
@@ -1245,6 +1416,10 @@ static void msgapp_input(FAR struct msgapp_s *d,
         if (in->screen == MSGAPP_INBOX && c != NULL)
           {
             msgapp_open_thread(d, c);
+          }
+        else if (in->screen == MSGAPP_THREAD)
+          {
+            msgapp_open_whole(d, in->row);    /* Enter on a bubble */
           }
 
         break;
@@ -1515,6 +1690,19 @@ static void msgapp_event(FAR struct pnut_ui_client_s *client, int status,
             msgapp_drop_read(d);
             msgapp_read(d, MSGAPP_READ_SHOW, 0);
           }
+        else if (d->screen == MSGAPP_MESSAGE)
+          {
+            /* The message read whole, again: once its text is down */
+
+            if (d->ed.writing)
+              {
+                d->whole_wait = true;
+              }
+            else
+              {
+                msgapp_show_whole(d);
+              }
+          }
         else
           {
             d->screen = 0;        /* A Show owed: also "Couldn't read" */
@@ -1564,7 +1752,7 @@ static void msgapp_ui_state(FAR struct pnut_ui_client_s *client,
 
   d->ui_open = true;
   memset(&in, 0, sizeof(in));
-  in.level = 2;
+  in.level = 4;                   /* The Editor: catalogue level 4 */
   if (pnut_ui_open(client, &in, MSGAPP_CREDIT, MSGAPP_TIMEOUT,
                    msgapp_opened, msgapp_event, d, &d->stream) < 0)
     {
@@ -1664,4 +1852,17 @@ void msgapp_init(FAR struct msgapp_s *d)
   d->module.name  = "messages-app";
   d->module.start = msgapp_start;
   d->module.stop  = msgapp_stop;
+  edtext_init(&d->ed, &d->ui, NULL, 0, msgapp_written, NULL, d);
+}
+
+void msgapp_build_whole(FAR struct msgapp_s *d)
+{
+  FAR pnut_ui_show_request_t *in = &d->show;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = MSGAPP_MESSAGE;
+  strlcpy(in->title, d->thread.peer, sizeof(in->title));
+  in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
+  in->content.editor.size = strlen(d->whole);
+  in->content.editor.read_only = true;
 }

@@ -121,4 +121,9 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
                      FAR char *buf, size_t size);
 
+/* A Month's day focused, its heading: "Thu 24 Sep" */
+
+size_t describe_heading(FAR const struct tm *tm, FAR char *buf,
+                        size_t size);
+
 #endif /* __PNUT_OS_UI_DESCRIBE_H */

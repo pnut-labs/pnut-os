@@ -24,6 +24,8 @@
 #include "pnut/messages.topics.h"
 #include "pnut/ui.pnut.h"
 
+#include "edtext.h"
+
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT   /* The configuration: pnut/module.h's */
 #  include <libintl.h>
 #endif
@@ -76,6 +78,14 @@
 #define MSGAPP_INBOX     1
 #define MSGAPP_THREAD    2
 #define MSGAPP_SHEET     3        /* A Confirm over either */
+#define MSGAPP_MESSAGE   4        /* A message read whole, in the Editor */
+
+/* The pages of a thread read for a message to read whole, at most: one,
+ * but for the newest bubble held when new messages came since it was
+ * shown (2 messages a page: 40 messages)
+ */
+
+#define MSGAPP_WHOLE_PAGES  20
 
 /* Options' ids */
 
@@ -127,7 +137,7 @@ struct msgapp_s
                                    * marked read until Shown (R12) */
   bool leaving;
   uint16_t stream;
-  uint8_t screen;                 /* MSGAPP_INBOX, MSGAPP_THREAD, or 0 */
+  uint8_t screen;                 /* MSGAPP_INBOX, _THREAD, _MESSAGE, 0 */
   int ret;                        /* The program's exit */
 
   /* What Welcome said: started again, its place */
@@ -160,12 +170,14 @@ struct msgapp_s
    * same rules as tpl_conversation.c's): the next older page reads after
    * the oldest; a Confirm names one by its words.  Newer: the newest were
    * dropped for older pages; none is added until the thread is shown
-   * again.
+   * again.  Dropped: the last of them, just newer than those held (a
+   * message read whole after it).
    */
 
   struct msgapp_seen_s seen[MSGAPP_KEPT];
   uint8_t nseen;
   bool newer;
+  uint64_t dropped;
 
   /* The reply typed in a thread's composer, as its live echoes and its
    * submit gave it, and that conversation (0: none): given back in the
@@ -197,6 +209,22 @@ struct msgapp_s
   uint32_t asking;                /* An option's id, 0: none */
   uint64_t subject;               /* Its conversation's or message's id */
 
+  /* A message opened from its bubble (Enter), read whole (the bubble
+   * holds 320 bytes): its bubble's id, the page it is read after (asked
+   * once the read out is done: owed), the pages read for it; its text,
+   * shown in the Editor's read-only mode and kept while it is (Shown
+   * shows it again).  Found, or Shown, while the text before is still
+   * being written: waiting for it (read again, or shown again, then).
+   */
+
+  uint32_t whole_row;
+  uint64_t whole_after;
+  bool whole_owed;
+  bool whole_wait;
+  uint8_t whole_pages;
+  struct edtext_s ed;
+  char whole[sizeof(((FAR pnut_messages_message_t *)0)->text)];
+
   pnut_ui_show_request_t show;
   pnut_ui_update_request_t update;
   pnut_ui_rows_request_t rows;
@@ -214,6 +242,13 @@ struct msgapp_s
  */
 
 void msgapp_init(FAR struct msgapp_s *d);
+
+/* A message read whole (the owner's decision, 2026-12): the Editor's
+ * read-only mode, titled by the peer, d->whole's text written after its
+ * Show
+ */
+
+void msgapp_build_whole(FAR struct msgapp_s *d);
 
 /* An SMS's length against its limit, as Msg-Editor-SMS's counter shows it
  * ("54/70"): GSM 7-bit characters against 160, a text with any other

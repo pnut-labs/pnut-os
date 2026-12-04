@@ -317,9 +317,10 @@ static void test_remstore_next(void **state)
  * Name: test_remstore_bulk
  *
  * Description:
- *   Delete all done: the rest kept, the file written anew, in one write.
- *   A list's reminders deleted together; Inbox's refused.  Reminders of a
- *   list there is no more go to Inbox.
+ *   Delete all done: a list's done alone, or every list's; the rest
+ *   kept, the file written anew, in one write.  A list's reminders
+ *   deleted together; Inbox's refused.  Reminders of a list there is no
+ *   more go to Inbox.
  *
  ****************************************************************************/
 
@@ -337,16 +338,36 @@ static void test_remstore_bulk(void **state)
     }
 
   assert_int_equal(remstore_done(&t->s, ids[0], T_NOW, T_TODAY), 0);
+  assert_int_equal(remstore_done(&t->s, ids[1], T_NOW, T_TODAY), 0);
   assert_int_equal(remstore_done(&t->s, ids[4], T_NOW, T_TODAY), 0);
+  assert_int_equal(remstore_count_done(&t->s, 0), 3);
+  assert_int_equal(remstore_count_done(&t->s, 2), 2);
+  assert_int_equal(remstore_count_done(&t->s, REMLISTS_INBOX), 1);
+
+  /* A list's: Inbox's done one stays */
+
   before = rt_size(t->path);
-  assert_int_equal(remstore_delete_done(&t->s), 0);
+  assert_int_equal(remstore_delete_done(&t->s, 2), 0);
   assert_true(rt_size(t->path) < before);
   assert_int_equal(rt_size(t->path), t->s.j.bytes);
   rt_reload(t);
   assert_int_equal(remstore_count(&t->s), 4);
   assert_null(remstore_find(&t->s, ids[0]));
+  assert_null(remstore_find(&t->s, ids[1]));
+  assert_int_not_equal(remstore_find(&t->s, ids[4])->completed, 0);
+  assert_int_equal(remstore_delete_done(&t->s, 7), 0);
+  assert_int_equal(remstore_count(&t->s), 4);
+
+  /* Every list's */
+
+  ids[1] = rt_add(t, "Item", 2, 0);
+  assert_int_equal(remstore_done(&t->s, ids[1], T_NOW, T_TODAY), 0);
+  assert_int_equal(remstore_delete_done(&t->s, 0), 0);
+  rt_reload(t);
+  assert_int_equal(remstore_count(&t->s), 3);
+  assert_null(remstore_find(&t->s, ids[1]));
   assert_null(remstore_find(&t->s, ids[4]));
-  assert_int_equal(remstore_delete_done(&t->s), 0);
+  assert_int_equal(remstore_delete_done(&t->s, 0), 0);
 
   assert_int_equal(remstore_delete_list(&t->s, REMLISTS_INBOX), -EPERM);
   assert_int_equal(remstore_delete_list(&t->s, 2), 0);
@@ -362,6 +383,7 @@ static void test_remstore_bulk(void **state)
   remlists_init(&lists);
   assert_int_equal(remstore_adopt(&t->s, &lists), 1);
   assert_int_equal(remstore_find(&t->s, ids[0])->list, REMLISTS_INBOX);
+  assert_int_equal(lists.next, 10);         /* 9 never given again */
   assert_int_equal(remstore_adopt(&t->s, &lists), 0);
 
   rt_free(t);

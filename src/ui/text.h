@@ -301,6 +301,37 @@
 #define UI_T_EDITOR_KEYS      _("Sym+W A S D move \xc2\xb7 Sym+E done")
 #define UI_T_EDITOR_FULL      _("Full: 32 KB at most")
 
+/* An alarm ringing (Clock-Ringing): what rings, before its label; how to
+ * answer it, with a snooze left or none, or a timer's (clock.md, Timer
+ * ringing); the softkeys
+ */
+
+#define UI_T_RING_ALARM       _("Alarm")
+#define UI_T_RING_TIMER       _("Timer")
+#define UI_T_RING_HOW         _("Snooze: any key or tap. Stop: hold " \
+                                 "Enter or the softkey, so a sleepy " \
+                                 "press doesn\xe2\x80\x99t end it.")
+#define UI_T_RING_HOW_STOP    _("Stop: hold Enter or the softkey.")
+#define UI_T_RING_HOW_TIMER   _("Stop: any key or tap.")
+#define UI_T_RING_HOW_PLUS    _("+1 min: the left softkey. Stop: any " \
+                                "other key or tap.")
+#define UI_T_PLUS_MINUTE      _("+1 min")
+#define UI_T_SNOOZE           _("Snooze")
+#define UI_T_HOLD             _("Hold")
+#define UI_T_STOP             _("Stop")
+
+/* A Month's events (Cal-Month): one of the whole day, in the time's
+ * column (36 px: six letters a line, two lines), in capitals as drawn
+ */
+
+#define UI_T_ALL_DAY          _("ALL DAY")
+
+/* ... and the day focused, over them, as UI_T_DATE's names and numbers
+ * (Cal-Month: "Thu 24 Sep", drawn in capitals)
+ */
+
+#define UI_T_DAY_HEAD         C_("day-heading", "%s %d %s")
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/

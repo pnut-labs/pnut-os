@@ -13,6 +13,7 @@ templates = [
   "ui_template_choice",
   "ui_template_date",
   "ui_template_time",
+  "ui_template_month",
 ]
 
 # Notification channels (RFC 0020): the level each starts at, which the

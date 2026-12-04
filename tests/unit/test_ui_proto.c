@@ -221,6 +221,8 @@ static void test_conversation_fits(void **state)
   ev.kind.text.screen = 0xffffffff;
   FILL(ev.kind.text.text, 't');
   ev.kind.text.live = true;
+  ev.kind.text.row = 0xffffffff;
+  ev.kind.text.held = true;
   assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
 }
 
@@ -253,8 +255,8 @@ static void test_rows_fits(void **state)
  *
  * Description:
  *   A Readout's Show at every limit (#142), six lines of history, the
- *   typed line, four rows and eight keys, fits one message; so does its
- *   Update, all of it replaced.
+ *   typed line, four rows, all four marked to be held, and eight keys,
+ *   fits one message; so does its Update, all of it replaced.
  ****************************************************************************/
 
 static void fill_readout(FAR pnut_ui_readout_t *r)
@@ -295,6 +297,12 @@ static void fill_readout(FAR pnut_ui_readout_t *r)
 
   FILL(r->tag, 't');
   r->group = true;
+  r->hold_count = sizeof(r->hold) / sizeof(r->hold[0]);
+  assert_int_equal(r->hold_count, 4);
+  for (i = 0; i < r->hold_count; i++)
+    {
+      r->hold[i] = 0xffffffff;
+    }
 }
 
 static void test_readout_fits(void **state)
@@ -315,7 +323,12 @@ static void test_readout_fits(void **state)
   up.quiet = true;
   up.which_change = PNUT_UI_UPDATE_REQUEST_READOUT_TAG;
   fill_readout(&up.change.readout);
-  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up),
+
+  /* nanopb packs hold's four ids under one tag, where its size counts a
+   * tag for each: 2 bytes fewer than it allows
+   */
+
+  assert_int_equal(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) + 2,
                    PNUT_UI_UPDATE_REQUEST_SIZE);
   assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
 }
@@ -452,6 +465,78 @@ static void test_editor_fits(void **state)
 }
 
 /****************************************************************************
+ * Name: test_month_fits
+ *
+ * Description:
+ *   A Month's Show at every limit, every day marked and four events, and
+ *   its Update, fit one message, under the Conversation's bound; a day
+ *   told (DAY_FOCUSED) adds nothing to an event's size.
+ ****************************************************************************/
+
+static void test_month_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
+  static pnut_ui_event_t ev;
+  FAR pnut_ui_month_t *m = &in.content.month;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_MONTH_TAG;
+  m->has_focus = true;
+  m->focus.year = 0xffffffff;
+  m->focus.month = 0xffffffff;
+  m->focus.day = 0xffffffff;
+  m->days_count = sizeof(m->days) / sizeof(m->days[0]);
+  assert_int_equal(m->days_count, 31);
+  for (i = 0; i < m->days_count; i++)
+    {
+      m->days[i].day = 0xffffffff;
+      m->days[i].dots = 0xffffffff;
+      m->days[i].bar = PNUT_UI_MONTH_DAY_BAR_LAST;
+    }
+
+  m->events_count = sizeof(m->events) / sizeof(m->events[0]);
+  for (i = 0; i < m->events_count; i++)
+    {
+      m->events[i].id = 0xffffffff;
+      m->events[i].all_day = true;
+      m->events[i].start = 0xffffffff;
+      m->events[i].has_end = true;
+      m->events[i].end = 0xffffffff;
+      FILL(m->events[i].title, 't');
+      FILL(m->events[i].detail, 'd');
+      FILL(m->events[i].value, 'v');
+    }
+
+  m->more = 0xffffffff;
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+  assert_true(PNUT_UI_MONTH_SIZE < PNUT_UI_CONVERSATION_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_MONTH_TAG;
+  up.change.month = *m;
+  up.now = true;
+  up.quiet = true;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
+  assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = 0xffffffff;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_DAY_FOCUSED;
+  ev.kind.input.which_value = PNUT_UI_INPUT_DAY_TAG;
+  ev.kind.input.value.day.year = 0xffffffff;
+  ev.kind.input.value.day.month = 0xffffffff;
+  ev.kind.input.value.day.day = 0xffffffff;
+  assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
+}
+
+/****************************************************************************
  * Name: test_event_roundtrip
  *
  * Description:
@@ -577,6 +662,7 @@ int main(void)
     cmocka_unit_test(test_detail_fits),
     cmocka_unit_test(test_editor_fits),
     cmocka_unit_test(test_readout_fits),
+    cmocka_unit_test(test_month_fits),
     cmocka_unit_test(test_event_roundtrip),
     cmocka_unit_test(test_manifest_fits),
   };

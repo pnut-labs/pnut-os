@@ -81,6 +81,13 @@
 #define CALAPP_EDIT      3        /* New or edit: a Form (C6, C15) */
 #define CALAPP_REMIND    4        /* A reminder: Detail (C9) */
 #define CALAPP_SHEET     5        /* A sheet over any of them */
+#define CALAPP_MONTH     6        /* A month: Month (C3) */
+
+/* Its views, the header's (U-V): Day and Month, each known by its
+ * screen's id
+ */
+
+#define CALAPP_VIEWS     2
 
 /* Options' ids */
 
@@ -158,7 +165,8 @@ struct calapp_s
   bool leaving;                   /* Leave sent */
   bool ending;                    /* Asked to stop: a sync waited for */
   uint16_t stream;
-  uint8_t screen;                 /* CALAPP_DAY to _REMIND, or 0 */
+  uint8_t screen;                 /* CALAPP_DAY to _MONTH, or 0 */
+  uint8_t view;                   /* CALAPP_DAY or CALAPP_MONTH */
   int ret;                        /* The program's exit */
   FAR struct pnut_timer_s *zone_wait;
 
@@ -191,7 +199,9 @@ struct calapp_s
   struct pnut_tz_s tz;
   char zone[41];
 
-  /* The day shown, its occurrences (as many as kept), the row to focus */
+  /* The day shown (Month: the day focused), its occurrences (as many as
+   * kept), the row to focus
+   */
 
   uint32_t day;
   struct calrepeat_occ_s occs[CALAPP_DAY_MAX];
@@ -280,6 +290,25 @@ void calapp_build_date(FAR struct calapp_s *d, uint8_t asking,
 void calapp_build_time(FAR struct calapp_s *d, uint8_t asking,
                        FAR const char *title, uint32_t minutes);
 
+/* The header's views (U-V): Day and Month given a view's Show, the one
+ * shown marked
+ */
+
+void calapp_views(FAR pnut_ui_show_request_t *in, uint8_t view);
+
+/* The Month view (calmonth.c; C3, the Month template): the month of
+ * d->day, focused on it, built into d->show; a month's marks and a day's
+ * events, as a Show or an Update gives them (the day's occurrences read
+ * into d->occs); the month shown, its place given; an Update for the day
+ * the grid's focus moved to; what the owner did on it
+ */
+
+void calapp_build_month(FAR struct calapp_s *d);
+void calapp_month_of(FAR struct calapp_s *d, uint32_t day,
+                     FAR pnut_ui_month_t *m);
+void calapp_show_month(FAR struct calapp_s *d, uint32_t day);
+void calapp_month_focused(FAR struct calapp_s *d, uint32_t day);
+
 /* The Form's work (caledit.c): a new event on the day shown, or the
  * occurrence open edited; a row's text, switch, sheet answered; Save;
  * Back
@@ -295,8 +324,13 @@ void calapp_edit_save(FAR struct calapp_s *d, uint8_t scope);
 
 /* The app's sending and its screens (calapp.c), for caledit.c */
 
+/* calapp_show_day() shows the view the owner is in on that day: the Day,
+ * focused on an event, or the Month, focused on the day
+ */
+
 void calapp_send(FAR struct calapp_s *d);
 void calapp_send_update(FAR struct calapp_s *d);
+void calapp_place(FAR struct calapp_s *d);
 void calapp_show_day(FAR struct calapp_s *d, uint32_t day, uint64_t focus);
 void calapp_show_event(FAR struct calapp_s *d);
 void calapp_failed(FAR struct calapp_s *d, int ret);

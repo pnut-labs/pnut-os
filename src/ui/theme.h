@@ -63,6 +63,10 @@ extern const lv_font_t g_ui_icons_16;
 extern const lv_font_t g_ui_icons_18;
 extern const lv_font_t g_ui_icons_20;
 
+/* An alarm ringing's time (Clock-Ringing): the digits and the colon */
+
+extern const lv_font_t g_ui_mono_bold_58;
+
 /* Sans 12 with the icons' glyphs of icons 11: a detail with a mark in its
  * text (a private notification's lock); theme_init() makes it
  */

@@ -132,10 +132,16 @@ SCREEN_TESTS := $(BUILD)/test_ui_screens $(BUILD)/test_ui_wifi \
                 $(BUILD)/test_ui_editor \
                 $(BUILD)/test_ui_phone \
                 $(BUILD)/test_ui_calendar \
-                $(BUILD)/test_ui_clock
+                $(BUILD)/test_ui_clock \
+                $(BUILD)/test_ui_notes \
+                $(BUILD)/test_ui_files \
+                $(BUILD)/test_ui_messages
 SCREEN_TESTS += $(BUILD)/test_ui_readout
+SCREEN_TESTS += $(BUILD)/test_ui_ring $(BUILD)/test_ui_month
 SCREEN_TESTS += $(BUILD)/test_ui_rowact
 SCREEN_TESTS += $(BUILD)/test_ui_views
+SCREEN_TESTS += $(BUILD)/test_ui_reminders
+SCREEN_TESTS += $(BUILD)/test_ui_calc
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: src/apps/calculator/calcapp.c
+msgid "A bracket is missing"
+msgstr "Il manque une parenthèse"
+
+#: src/apps/calculator/calcapp.c
+msgid "Can’t divide by 0"
+msgstr "Division par 0 impossible"
+
+#: src/apps/calculator/calcapp.c
+msgid "Too large"
+msgstr "Trop grand"
+
+#: src/apps/calculator/calcapp.c
+msgid "Too long"
+msgstr "Trop long"
+
+#: src/apps/calculator/calcapp.c
+msgid "Can’t calculate this"
+msgstr "Calcul impossible"
+
+#: src/apps/calculator/calcapp.c
+msgid "Letter keys type digits · Enter is ="
+msgstr "Les touches lettres tapent des chiffres · Entrée donne ="
+
+#: src/apps/calculator/calcapp.c
+msgid "Calculator"
+msgstr "Calculatrice"
+
+#: src/apps/calculator/calcapp.c
+msgid "Clear history"
+msgstr "Effacer l’historique"
+
+#: src/apps/calculator/calcapp.c
+msgid "Clear the history?"
+msgstr "Effacer l’historique ?"
+
+#: src/apps/calculator/calcapp.c
+msgid "Clear"
+msgstr "Effacer"

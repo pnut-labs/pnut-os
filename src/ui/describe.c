@@ -525,3 +525,13 @@ FAR const char *describe_sim_state(FAR const pnut_telephony_info_t *t)
   line = describe_sim(t->sim);
   return line != NULL ? line : UI_T_SIM_READY;
 }
+
+size_t describe_heading(FAR const struct tm *tm, FAR char *buf,
+                        size_t size)
+{
+  int n;
+
+  n = snprintf(buf, size, UI_T_DAY_HEAD, describe_weekday(tm->tm_wday),
+               tm->tm_mday, describe_month(tm->tm_mon));
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}

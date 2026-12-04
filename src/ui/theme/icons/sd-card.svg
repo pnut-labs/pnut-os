@@ -1,0 +1,5 @@
+<!-- The SD card in Files (F1): a card with its corner cut, two of its
+     contacts; no board draws one yet -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M8 3h11v18H5V6z"/><path d="M10 7v3M14 7v3"/>
+</svg>

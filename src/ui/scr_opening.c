@@ -275,8 +275,8 @@ FAR struct screen_s *app_opening_screen(FAR struct ui_s *ui,
 
 void app_opening(FAR struct ui_s *ui, FAR struct host_app_s *app)
 {
-  /* As the app's own first screen: beneath the SIM PIN, which is the
-   * system's (RFC 0037, layer 5)
+  /* As the app's own first screen: beneath the SIM PIN or an alarm
+   * ringing, which are the system's (RFC 0037, layer 5)
    */
 
   if (app_opening_screen(ui, app) != NULL)
@@ -284,7 +284,7 @@ void app_opening(FAR struct ui_s *ui, FAR struct host_app_s *app)
       return;
     }
 
-  if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
+  if (ui_over(ui))
     {
       ui_insert(ui, ui->depth - 1, &g_scr_opening, app);
     }
@@ -342,7 +342,7 @@ void app_failed(FAR struct ui_s *ui, FAR const struct host_app_s *app,
     {
       ui_replace(ui, s, &g_scr_failed, &f);
     }
-  else if (ui_top(ui) != NULL && ui_top(ui)->cls == &g_scr_pin)
+  else if (ui_over(ui))
     {
       ui_insert(ui, ui->depth - 1, &g_scr_failed, &f);
     }

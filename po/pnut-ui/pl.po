@@ -444,6 +444,7 @@ msgstr "Język"
 
 #: src/ui/text.h
 #: src/ui/tpl_choice.c
+#: src/ui/tpl_month.c
 msgid "Select"
 msgstr "Wybierz"
 
@@ -822,6 +823,55 @@ msgstr "Sym+W A S D przesuń · Sym+E gotowe"
 #: src/ui/text.h
 msgid "Full: 32 KB at most"
 msgstr "Pełne: najwyżej 32 KB"
+
+#: src/ui/text.h
+msgid "Alarm"
+msgstr "Alarm"
+
+#: src/ui/text.h
+msgid "Timer"
+msgstr "Minutnik"
+
+#: src/ui/text.h
+msgid "Snooze: any key or tap. Stop: hold Enter or the softkey, so a sleepy press doesn’t end it."
+msgstr "Drzemka: dowolny klawisz lub stuknięcie. Stop: przytrzymaj Enter lub klawisz pod ekranem, by zaspane naciśnięcie go nie wyłączyło."
+
+#: src/ui/text.h
+msgid "Stop: hold Enter or the softkey."
+msgstr "Stop: przytrzymaj Enter lub klawisz pod ekranem."
+
+#: src/ui/text.h
+msgid "Stop: any key or tap."
+msgstr "Stop: dowolny klawisz lub stuknięcie."
+
+#: src/ui/text.h
+msgid "+1 min: the left softkey. Stop: any other key or tap."
+msgstr "+1 min: lewy klawisz pod ekranem. Stop: każdy inny klawisz lub stuknięcie."
+
+#: src/ui/text.h
+msgid "+1 min"
+msgstr "+1 min"
+
+#: src/ui/text.h
+msgid "Snooze"
+msgstr "Drzemka"
+
+#: src/ui/text.h
+msgid "Hold"
+msgstr "Trzymaj"
+
+#: src/ui/text.h
+msgid "Stop"
+msgstr "Stop"
+
+#: src/ui/text.h
+msgid "ALL DAY"
+msgstr "CAŁY DZIEŃ"
+
+#: src/ui/text.h
+msgctxt "day-heading"
+msgid "%s %d %s"
+msgstr "%s %d %s"
 
 #: src/ui/tpl_editor.c
 msgid "Done"

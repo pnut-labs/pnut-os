@@ -30,6 +30,7 @@ msgid "Delete the %s alarm?"
 msgstr "Usunąć alarm o %s?"
 
 #: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_timer.c
 msgid "Delete"
 msgstr "Usuń"
 
@@ -50,15 +51,16 @@ msgid "Try again"
 msgstr "Ponów"
 
 #: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_timer.c
 msgid "Discard your changes?"
 msgstr "Odrzucić zmiany?"
 
 #: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_timer.c
 msgid "Discard"
 msgstr "Odrzuć"
 
 #: src/apps/clock/clock_alarms.c
-#: src/apps/clock/clock_watch.c
 #: src/apps/clock/clockapp.c
 msgid "Alarms"
 msgstr "Alarmy"
@@ -76,11 +78,6 @@ msgid "Delete alarm"
 msgstr "Usuń alarm"
 
 #: src/apps/clock/clock_alarms.c
-#: src/apps/clock/clock_watch.c
-msgid "Stopwatch"
-msgstr "Stoper"
-
-#: src/apps/clock/clock_alarms.c
 msgid "New alarm"
 msgstr "Nowy alarm"
 
@@ -90,6 +87,7 @@ msgid "Alarm"
 msgstr "Alarm"
 
 #: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_timer.c
 msgid "Save"
 msgstr "Zapisz"
 
@@ -114,6 +112,7 @@ msgid "Snooze"
 msgstr "Drzemka"
 
 #: src/apps/clock/clock_alarms.c
+#: src/apps/clock/clock_timer.c
 msgid "Label"
 msgstr "Etykieta"
 
@@ -138,6 +137,108 @@ msgstr "Najwyżej 3 razy"
 msgid "Sounds come later"
 msgstr "Dźwięki później"
 
+#: src/apps/clock/clock_timer.c
+msgid "about %u min left"
+msgstr "jeszcze ok. %u min"
+
+#: src/apps/clock/clock_timer.c
+msgid "%u s left"
+msgstr "jeszcze %u s"
+
+#: src/apps/clock/clock_timer.c
+msgid "Delete the “%s” timer?"
+msgstr "Usunąć minutnik „%s”?"
+
+#: src/apps/clock/clock_timer.c
+msgid "Its minutes and label go from this phone."
+msgstr "Jego minuty i nazwa znikną z tego telefonu."
+
+#: src/apps/clock/clock_timer.c
+msgid "Ends %s"
+msgstr "Koniec o %s"
+
+#: src/apps/clock/clock_timer.c
+msgid "Paused"
+msgstr "Wstrzymany"
+
+#: src/apps/clock/clock_timer.c
+#: src/apps/clock/clock_words.c
+msgid "Ringing"
+msgstr "Dzwoni"
+
+#: src/apps/clock/clock_timer.c
+msgid "%s · not started"
+msgstr "%s · nieuruchomiony"
+
+#: src/apps/clock/clock_timer.c
+msgid "Not started"
+msgstr "Nieuruchomiony"
+
+#: src/apps/clock/clock_timer.c
+#: src/apps/clock/clockapp.c
+msgid "Timer"
+msgstr "Minutnik"
+
+#: src/apps/clock/clock_timer.c
+msgid "Cancel timer"
+msgstr "Anuluj minutnik"
+
+#: src/apps/clock/clock_timer.c
+msgid "Delete timer"
+msgstr "Usuń minutnik"
+
+#: src/apps/clock/clock_timer.c
+msgid "New timer"
+msgstr "Nowy minutnik"
+
+#: src/apps/clock/clock_timer.c
+msgid "Letter keys type minutes"
+msgstr "Klawisze liter wpisują minuty"
+
+#: src/apps/clock/clock_timer.c
+msgid "8 timers at most"
+msgstr "Najwyżej 8 minutników"
+
+#: src/apps/clock/clock_timer.c
+msgid "Go/Stop"
+msgstr "Start/Stop"
+
+#: src/apps/clock/clock_timer.c
+msgid "Pause"
+msgstr "Wstrzymaj"
+
+#: src/apps/clock/clock_timer.c
+#: src/apps/clock/clock_watch.c
+msgid "Resume"
+msgstr "Wznów"
+
+#: src/apps/clock/clock_timer.c
+#: src/apps/clock/clock_watch.c
+#: src/system/alarms_post.c
+msgid "Stop"
+msgstr "Zatrzymaj"
+
+#: src/apps/clock/clock_timer.c
+#: src/apps/clock/clock_watch.c
+msgid "Start"
+msgstr "Start"
+
+#: src/apps/clock/clock_timer.c
+msgid "Minutes"
+msgstr "Minuty"
+
+#: src/apps/clock/clock_timer.c
+msgid "min"
+msgstr "min"
+
+#: src/apps/clock/clock_timer.c
+msgid "Letter keys type the minutes"
+msgstr "Klawisze liter wpisują minuty"
+
+#: src/apps/clock/clock_timer.c
+msgid "It starts as you set it"
+msgstr "Rusza od razu po ustawieniu"
+
 #: src/apps/clock/clock_watch.c
 msgid "Running since %s"
 msgstr "Działa od %s"
@@ -155,21 +256,13 @@ msgid "Lap %u"
 msgstr "Okrążenie %u"
 
 #: src/apps/clock/clock_watch.c
+#: src/apps/clock/clockapp.c
+msgid "Stopwatch"
+msgstr "Stoper"
+
+#: src/apps/clock/clock_watch.c
 msgid "Lap"
 msgstr "Okrąż."
-
-#: src/apps/clock/clock_watch.c
-#: src/system/alarms_post.c
-msgid "Stop"
-msgstr "Zatrzymaj"
-
-#: src/apps/clock/clock_watch.c
-msgid "Start"
-msgstr "Start"
-
-#: src/apps/clock/clock_watch.c
-msgid "Resume"
-msgstr "Wznów"
 
 #: src/apps/clock/clock_watch.c
 msgid "Reset"
@@ -246,10 +339,6 @@ msgstr "%u min, najwyżej 3 razy"
 #: src/apps/clock/clock_words.c
 msgid "%lu h %u min"
 msgstr "%lu godz. %u min"
-
-#: src/apps/clock/clock_words.c
-msgid "Ringing"
-msgstr "Dzwoni"
 
 #: src/apps/clock/clock_words.c
 #: src/system/alarms_post.c
