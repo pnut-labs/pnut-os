@@ -197,8 +197,13 @@ $(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c | $(BUILD)/inc/lvgl
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c -o $@ $<
 
+# Which tests link which (test_uc8253 none)
+
+$(filter $(BUILD)/test_ui_%,$(TESTS)): $(UI_OBJS)
+$(filter-out $(BUILD)/test_ui_% $(BUILD)/test_uc8253,$(TESTS)): $(OBJS)
+
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
-                    $(UI_OBJS) $(LVGL_LIB) | $(BUILD)/inc/lvgl
+                    $(LVGL_LIB) | $(BUILD)/inc/lvgl
 	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
 	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
 	  $(LVGL_LIB) $(LDLIBS)
@@ -261,7 +266,7 @@ endif
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
-$(BUILD)/%: %.c $(SRCS) $(HDRS) $(OBJS)
+$(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
 	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(LDLIBS)
