@@ -56,6 +56,14 @@
  ****************************************************************************/
 
 #define STREAM_KBPS         128   /* Until its frames say */
+
+/* MP3's bitrates, the least and the most: a server's icy-br outside them
+ * (bits a second, or not MP3's) is not believed
+ */
+
+#define STREAM_KBPS_LEAST   8
+#define STREAM_KBPS_MOST    320
+
 #define STREAM_READ         4096  /* Bytes read at a time, at most */
 
 /* The reader's stack: the client's and getaddrinfo()'s.  radiobench's
@@ -120,7 +128,7 @@ struct stream_s
   int error;                      /* Why: 0 the body's end, or a negated
                                    * errno value */
   bool drained;                   /* Decoded to the last frame */
-  uint32_t icy_kbps;              /* icy-br, if any */
+  uint32_t icy_kbps;              /* icy-br, if any and likely */
   uint32_t kbps;                  /* As decoded, on average */
   uint32_t held;                  /* Bytes the decoder holds */
   uint32_t buffered_ms;
@@ -320,7 +328,11 @@ static FAR void *stream_reader(FAR void *arg)
     }
 
   s->connected = true;
-  s->icy_kbps  = s->client.bitrate > 0 ? (uint32_t)s->client.bitrate : 0;
+  if (s->client.bitrate >= STREAM_KBPS_LEAST &&
+      s->client.bitrate <= STREAM_KBPS_MOST)
+    {
+      s->icy_kbps = (uint32_t)s->client.bitrate;
+    }
 
   for (; ; )
     {

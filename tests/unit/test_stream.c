@@ -11,7 +11,7 @@
  * goes through, redirects, an HTTP status, https refused, what is not
  * MP3, the server ending it, running dry and back, cancelled while it
  * connects and while it reads, bitrates low and high, and a server's
- * icy-br too low.  The test is the mixer: it reads the
+ * icy-br too low or none of MP3's.  The test is the mixer: it reads the
  * stream's ring as the output's thread would, no faster than the stream
  * is decoded but where it means to run it dry.  The samples are silent:
  * their values, the resampling and the volumes are test_mixer's.
@@ -776,9 +776,10 @@ static void test_stream_rates(void **state)
  * Name: test_stream_icy_low
  *
  * Description:
- *   A server saying 8 kbps, or 1, of a stream at 128: its 4 s, until a
- *   frame says otherwise, fit in the decoder, which decodes only with
- *   more: it plays all the same, a second with no underrun.
+ *   A server saying 8 kbps of a stream at 128: its 4 s, until a frame
+ *   says otherwise, fit in the decoder, which decodes only with more: it
+ *   plays all the same, a second with no underrun; and 1 kbps, which is
+ *   not believed (test_stream_icy_unlikely).
  *
  ****************************************************************************/
 
@@ -813,6 +814,50 @@ static void test_stream_icy_low(void **state)
 }
 
 /****************************************************************************
+ * Name: test_stream_icy_unlikely
+ *
+ * Description:
+ *   A server's icy-br that no MP3 has (1 kbps, 999) is not believed:
+ *   five frames came, none decoded yet, and the time they last is told
+ *   at 128 kbps, 130 ms.
+ *
+ ****************************************************************************/
+
+static void st_icy_unlikely(FAR const char *br)
+{
+  FAR struct fake_server_s *srv = fake_server_new(1);
+  FAR struct st_s *t = st_new();
+  struct stream_status_s st;
+  int ms;
+
+  fake_server_reply(srv, 0, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg"
+                    "\r\nicy-br: %s\r\n\r\n", br);
+  fake_server_body(srv, 0, g_frame, FRAME_BYTES, FRAMES_1S, 5);
+  fake_server_go(srv);
+
+  st_start(t, "/icy");
+  for (ms = 0; srv->sent[0] < 5 && ms < WAIT_MS; ms += 5)
+    {
+      sleep_ms(5);
+    }
+
+  sleep_ms(200);
+  st_status(t, &st);
+  assert_int_equal(st.state, CONNECTING);
+  assert_int_equal(st.kbps, 0);
+  assert_int_equal(st.buffered_ms, 5 * FRAME_BYTES * 8 / 128);
+  st_end(t);
+  fake_server_end(srv);
+  free(t);
+}
+
+static void test_stream_icy_unlikely(void **state)
+{
+  st_icy_unlikely("1");
+  st_icy_unlikely("999");
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -829,6 +874,7 @@ int main(void)
     cmocka_unit_test(test_stream_cancel),
     cmocka_unit_test(test_stream_rates),
     cmocka_unit_test(test_stream_icy_low),
+    cmocka_unit_test(test_stream_icy_unlikely),
   };
 
   return cmocka_run_group_tests_name("stream", tests, NULL, NULL);
