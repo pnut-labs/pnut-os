@@ -10,7 +10,8 @@
  * threads listening on 127.0.0.1: nothing leaves the computer.  Local
  * addresses are allowed for them; the tests of the public ones refused
  * reach the server through PUBLIC_ADDR, an address connect() changes
- * (__wrap_connect(), below).
+ * (__wrap_connect(), below).  A name with several addresses is
+ * LOOKUP_HOST, whose lookup is the test's (__wrap_getaddrinfo()).
  */
 
 /****************************************************************************
@@ -29,6 +30,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -53,6 +55,13 @@
 #define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7 */
 #define PUBLIC_HOST  "203.0.113.7"
 
+/* A name the test's getaddrinfo() answers with a list of its own, never
+ * looked up (.test is reserved, RFC 2606), and that list's length at most
+ */
+
+#define LOOKUP_HOST  "several.test"
+#define LOOKUP_MAX   4
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -71,11 +80,32 @@ struct addr_case_s
   bool public;
 };
 
+/* An address LOOKUP_HOST's lookup gives, as inet_ntop() writes it, and
+ * the error connect() gives it; 0: connect() as it is for any address
+ */
+
+struct lookup_s
+{
+  FAR const char *addr;
+  int err;
+};
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
 
 static struct pnut_http_s g_http;
+
+/* LOOKUP_HOST's addresses, set for one pnut_http_get() (lookup_get());
+ * the list getaddrinfo() gives of them; the addresses connect() was
+ * given meanwhile, in turn, a space between
+ */
+
+static FAR const struct lookup_s *g_lookup;
+static size_t g_nlookup;
+static struct addrinfo g_lookup_ai[LOOKUP_MAX];
+static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
+static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
 
 /* Each range's first and last address, and those just outside it */
 
@@ -174,6 +204,14 @@ static const struct addr_case_s g_addrs[] =
 
 int __real_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
 int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __real_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+void __real_freeaddrinfo(FAR struct addrinfo *res);
+void __wrap_freeaddrinfo(FAR struct addrinfo *res);
 
 /****************************************************************************
  * Private Functions
@@ -194,6 +232,27 @@ static void sleep_ms(int ms)
   ts.tv_sec = ms / 1000;
   ts.tv_nsec = (ms % 1000) * 1000000L;
   nanosleep(&ts, NULL);
+}
+
+/* An address's text, as inet_ntop() writes it; "?" for another family */
+
+static void addr_text(FAR const struct sockaddr *addr, socklen_t len,
+                      FAR char *buf, size_t size)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+
+  snprintf(buf, size, "?");
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      inet_ntop(AF_INET, &in.sin_addr, buf, size);
+    }
+  else if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
+    {
+      memcpy(&in6, addr, sizeof(in6));
+      inet_ntop(AF_INET6, &in6.sin6_addr, buf, size);
+    }
 }
 
 static void url(FAR char *buf, size_t size, FAR const char *path)
@@ -253,10 +312,37 @@ static int setup(void **state)
   return 0;
 }
 
+/* After a test, even one that failed: LOOKUP_HOST's list is let go */
+
 static int teardown(void **state)
 {
+  g_lookup = NULL;
+  g_nlookup = 0;
   pnut_http_deinit(&g_http);
   return 0;
+}
+
+/* pnut_http_get() of LOOKUP_HOST at port, its lookup giving the n
+ * addresses of list; the addresses connect() was given, in g_tried
+ */
+
+static int lookup_get(FAR const struct lookup_s *list, size_t n,
+                      bool local, unsigned int port)
+{
+  char where[64];
+  int ret;
+
+  assert_true(n <= LOOKUP_MAX);
+  client(2000, 2000);
+  g_http.local = local;
+  g_lookup = list;
+  g_nlookup = n;
+  g_tried[0] = '\0';
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/", port);
+  ret = pnut_http_get(&g_http, where);
+  g_lookup = NULL;
+  g_nlookup = 0;
+  return ret;
 }
 
 static void test_http_length(void **state)
@@ -855,6 +941,91 @@ static void test_http_redirect_local(void **state)
   assert_non_null(strstr(s->request[1], where));
 }
 
+/* A name with several addresses: each is checked in its turn.  One that
+ * is not public is skipped, never given to connect(), wherever it is in
+ * the list.  -EACCES only when no address was left to try; else the last
+ * tried's error, or the connection.  Allowed, a local address is tried
+ * in its turn.
+ */
+
+static void test_http_lookup(void **state)
+{
+  static const struct lookup_s pub_priv[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"192.168.1.1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s priv_pub[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {"198.51.100.1", ECONNREFUSED},
+  };
+
+  static const struct lookup_s privs[] =
+  {
+    {"10.0.0.1", EHOSTUNREACH},
+    {"::1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s mixed[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"10.0.0.1", EHOSTUNREACH},
+    {"192.0.2.1", ENETDOWN},
+    {"127.0.0.1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s served[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {PUBLIC_HOST, 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  char body[64];
+  size_t got;
+
+  assert_int_equal(lookup_get(pub_priv, 2, false, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "198.51.100.1");
+
+  assert_int_equal(lookup_get(priv_pub, 2, false, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "198.51.100.1");
+
+  assert_int_equal(lookup_get(privs, 2, false, 80), -EACCES);
+  assert_string_equal(g_tried, "");
+
+  assert_int_equal(lookup_get(mixed, 4, false, 80), -ENETDOWN);
+  assert_string_equal(g_tried, "198.51.100.1 192.0.2.1");
+
+  /* No address at all: the lookup fails */
+
+  assert_int_equal(lookup_get(pub_priv, 0, false, 80), -ENXIO);
+  assert_string_equal(g_tried, "");
+
+  /* Allowed: the local address first, as the list has it */
+
+  assert_int_equal(lookup_get(priv_pub, 2, true, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "192.168.1.1 198.51.100.1");
+
+  /* The public address after a local one is the one connected to */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  assert_int_equal(lookup_get(served, 2, false, s->port), 0);
+  assert_string_equal(g_tried, PUBLIC_HOST);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+  fake_server_end(s);
+  snprintf(where, sizeof(where), "Host: " LOOKUP_HOST ":%u\r\n",
+           s->port);
+  assert_non_null(strstr(s->request[0], where));
+}
+
 /* Which addresses are public: each range's edges; another family, and an
  * address cut short, are not
  */
@@ -912,13 +1083,34 @@ static void test_http_public(void **state)
 /* connect(), wrapped (-Wl,--wrap=connect, the Makefile's): PUBLIC_ADDR
  * reaches the tests' server on 127.0.0.1, so that a server seems to be
  * on the Internet; the loopback's addresses connect as they are, and any
- * other is unreachable: nothing leaves the computer
+ * other is unreachable: nothing leaves the computer.  While LOOKUP_HOST
+ * has a list, each address is noted in g_tried, and one of the list's
+ * gets its error.
  */
 
 int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 {
   struct sockaddr_in6 in6;
   struct sockaddr_in in;
+  char text[INET6_ADDRSTRLEN];
+  size_t used;
+  size_t i;
+
+  if (g_lookup != NULL)
+    {
+      addr_text(addr, len, text, sizeof(text));
+      used = strlen(g_tried);
+      snprintf(g_tried + used, sizeof(g_tried) - used, "%s%s",
+               used > 0 ? " " : "", text);
+      for (i = 0; i < g_nlookup; i++)
+        {
+          if (g_lookup[i].err != 0 && strcmp(text, g_lookup[i].addr) == 0)
+            {
+              errno = g_lookup[i].err;
+              return -1;
+            }
+        }
+    }
 
   if (addr->sa_family == AF_INET && len >= sizeof(in))
     {
@@ -946,6 +1138,76 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
   errno = ENETUNREACH;
   return -1;
+}
+
+/* getaddrinfo(), wrapped: LOOKUP_HOST's addresses are its list's, in
+ * that order, at the port asked for, with nothing looked up; without a
+ * list, the name is unknown.  Any other name is looked up as it is.
+ */
+
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res)
+{
+  FAR struct sockaddr_in6 *in6;
+  FAR struct sockaddr_in *in;
+  FAR struct addrinfo *ai;
+  uint16_t port;
+  size_t i;
+
+  if (host == NULL || strcmp(host, LOOKUP_HOST) != 0)
+    {
+      return __real_getaddrinfo(host, service, hints, res);
+    }
+
+  if (g_lookup == NULL || g_nlookup == 0)
+    {
+      return EAI_NONAME;
+    }
+
+  port = htons(service != NULL ? atoi(service) : 0);
+  memset(g_lookup_ai, 0, sizeof(g_lookup_ai));
+  memset(g_lookup_sa, 0, sizeof(g_lookup_sa));
+  for (i = 0; i < g_nlookup; i++)
+    {
+      ai = &g_lookup_ai[i];
+      ai->ai_socktype = SOCK_STREAM;
+      ai->ai_addr = (FAR struct sockaddr *)&g_lookup_sa[i];
+      ai->ai_next = i + 1 < g_nlookup ? &g_lookup_ai[i + 1] : NULL;
+      if (strchr(g_lookup[i].addr, ':') == NULL)
+        {
+          in = (FAR struct sockaddr_in *)&g_lookup_sa[i];
+          in->sin_family = AF_INET;
+          in->sin_port = port;
+          assert_int_equal(inet_pton(AF_INET, g_lookup[i].addr,
+                                     &in->sin_addr), 1);
+          ai->ai_family = AF_INET;
+          ai->ai_addrlen = sizeof(*in);
+        }
+      else
+        {
+          in6 = (FAR struct sockaddr_in6 *)&g_lookup_sa[i];
+          in6->sin6_family = AF_INET6;
+          in6->sin6_port = port;
+          assert_int_equal(inet_pton(AF_INET6, g_lookup[i].addr,
+                                     &in6->sin6_addr), 1);
+          ai->ai_family = AF_INET6;
+          ai->ai_addrlen = sizeof(*in6);
+        }
+    }
+
+  *res = g_lookup_ai;
+  return 0;
+}
+
+/* freeaddrinfo(), wrapped: LOOKUP_HOST's list is the test's, not freed */
+
+void __wrap_freeaddrinfo(FAR struct addrinfo *res)
+{
+  if (res != NULL && res != g_lookup_ai)
+    {
+      __real_freeaddrinfo(res);
+    }
 }
 
 int main(void)
@@ -977,6 +1239,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_local, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_redirect_local, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_http_lookup, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_public, setup, teardown),
   };
 
