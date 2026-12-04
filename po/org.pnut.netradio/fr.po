@@ -87,6 +87,10 @@ msgid "Audio refused it"
 msgstr "Audio a refusé"
 
 #: src/apps/netradio/netradio_show.c
+msgid "Now playing"
+msgstr "Écoute en cours"
+
+#: src/apps/netradio/netradio_show.c
 msgid "Connect to Wi-Fi to play radio"
 msgstr "Connectez le Wi-Fi pour écouter la radio"
 

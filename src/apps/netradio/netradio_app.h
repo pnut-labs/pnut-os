@@ -88,6 +88,7 @@
 #define NETRADIO_OPT_REFRESH      3     /* Popular read again */
 #define NETRADIO_OPT_SEARCH       4     /* New search */
 #define NETRADIO_OPT_STOP         5
+#define NETRADIO_OPT_NOW          6     /* Now playing: Playing shown */
 
 /* The search's Form: its one row; Playing: its item that takes the focus,
  * the state, which Enter stops and plays again

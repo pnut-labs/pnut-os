@@ -744,6 +744,7 @@ static void test_app_popular(void **state)
   assert_int_equal(list->views.views[2].count, 0);
   assert_true(has_option(list, NETRADIO_OPT_ADD));
   assert_true(has_option(list, NETRADIO_OPT_REFRESH));
+  assert_false(has_option(list, NETRADIO_OPT_NOW));   /* Nothing asked */
 
   assert_int_equal(list->content.list.count, 5);
   assert_int_equal(list->content.list.rows_count, 5);
@@ -1580,6 +1581,176 @@ static void test_app_pages(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_now
+ *
+ * Description:
+ *   Back to Playing from the lists, without asking Audio again: Enter on
+ *   the row marked playing opens Playing; once a station was asked for,
+ *   the views' screens (a list, an Empty) offer Now playing (P), which
+ *   opens it.
+ ****************************************************************************/
+
+static uint32_t g_tops[2];
+static pnut_ui_show_request_t g_seen_list;
+static pnut_ui_show_request_t g_seen_empty;
+
+static void see_list(void)
+{
+  g_seen_list = *last_of(NETRADIO_SCR_POPULAR);
+}
+
+static void see_top0(void)
+{
+  g_tops[0] = g_show.screen;
+}
+
+static void see_top1(void)
+{
+  g_tops[1] = g_show.screen;
+}
+
+static void see_empty(void)
+{
+  g_seen_empty = *last_of(NETRADIO_SCR_FAVOURITES);
+}
+
+static void now_on_favourites(void)
+{
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 0,
+        NETRADIO_OPT_NOW);
+}
+
+static FAR const pnut_ui_option_t *option(FAR const pnut_ui_show_request_t
+                                          *in, uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < in->options_count; i++)
+    {
+      if (in->options[i].id == id)
+        {
+          return &in->options[i];
+        }
+    }
+
+  return NULL;
+}
+
+static void test_app_now(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, topic_playing },
+    { 1500, back_to_list },
+    { 1700, see_list },
+    { 1800, open_first },         /* The row marked playing */
+    { 2000, see_top0 },
+    { 2100, back_to_list },
+    { 2300, choose_favourites },
+    { 2500, see_empty },
+    { 2600, now_on_favourites },
+    { 2800, see_top1 },
+    { 2900, NULL },
+  };
+
+  FAR const pnut_ui_option_t *o;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Asked of Audio once */
+
+  assert_int_equal(g_nstreams, 1);
+  assert_int_equal(g_nstops, 0);
+
+  /* The list: its first row marked, Now playing offered */
+
+  assert_int_equal(g_seen_list.which_content,
+                   PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_string_equal(g_seen_list.content.list.rows[0].value.text,
+                      "Playing");
+  o = option(&g_seen_list, NETRADIO_OPT_NOW);
+  assert_non_null(o);
+  assert_string_equal(o->label, "Now playing");
+  assert_string_equal(o->letter, "p");
+
+  /* Enter on that row: Playing */
+
+  assert_int_equal(g_tops[0], NETRADIO_SCR_PLAYING);
+
+  /* Favourites' Empty offers it too, and it opens Playing */
+
+  assert_int_equal(g_seen_empty.which_content,
+                   PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_true(has_option(&g_seen_empty, NETRADIO_OPT_NOW));
+  assert_int_equal(g_tops[1], NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_string_equal(g_show.middle, "Stop");
+}
+
+/****************************************************************************
+ * Name: test_app_now_resumed
+ *
+ * Description:
+ *   Resumed into Favourites while a stream plays that Audio started for
+ *   another handle than the one the app kept: Now playing opens Playing
+ *   for it (a station not known), and Enter stops it by the topic's
+ *   handle.
+ ****************************************************************************/
+
+static void now_resumed(void)
+{
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1,
+        NETRADIO_OPT_NOW);
+}
+
+static void test_app_now_resumed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, now_resumed },
+    { 600, enter_playing },
+    { 900, NULL },
+  };
+
+  static const uint8_t token[] =
+  {
+    1, NETRADIO_VIEW_FAVOURITES, NETRADIO_SCR_FAVOURITES, 0, 0, 0, 0, 0
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  write_text(g_favs, "pnut-radio favourites 1\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  write_text(g_last, "pnut-radio last 1\n9\t999000\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.stream = 12;
+  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  memcpy(g_token.bytes, token, sizeof(token));
+  g_token.size = sizeof(token);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = &g_shows[0];
+  assert_int_equal(in->screen, NETRADIO_SCR_FAVOURITES);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_true(has_option(in, NETRADIO_OPT_NOW));
+
+  in = last_of(NETRADIO_SCR_PLAYING);
+  assert_string_equal(in->title, "Station");
+  assert_int_equal(g_nstreams, 0);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+}
+
+/****************************************************************************
  * Name: test_app_far_row
  *
  * Description:
@@ -1781,6 +1952,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_favourites_full, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_pages, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_now, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_now_resumed, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_app_far_row, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_show_again, setup,
                                     teardown),

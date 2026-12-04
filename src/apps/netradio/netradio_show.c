@@ -196,6 +196,20 @@ static FAR pnut_ui_item_t *show_item(FAR pnut_ui_detail_t *dt,
   return it;
 }
 
+/* Now playing, on a view's screen once a station was asked for: Playing
+ * shown again (Options carry it whether it plays or not, so that a list
+ * is not shown again, its focus lost, as the stream comes and goes)
+ */
+
+static void show_now(FAR struct netradio_app_s *d,
+                     FAR pnut_ui_show_request_t *in)
+{
+  if (d->asked)
+    {
+      show_option(in, NETRADIO_OPT_NOW, _("Now playing"), "p");
+    }
+}
+
 static void show_empty(FAR pnut_ui_show_request_t *in,
                        FAR const char *heading, FAR const char *text,
                        FAR const char *icon, FAR const char *middle)
@@ -233,6 +247,7 @@ static void show_view(FAR struct netradio_app_s *d,
       show_empty(in, _("Connect to Wi-Fi to play radio"),
                  _("Radio plays over Wi-Fi only, never over mobile "
                    "data."), "wifi", NULL);
+      show_now(d, in);
       return;
     }
 
@@ -259,6 +274,7 @@ static void show_view(FAR struct netradio_app_s *d,
                  _("radio-browser.info didn\xe2\x80\x99t answer. Check the "
                    "connection, then try again."), "netradio",
                  _("Try again"));
+      show_now(d, in);
       return;
     }
 
@@ -285,6 +301,7 @@ static void show_view(FAR struct netradio_app_s *d,
                      _("Try again"));
         }
 
+      show_now(d, in);
       return;
     }
 
@@ -309,6 +326,7 @@ static void show_view(FAR struct netradio_app_s *d,
         }
     }
 
+  show_now(d, in);
   in->content.list.count = l->count;
   for (i = 0; i < l->count && i < SHOW_ROWS; i++)
     {

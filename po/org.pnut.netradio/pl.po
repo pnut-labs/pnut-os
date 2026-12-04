@@ -87,6 +87,10 @@ msgid "Audio refused it"
 msgstr "Audio odmówiło"
 
 #: src/apps/netradio/netradio_show.c
+msgid "Now playing"
+msgstr "Teraz gra"
+
+#: src/apps/netradio/netradio_show.c
 msgid "Connect to Wi-Fi to play radio"
 msgstr "Połącz z Wi-Fi, by słuchać radia"
 

@@ -833,6 +833,24 @@ static void app_welcome(FAR struct netradio_app_s *d,
   netradio_app_go(d, app_playing_now(d) ? NETRADIO_SCR_PLAYING : d->view);
 }
 
+/* Now playing: Playing shown, for the stream Audio plays now if it plays
+ * one (taken as when the app starts: one of another handle is a station
+ * not known), else for the station last asked for
+ */
+
+static void app_now(FAR struct netradio_app_s *d)
+{
+  if (!d->waiting)
+    {
+      app_playing_now(d);
+    }
+
+  if (d->asked)
+    {
+      netradio_app_go(d, NETRADIO_SCR_PLAYING);
+    }
+}
+
 /* Back: Playing to its view; the Form to the results, if any; a view's
  * screen leaves (a search being read back to the Form)
  */
@@ -933,7 +951,15 @@ static void app_view_input(FAR struct netradio_app_s *d,
       switch (in->action)
         {
           case PNUT_UI_INPUT_ACTION_ROW_OPENED:
-            if (in->row != 0)
+
+            /* The row marked playing: Playing, not asked again */
+
+            if (in->row != 0 && netradio_app_active(d) &&
+                strcmp(l->st[i].url, d->last.station.url) == 0)
+              {
+                netradio_app_go(d, NETRADIO_SCR_PLAYING);
+              }
+            else if (in->row != 0)
               {
                 app_play(d, &l->st[i]);
               }
@@ -941,7 +967,12 @@ static void app_view_input(FAR struct netradio_app_s *d,
             return;
 
           case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
-            if (in->option == NETRADIO_OPT_ADD && in->row != 0)
+            if (in->option == NETRADIO_OPT_NOW)
+              {
+                app_now(d);
+                return;
+              }
+            else if (in->option == NETRADIO_OPT_ADD && in->row != 0)
               {
                 if (app_add(d, &l->st[i]))
                   {
@@ -978,6 +1009,13 @@ static void app_view_input(FAR struct netradio_app_s *d,
           default:
             return;
         }
+    }
+
+  if (in->action == PNUT_UI_INPUT_ACTION_OPTION_CHOSEN &&
+      in->option == NETRADIO_OPT_NOW && d->shown != NETRADIO_SHOWN_BUSY)
+    {
+      app_now(d);
+      return;
     }
 
   if (in->action != PNUT_UI_INPUT_ACTION_MIDDLE)
