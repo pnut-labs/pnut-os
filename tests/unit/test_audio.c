@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -50,6 +51,14 @@
 #define USE_NOTIFICATION  PNUT_AUDIO_USE_AUDIO_USE_NOTIFICATION
 #define USE_RING          PNUT_AUDIO_USE_AUDIO_USE_RING
 #define USE_ALARM         PNUT_AUDIO_USE_AUDIO_USE_ALARM
+
+/* The output's buffers (output.c): their frames, the time they play; and
+ * the device's clock tick
+ */
+
+#define CLOCK_FRAMES      1024
+#define CLOCK_PLAY_NS     (UINT64_C(1000000000) * CLOCK_FRAMES / MIXER_RATE)
+#define CLOCK_TICK_NS     10000000
 
 /****************************************************************************
  * Private Types
@@ -722,6 +731,159 @@ static void test_audio_no_speaker(void **state)
   aud_run(aud_no_speaker, 1, true);
 }
 
+/* The output's clock (output.c), on a clock of the test's own: buffers of
+ * the output's size coming back from the driver, as they play, much
+ * faster, or late and then together.  Times as the device reads them: in
+ * 10 ms ticks.
+ */
+
+static void clock_at(FAR struct timespec *ts, uint64_t ns)
+{
+  ns         -= ns % CLOCK_TICK_NS;
+  ts->tv_sec  = 1000 + ns / 1000000000;
+  ts->tv_nsec = ns % 1000000000;
+}
+
+static void clock_start(FAR struct audio_clock_s *c, uint64_t ns)
+{
+  struct timespec now;
+
+  clock_at(&now, ns);
+  audio_clock_start(c, &now);
+}
+
+static bool clock_back(FAR struct audio_clock_s *c, uint64_t ns)
+{
+  struct timespec now;
+
+  clock_at(&now, ns);
+  return audio_clock_back(c, &now, CLOCK_FRAMES);
+}
+
+/* As they play, the first a buffer's time after the start: never failing,
+ * over a long time
+ */
+
+static void test_audio_clock_steady(void **state)
+{
+  struct audio_clock_s c;
+  uint32_t k;
+
+  clock_start(&c, 0);
+  for (k = 1; k <= 100000; k++)
+    {
+      assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+    }
+}
+
+/* Back at once, as when the I2S cannot allocate its internal buffer:
+ * failing within a window; and at 40% of their time too, but not at 60%
+ */
+
+static void test_audio_clock_fast(void **state)
+{
+  static const uint64_t every[] =
+  {
+    100000,                       /* The thread circling: 0.1 ms */
+    CLOCK_PLAY_NS * 4 / 10,
+  };
+
+  struct audio_clock_s c;
+  uint32_t k;
+  int i;
+
+  for (i = 0; i < sizeof(every) / sizeof(every[0]); i++)
+    {
+      clock_start(&c, 0);
+      for (k = 1; !clock_back(&c, k * every[i]); k++)
+        {
+          assert_true(k < AUDIO_CLOCK_BUFFERS);
+        }
+
+      assert_int_equal(k, AUDIO_CLOCK_BUFFERS);
+    }
+
+  clock_start(&c, 0);
+  for (k = 1; k <= 1000; k++)
+    {
+      assert_false(clock_back(&c, k * (CLOCK_PLAY_NS * 6 / 10)));
+    }
+}
+
+/* Half an hour as they play (a radio), then back at once: failing within
+ * two windows all the same, not after as many buffers again
+ */
+
+static void test_audio_clock_late_failure(void **state)
+{
+  const uint32_t steady = 30 * 60 * MIXER_RATE / CLOCK_FRAMES;
+  struct audio_clock_s c;
+  uint64_t ns;
+  uint32_t k;
+
+  clock_start(&c, 0);
+  for (k = 1; k <= steady; k++)
+    {
+      assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+    }
+
+  ns = steady * CLOCK_PLAY_NS;
+  for (k = 1; ; k++)
+    {
+      ns += 100000;
+      if (clock_back(&c, ns))
+        {
+          break;
+        }
+
+      assert_true(k < 2 * AUDIO_CLOCK_BUFFERS);
+    }
+}
+
+/* The thread held off for a while: the four buffers back together after
+ * it, then as they play again.  Never failing, wherever the hold falls in
+ * a window.
+ */
+
+static void test_audio_clock_held_off(void **state)
+{
+  static const uint64_t holds[] =
+  {
+    100000000,
+    1000000000,
+  };
+
+  struct audio_clock_s c;
+  uint64_t ns;
+  uint32_t k;
+  int offset;
+  int h;
+  int j;
+
+  for (h = 0; h < sizeof(holds) / sizeof(holds[0]); h++)
+    {
+      for (offset = 0; offset < AUDIO_CLOCK_BUFFERS; offset++)
+        {
+          clock_start(&c, 0);
+          for (k = 1; k <= 3 * AUDIO_CLOCK_BUFFERS + offset; k++)
+            {
+              assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+            }
+
+          ns = (k - 1) * CLOCK_PLAY_NS + holds[h];
+          for (j = 0; j < 4; j++)
+            {
+              assert_false(clock_back(&c, ns));
+            }
+
+          for (k = 1; k <= 4 * AUDIO_CLOCK_BUFFERS; k++)
+            {
+              assert_false(clock_back(&c, ns + k * CLOCK_PLAY_NS));
+            }
+        }
+    }
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -734,6 +896,10 @@ int main(void)
     cmocka_unit_test(test_audio_errors),
     cmocka_unit_test(test_audio_volumes),
     cmocka_unit_test(test_audio_no_speaker),
+    cmocka_unit_test(test_audio_clock_steady),
+    cmocka_unit_test(test_audio_clock_fast),
+    cmocka_unit_test(test_audio_clock_late_failure),
+    cmocka_unit_test(test_audio_clock_held_off),
   };
 
   return cmocka_run_group_tests_name("audio", tests, NULL, NULL);
