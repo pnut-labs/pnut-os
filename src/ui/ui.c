@@ -704,6 +704,14 @@ static int ui_show(FAR struct ui_s *ui,
       pnut_log(&ui->module, PNUT_LOG_ERROR, "No input: %d", ret);
     }
 
+  /* The first draw is a full refresh, as a switch is: the glass shows the
+   * boot screen (src/boot), or what this program drew before it was
+   * started again, and a partial refresh over it would leave its ghost on
+   * Home.  Before the boot screen the driver's clear, its first refresh
+   * after a reset, hid that.
+   */
+
+  display_switch(&ui->display);
   ret = ui_push(ui, &g_scr_home, NULL);
   ui_pin_check(ui);
   if (ui->ring_open)
