@@ -416,6 +416,27 @@ static void far_entered(void)
   assert_int_equal(in->row, 1);
 }
 
+/* A station added from the list: the views' count updated alone */
+
+static void far_count(void)
+{
+  pnut_ui_update_request_t up;
+
+  g_d->lists[2].st[0] = g_d->lists[0].st[24];
+  g_d->lists[2].count = 1;
+  memset(&up, 0, sizeof(up));
+  up.screen = NETRADIO_SCR_POPULAR;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_VIEWS_TAG;
+  netradio_app_views(g_d, &up.change.views);
+  app_send_update(&g_app, &up);
+}
+
+static void far_counted(void)
+{
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_app.code, 0);
+}
+
 /* Each screen kept, as radio-<name> */
 
 #define IMG(name, file) \
@@ -604,7 +625,7 @@ static void test_radio_playing(void **state)
  *   Thirty stations, the twenty-fifth opened, Playing on top, then the
  *   list again (Back): the system UI takes it (its focus on a row the
  *   Show carries), and Enter reaches the app from the list, not from
- *   Playing.
+ *   Playing; a favourite added, the views' count updated alone, taken.
  ****************************************************************************/
 
 static void test_radio_far_focus(void **state)
@@ -617,7 +638,9 @@ static void test_radio_far_focus(void **state)
     { 500, far_list },
     { 900, far_taken },
     { 1200, far_entered },
-    { 1250, NULL },
+    { 1300, far_count },
+    { 1600, far_counted },
+    { 1650, NULL },
   };
 
   run(steps, sizeof(steps) / sizeof(steps[0]));
