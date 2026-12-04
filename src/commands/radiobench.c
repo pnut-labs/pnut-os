@@ -21,7 +21,8 @@
  * Anyone can add a station to the directory, so its servers and a
  * station of its list are asked at public addresses only (pnut/http.h);
  * a URL the owner types may be local, a server on the local network or
- * the phone's own.
+ * the phone's own.  A redirect may lead to a local address only from a
+ * local server: a public server's redirect to one is refused.
  *
  * play's thread reads the stream and decodes it, as the app's will; the
  * command prints, once a second and at the end, what came and what it
@@ -171,8 +172,8 @@ static FAR const char *bench_error(int error)
         return "the host's name has no address (no network?)";
 
       case -EACCES:
-        return "the host's address is local, not public: refused for the "
-               "directory and its stations";
+        return "the host's address is local: refused for the directory, "
+               "its stations, and a public server's redirect";
 
       case -ETIMEDOUT:
         return "no answer in time";

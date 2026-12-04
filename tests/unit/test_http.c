@@ -971,6 +971,7 @@ static void test_http_redirect_local(void **state)
   snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
            s->port);
   assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
   assert_false(pending(s));
   fake_server_end(s);
   assert_memory_equal(s->request[0], "GET /stream ", 12);
@@ -985,6 +986,7 @@ static void test_http_redirect_local(void **state)
   snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
            s->port);
   assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
   fake_server_end(s);
   assert_memory_equal(s->request[0], "GET /stream ", 12);
   assert_memory_equal(s->request[1], "GET /next ", 10);
@@ -1045,6 +1047,7 @@ static void test_http_lookup(void **state)
   assert_string_equal(g_tried, "198.51.100.1");
 
   assert_int_equal(lookup_get(privs, 2, false, 80), -EACCES);
+  assert_int_equal(g_http.status, 0);
   assert_string_equal(g_tried, "");
 
   assert_int_equal(lookup_get(mixed, 4, false, 80), -ENETDOWN);
@@ -1075,6 +1078,152 @@ static void test_http_lookup(void **state)
   snprintf(where, sizeof(where), "Host: " LOOKUP_HOST ":%u\r\n",
            s->port);
   assert_non_null(strstr(s->request[0], where));
+}
+
+/* Local addresses allowed: the URL's may be local, and so may a redirect
+ * from a server at a local address.  A public server's redirect may lead
+ * to a public address only, whatever came before it; the server sees no
+ * connection for a local one.
+ * What counts is the address the hop was connected to, and each request
+ * starts afresh.
+ */
+
+static void test_http_redirect_trust(void **state)
+{
+  static const struct lookup_s pub_last[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {PUBLIC_HOST, 0},
+  };
+
+  static const struct lookup_s local_last[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  char body[64];
+  size_t got;
+
+  /* Local to local, twice: followed */
+
+  s = fake_server_new(3);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\nLocation: /c\r\n\r\n");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 2);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+  fake_server_end(s);
+  assert_memory_equal(s->request[2], "GET /c ", 7);
+
+  /* Public to public: followed */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
+  assert_memory_equal(s->request[1], "GET /next ", 10);
+
+  /* Then, on the same client, public to local: refused */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+  assert_memory_equal(s->request[0], "GET /stream ", 12);
+
+  /* Local, public, then local: the public server's redirect refused */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" PUBLIC_HOST ":%u/b\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+  assert_memory_equal(s->request[1], "GET /b ", 7);
+
+  /* After the refusals, local to local is followed again */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 307 Temporary\r\nLocation: /b\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
+
+  /* A name whose local address fails and whose public one connects: the
+   * public server's redirect to a local address refused
+   */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  assert_int_equal(lookup_get(pub_last, 2, true, s->port), -EACCES);
+  assert_string_equal(g_tried, "192.168.1.1 " PUBLIC_HOST);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+
+  /* One whose public address fails and whose local one connects: the
+   * local server's redirect to a local address followed
+   */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  assert_int_equal(lookup_get(local_last, 2, true, s->port), 0);
+  assert_string_equal(g_tried, "198.51.100.1 127.0.0.1 127.0.0.1");
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
 }
 
 /* Which addresses are public: each range's edges; another family, and an
@@ -1302,6 +1451,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_redirect_local, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_http_lookup, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_redirect_trust, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_http_public, setup, teardown),
   };
 

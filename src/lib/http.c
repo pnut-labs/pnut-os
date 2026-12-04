@@ -11,7 +11,8 @@
  * every wait polls it and the client's eventfd, which pnut_http_cancel()
  * writes, with the wait's timeout.  Each address the host's name gives is
  * checked before a socket is made for it, the address connected to: no
- * second lookup can give another.
+ * second lookup can give another.  The caller's local addresses are for
+ * its URL, and for a redirect from a server at a local address alone.
  */
 
 /****************************************************************************
@@ -635,8 +636,13 @@ static int http_request(FAR struct pnut_http_s *http,
   return http_send(http, http->buf, n + ret);
 }
 
+/* Connect to one of the host's addresses, a local one only when local is
+ * set; *public says whether the address connected to is public
+ */
+
 static int http_connect(FAR struct pnut_http_s *http,
-                        FAR const struct pnut_http_url_s *parts)
+                        FAR const struct pnut_http_url_s *parts, bool local,
+                        FAR bool *public)
 {
   FAR struct addrinfo *res;
   FAR struct addrinfo *ai;
@@ -644,6 +650,7 @@ static int http_connect(FAR struct pnut_http_s *http,
   socklen_t optlen;
   char port[8];
   bool tried = false;
+  bool pub = true;
   int err = -ENXIO;
   int soerr;
   int fd;
@@ -672,11 +679,12 @@ static int http_connect(FAR struct pnut_http_s *http,
 
   for (ai = res; ai != NULL; ai = ai->ai_next)
     {
-      /* An address that is not public is skipped unless the caller allows
-       * it; -EACCES when no address was left to try
+      /* An address that is not public is skipped unless allowed; -EACCES
+       * when no address was left to try
        */
 
-      if (!http->local && !pnut_http_public(ai->ai_addr, ai->ai_addrlen))
+      pub = pnut_http_public(ai->ai_addr, ai->ai_addrlen);
+      if (!local && !pub)
         {
           if (!tried)
             {
@@ -732,6 +740,13 @@ static int http_connect(FAR struct pnut_http_s *http,
         {
           break;
         }
+    }
+
+  /* Connected: to the address checked last */
+
+  if (err == OK)
+    {
+      *public = pub;
     }
 
   freeaddrinfo(res);
@@ -1027,6 +1042,8 @@ bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
 {
   struct pnut_http_url_s parts;
+  bool local = http->local;
+  bool public = true;
   int ret;
 
   http_close(http);
@@ -1059,7 +1076,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return ret;
         }
 
-      ret = http_connect(http, &parts);
+      ret = http_connect(http, &parts, local, &public);
       if (ret < 0)
         {
           return ret;
@@ -1097,6 +1114,12 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return ret;
         }
 
+      /* The caller's local addresses are for its URL.  A redirect may
+       * lead to one only from a server at one: a public server's may not
+       * reach the owner's network or the phone itself.
+       */
+
+      local = http->local && !public;
       http->redirects++;
       http->status = 0;
       http->icy = false;

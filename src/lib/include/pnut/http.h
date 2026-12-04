@@ -55,11 +55,14 @@ struct pnut_http_url_s
  * its caller has what it needs to.
  *
  * It connects to public addresses only (pnut_http_public()), unless its
- * caller sets local after pnut_http_init().  A host, the URL's or a
- * redirect's, with no public address fails with -EACCES.  A URL from the
- * network, a directory's station or its redirect, could name the owner's
- * router or the phone itself: anyone can add a station to a directory.
- * A URL the owner types may be local.
+ * caller sets local after pnut_http_init().  Then the URL the caller
+ * gives may be at a local address, and a redirect may lead to one only
+ * from a server at a local address: a public server's redirect to a
+ * local address is refused.  A host, the URL's or a redirect's, with no
+ * address it may connect to fails with -EACCES.  A URL from the network,
+ * a directory's station or its redirect, could name the owner's router
+ * or the phone itself: anyone can add a station to a directory.  A URL
+ * the owner types may be local, and so may a local server's redirect.
  *
  * The caller allocates it (about 3 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
@@ -71,8 +74,9 @@ struct pnut_http_s
   FAR const char *agent;          /* User-Agent, the caller's */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
-  bool local;                     /* Local addresses too; false unless
-                                   * the caller sets it */
+  bool local;                     /* A local address too: the URL's,
+                                   * a local server's redirect's; false
+                                   * unless the caller sets it */
   int fd;                         /* The connection; -1 for none */
   int wake;                       /* An eventfd: pnut_http_cancel() */
   volatile bool cancelled;
@@ -139,8 +143,9 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *   of its addresses with http->local), send the request and read the
  *   response's status and headers, following up to PNUT_HTTP_REDIRECTS
  *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative),
- *   each host's addresses checked as the URL's.  The body is read with
- *   pnut_http_read() next.
+ *   each host's addresses checked as the URL's; a redirect's local only
+ *   with http->local and from a server at a local address.  The body is
+ *   read with pnut_http_read() next.
  *
  * Returned Value:
  *   Zero (OK) with a response, whatever its status (http->status);
@@ -150,7 +155,8 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *     -ENAMETOOLONG     a URL, its host or the request too long
  *     -ENXIO            the host's name has no address
  *     -EACCES           the host has no public address, and http->local
- *                       is not set: nothing was sent to it
+ *                       is not set or the host is a redirect's from a
+ *                       public server: nothing was sent to it
  *     -ETIMEDOUT        no connection, or no byte, in time
  *     -ECANCELED        pnut_http_cancel() was called
  *     -EPROTO           the answer is not HTTP, or its headers too long
