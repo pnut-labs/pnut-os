@@ -81,12 +81,14 @@
 #define STREAM_PCM_READY    (MIXER_RATE / 5)
 
 /* The decoder's tick: it looks again this often while it waits; a burst
- * of decoding stops after STREAM_BURST_MS, for STREAM_YIELD_MS, so that
- * the threads below it run
+ * of decoding stops after STREAM_BURST_MS (STREAM_BURST_LOW_MS while the
+ * ring holds less than half its frames), for STREAM_YIELD_MS, so that the
+ * threads below it run
  */
 
 #define STREAM_TICK_MS      40
 #define STREAM_BURST_MS     20
+#define STREAM_BURST_LOW_MS 100
 #define STREAM_YIELD_MS     5
 
 /* Room for a frame at its most in the mixer's ring: 576 samples at 8 kHz
@@ -601,9 +603,19 @@ static FAR void *stream_decoder(FAR void *arg)
           break;
         }
 
-      /* On while it decodes, for a burst at most; then a pause */
+      /* On while it decodes, for a burst at most; then a pause.  While
+       * the ring holds less than half its frames, the burst is longer:
+       * the pause lasts a tick or two (10 ms each), and the threads above
+       * it take their share of the burst, so that with the short burst
+       * alone it fell behind on the T-Deck Max, the ring running dry
+       * every few seconds.  Never without a pause, so that the programs
+       * below it, and its reader, run even when it cannot keep up.
+       */
 
-      if (got > 0 && stream_ms_since(&burst) < STREAM_BURST_MS)
+      if (got > 0 &&
+          stream_ms_since(&burst) <
+          (mixer_stream_level(&s->ring) < STREAM_PCM / 2 ?
+           STREAM_BURST_LOW_MS : STREAM_BURST_MS))
         {
           continue;
         }
