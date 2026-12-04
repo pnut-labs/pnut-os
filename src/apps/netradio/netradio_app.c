@@ -1,0 +1,1388 @@
+/****************************************************************************
+ * pnut-os/src/apps/netradio/netradio_app.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The Radio app (RFC 0037; the note of 2026-12-03, "Radio"),
+ * org.pnut.netradio: Audio's remote.  The stream plays in Audio, the media
+ * program (the owner's choice, 2026-12-04), so that it goes on whatever
+ * app is open: the app asks Audio to PlayStream a station's URL or to Stop
+ * it, and follows the audio topic for how it goes.  Leaving the app, or
+ * the system UI stopping it, never stops the stream; started again, the
+ * app reads the topic and the station it last asked for, kept in its data
+ * folder, and shows what plays.
+ *
+ * Its stations come from the Radio Browser directory, read on the app's
+ * worker (blocking HTTP, never on the loop): the most voted, and a search
+ * by name.  Its favourites, 50 at most, are a file in its data folder,
+ * written on each change.  It plays over Wi-Fi only: without it, an Empty
+ * says so in place of the lists, and no stream is asked for.
+ *
+ * This file: the connections, the topics, the events, the worker, playing
+ * and stopping; netradio_show.c builds the screens.  Stations' names and
+ * URLs are logged at debug only.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include <pnut/log.h>
+#include <pnut/loop.h>
+#include <pnut/msg.h>
+#include <pnut/worker.h>
+
+#include "netradio_app.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define APP_CREDIT        8
+#define APP_TIMEOUT       5000
+#define APP_LEVEL         3       /* The Form and views: catalogue level 3 */
+#define APP_ROWS          20      /* A page of rows */
+
+/* The resume token: its form's version, the view, the screen, the view's
+ * row focused (4 bytes, little-endian), the search's words and their NUL
+ */
+
+#define APP_TOKEN         1
+#define APP_TOKEN_HEAD    7
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int64_t app_now_ms(FAR void *arg)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool app_root(uint8_t screen)
+{
+  return screen >= NETRADIO_SCR_POPULAR && screen <= NETRADIO_SCR_FAVOURITES;
+}
+
+/* The system UI answered a request: a refusal is logged */
+
+static void app_done(FAR struct pnut_ui_client_s *client, int status,
+                     FAR const pnut_ui_reply_t *out,
+                     FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "ui refused: %d, %u", status,
+               err != NULL ? (unsigned)err->code : 0);
+    }
+}
+
+/* Leave: the app is done; its loop stops once the system UI answers */
+
+static void app_left(FAR struct pnut_ui_client_s *client, int status,
+                     FAR const pnut_ui_reply_t *out,
+                     FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  pnut_loop_stop(d->module.loop, d->ret);
+}
+
+/* The directory's reading cancelled, from the loop: the worker's call
+ * returns at once (but for a name's lookup, which NuttX ends by its own
+ * timeouts)
+ */
+
+static void app_cancel(FAR struct netradio_app_s *d)
+{
+  if (d->job.running && !d->job.cancelled)
+    {
+      d->job.cancelled = true;
+      netradio_dir_cancel(&d->job.dir);
+    }
+}
+
+static void app_leave(FAR struct netradio_app_s *d)
+{
+  pnut_ui_leave_request_t in;
+
+  if (d->leaving)
+    {
+      return;
+    }
+
+  d->leaving = true;
+  app_cancel(d);
+  memset(&in, 0, sizeof(in));
+  if (pnut_ui_leave(&d->ui, &in, APP_TIMEOUT, app_left, d) < 0)
+    {
+      pnut_loop_stop(d->module.loop, d->ret);
+    }
+}
+
+/* d->show sent; unless forced (an answer to Shown), not when it is the
+ * same as the last one sent, so that the topics' messages that change
+ * nothing shown draw nothing
+ */
+
+static void app_send(FAR struct netradio_app_s *d, bool force)
+{
+  int ret;
+
+  if (!force && memcmp(&d->show, &d->sent, sizeof(d->show)) == 0)
+    {
+      return;
+    }
+
+  ret = pnut_ui_show(&d->ui, &d->show, APP_TIMEOUT, app_done, d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "show: %d", ret);
+      memset(&d->sent, 0, sizeof(d->sent));
+      return;
+    }
+
+  d->sent = d->show;
+}
+
+/* The station last asked for, kept */
+
+static void app_save_last(FAR struct netradio_app_s *d)
+{
+  int ret = netradio_store_write_last(d->last_path, &d->last);
+
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "last station not kept: %d",
+               ret);
+    }
+}
+
+static void app_save_favs(FAR struct netradio_app_s *d)
+{
+  FAR struct netradio_list_s *l =
+    netradio_app_list(d, NETRADIO_VIEW_FAVOURITES);
+  int ret = netradio_store_write(d->favs_path, l->st, l->count);
+
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "favourites not kept: %d",
+               ret);
+    }
+}
+
+/****************************************************************************
+ * The directory, on the worker
+ ****************************************************************************/
+
+static void app_job_run(FAR void *arg)
+{
+  FAR struct netradio_job_s *j = arg;
+  int ret = OK;
+
+  if (j->dir.server[0] == '\0')
+    {
+      ret = netradio_dir_server(&j->dir, j->lookup, j->fallback, j->seed);
+    }
+
+  if (ret >= 0)
+    {
+      ret = j->view == NETRADIO_VIEW_SEARCH ?
+            netradio_dir_search(&j->dir, j->words, j->out,
+                                NETRADIO_STATIONS) :
+            netradio_dir_popular(&j->dir, j->out, NETRADIO_STATIONS);
+    }
+
+  /* A server that failed: chosen again next time */
+
+  if (ret < 0)
+    {
+      j->dir.server[0] = '\0';
+    }
+
+  j->ret = ret;
+}
+
+static void app_job_done(FAR struct pnut_loop_s *loop, FAR void *arg);
+
+static void app_job_start(FAR struct netradio_app_s *d, uint8_t view)
+{
+  FAR struct netradio_job_s *j = &d->job;
+  FAR struct netradio_list_s *l = netradio_app_list(d, view);
+  int ret = -ENOMEM;
+
+  if (j->ready)
+    {
+      j->view = view;
+      j->ret  = OK;
+      j->seed = (unsigned int)d->now(d->now_arg);
+      strlcpy(j->words, d->words, sizeof(j->words));
+      strlcpy(j->lookup, d->lookup, sizeof(j->lookup));
+      strlcpy(j->fallback, d->fallback, sizeof(j->fallback));
+      ret = pnut_job_submit(d->module.loop, app_job_run, app_job_done, j);
+    }
+
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "directory not asked: %d",
+               ret);
+      l->state = NETRADIO_LIST_FAILED;
+      return;
+    }
+
+  j->running = true;
+  pnut_log(&d->module, PNUT_LOG_INFO, "directory asked: %s",
+           view == NETRADIO_VIEW_SEARCH ? "search" : "popular");
+}
+
+/* A view's list read: now, or once the worker is free */
+
+static void app_load(FAR struct netradio_app_s *d, uint8_t view)
+{
+  netradio_app_list(d, view)->state = NETRADIO_LIST_LOADING;
+  if (d->job.running)
+    {
+      d->pending = view;
+      return;
+    }
+
+  app_job_start(d, view);
+}
+
+static void app_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
+{
+  FAR struct netradio_job_s *j = arg;
+  FAR struct netradio_app_s *d = j->owner;
+  FAR struct netradio_list_s *l = netradio_app_list(d, j->view);
+  uint8_t pending = d->pending;
+
+  j->running = false;
+  if (j->cancelled)
+    {
+      /* A cancelled client answers nothing more: made again */
+
+      netradio_dir_deinit(&j->dir);
+      j->cancelled = false;
+      j->ready = netradio_dir_init(&j->dir) == OK;
+      l->state = NETRADIO_LIST_NONE;
+    }
+  else if (j->view == NETRADIO_VIEW_SEARCH && strcmp(j->words, d->words))
+    {
+      l->state = NETRADIO_LIST_NONE;      /* Words changed meanwhile */
+    }
+  else if (j->ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "directory: %d, status %d",
+               j->ret, j->dir.status);
+      l->state = NETRADIO_LIST_FAILED;
+      l->count = 0;
+    }
+  else
+    {
+      memcpy(l->st, j->out, j->ret * sizeof(l->st[0]));
+      l->count = j->ret;
+      l->state = NETRADIO_LIST_LOADED;
+      d->focus[j->view] = 0;
+      pnut_log(&d->module, PNUT_LOG_INFO, "directory: %d stations, %d left "
+               "out", j->ret, j->dir.dropped);
+    }
+
+  d->pending = 0;
+  if (pending != 0 && d->wifi && !d->leaving)
+    {
+      app_load(d, pending);
+    }
+
+  /* The view on top shows it */
+
+  if (d->screen == j->view && !d->leaving)
+    {
+      netradio_app_go(d, d->screen);
+    }
+}
+
+/****************************************************************************
+ * Playing and stopping
+ ****************************************************************************/
+
+/* The lists' row marked playing follows the stream: its rows replaced on
+ * the list on top, if they are loaded there
+ */
+
+static void app_mark_row(FAR struct netradio_app_s *d, FAR const char *url)
+{
+  FAR struct netradio_list_s *l = netradio_app_list(d, d->screen);
+  FAR pnut_ui_update_request_t *up = &d->update;
+  int i;
+
+  i = url[0] != '\0' ? netradio_store_find(l->st, l->count, url) : -1;
+  if (i < 0)
+    {
+      return;
+    }
+
+  memset(up, 0, sizeof(*up));
+  up->screen = d->screen;
+  up->which_change = PNUT_UI_UPDATE_REQUEST_ROW_TAG;
+  netradio_app_row(d, d->screen, i, &up->change.row);
+  if (pnut_ui_update(&d->ui, up, APP_TIMEOUT, app_done, d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "row not marked");
+    }
+}
+
+static void app_marks(FAR struct netradio_app_s *d)
+{
+  char was[NETRADIO_URL_MAX];
+  FAR const char *now;
+
+  now = netradio_app_active(d) ? d->last.station.url : "";
+  if (strcmp(now, d->marked) == 0)
+    {
+      return;
+    }
+
+  strlcpy(was, d->marked, sizeof(was));
+  strlcpy(d->marked, now, sizeof(d->marked));
+  if (d->hidden || !app_root(d->screen) ||
+      d->shown != NETRADIO_SHOWN_LIST)
+    {
+      return;
+    }
+
+  app_mark_row(d, was);
+  app_mark_row(d, now);
+}
+
+/* Played's minute: Playing shown again as each minute comes */
+
+static void app_tick_due(FAR struct pnut_loop_s *loop,
+                         FAR struct pnut_timer_s *timer, FAR void *arg);
+
+static void app_tick_stop(FAR struct netradio_app_s *d)
+{
+  if (d->tick != NULL)
+    {
+      pnut_timer_cancel(d->module.loop, d->tick);
+      d->tick = NULL;
+    }
+}
+
+static void app_tick_arm(FAR struct netradio_app_s *d)
+{
+  uint32_t http;
+  uint16_t why;
+  int64_t played;
+  int state;
+
+  app_tick_stop(d);
+  state = netradio_app_state(d, &why, &http);
+  if (d->screen != NETRADIO_SCR_PLAYING || d->hidden || !d->welcomed ||
+      d->last.asked <= 0 ||
+      (state != NETRADIO_PLAY_PLAYING && state != NETRADIO_PLAY_BUFFERING))
+    {
+      return;
+    }
+
+  /* Just past the minute, so that a timer a little early still finds it
+   * come
+   */
+
+  played = d->now(d->now_arg) - d->last.asked;
+  if (played < 0)
+    {
+      return;
+    }
+
+  if (pnut_timer_start(d->module.loop,
+                       (uint32_t)(60000 - played % 60000) + 50, 0,
+                       app_tick_due, d, &d->tick) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "no minute's timer");
+    }
+}
+
+static void app_tick_due(FAR struct pnut_loop_s *loop,
+                         FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  d->tick = NULL;
+  if (d->screen == NETRADIO_SCR_PLAYING && !d->hidden)
+    {
+      netradio_app_build(d);
+      app_send(d, false);
+    }
+
+  app_tick_arm(d);
+}
+
+/* Something about the stream changed: Playing shown again, if what it
+ * says changed; the lists' marks
+ */
+
+static void app_changed(FAR struct netradio_app_s *d)
+{
+  if (!d->welcomed || d->leaving)
+    {
+      return;
+    }
+
+  if (d->screen == NETRADIO_SCR_PLAYING && !d->hidden && d->asking == 0)
+    {
+      netradio_app_build(d);
+      app_send(d, false);
+    }
+
+  app_marks(d);
+  app_tick_arm(d);
+}
+
+static void app_stopped(FAR struct pnut_audio_client_s *client, int status,
+                        FAR const pnut_audio_reply_t *out,
+                        FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  /* Not playing already is stopped too */
+
+  if (status != PNUT_STATUS_OK &&
+      !(err != NULL && err->code == PNUT_AUDIO_ERROR_CODE_NOT_PLAYING))
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "stop refused: %d", status);
+      d->stopping = false;
+      app_changed(d);
+    }
+}
+
+static void app_stop_stream(FAR struct netradio_app_s *d)
+{
+  pnut_audio_stop_request_t in;
+  int ret;
+
+  if (d->waiting)
+    {
+      d->stop_owed = true;        /* Once Audio gives its handle */
+      d->stopping  = true;
+      app_changed(d);
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.handle = d->last.handle != 0 ? d->last.handle :
+              d->info_known ? d->info.stream : 0;
+  if (in.handle == 0)
+    {
+      return;
+    }
+
+  ret = pnut_audio_stop(&d->audio, &in, APP_TIMEOUT, app_stopped, d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "stop not sent: %d", ret);
+      return;
+    }
+
+  pnut_log(&d->module, PNUT_LOG_INFO, "stop asked");
+  d->stopping = true;
+  app_changed(d);
+}
+
+/* PlayStream answered: the stream's handle, kept; or why Audio did not
+ * take it
+ */
+
+static void app_played(FAR struct pnut_audio_client_s *client, int status,
+                       FAR const pnut_audio_play_reply_t *out,
+                       FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  d->waiting = false;
+  if (status == PNUT_STATUS_OK && out != NULL)
+    {
+      d->last.handle = out->handle;
+      d->heard = d->info_known && d->info.stream == out->handle;
+      app_save_last(d);
+      pnut_log(&d->module, PNUT_LOG_INFO, "stream %u asked",
+               (unsigned)out->handle);
+      if (d->stop_owed)
+        {
+          d->stop_owed = false;
+          app_stop_stream(d);
+          return;
+        }
+    }
+  else
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "stream refused: %d, %u",
+               status, err != NULL ? (unsigned)err->code : 0);
+      d->stop_owed = false;
+      d->stopping  = false;
+      d->why = status == PNUT_STATUS_TIMEOUT ||
+               status == PNUT_STATUS_UNAVAILABLE ? NETRADIO_WHY_NO_AUDIO :
+               status == PNUT_STATUS_NOTFOUND ? NETRADIO_WHY_NO_STREAMS :
+               err != NULL && err->code == PNUT_AUDIO_ERROR_CODE_BAD_URL ?
+               NETRADIO_WHY_BAD_URL : NETRADIO_WHY_REFUSED;
+    }
+
+  app_changed(d);
+}
+
+/* A station asked of Audio, and Playing shown; over Wi-Fi only */
+
+static void app_play(FAR struct netradio_app_s *d,
+                     FAR const struct netradio_station_s *st)
+{
+  pnut_audio_stream_request_t in;
+  struct netradio_station_s copy;
+  int ret;
+
+  if (!d->wifi || st->url[0] == '\0')
+    {
+      return;
+    }
+
+  copy = *st;                     /* It may be d->last's own */
+  memset(&d->last, 0, sizeof(d->last));
+  d->last.station = copy;
+  d->last.asked   = d->now(d->now_arg);
+  d->asked     = true;
+  d->waiting   = true;
+  d->stopping  = false;
+  d->stop_owed = false;
+  d->heard     = false;
+  d->why       = 0;
+  app_save_last(d);
+
+  pnut_log(&d->module, PNUT_LOG_DEBUG, "play %s: %s", copy.name, copy.url);
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.url, copy.url, sizeof(in.url));
+  in.use = PNUT_AUDIO_USE_AUDIO_USE_MEDIA;
+  ret = pnut_audio_play_stream(&d->audio, &in, APP_TIMEOUT, app_played, d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "stream not asked: %d", ret);
+      d->waiting = false;
+      d->why     = NETRADIO_WHY_NO_AUDIO;
+    }
+
+  netradio_app_go(d, NETRADIO_SCR_PLAYING);
+}
+
+/* Enter on Playing: stop what plays, or play it again */
+
+static void app_toggle(FAR struct netradio_app_s *d)
+{
+  if (netradio_app_active(d))
+    {
+      app_stop_stream(d);
+    }
+  else if (d->wifi && d->last.station.url[0] != '\0')
+    {
+      app_play(d, &d->last.station);
+    }
+}
+
+/****************************************************************************
+ * Favourites
+ ****************************************************************************/
+
+static void app_add(FAR struct netradio_app_s *d,
+                    FAR const struct netradio_station_s *st)
+{
+  FAR struct netradio_list_s *l =
+    netradio_app_list(d, NETRADIO_VIEW_FAVOURITES);
+
+  if (st->url[0] == '\0' ||
+      netradio_store_find(l->st, l->count, st->url) >= 0)
+    {
+      return;
+    }
+
+  if (l->count >= NETRADIO_FAVOURITES)
+    {
+      netradio_app_build_full(d);
+      d->asking = NETRADIO_SCR_SHEET;
+      if (pnut_ui_show(&d->ui, &d->show, APP_TIMEOUT, app_done, d) < 0)
+        {
+          d->asking = 0;
+        }
+
+      return;
+    }
+
+  l->st[l->count++] = *st;
+  app_save_favs(d);
+}
+
+static void app_remove(FAR struct netradio_app_s *d, FAR const char *url)
+{
+  FAR struct netradio_list_s *l =
+    netradio_app_list(d, NETRADIO_VIEW_FAVOURITES);
+  int i = netradio_store_find(l->st, l->count, url);
+
+  if (i < 0)
+    {
+      return;
+    }
+
+  memmove(&l->st[i], &l->st[i + 1], (l->count - i - 1) * sizeof(l->st[0]));
+  l->count--;
+  app_save_favs(d);
+}
+
+/****************************************************************************
+ * The owner's place
+ ****************************************************************************/
+
+static void app_put32(FAR uint8_t *p, uint32_t v)
+{
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+  p[2] = (uint8_t)(v >> 16);
+  p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t app_get32(FAR const uint8_t *p)
+{
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+         (uint32_t)p[3] << 24;
+}
+
+/* Its place, for the system UI to give back if the app is stopped behind:
+ * the view, the screen, the row focused, the search's words
+ */
+
+static void app_place(FAR struct netradio_app_s *d)
+{
+  FAR pnut_ui_resume_request_t *in = &d->resume;
+  FAR uint8_t *p = in->token.bytes;
+  size_t len = strlen(d->words);
+
+  if (!d->welcomed)
+    {
+      return;
+    }
+
+  memset(in, 0, sizeof(*in));
+  p[0] = APP_TOKEN;
+  p[1] = d->view;
+  p[2] = d->screen;
+  app_put32(p + 3, d->focus[d->view]);
+  memcpy(p + APP_TOKEN_HEAD, d->words, len + 1);
+  in->token.size = APP_TOKEN_HEAD + len + 1;
+  if (pnut_ui_resume(&d->ui, in, APP_TIMEOUT, app_done, d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "place not kept");
+    }
+}
+
+/* The place from the resume token: false for one that does not hold */
+
+static bool app_unplace(FAR struct netradio_app_s *d,
+                        FAR const pnut_ui_welcome_token_t *t)
+{
+  FAR const char *words = (FAR const char *)t->bytes + APP_TOKEN_HEAD;
+  size_t len;
+
+  if (t->size <= APP_TOKEN_HEAD || t->bytes[0] != APP_TOKEN ||
+      t->bytes[1] < 1 || t->bytes[1] > NETRADIO_VIEWS ||
+      t->bytes[2] < 1 || t->bytes[2] > NETRADIO_SCR_PLAYING)
+    {
+      return false;
+    }
+
+  len = strnlen(words, t->size - APP_TOKEN_HEAD);
+  if (len == t->size - APP_TOKEN_HEAD || len >= sizeof(d->words))
+    {
+      return false;
+    }
+
+  d->view   = t->bytes[1];
+  d->screen = t->bytes[2];
+  d->focus[d->view] = app_get32(t->bytes + 3);
+  memcpy(d->words, words, len + 1);
+  return true;
+}
+
+/****************************************************************************
+ * The events
+ ****************************************************************************/
+
+/* Whether Audio's stream plays now, for the first screen: one of another
+ * handle than the one asked for is shown as playing too, its station not
+ * known (asked before the app kept its handle, it is that one)
+ */
+
+static bool app_playing_now(FAR struct netradio_app_s *d)
+{
+  int state = d->info.stream_state;
+
+  if (!d->info_known || d->info.stream == 0 ||
+      (state != PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING &&
+       state != PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING &&
+       state != PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING))
+    {
+      return false;
+    }
+
+  if (!d->asked || (d->last.handle != 0 &&
+                    d->last.handle != d->info.stream))
+    {
+      memset(&d->last, 0, sizeof(d->last));
+    }
+
+  d->last.handle = d->info.stream;
+  d->asked = true;
+  d->heard = true;
+  return true;
+}
+
+/* Welcome: the place it was in, or a stream that plays, or the first
+ * view: Favourites when it holds any, else Popular
+ */
+
+static void app_welcome(FAR struct netradio_app_s *d,
+                        FAR const pnut_ui_welcome_t *w)
+{
+  if (d->welcomed)
+    {
+      return;
+    }
+
+  d->welcomed = true;
+  if (w->reason == PNUT_UI_WELCOME_REASON_RESUMED &&
+      app_unplace(d, &w->token) &&
+      (d->screen != NETRADIO_SCR_PLAYING || d->asked))
+    {
+      netradio_app_go(d, d->screen);
+      return;
+    }
+
+  d->view = netradio_app_list(d, NETRADIO_VIEW_FAVOURITES)->count > 0 ?
+            NETRADIO_VIEW_FAVOURITES : NETRADIO_VIEW_POPULAR;
+  netradio_app_go(d, app_playing_now(d) ? NETRADIO_SCR_PLAYING : d->view);
+}
+
+/* Back: Playing to its view; the Form to the results, if any; a view's
+ * screen leaves (a search being read back to the Form)
+ */
+
+static void app_back(FAR struct netradio_app_s *d)
+{
+  FAR struct netradio_list_s *results =
+    netradio_app_list(d, NETRADIO_VIEW_SEARCH);
+
+  switch (d->screen)
+    {
+      case NETRADIO_SCR_PLAYING:
+        netradio_app_go(d, d->view);
+        break;
+
+      case NETRADIO_SCR_FORM:
+        if (results->state == NETRADIO_LIST_LOADED && d->words[0] != '\0')
+          {
+            netradio_app_go(d, NETRADIO_SCR_SEARCH);
+          }
+        else
+          {
+            app_leave(d);
+          }
+
+        break;
+
+      case NETRADIO_SCR_SEARCH:
+        if (d->shown == NETRADIO_SHOWN_BUSY)
+          {
+            app_cancel(d);
+            results->state = NETRADIO_LIST_NONE;
+            netradio_app_go(d, NETRADIO_SCR_FORM);
+            break;
+          }
+
+        app_leave(d);
+        break;
+
+      default:
+        app_leave(d);
+        break;
+    }
+}
+
+/* The search's words, submitted: read at once */
+
+static void app_search(FAR struct netradio_app_s *d, FAR const char *text)
+{
+  FAR struct netradio_list_s *l = netradio_app_list(d, NETRADIO_VIEW_SEARCH);
+  size_t len;
+
+  while (*text == ' ')
+    {
+      text++;
+    }
+
+  netradio_name_cut(text, d->words, sizeof(d->words));
+  len = strlen(d->words);
+  while (len > 0 && d->words[len - 1] == ' ')
+    {
+      d->words[--len] = '\0';
+    }
+
+  if (len == 0)
+    {
+      netradio_app_go(d, NETRADIO_SCR_FORM);
+      return;
+    }
+
+  pnut_log(&d->module, PNUT_LOG_DEBUG, "search: %s", d->words);
+  l->state = NETRADIO_LIST_NONE;
+  l->count = 0;
+  d->view  = NETRADIO_VIEW_SEARCH;
+  d->focus[NETRADIO_VIEW_SEARCH] = 0;
+  netradio_app_go(d, NETRADIO_SCR_SEARCH);
+}
+
+/* A view's screen: its list's rows and options, or its Empty's action */
+
+static void app_view_input(FAR struct netradio_app_s *d,
+                           FAR const pnut_ui_input_t *in)
+{
+  FAR struct netradio_list_s *l = netradio_app_list(d, d->screen);
+  int i = (int)in->row - 1;
+
+  if (d->shown == NETRADIO_SHOWN_LIST)
+    {
+      if (in->row != 0 && (i < 0 || i >= l->count))
+        {
+          return;
+        }
+
+      if (in->row != 0)
+        {
+          d->focus[d->screen] = in->row;
+        }
+
+      switch (in->action)
+        {
+          case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+            if (in->row != 0)
+              {
+                app_play(d, &l->st[i]);
+              }
+
+            return;
+
+          case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+            if (in->option == NETRADIO_OPT_ADD && in->row != 0)
+              {
+                app_add(d, &l->st[i]);
+              }
+            else if (in->option == NETRADIO_OPT_REMOVE && in->row != 0)
+              {
+                app_remove(d, l->st[i].url);
+                if (d->focus[d->screen] > (uint32_t)l->count)
+                  {
+                    d->focus[d->screen] = l->count;
+                  }
+              }
+            else if (in->option == NETRADIO_OPT_REFRESH)
+              {
+                l->state = NETRADIO_LIST_NONE;
+              }
+            else if (in->option == NETRADIO_OPT_SEARCH)
+              {
+                netradio_app_go(d, NETRADIO_SCR_FORM);
+                return;
+              }
+
+            if (d->asking == 0)
+              {
+                netradio_app_go(d, d->screen);
+              }
+
+            return;
+
+          default:
+            return;
+        }
+    }
+
+  if (in->action != PNUT_UI_INPUT_ACTION_MIDDLE)
+    {
+      return;
+    }
+
+  switch (d->shown)
+    {
+      case NETRADIO_SHOWN_FAILED:
+        l->state = NETRADIO_LIST_NONE;
+        netradio_app_go(d, d->screen);
+        break;
+
+      case NETRADIO_SHOWN_NONE:
+        if (d->screen == NETRADIO_SCR_FAVOURITES)
+          {
+            d->view = NETRADIO_VIEW_POPULAR;
+            netradio_app_go(d, NETRADIO_SCR_POPULAR);
+          }
+        else if (d->screen == NETRADIO_SCR_SEARCH)
+          {
+            netradio_app_go(d, NETRADIO_SCR_FORM);
+          }
+        else
+          {
+            l->state = NETRADIO_LIST_NONE;
+            netradio_app_go(d, d->screen);
+          }
+
+        break;
+
+      default:
+        break;
+    }
+}
+
+static void app_playing_input(FAR struct netradio_app_s *d,
+                              FAR const pnut_ui_input_t *in)
+{
+  switch (in->action)
+    {
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+        if (in->row == NETRADIO_ITEM_STATE)
+          {
+            app_toggle(d);
+          }
+
+        break;
+
+      case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+        if (in->option == NETRADIO_OPT_ADD)
+          {
+            app_add(d, &d->last.station);
+          }
+        else if (in->option == NETRADIO_OPT_REMOVE)
+          {
+            app_remove(d, d->last.station.url);
+          }
+        else if (in->option == NETRADIO_OPT_STOP)
+          {
+            app_stop_stream(d);
+          }
+
+        if (d->asking == 0)
+          {
+            netradio_app_build(d);
+            app_send(d, false);
+          }
+
+        break;
+
+      default:
+        break;
+    }
+}
+
+static void app_input(FAR struct netradio_app_s *d,
+                      FAR const pnut_ui_input_t *in)
+{
+  if (in->screen == NETRADIO_SCR_SHEET)
+    {
+      d->asking = 0;              /* Its OK, or Back: the sheet is gone */
+      return;
+    }
+
+  if (in->screen != d->screen)
+    {
+      return;                     /* About a screen it has left */
+    }
+
+  switch (in->action)
+    {
+      case PNUT_UI_INPUT_ACTION_VIEW_CHOSEN:
+        if (in->view >= 1 && in->view <= NETRADIO_VIEWS)
+          {
+            d->view = in->view;
+            netradio_app_go(d, in->view);
+          }
+
+        return;
+
+      case PNUT_UI_INPUT_ACTION_BACK:
+        app_back(d);
+        return;
+
+      case PNUT_UI_INPUT_ACTION_CANCELLED:
+        if (d->shown == NETRADIO_SHOWN_BUSY)
+          {
+            app_back(d);          /* Busy's Cancel */
+          }
+
+        return;
+
+      default:
+        break;
+    }
+
+  if (d->screen == NETRADIO_SCR_PLAYING)
+    {
+      app_playing_input(d, in);
+    }
+  else if (app_root(d->screen))
+    {
+      app_view_input(d, in);
+    }
+}
+
+/* A page of a list's rows, always answered */
+
+static void app_page(FAR struct netradio_app_s *d,
+                     FAR const pnut_ui_page_needed_t *p)
+{
+  FAR pnut_ui_rows_request_t *in = &d->rows;
+  FAR struct netradio_list_s *l;
+  uint32_t i;
+
+  memset(in, 0, sizeof(*in));
+  in->screen = p->screen;
+  in->first  = p->first;
+  if (app_root(p->screen))
+    {
+      l = netradio_app_list(d, p->screen);
+      for (i = p->first; i < (uint32_t)l->count && in->rows_count < APP_ROWS;
+           i++)
+        {
+          netradio_app_row(d, p->screen, i, &in->rows[in->rows_count++]);
+        }
+    }
+
+  if (pnut_ui_rows(&d->ui, in, APP_TIMEOUT, app_done, d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "rows not sent");
+    }
+}
+
+static void app_event(FAR struct pnut_ui_client_s *client, int status,
+                      FAR const pnut_ui_event_t *ev, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  if (ev == NULL)
+    {
+      pnut_log(&d->module, PNUT_LOG_INFO, "the system UI ended it: %d",
+               status);
+      d->ui_open = false;
+      d->leaving = true;
+      app_cancel(d);
+      pnut_loop_stop(d->module.loop, d->ret);
+      return;
+    }
+
+  pnut_ui_open_credit(client, d->stream, 1);
+  switch (ev->which_kind)
+    {
+      case PNUT_UI_EVENT_WELCOME_TAG:
+        app_welcome(d, &ev->kind.welcome);
+        break;
+
+      case PNUT_UI_EVENT_INPUT_TAG:
+        app_input(d, &ev->kind.input);
+        break;
+
+      case PNUT_UI_EVENT_PAGE_TAG:
+        app_page(d, &ev->kind.page);
+        break;
+
+      case PNUT_UI_EVENT_TEXT_TAG:
+        if (ev->kind.text.screen == NETRADIO_SCR_FORM &&
+            d->screen == NETRADIO_SCR_FORM && !ev->kind.text.live &&
+            ev->kind.text.row == NETRADIO_ROW_WORDS)
+          {
+            app_search(d, ev->kind.text.text);
+          }
+
+        break;
+
+      case PNUT_UI_EVENT_SHOWN_TAG:
+
+        /* On top again: its screen shown, as it is now (a sheet over it
+         * is gone)
+         */
+
+        d->hidden = false;
+        d->asking = 0;
+        if (d->welcomed)
+          {
+            memset(&d->sent, 0, sizeof(d->sent));
+            netradio_app_go(d, d->screen);
+          }
+
+        break;
+
+      case PNUT_UI_EVENT_HIDDEN_TAG:
+        d->hidden = true;
+        app_tick_stop(d);
+        app_place(d);
+        break;
+
+      case PNUT_UI_EVENT_STOP_TAG:
+
+        /* Its place given, then it leaves; the stream plays on */
+
+        app_place(d);
+        app_leave(d);
+        break;
+
+      default:
+        break;
+    }
+}
+
+static void app_opened(FAR struct pnut_ui_client_s *client, int status,
+                       FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&d->module, PNUT_LOG_ERROR, "open: %d", status);
+      d->ret = -EIO;
+      pnut_loop_stop(d->module.loop, d->ret);
+    }
+}
+
+static void app_ui_state(FAR struct pnut_ui_client_s *client,
+                         bool connected, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+  pnut_ui_open_request_t in;
+
+  if (!connected)
+    {
+      if (d->ui_open)
+        {
+          pnut_log(&d->module, PNUT_LOG_INFO, "the system UI went");
+          pnut_loop_stop(d->module.loop, 0);
+        }
+
+      return;
+    }
+
+  d->ui_open = true;
+  memset(&in, 0, sizeof(in));
+  in.level = APP_LEVEL;
+  if (pnut_ui_open(client, &in, APP_CREDIT, APP_TIMEOUT, app_opened,
+                   app_event, d, &d->stream) < 0)
+    {
+      d->ret = -EIO;
+      pnut_loop_stop(d->module.loop, d->ret);
+    }
+}
+
+static void app_audio_state(FAR struct pnut_audio_client_s *client,
+                            bool connected, FAR void *arg)
+{
+}
+
+/* The audio topic: how the stream goes */
+
+static void app_info(FAR struct pnut_audio_info_reader_s *reader,
+                     FAR const pnut_audio_info_t *msg, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  d->info = *msg;
+  d->info_known = true;
+  if (d->last.handle != 0 && msg->stream == d->last.handle)
+    {
+      d->heard = true;
+    }
+
+  app_changed(d);
+}
+
+/* The network topic: whether Wi-Fi carries traffic; mobile data is no
+ * Wi-Fi (the note's veto item 6)
+ */
+
+static void app_network(FAR struct pnut_network_info_reader_s *reader,
+                        FAR const pnut_network_info_t *msg, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+  bool wifi = msg->link == PNUT_NETWORK_INFO_LINK_WIFI;
+
+  if (wifi == d->wifi)
+    {
+      return;
+    }
+
+  d->wifi = wifi;
+  pnut_log(&d->module, PNUT_LOG_INFO, "wifi %s", wifi ? "up" : "down");
+  if (d->welcomed && !d->hidden && !d->leaving && d->asking == 0)
+    {
+      netradio_app_go(d, d->screen);
+    }
+}
+
+static int app_start(FAR struct pnut_module_s *module,
+                     FAR struct pnut_loop_s *loop)
+{
+  FAR struct netradio_app_s *d = (FAR struct netradio_app_s *)module;
+  FAR struct netradio_list_s *favs =
+    netradio_app_list(d, NETRADIO_VIEW_FAVOURITES);
+  int ret;
+
+  /* Its files: the favourites, the station last asked for */
+
+  ret = netradio_store_read(d->favs_path, favs->st, NETRADIO_FAVOURITES);
+  if (ret < 0 && ret != -ENOENT)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "favourites not read: %d",
+               ret);
+    }
+
+  favs->count = ret > 0 ? ret : 0;
+  favs->state = NETRADIO_LIST_LOADED;
+  d->asked = netradio_store_read_last(d->last_path, &d->last) == OK;
+  d->heard = true;                /* Asked before: as the topic says */
+
+  d->job.owner = d;
+  d->job.ready = netradio_dir_init(&d->job.dir) == OK;
+
+  ret = pnut_ui_connect(loop, NETRADIO_APP_UI, app_ui_state, d, &d->ui);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  ret = pnut_audio_connect(loop, NETRADIO_APP_AUDIO, app_audio_state, d,
+                           &d->audio);
+  if (ret < 0)
+    {
+      pnut_ui_disconnect(&d->ui);
+      return ret;
+    }
+
+  if (pnut_audio_info_subscribe(loop, app_info, d, &d->info_reader) >= 0)
+    {
+      d->info_open = true;
+    }
+
+  if (pnut_network_info_subscribe(loop, app_network, d,
+                                  &d->net_reader) >= 0)
+    {
+      d->net_open = true;
+    }
+
+  pnut_module_ready(module);
+  return 0;
+}
+
+static void app_stop(FAR struct pnut_module_s *module,
+                     FAR struct pnut_loop_s *loop)
+{
+  FAR struct netradio_app_s *d = (FAR struct netradio_app_s *)module;
+
+  app_tick_stop(d);
+  app_cancel(d);
+  if (d->info_open)
+    {
+      pnut_audio_info_unsubscribe(&d->info_reader);
+      d->info_open = false;
+    }
+
+  if (d->net_open)
+    {
+      pnut_network_info_unsubscribe(&d->net_reader);
+      d->net_open = false;
+    }
+
+  pnut_audio_disconnect(&d->audio);
+  pnut_ui_disconnect(&d->ui);
+
+  /* A reading still running keeps its client: the loop's destroy waits
+   * for it, and the program's end frees what is left
+   */
+
+  if (d->job.ready && !d->job.running)
+    {
+      netradio_dir_deinit(&d->job.dir);
+      d->job.ready = false;
+    }
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+void netradio_app_go(FAR struct netradio_app_s *d, uint8_t screen)
+{
+  FAR struct netradio_list_s *l;
+
+  /* Search without words is its Form */
+
+  if (screen == NETRADIO_SCR_SEARCH && d->words[0] == '\0')
+    {
+      screen = NETRADIO_SCR_FORM;
+    }
+
+  d->screen = screen;
+  d->asking = 0;
+
+  /* A view's list read when it is shown and not read yet */
+
+  if (app_root(screen) && screen != NETRADIO_SCR_FAVOURITES && d->wifi &&
+      !d->leaving)
+    {
+      l = netradio_app_list(d, screen);
+      if (l->state == NETRADIO_LIST_NONE)
+        {
+          app_load(d, screen);
+        }
+    }
+
+  app_tick_arm(d);
+  if (!d->welcomed || d->hidden || d->leaving)
+    {
+      return;
+    }
+
+  netradio_app_build(d);
+  app_send(d, false);
+}
+
+void netradio_app_init(FAR struct netradio_app_s *d)
+{
+  int i;
+
+  memset(d, 0, sizeof(*d));
+  d->module.name  = "netradio-app";
+  d->module.start = app_start;
+  d->module.stop  = app_stop;
+  d->view         = NETRADIO_VIEW_POPULAR;
+  d->screen       = NETRADIO_SCR_POPULAR;
+  d->favs_path    = NETRADIO_FAVS_PATH;
+  d->last_path    = NETRADIO_LAST_PATH;
+  d->lookup       = NETRADIO_LOOKUP;
+  d->fallback     = NETRADIO_FALLBACK;
+  d->now          = app_now_ms;
+  for (i = 0; i < NETRADIO_VIEWS; i++)
+    {
+      d->lists[i].state = NETRADIO_LIST_NONE;
+    }
+}

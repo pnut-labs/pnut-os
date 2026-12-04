@@ -200,6 +200,11 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
+# The Radio app's: its directory a server of the tests' own too
+
+$(BUILD)/test_netradio_app: fake_server.c fake_server.h
+$(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)

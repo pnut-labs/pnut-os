@@ -270,3 +270,18 @@ service org.pnut.calculator pnut_calcapp
 #endif
    gentle_kill
 #endif
+
+#ifdef CONFIG_PNUT_APP_NETRADIO_UI
+
+/* The Radio app (RFC 0037): as Messages, started by the system UI when
+ * the owner opens its tile in Menu.  Audio's remote: stopping it never
+ * stops the stream, which plays in the media program.
+ */
+
+service org.pnut.netradio pnut_netradio
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif

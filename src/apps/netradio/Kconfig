@@ -16,3 +16,32 @@ config PNUT_APP_NETRADIO
 		top-level Makefile fetches.  The shell's radiobench lists and
 		searches stations with it, and measures decoding a station's
 		stream, its samples thrown away until Audio has an output.
+
+config PNUT_APP_NETRADIO_UI
+	bool "Radio, the app"
+	default n
+	depends on PNUT_APP_NETRADIO && NETUTILS_NANOPB && PNUT_UI
+	---help---
+		The Radio app (RFC 0037), org.pnut.netradio, on the library
+		above: Audio's remote.  Stations from the directory (Popular,
+		Search) and the owner's favourites, Playing, which asks Audio to
+		play a station's stream and follows the audio topic for how it
+		goes; the stream plays in Audio, whatever app is open.  A
+		program of its own, pnut_netradio, which the system UI starts
+		when the owner opens it from Menu.
+
+if PNUT_APP_NETRADIO_UI
+
+config PNUT_APP_NETRADIO_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+config PNUT_APP_NETRADIO_WORKER_STACKSIZE
+	int "Its worker's stack, in bytes"
+	default 8192
+	---help---
+		The worker reads the directory over HTTP: a name's lookup and
+		the socket's calls under it, as radiobench's listing ran on a
+		command's 8 KB.
+
+endif

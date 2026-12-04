@@ -1,0 +1,1603 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_netradio_app.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The Radio app (RFC 0037; the note of 2026-12-03, "Radio") against a fake
+ * system UI, a fake Audio of the test's own (answering PlayStream and Stop,
+ * publishing the audio topic), the network topic, and a directory of the
+ * test's own on 127.0.0.1: its views and rows, playing and stopping as
+ * Audio's remote, the stream that plays when it starts, Wi-Fi only, the
+ * directory unreached, the search, the favourites, its place.  Every
+ * station is made up; nothing reaches the internet.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <cmocka.h>
+
+#include <pnut/loop.h>
+#include <pnut/timer.h>
+
+#include "fake_server.h"
+#include "netradio_app.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define FAKE_SHOWS    48
+#define FAKE_UPDATES  16
+#define FAKE_STREAMS  8
+#define CLOSED        "127.0.0.1:1"   /* Nothing listens: refused at once */
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+struct step_s
+{
+  uint32_t at;
+  CODE void (*run)(void);
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static char g_dir[] = "/tmp/pnut-netradio-app-XXXXXX";
+static char g_favs[96];
+static char g_last[96];
+static char g_lookup[32];
+static FAR struct pnut_loop_s *g_loop;
+static FAR struct netradio_app_s *g_app;
+static int64_t g_now;
+
+/* The fake system UI: what it says in Welcome, what the app sent */
+
+static struct pnut_ui_server_s g_ui;
+static struct pnut_stream_s g_stream;
+static bool g_streaming;
+static uint32_t g_level;
+static int g_reason;
+static pnut_ui_welcome_token_t g_token;
+static pnut_ui_show_request_t g_shows[FAKE_SHOWS];
+static int g_nshows;
+static pnut_ui_show_request_t g_show;     /* The last Show */
+static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
+static int g_nupdates;
+static pnut_ui_rows_request_t g_rows;
+static int g_nrows;
+static pnut_ui_resume_request_t g_resume;
+static int g_resumes;
+static int g_leaves;
+
+/* The fake Audio: what it was asked, how it answers, its topic */
+
+static struct pnut_audio_server_s g_audio;
+static FAR struct pnut_publisher_s *g_info_pub;
+static FAR struct pnut_publisher_s *g_net_pub;
+static pnut_audio_stream_request_t g_streams[FAKE_STREAMS];
+static int g_nstreams;
+static uint32_t g_stops[FAKE_STREAMS];
+static int g_nstops;
+static uint32_t g_handle;                 /* The next PlayStream's */
+static uint32_t g_given;                  /* The last PlayStream's */
+static pnut_audio_info_t g_info0;         /* Published before the app */
+static bool g_has_info0;
+static int g_refuse;                      /* PlayStream's status */
+static bool g_no_audio;                   /* No Audio served at all */
+static int g_link;                        /* The network topic's link */
+
+/* The directory's answers */
+
+static FAR struct fake_server_s *g_server;
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int64_t fake_now(FAR void *arg)
+{
+  return g_now;
+}
+
+/* The fake system UI */
+
+static void ui_ready(FAR struct pnut_stream_s *stream, FAR void *arg)
+{
+}
+
+static void ui_closed(FAR struct pnut_stream_s *stream, int status,
+                      FAR void *arg)
+{
+  g_streaming = false;
+}
+
+static void push(FAR const pnut_ui_event_t *ev)
+{
+  assert_true(g_streaming);
+  assert_int_equal(pnut_ui_open_push(&g_ui, &g_stream, ev), 0);
+}
+
+static void ui_open(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_open_request_t *in, FAR void *arg)
+{
+  pnut_ui_event_t ev;
+
+  g_level = in->level;
+  assert_int_equal(pnut_ui_open_accept(server, req, &g_stream, ui_ready,
+                                       ui_closed, NULL), 0);
+  g_streaming = true;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev.kind.welcome.level = 4;
+  ev.kind.welcome.reason = g_reason;
+  ev.kind.welcome.token = g_token;
+  ev.kind.welcome.rows_per_page = 20;
+  ev.kind.welcome.languages_count = 1;
+  strcpy(ev.kind.welcome.languages[0], "en");
+  push(&ev);
+}
+
+static void ui_ok(FAR const struct pnut_request_s *req,
+                  CODE int (*reply)(FAR struct pnut_ui_server_s *,
+                                    FAR const struct pnut_request_s *, int,
+                                    FAR const pnut_ui_reply_t *))
+{
+  pnut_ui_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  reply(&g_ui, req, PNUT_STATUS_OK, &out);
+}
+
+static void ui_show(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_show_request_t *in, FAR void *arg)
+{
+  g_show = *in;
+  if (g_nshows < FAKE_SHOWS)
+    {
+      g_shows[g_nshows] = *in;
+    }
+
+  g_nshows++;
+  ui_ok(req, pnut_ui_show_reply);
+}
+
+static void ui_update(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_update_request_t *in,
+                      FAR void *arg)
+{
+  assert_true(g_nupdates < FAKE_UPDATES);
+  g_updates[g_nupdates++] = *in;
+  ui_ok(req, pnut_ui_update_reply);
+}
+
+static void ui_rows(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_rows_request_t *in, FAR void *arg)
+{
+  g_rows = *in;
+  g_nrows++;
+  ui_ok(req, pnut_ui_rows_reply);
+}
+
+static void ui_resume(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_resume_request_t *in, FAR void *arg)
+{
+  g_resume = *in;
+  g_resumes++;
+  ui_ok(req, pnut_ui_resume_reply);
+}
+
+static void ui_leave(FAR struct pnut_ui_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_ui_leave_request_t *in, FAR void *arg)
+{
+  g_leaves++;
+  ui_ok(req, pnut_ui_leave_reply);
+}
+
+static const struct pnut_ui_handlers_s g_ui_handlers =
+{
+  .open    = ui_open,
+  .show    = ui_show,
+  .update  = ui_update,
+  .rows    = ui_rows,
+  .leave   = ui_leave,
+  .resume  = ui_resume,
+};
+
+/* The fake Audio */
+
+static void audio_publish(uint32_t stream, int state, int reason,
+                          uint32_t http, uint32_t kbps)
+{
+  pnut_audio_info_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.uses          = stream != 0 && state != 4 ? 1 : 0;
+  msg.stream        = stream;
+  msg.stream_state  = state;
+  msg.stream_reason = reason;
+  msg.stream_http   = http;
+  msg.stream_kbps   = kbps;
+  assert_int_equal(pnut_audio_info_publish(g_info_pub, &msg), 0);
+}
+
+static void audio_play_stream(FAR struct pnut_audio_server_s *server,
+                              FAR const struct pnut_request_s *req,
+                              FAR const pnut_audio_stream_request_t *in,
+                              FAR void *arg)
+{
+  pnut_audio_play_reply_t out;
+
+  assert_true(g_nstreams < FAKE_STREAMS);
+  g_streams[g_nstreams++] = *in;
+  if (g_refuse != PNUT_STATUS_OK)
+    {
+      pnut_audio_fail(server, req, g_refuse,
+                      g_refuse == PNUT_STATUS_INVALID ?
+                      PNUT_AUDIO_ERROR_CODE_BAD_URL : 0, "refused");
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  out.handle = g_handle;
+  g_given = g_handle++;
+  pnut_audio_play_stream_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void audio_stop(FAR struct pnut_audio_server_s *server,
+                       FAR const struct pnut_request_s *req,
+                       FAR const pnut_audio_stop_request_t *in,
+                       FAR void *arg)
+{
+  pnut_audio_reply_t out;
+
+  assert_true(g_nstops < FAKE_STREAMS);
+  g_stops[g_nstops++] = in->handle;
+  memset(&out, 0, sizeof(out));
+  pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &out);
+  audio_publish(0, 0, 0, 0, 0);
+}
+
+static const struct pnut_audio_handlers_s g_audio_handlers =
+{
+  .stop        = audio_stop,
+  .play_stream = audio_play_stream,
+};
+
+static void publish_link(int link)
+{
+  pnut_network_info_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.link = link;
+  assert_int_equal(pnut_network_info_publish(g_net_pub, &msg), 0);
+}
+
+/* Events the fake system UI sends */
+
+static void input(uint32_t screen, int action, uint32_t row,
+                  uint32_t option)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = screen;
+  ev.kind.input.action = action;
+  ev.kind.input.row = row;
+  ev.kind.input.option = option;
+  push(&ev);
+}
+
+static void view(uint32_t screen, uint32_t id)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = screen;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VIEW_CHOSEN;
+  ev.kind.input.view = id;
+  push(&ev);
+}
+
+static void text(FAR const char *t)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = NETRADIO_SCR_FORM;
+  ev.kind.text.row = NETRADIO_ROW_WORDS;
+  strlcpy(ev.kind.text.text, t, sizeof(ev.kind.text.text));
+  push(&ev);
+}
+
+static void page(uint32_t screen, uint32_t first)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_PAGE_TAG;
+  ev.kind.page.screen = screen;
+  ev.kind.page.first = first;
+  push(&ev);
+}
+
+static void event(pb_size_t kind)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = kind;
+  push(&ev);
+}
+
+/* The directory's answers: the servers' list, naming the server itself,
+ * then lists of stations
+ */
+
+static void answer_servers(int conn)
+{
+  fake_server_reply(g_server, conn,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    "\r\n[{\"name\":\"%s\"}]", g_lookup);
+}
+
+/* Five stations: Latin, a bitrate not known, Cyrillic, Arabic alone */
+
+static void answer_five(int conn)
+{
+  fake_server_reply(g_server, conn,
+    "HTTP/1.0 200 OK\r\n\r\n["
+    "{\"stationuuid\":\"u1\",\"name\":\"Kiwi Jazz Lounge\","
+    "\"url_resolved\":\"http://kiwi.example:8000/jazz\","
+    "\"tags\":\"jazz,lounge,smooth,late\",\"countrycode\":\"ZZ\","
+    "\"codec\":\"MP3\",\"bitrate\":128},"
+    "{\"stationuuid\":\"u2\",\"name\":\"Fjord Talk\","
+    "\"url_resolved\":\"http://fjord.example/talk\",\"tags\":\"talk\","
+    "\"countrycode\":\"YY\",\"codec\":\"MP3\",\"bitrate\":0},"
+    "{\"stationuuid\":\"u3\",\"name\":\"\\u0420\\u0430\\u0434\\u0438\\u043e"
+    " \\u041a\\u0435\\u0434\\u0440\","
+    "\"url_resolved\":\"http://kedr.example/mp3\","
+    "\"tags\":\"\\u043d\\u043e\\u0432\\u043e\\u0441\\u0442\\u0438,pop\","
+    "\"countrycode\":\"XQ\",\"codec\":\"MP3\",\"bitrate\":96},"
+    "{\"stationuuid\":\"u4\",\"name\":\"\\u0625\\u0630\\u0627\\u0639\\u0629"
+    " \\u0627\\u0644\\u0646\\u062e\\u064a\\u0644\","
+    "\"url_resolved\":\"http://palm.example/live\",\"tags\":\"news,talk\","
+    "\"countrycode\":\"XP\",\"codec\":\"MP3\",\"bitrate\":64},"
+    "{\"stationuuid\":\"u5\",\"name\":\"No Tags FM\","
+    "\"url_resolved\":\"http://notags.example/\",\"codec\":\"MP3\","
+    "\"bitrate\":32}]");
+}
+
+static void answer_many(int conn, int n)
+{
+  char *buf = malloc(FAKE_REPLY_MAX);
+  size_t len = 0;
+  int i;
+
+  assert_non_null(buf);
+  len += snprintf(buf + len, FAKE_REPLY_MAX - len,
+                  "HTTP/1.0 200 OK\r\n\r\n[");
+  for (i = 0; i < n; i++)
+    {
+      len += snprintf(buf + len, FAKE_REPLY_MAX - len,
+                      "%s{\"name\":\"Station %02d\",\"url_resolved\":"
+                      "\"http://s%d.example/\",\"codec\":\"MP3\","
+                      "\"bitrate\":%d}", i > 0 ? "," : "", i, i, 64 + i);
+    }
+
+  len += snprintf(buf + len, FAKE_REPLY_MAX - len, "]");
+  assert_true(len < FAKE_REPLY_MAX);
+  fake_server_reply(g_server, conn, "%s", buf);
+  free(buf);
+}
+
+static void step_timer(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR const struct step_s *s = arg;
+
+  if (s->run != NULL)
+    {
+      s->run();
+    }
+  else
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
+static void run(FAR const struct step_s *steps, int nsteps)
+{
+  struct pnut_loop_config_s config;
+  int i;
+
+  pnut_loop_defaults(&config);
+  config.rundir  = g_dir;
+  config.timers  = 64;
+  config.workers = 1;
+  config.jobs    = 1;
+  assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+  assert_int_equal(pnut_ui_serve(g_loop, NETRADIO_APP_UI, 0, &g_ui_handlers,
+                                 NULL, &g_ui), 0);
+  if (!g_no_audio)
+    {
+      assert_int_equal(pnut_audio_serve(g_loop, NETRADIO_APP_AUDIO, 0,
+                                        &g_audio_handlers, NULL, &g_audio),
+                       0);
+    }
+
+  assert_int_equal(pnut_audio_info_advertise(g_loop, &g_info_pub), 0);
+  assert_int_equal(pnut_network_info_advertise(g_loop, &g_net_pub), 0);
+  publish_link(g_link);
+  if (g_has_info0)
+    {
+      assert_int_equal(pnut_audio_info_publish(g_info_pub, &g_info0), 0);
+    }
+
+  /* The app as made, but its files, its directory and its clock the
+   * test's
+   */
+
+  g_app->favs_path = g_favs;
+  g_app->last_path = g_last;
+  g_app->lookup    = g_lookup;
+  g_app->fallback  = CLOSED;
+  g_app->now       = fake_now;
+  assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
+  for (i = 0; i < nsteps; i++)
+    {
+      assert_int_equal(pnut_timer_start(g_loop, steps[i].at, 0,
+                                        step_timer, (FAR void *)&steps[i],
+                                        NULL), 0);
+    }
+
+  pnut_loop_run(g_loop);
+  pnut_topic_unadvertise(g_info_pub);
+  pnut_topic_unadvertise(g_net_pub);
+  if (!g_no_audio)
+    {
+      pnut_audio_close(&g_audio);
+    }
+
+  pnut_ui_close(&g_ui);
+  pnut_loop_destroy(g_loop);
+  if (g_server != NULL)
+    {
+      fake_server_end(g_server);
+    }
+}
+
+/* The directory of the tests: its servers' list, then each answer */
+
+static void directory(int conns)
+{
+  g_server = fake_server_new(conns);
+  snprintf(g_lookup, sizeof(g_lookup), "127.0.0.1:%u", g_server->port);
+  answer_servers(0);
+}
+
+static int setup(void **state)
+{
+  strcpy(g_dir, "/tmp/pnut-netradio-app-XXXXXX");
+  assert_non_null(mkdtemp(g_dir));
+  snprintf(g_favs, sizeof(g_favs), "%s/data/favourites", g_dir);
+  snprintf(g_last, sizeof(g_last), "%s/data/last", g_dir);
+  strcpy(g_lookup, CLOSED);
+  g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  netradio_app_init(g_app);
+  g_now = 1000000;
+  g_streaming = false;
+  g_level = 0;
+  g_reason = PNUT_UI_WELCOME_REASON_OPENED;
+  memset(&g_token, 0, sizeof(g_token));
+  g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
+  g_nstreams = g_nstops = 0;
+  g_handle = 7;
+  g_given = 0;
+  g_has_info0 = false;
+  g_refuse = PNUT_STATUS_OK;
+  g_no_audio = false;
+  g_link = PNUT_NETWORK_INFO_LINK_WIFI;
+  g_server = NULL;
+  memset(&g_show, 0, sizeof(g_show));
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  char cmd[64];
+
+  free(g_app);
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", g_dir);
+  assert_int_equal(system(cmd), 0);
+  return 0;
+}
+
+/* The latest Show of a screen, from the end */
+
+static FAR const pnut_ui_show_request_t *last_of(uint32_t screen)
+{
+  int i;
+
+  for (i = (g_nshows < FAKE_SHOWS ? g_nshows : FAKE_SHOWS) - 1; i >= 0;
+       i--)
+    {
+      if (g_shows[i].screen == screen)
+        {
+          return &g_shows[i];
+        }
+    }
+
+  fail_msg("no Show of screen %u", (unsigned)screen);
+  return NULL;
+}
+
+/* A Detail's item by its label, or NULL */
+
+static FAR const char *item(FAR const pnut_ui_show_request_t *in,
+                            FAR const char *label)
+{
+  int i;
+
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+  for (i = 0; i < in->content.detail.items_count; i++)
+    {
+      if (strcmp(in->content.detail.items[i].label, label) == 0)
+        {
+          return in->content.detail.items[i].value.text;
+        }
+    }
+
+  return NULL;
+}
+
+static bool has_option(FAR const pnut_ui_show_request_t *in, uint32_t id)
+{
+  int i;
+
+  for (i = 0; i < in->options_count; i++)
+    {
+      if (in->options[i].id == id)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+static void write_text(FAR const char *path, FAR const char *body)
+{
+  char cmd[160];
+  FAR FILE *f;
+
+  snprintf(cmd, sizeof(cmd), "mkdir -p %s/data", g_dir);
+  assert_int_equal(system(cmd), 0);
+  f = fopen(path, "w");
+  assert_non_null(f);
+  fputs(body, f);
+  fclose(f);
+}
+
+/* Steps */
+
+static void press_back(void)
+{
+  input(g_show.screen, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static void open_first(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void enter_playing(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_ROW_OPENED,
+        NETRADIO_ITEM_STATE, 0);
+}
+
+static void topic_connecting(void)
+{
+  audio_publish(g_given, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING, 0,
+                0, 0);
+}
+
+static void topic_playing(void)
+{
+  audio_publish(g_given, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0,
+                128);
+}
+
+static void topic_buffering(void)
+{
+  audio_publish(g_given, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING, 0,
+                0, 128);
+}
+
+static void minutes_later(void)
+{
+  g_now += 125000;                /* 2 min 5 s */
+}
+
+static void stop_event(void)
+{
+  event(PNUT_UI_EVENT_STOP_TAG);
+}
+
+/****************************************************************************
+ * Name: test_app_popular
+ *
+ * Description:
+ *   Opened with Wi-Fi and no favourites: Popular, Busy while the
+ *   directory answers (on the worker), then its List: the views Popular,
+ *   Search, Favourites (0); a row's name and its tags and bitrate ("jazz,
+ *   lounge, smooth · 128 kbps"), a bitrate not known left out, Cyrillic
+ *   spelled, a name in Arabic alone told by its country and tags.  The
+ *   requests: the directory's client name alone.  Back leaves.
+ ****************************************************************************/
+
+static void test_app_popular(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1500, press_back },
+    { 1800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *busy;
+  FAR const pnut_ui_show_request_t *list;
+  FAR const pnut_ui_row_t *rows;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, 2);
+
+  assert_int_equal(g_level, 3);
+  assert_true(g_nshows >= 2);
+  busy = &g_shows[0];
+  assert_int_equal(busy->screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(busy->which_content, PNUT_UI_SHOW_REQUEST_BUSY_TAG);
+  assert_string_equal(busy->content.busy.heading,
+                      "Finding stations\xe2\x80\xa6");
+  assert_true(busy->content.busy.cancel);
+  assert_true(busy->has_views);
+
+  list = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(list->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_string_equal(list->title, "Popular");
+  assert_string_equal(list->middle, "Play");
+  assert_int_equal(list->views.views_count, 3);
+  assert_int_equal(list->views.view, NETRADIO_VIEW_POPULAR);
+  assert_string_equal(list->views.views[0].label, "Popular");
+  assert_string_equal(list->views.views[1].label, "Search");
+  assert_string_equal(list->views.views[2].label, "Favourites");
+  assert_true(list->views.views[2].has_count);
+  assert_int_equal(list->views.views[2].count, 0);
+  assert_true(has_option(list, NETRADIO_OPT_ADD));
+  assert_true(has_option(list, NETRADIO_OPT_REFRESH));
+
+  assert_int_equal(list->content.list.count, 5);
+  assert_int_equal(list->content.list.rows_count, 5);
+  rows = list->content.list.rows;
+  assert_int_equal(rows[0].id, 1);
+  assert_string_equal(rows[0].title, "Kiwi Jazz Lounge");
+  assert_string_equal(rows[0].detail,
+                      "jazz, lounge, smooth \xc2\xb7 128 kbps");
+  assert_string_equal(rows[1].title, "Fjord Talk");
+  assert_string_equal(rows[1].detail, "talk");
+  assert_string_equal(rows[2].title, "Radio Kedr");
+  assert_string_equal(rows[2].detail, "novosti, pop \xc2\xb7 96 kbps");
+  assert_string_equal(rows[3].title, "XP \xc2\xb7 news, talk");
+  assert_string_equal(rows[3].detail, "64 kbps");
+  assert_string_equal(rows[4].title, "No Tags FM");
+  assert_string_equal(rows[4].detail, "32 kbps");
+  assert_int_equal(rows[0].which_value, 0);
+
+  assert_int_equal(g_leaves, 1);
+  assert_memory_equal(g_server->request[0], "GET /json/servers ", 18);
+  assert_non_null(strstr(g_server->request[1], "GET /json/stations/search?"
+                         "codec=MP3&is_https=false"));
+  assert_non_null(strstr(g_server->request[1],
+                         "\r\nUser-Agent: pnut-radio/0.1\r\n"));
+  assert_int_equal(g_nstreams, 0);
+}
+
+/****************************************************************************
+ * Name: test_app_play
+ *
+ * Description:
+ *   A row opened: Audio asked to PlayStream its URL as media, Playing
+ *   shown at once (Connecting...), then as the audio topic says: Playing,
+ *   the bitrate as decoded, the time played by the minute, Buffering...;
+ *   the list's row marked playing.  Enter stops it (Stop with Audio's
+ *   handle): Stopped; Enter again plays it again.  The station asked for
+ *   is kept in its file.  Leaving the app never stops the stream.
+ ****************************************************************************/
+
+static FAR const pnut_ui_show_request_t *g_seen[8];
+
+static void see_connecting(void)
+{
+  g_seen[0] = last_of(NETRADIO_SCR_PLAYING);
+}
+
+static void see_playing(void)
+{
+  static pnut_ui_show_request_t copy;
+
+  copy = *last_of(NETRADIO_SCR_PLAYING);
+  g_seen[1] = &copy;
+}
+
+static void see_later(void)
+{
+  static pnut_ui_show_request_t copy;
+
+  copy = *last_of(NETRADIO_SCR_PLAYING);
+  g_seen[2] = &copy;
+}
+
+static void see_buffering(void)
+{
+  static pnut_ui_show_request_t copy;
+
+  copy = *last_of(NETRADIO_SCR_PLAYING);
+  g_seen[3] = &copy;
+}
+
+static void see_stopped(void)
+{
+  static pnut_ui_show_request_t copy;
+
+  copy = *last_of(NETRADIO_SCR_PLAYING);
+  g_seen[4] = &copy;
+}
+
+static void back_to_list(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static void test_app_play(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, see_connecting },
+    { 1500, topic_connecting },
+    { 1700, topic_playing },
+    { 1900, see_playing },
+    { 2000, minutes_later },
+    { 2100, topic_buffering },
+    { 2300, see_buffering },
+    { 2400, topic_playing },
+    { 2600, see_later },
+    { 2700, back_to_list },
+    { 2900, enter_playing },      /* About a screen it left: nothing */
+    { 3000, open_first },
+    { 3300, topic_playing },
+    { 3500, enter_playing },
+    { 3800, see_stopped },
+    { 3900, enter_playing },
+    { 4200, stop_event },
+    { 4600, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+  struct netradio_last_s last;
+  int i;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Asked of Audio: its URL, as media */
+
+  assert_int_equal(g_nstreams, 3);
+  assert_string_equal(g_streams[0].url, "http://kiwi.example:8000/jazz");
+  assert_int_equal(g_streams[0].use, PNUT_AUDIO_USE_AUDIO_USE_MEDIA);
+
+  in = g_seen[0];
+  assert_non_null(in);
+  assert_string_equal(in->title, "Kiwi Jazz Lounge");
+  assert_int_equal(in->focus, NETRADIO_ITEM_STATE);
+  assert_int_equal(in->content.detail.items[0].id, NETRADIO_ITEM_STATE);
+  assert_string_equal(item(in, "Now"), "Connecting\xe2\x80\xa6");
+  assert_string_equal(in->middle, "Stop");
+  assert_true(has_option(in, NETRADIO_OPT_ADD));
+  assert_true(has_option(in, NETRADIO_OPT_STOP));
+  assert_string_equal(item(in, "Tags"), "jazz, lounge, smooth");
+  assert_string_equal(item(in, "Volume"), "Set in Settings, not here");
+
+  in = g_seen[1];
+  assert_string_equal(item(in, "Now"), "Playing");
+  assert_string_equal(item(in, "Bitrate"), "128 kbps");
+  assert_string_equal(item(in, "Played"), "0 min");
+
+  in = g_seen[3];
+  assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
+
+  in = g_seen[2];
+  assert_string_equal(item(in, "Now"), "Playing");
+  assert_string_equal(item(in, "Played"), "2 min");
+
+  /* Back on the list, its first row marked playing */
+
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.rows[0].which_value,
+                   PNUT_UI_ROW_TEXT_TAG);
+  assert_string_equal(in->content.list.rows[0].value.text, "Playing");
+  assert_int_equal(in->focus, 1);
+
+  /* Enter stopped it, by Audio's handle (the second stream's); Enter
+   * played it again
+   */
+
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 8);
+  in = g_seen[4];
+  assert_string_equal(item(in, "Now"), "Stopped");
+  assert_string_equal(in->middle, "Play");
+  assert_false(has_option(in, NETRADIO_OPT_STOP));
+  assert_null(item(in, "Played"));
+  assert_string_equal(g_streams[2].url, "http://kiwi.example:8000/jazz");
+
+  /* Leaving stopped nothing; what it asked for last is kept */
+
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(netradio_store_read_last(g_last, &last), 0);
+  assert_string_equal(last.station.name, "Kiwi Jazz Lounge");
+  assert_string_equal(last.station.url, "http://kiwi.example:8000/jazz");
+  assert_int_equal(last.handle, 9);
+
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      assert_int_not_equal(g_shows[i].screen, 0);
+    }
+}
+
+/****************************************************************************
+ * Name: test_app_reasons
+ *
+ * Description:
+ *   Can't play this station, with why in plain words: no answer, the
+ *   station answered 404, not MP3, https, ended, the speaker; and the
+ *   app's own, when Audio does not take it: Audio plays no streams yet
+ *   (a PlayStream not served), or is not there at all.
+ ****************************************************************************/
+
+/* Audio's reasons, 1 to 6, the HTTP status with 2, and their words */
+
+static const uint32_t g_reason_http[] =
+{
+  0, 404, 0, 0, 0, 0
+};
+
+static FAR const char *const g_reason_words[] =
+{
+  "The station didn\xe2\x80\x99t answer",
+  "The station answered 404",
+  "It doesn\xe2\x80\x99t send MP3",
+  "It needs https, which Radio can\xe2\x80\x99t play yet",
+  "The station ended the stream",
+  "The speaker isn\xe2\x80\x99t working",
+};
+
+static char g_whys[6][65];
+static int g_nwhys;
+
+static void fail_next(void)
+{
+  audio_publish(g_given, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED,
+                g_nwhys + 1, g_reason_http[g_nwhys], 0);
+}
+
+static void see_why(void)
+{
+  FAR const pnut_ui_show_request_t *in = last_of(NETRADIO_SCR_PLAYING);
+
+  assert_string_equal(item(in, "Now"),
+                      "Can\xe2\x80\x99t play this station");
+  assert_string_equal(in->middle, "Play");
+  strlcpy(g_whys[g_nwhys++], item(in, "Why"), sizeof(g_whys[0]));
+}
+
+static void test_app_reasons(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, fail_next },
+    { 1600, see_why },
+    { 1700, fail_next },
+    { 1900, see_why },
+    { 2000, fail_next },
+    { 2200, see_why },
+    { 2300, fail_next },
+    { 2500, see_why },
+    { 2600, fail_next },
+    { 2800, see_why },
+    { 2900, fail_next },
+    { 3100, see_why },
+    { 3200, NULL },
+  };
+
+  int i;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_nwhys = 0;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_nwhys, 6);
+  for (i = 0; i < 6; i++)
+    {
+      assert_string_equal(g_whys[i], g_reason_words[i]);
+    }
+}
+
+static void see_refused(void)
+{
+  FAR const pnut_ui_show_request_t *in = last_of(NETRADIO_SCR_PLAYING);
+
+  assert_string_equal(item(in, "Now"),
+                      "Can\xe2\x80\x99t play this station");
+  strlcpy(g_whys[g_nwhys++], item(in, "Why"), sizeof(g_whys[0]));
+}
+
+static void test_app_refused(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1500, see_refused },
+    { 1600, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_nwhys  = 0;
+  g_refuse = PNUT_STATUS_NOTFOUND;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_string_equal(g_whys[0], "Audio can\xe2\x80\x99t play streams yet");
+}
+
+static void test_app_no_audio(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1500, see_refused },
+    { 1600, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_nwhys    = 0;
+  g_no_audio = true;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_nstreams, 0);
+  assert_string_equal(g_whys[0], "Audio isn\xe2\x80\x99t answering");
+}
+
+/****************************************************************************
+ * Name: test_app_remote
+ *
+ * Description:
+ *   Started while a stream plays: the station it asked for read from its
+ *   file, and Playing shown at once with its name, as the topic says;
+ *   Stop by that handle.  A stream of another handle is shown as a
+ *   station not known, and Stop stops it.  Stopped by the system UI, the
+ *   app leaves and the stream plays on.
+ ****************************************************************************/
+
+static void test_app_remote(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 600, enter_playing },
+    { 900, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  write_text(g_last, "pnut-radio last 1\n9\t999000\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.stream = 9;
+  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
+  g_info0.stream_kbps = 128;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = &g_shows[0];
+  assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(in->title, "Kiwi Jazz Lounge");
+  assert_string_equal(item(in, "Now"), "Playing");
+  assert_string_equal(item(in, "Bitrate"), "128 kbps");
+  assert_string_equal(item(in, "Played"), "0 min");
+  assert_true(has_option(in, NETRADIO_OPT_ADD));
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+  assert_int_equal(g_app->lists[0].state, NETRADIO_LIST_NONE);
+}
+
+static void test_app_foreign(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, enter_playing },
+    { 700, stop_event },
+    { 1000, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  write_text(g_last, "pnut-radio last 1\n9\t999000\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.stream = 12;
+  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING;
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = &g_shows[0];
+  assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(in->title, "Station");
+  assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
+  assert_null(item(in, "Played"));
+  assert_false(has_option(in, NETRADIO_OPT_ADD));
+  assert_string_equal(in->middle, "Stop");
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  assert_int_equal(g_leaves, 1);
+}
+
+/****************************************************************************
+ * Name: test_app_wifi
+ *
+ * Description:
+ *   Without Wi-Fi (mobile data is none), the Empty that says so in place
+ *   of the list, the directory not asked; Wi-Fi up, Popular read and
+ *   shown.  On Playing without Wi-Fi, Play off.
+ ****************************************************************************/
+
+static void wifi_up(void)
+{
+  publish_link(PNUT_NETWORK_INFO_LINK_WIFI);
+}
+
+static void wifi_down(void)
+{
+  publish_link(PNUT_NETWORK_INFO_LINK_NO_LINK);
+}
+
+static void stop_playing(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 0,
+        NETRADIO_OPT_STOP);
+}
+
+static void test_app_wifi(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 500, wifi_up },
+    { 1500, open_first },
+    { 1700, stop_playing },
+    { 1900, wifi_down },
+    { 2100, enter_playing },      /* No Wi-Fi: not played again */
+    { 2300, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_link = PNUT_NETWORK_INFO_LINK_MOBILE;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = &g_shows[0];
+  assert_int_equal(in->screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(in->content.empty.heading,
+                      "Connect to Wi-Fi to play radio");
+  assert_true(in->middle_off);
+  assert_true(in->has_views);
+
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+
+  in = last_of(NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(in, "Now"), "Stopped");
+  assert_string_equal(item(in, "Wi-Fi"), "Connect to Wi-Fi to play radio");
+  assert_true(in->middle_off);
+  assert_int_equal(g_nstreams, 1);
+}
+
+/****************************************************************************
+ * Name: test_app_unreachable
+ *
+ * Description:
+ *   The directory not reached (its servers' list and the server asked
+ *   both refuse): "Can't reach the station directory" with Try again,
+ *   which reads it again.
+ ****************************************************************************/
+
+static char g_good[32];
+
+static void try_again(void)
+{
+  g_app->lookup = g_good;
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_MIDDLE, 0, 0);
+}
+
+static FAR const pnut_ui_show_request_t *g_failed;
+
+static void see_failed(void)
+{
+  static pnut_ui_show_request_t copy;
+
+  copy = *last_of(NETRADIO_SCR_POPULAR);
+  g_failed = &copy;
+}
+
+static void test_app_unreachable(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1500, see_failed },
+    { 1600, try_again },
+    { 2800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  g_server = fake_server_new(2);
+  snprintf(g_good, sizeof(g_good), "127.0.0.1:%u", g_server->port);
+  fake_server_reply(g_server, 0, "HTTP/1.1 200 OK\r\n\r\n"
+                    "[{\"name\":\"%s\"}]", g_good);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = g_failed;
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(in->content.empty.heading,
+                      "Can\xe2\x80\x99t reach the station directory");
+  assert_string_equal(in->middle, "Try again");
+  assert_true(in->has_views);
+
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.count, 5);
+}
+
+/****************************************************************************
+ * Name: test_app_search
+ *
+ * Description:
+ *   The Search view: its Form, one text field, Station name; the words
+ *   submitted, Busy (Searching...), the results as the Search view, the
+ *   words in the request; New search, the Form with the words, Back to the
+ *   results; words that find nothing, "No stations found".
+ ****************************************************************************/
+
+static void choose_search(void)
+{
+  view(NETRADIO_SCR_POPULAR, NETRADIO_VIEW_SEARCH);
+}
+
+static void type_kiwi(void)
+{
+  text("  Kiwi Jazz ");
+}
+
+static void new_search(void)
+{
+  input(NETRADIO_SCR_SEARCH, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1,
+        NETRADIO_OPT_SEARCH);
+}
+
+static void type_nothing(void)
+{
+  text("Zzyzx");
+}
+
+static void test_app_search(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, choose_search },
+    { 1400, type_kiwi },
+    { 2400, new_search },
+    { 2600, press_back },         /* The Form: to the results */
+    { 2800, new_search },
+    { 3000, type_nothing },
+    { 4000, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+  int i;
+  int form = -1;
+  int busy = -1;
+  int list = -1;
+
+  directory(4);
+  answer_five(1);
+  fake_server_reply(g_server, 2, "HTTP/1.0 200 OK\r\n\r\n["
+                    "{\"name\":\"Kiwi Jazz Lounge\",\"url_resolved\":"
+                    "\"http://kiwi.example:8000/jazz\",\"codec\":\"MP3\","
+                    "\"bitrate\":128}]");
+  fake_server_reply(g_server, 3, "HTTP/1.0 200 OK\r\n\r\n[]");
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  for (i = 0; i < g_nshows && i < FAKE_SHOWS; i++)
+    {
+      if (g_shows[i].screen == NETRADIO_SCR_FORM && form < 0)
+        {
+          form = i;
+        }
+
+      if (g_shows[i].screen == NETRADIO_SCR_SEARCH &&
+          g_shows[i].which_content == PNUT_UI_SHOW_REQUEST_BUSY_TAG &&
+          busy < 0)
+        {
+          busy = i;
+        }
+
+      if (g_shows[i].screen == NETRADIO_SCR_SEARCH &&
+          g_shows[i].which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG &&
+          list < 0)
+        {
+          list = i;
+        }
+    }
+
+  assert_true(form >= 0 && busy > form && list > busy);
+  in = &g_shows[form];
+  assert_string_equal(in->title, "Search");
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_FORM_TAG);
+  assert_int_equal(in->content.form.rows_count, 1);
+  assert_int_equal(in->content.form.rows[0].kind,
+                   PNUT_UI_FORM_ROW_KIND_TEXT);
+  assert_string_equal(in->content.form.rows[0].label, "Station name");
+  assert_int_equal(in->views.view, NETRADIO_VIEW_SEARCH);
+
+  assert_string_equal(g_shows[busy].content.busy.heading,
+                      "Searching\xe2\x80\xa6");
+  in = &g_shows[list];
+  assert_int_equal(in->content.list.count, 1);
+  assert_int_equal(in->views.view, NETRADIO_VIEW_SEARCH);
+  assert_true(has_option(in, NETRADIO_OPT_SEARCH));
+  assert_non_null(strstr(g_server->request[2], "&name=Kiwi%20Jazz "));
+
+  /* New search: the Form with the words; Back to the results */
+
+  assert_string_equal(g_shows[list + 1].content.form.rows[0].value.text,
+                      "Kiwi Jazz");
+  assert_int_equal(g_shows[list + 2].screen, NETRADIO_SCR_SEARCH);
+  assert_int_equal(g_shows[list + 2].which_content,
+                   PNUT_UI_SHOW_REQUEST_LIST_TAG);
+
+  in = last_of(NETRADIO_SCR_SEARCH);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(in->content.empty.heading, "No stations found");
+  assert_string_equal(in->middle, "New search");
+}
+
+/****************************************************************************
+ * Name: test_app_favourites
+ *
+ * Description:
+ *   No favourites: Favourites' Empty, its action Popular.  A row added
+ *   from Popular (Options, with the row): written to its file, counted in
+ *   the views; Favourites lists it; Remove from favourites takes it off.
+ *   Started with favourites, the app opens on them.  Fifty: full, a
+ *   sheet says so.
+ ****************************************************************************/
+
+static void choose_favourites(void)
+{
+  view(g_show.screen, NETRADIO_VIEW_FAVOURITES);
+}
+
+static void choose_popular(void)
+{
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_MIDDLE, 0, 0);
+}
+
+static void add_third(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 3,
+        NETRADIO_OPT_ADD);
+}
+
+static void remove_first(void)
+{
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1,
+        NETRADIO_OPT_REMOVE);
+}
+
+static FAR pnut_ui_show_request_t g_favlist;
+
+static void see_favourites(void)
+{
+  g_favlist = *last_of(NETRADIO_SCR_FAVOURITES);
+}
+
+static void test_app_favourites(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, choose_favourites },
+    { 1400, choose_popular },
+    { 1600, add_third },
+    { 1800, choose_favourites },
+    { 2000, see_favourites },
+    { 2100, remove_first },
+    { 2300, NULL },
+  };
+
+  struct netradio_station_s got[2];
+  FAR const pnut_ui_show_request_t *in;
+  int i;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  for (i = 0; i < g_nshows; i++)
+    {
+      if (g_shows[i].screen == NETRADIO_SCR_FAVOURITES)
+        {
+          break;
+        }
+    }
+
+  in = &g_shows[i];
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(in->content.empty.heading, "No favourites yet");
+  assert_string_equal(in->middle, "Popular");
+
+  in = &g_favlist;
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.count, 1);
+  assert_string_equal(in->content.list.rows[0].title, "Radio Kedr");
+  assert_int_equal(in->views.views[2].count, 1);
+  assert_true(has_option(in, NETRADIO_OPT_REMOVE));
+
+  in = last_of(NETRADIO_SCR_FAVOURITES);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_int_equal(netradio_store_read(g_favs, got, 2), 0);
+}
+
+static void test_app_favourites_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, NULL },
+  };
+
+  write_text(g_favs, "pnut-radio favourites 1\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  run(steps, 1);
+  assert_int_equal(g_shows[0].screen, NETRADIO_SCR_FAVOURITES);
+  assert_int_equal(g_shows[0].which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_string_equal(g_shows[0].content.list.rows[0].title,
+                      "Kiwi Jazz Lounge");
+}
+
+static void add_first(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1,
+        NETRADIO_OPT_ADD);
+}
+
+static void popular_from_favourites(void)
+{
+  view(NETRADIO_SCR_FAVOURITES, NETRADIO_VIEW_POPULAR);
+}
+
+static void test_app_favourites_full(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 600, popular_from_favourites },
+    { 1600, add_first },
+    { 1900, NULL },
+  };
+
+  char line[96];
+  char *body = malloc(8192);
+  int i;
+
+  assert_non_null(body);
+  strcpy(body, "pnut-radio favourites 1\n");
+  for (i = 0; i < NETRADIO_FAVOURITES; i++)
+    {
+      snprintf(line, sizeof(line), "64\tZZ\t\thttp://f%d.example/\t\t"
+               "Favourite %d\n", i, i);
+      strcat(body, line);
+    }
+
+  write_text(g_favs, body);
+  free(body);
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(g_show.screen, NETRADIO_SCR_SHEET);
+  assert_true(g_show.sheet);
+  assert_string_equal(g_show.content.confirm.question,
+                      "Favourites are full");
+}
+
+/****************************************************************************
+ * Name: test_app_pages
+ *
+ * Description:
+ *   Fifty stations: the first twenty in the Show, the others asked by
+ *   page.
+ ****************************************************************************/
+
+static void page_two(void)
+{
+  page(NETRADIO_SCR_POPULAR, 20);
+}
+
+static void page_three(void)
+{
+  page(NETRADIO_SCR_POPULAR, 40);
+}
+
+static void test_app_pages(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1500, page_two },
+    { 1700, page_three },
+    { 1900, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  directory(2);
+  answer_many(1, 50);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->content.list.count, 50);
+  assert_int_equal(in->content.list.rows_count, 20);
+  assert_int_equal(g_nrows, 2);
+  assert_int_equal(g_rows.first, 40);
+  assert_int_equal(g_rows.rows_count, 10);
+  assert_int_equal(g_rows.rows[0].id, 41);
+  assert_string_equal(g_rows.rows[9].title, "Station 49");
+  assert_string_equal(g_rows.rows[9].detail, "113 kbps");
+}
+
+/****************************************************************************
+ * Name: test_app_place
+ *
+ * Description:
+ *   Hidden: its place given (the view, the screen, the words); started
+ *   again with it, the search read again and its results shown.
+ ****************************************************************************/
+
+static void hide(void)
+{
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+}
+
+static void test_app_place(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, choose_search },
+    { 1400, type_kiwi },
+    { 2400, hide },
+    { 2600, NULL },
+  };
+
+  static const struct step_s again[] =
+  {
+    { 1500, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  directory(4);
+  answer_five(1);
+  answer_five(2);
+  answer_five(3);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_true(g_resumes >= 1);
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  memcpy(g_token.bytes, g_resume.token.bytes, g_resume.token.size);
+  g_token.size = g_resume.token.size;
+  netradio_app_init(g_app);
+  g_nshows = 0;
+  run(again, 1);
+
+  in = last_of(NETRADIO_SCR_SEARCH);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->views.view, NETRADIO_VIEW_SEARCH);
+  assert_non_null(strstr(g_server->request[1], "&name=Kiwi%20Jazz "));
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test_setup_teardown(test_app_popular, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_play, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_reasons, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_no_audio, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_remote, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_foreign, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_wifi, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_unreachable, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_search, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_favourites, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_favourites_kept, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_favourites_full, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_pages, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_place, setup, teardown),
+  };
+
+  return cmocka_run_group_tests_name("netradio_app", tests, NULL, NULL);
+}
