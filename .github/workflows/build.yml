@@ -98,8 +98,9 @@ jobs:
           UNIT: ${{ needs.unit.result }}
         run: test "$BUILD" = success && test "$UNIT" = success
 
-  # Each test is a program of its own, built with all of libpnut, and
-  # they run one at a time: about 20 minutes with wave 1's apps
+  # Each test is a program of its own, linked with the sources' objects,
+  # compiled once (#185); they run one at a time, which is now most of
+  # the job's time
 
   unit:
     name: unit
