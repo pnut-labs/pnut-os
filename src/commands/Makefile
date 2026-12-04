@@ -55,6 +55,14 @@ PROGNAME += contacts
 MAINSRC  += contacts.c
 endif
 
+# The Radio app's network and decoder measured, with its library
+
+ifneq ($(CONFIG_PNUT_APP_NETRADIO),)
+PROGNAME += radiobench
+MAINSRC  += radiobench.c
+CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/external/apps/netradio
+endif
+
 # Keys pressed and the screen read back, with the system UI (RFC 0027)
 
 ifneq ($(CONFIG_PNUT_UI),)

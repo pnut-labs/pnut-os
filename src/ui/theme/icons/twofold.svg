@@ -1,0 +1,5 @@
+<!-- Twofold's own, drawn in the canvas's manner (no board of its own
+     yet): a board's tiles, the top two merged into one -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <rect x="3" y="3" width="18" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>
+</svg>

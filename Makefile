@@ -45,6 +45,17 @@ NANOPB         := $(BUILD)/nanopb-$(NANOPB_VERSION)
 NANOPB_LINK    := $(APPS)/netutils/nanopb/nanopb
 GEN            := $(BUILD)/gen
 UIGEN          := $(BUILD)/ui
+
+# minimp3 (RFC 0032), the Radio app's MP3 decoder: one header, pinned to a
+# commit and checked (below), in a directory named for it.  NuttX's build
+# finds it through PNUT_MINIMP3 (src/apps/netradio), the unit tests
+# through MINIMP3.
+
+MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
+MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
+MINIMP3_FILE   := $(BUILD)/dl/minimp3-$(MINIMP3_COMMIT).h
+MINIMP3        := $(BUILD)/minimp3-$(MINIMP3_COMMIT)
+export PNUT_MINIMP3 := $(MINIMP3)
 PROTOS         := $(shell find proto tests/proto -name '*.proto' 2> /dev/null)
 
 # pnut-os's files in /etc, laid over the board's (RFC 0010): etc/, with
@@ -150,7 +161,13 @@ ifneq ($(shell grep -s '^CONFIG_PNUT_UI=y' configs/$(TARGET)/fragment.config),)
   TARGET_UI := $(UIGEN)/.stamp
 endif
 
-$(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) | external
+# A target with the Radio app's library needs minimp3
+
+ifneq ($(shell grep -s '^CONFIG_PNUT_APP_NETRADIO=y' configs/$(TARGET)/fragment.config),)
+  TARGET_MP3 := $(MINIMP3)/minimp3.h
+endif
+
+$(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) $(TARGET_MP3) | external
 	$(nanopb_link)
 	$(ROOT)/tools/stage-etc.sh $(ROOT) $(ETC) $(TARGET) $(PYTHON) $(GEN)
 	$(ROOT)/tools/stage-usr.sh $(ROOT) $(BUILD)/usr $(TARGET) $(PYTHON)
@@ -263,6 +280,31 @@ $(LVGL)/lvgl.h:
 	tar xzf $(LVGL_TARBALL) -C $(LVGL).tmp --strip-components=1
 	mv $(LVGL).tmp $(LVGL)
 
+# minimp3 (RFC 0032), pinned and checked as nanopb is: its header from
+# GitHub, or, when GitHub fails or its file fails the hash, jsDelivr's copy
+# of the same commit, checked against the same hash.  CC0: its licence is
+# in the header.
+
+MINIMP3_CURL := curl -fsSL --http1.1 --retry 5 --retry-all-errors \
+                --retry-delay 5 --retry-max-time 60 -o $(MINIMP3_FILE)
+
+.PHONY: minimp3
+minimp3: $(MINIMP3)/minimp3.h
+
+$(MINIMP3)/minimp3.h:
+	rm -rf $(MINIMP3) $(MINIMP3).tmp
+	mkdir -p $(BUILD)/dl $(MINIMP3).tmp
+	if echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c - > /dev/null 2>&1; then :; \
+	elif $(MINIMP3_CURL) https://raw.githubusercontent.com/lieff/minimp3/$(MINIMP3_COMMIT)/minimp3.h && \
+	   echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c -; then :; \
+	else \
+	  echo "minimp3: trying jsDelivr's copy" >&2; \
+	  $(MINIMP3_CURL) https://cdn.jsdelivr.net/gh/lieff/minimp3@$(MINIMP3_COMMIT)/minimp3.h && \
+	  echo "$(MINIMP3_SHA256)  $(MINIMP3_FILE)" | sha256sum -c -; \
+	fi
+	cp $(MINIMP3_FILE) $(MINIMP3).tmp/minimp3.h
+	mv $(MINIMP3).tmp $(MINIMP3)
+
 # The system UI's fonts and icons (RFC 0019), made in build/ui from
 # src/ui/theme, never committed.  UI_PYTHON has the packages of
 # tools/requirements.txt.  A font is name:file:size:characters.
@@ -298,6 +340,15 @@ ui-assets: $(UIGEN)/.stamp
 
 UI_FONTS  += mono_bold_58:IBMPlexMono-Bold:58:digits
 
+# The boot screen's picture (src/boot) is drawn by its test in the system
+# UI's fonts (tests/unit/test_ui_boot.c, tests/screens/boot.png), its
+# word in the largest bold one, the Sleep screen's clock's, whose set is
+# digits.  The word's font, with the text's letters, is made for the
+# tests alone, in build/ui/boot, which the device's build leaves out: the
+# device has the picture, never the font.
+
+UI_BOOT_FONTS := mono_bold_58_text:IBMPlexMono-Bold:58:text
+
 # The list of fonts and of the theme's files, rewritten only when it
 # changes: a font added or resized, an icon removed, makes them again
 
@@ -305,7 +356,7 @@ UI_FILES := $(sort $(wildcard $(UI_THEME)/fonts/*.ttf $(UI_THEME)/icons/*.svg))
 
 $(BUILD)/ui-inputs: force
 	@mkdir -p $(BUILD)
-	@printf '%s\n' $(UI_FONTS) $(UI_FILES) > $@.new
+	@printf '%s\n' $(UI_FONTS) $(UI_BOOT_FONTS) $(UI_FILES) > $@.new
 	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
@@ -316,6 +367,12 @@ $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
 	  set -- $$(echo $$f | tr : ' '); \
 	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
 	    g_ui_$$1 $$4 $(UIGEN)/$$1.c > /dev/null || exit 1; \
+	done
+	mkdir -p $(UIGEN)/boot
+	@for f in $(UI_BOOT_FONTS); do \
+	  set -- $$(echo $$f | tr : ' '); \
+	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
+	    g_ui_$$1 $$4 $(UIGEN)/boot/$$1.c > /dev/null || exit 1; \
 	done
 	$(UI_PYTHON) $(ROOT)/tools/mkicons.py $(UIGEN) $(UI_THEME)/icons/*.svg \
 	  > /dev/null
@@ -340,9 +397,9 @@ $(GEN)/.stamp: $(PROTOS) $(BUILD)/protos tools/protoc-gen-pnut tools/generate.sh
 # UI's with LVGL
 
 ifneq ($(TARGETTEST),y)
-test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp $(MINIMP3)/minimp3.h packs
 	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
-	  PACKS=$(PACKS)
+	  MINIMP3=$(MINIMP3) PACKS=$(PACKS)
 	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
 	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
 	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
@@ -369,6 +426,7 @@ I18N_DOMAINS := pnut-ui:src/ui \
 I18N_DOMAINS += pnut:src/lib/daynames.c
 I18N_DOMAINS += org.pnut.reminders:src/apps/reminders
 I18N_DOMAINS += org.pnut.calculator:src/apps/calculator
+I18N_DOMAINS += org.pnut.twofold:src/apps/twofold
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs
 
@@ -395,9 +453,9 @@ packs:
 # tests/screens that `make test` compares them with: after looking at them
 
 .PHONY: screens
-screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp packs
+screens: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp $(MINIMP3)/minimp3.h packs
 	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
-	  PACKS=$(PACKS) screens
+	  MINIMP3=$(MINIMP3) PACKS=$(PACKS) screens
 	$(PYTHON) tools/screens.py update $(BUILD)/unit/screens tests/screens
 
 # Style: NuttX's nxstyle on every C file of pnut-os, submodules apart

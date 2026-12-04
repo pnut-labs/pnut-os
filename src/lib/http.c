@@ -1,0 +1,1077 @@
+/****************************************************************************
+ * pnut-os/src/lib/http.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* A client of plain HTTP for worker threads (pnut/http.h): one blocking
+ * GET at a time, its body read as it comes.  The socket does not block;
+ * every wait polls it and the client's eventfd, which pnut_http_cancel()
+ * writes, with the wait's timeout.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <ctype.h>
+#include <errno.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+
+#include <pnut/http.h>
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* A chunk's size line, at most, with its extensions */
+
+#define HTTP_CHUNK_LINE  1024
+
+#ifndef MSG_NOSIGNAL
+#  define MSG_NOSIGNAL   0
+#endif
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* Where the body's reading is */
+
+enum http_state_e
+{
+  HTTP_IDLE = 0,                  /* No response */
+  HTTP_LENGTH,                    /* http->left bytes of a body */
+  HTTP_CLOSE,                     /* A body until the server closes */
+  HTTP_CHUNK_SIZE,                /* A chunk's size line next */
+  HTTP_CHUNK_DATA,                /* http->left bytes of a chunk */
+  HTTP_CHUNK_END,                 /* The line ending a chunk's bytes */
+  HTTP_TRAILER,                   /* The trailer's lines, to an empty one */
+  HTTP_DONE                       /* The body's end */
+};
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static void http_close(FAR struct pnut_http_s *http)
+{
+  if (http->fd >= 0)
+    {
+      close(http->fd);
+      http->fd = -1;
+    }
+
+  http->state = HTTP_IDLE;
+  http->pos = 0;
+  http->len = 0;
+}
+
+/* Wait for the socket, the cancel or the time to pass */
+
+static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
+{
+  struct pollfd fds[2];
+  int ret;
+
+  for (; ; )
+    {
+      if (http->cancelled)
+        {
+          return -ECANCELED;
+        }
+
+      fds[0].fd = http->fd;
+      fds[0].events = events;
+      fds[0].revents = 0;
+      fds[1].fd = http->wake;
+      fds[1].events = POLLIN;
+      fds[1].revents = 0;
+
+      ret = poll(fds, 2, ms);
+      if (ret < 0)
+        {
+          if (errno == EINTR)
+            {
+              continue;
+            }
+
+          return -errno;
+        }
+
+      if (http->cancelled || fds[1].revents != 0)
+        {
+          return -ECANCELED;
+        }
+
+      return ret == 0 ? -ETIMEDOUT : OK;
+    }
+}
+
+/* Receive what has come, up to len bytes: 0 when the server has closed */
+
+static ssize_t http_recv(FAR struct pnut_http_s *http, FAR void *buf,
+                         size_t len)
+{
+  ssize_t n;
+  int ret;
+
+  for (; ; )
+    {
+      ret = http_wait(http, POLLIN, http->read_ms);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      n = recv(http->fd, buf, len, 0);
+      if (n >= 0)
+        {
+          return n;
+        }
+
+      if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        {
+          return -errno;
+        }
+    }
+}
+
+static int http_send(FAR struct pnut_http_s *http, FAR const char *data,
+                     size_t len)
+{
+  ssize_t n;
+  int ret;
+
+  while (len > 0)
+    {
+      ret = http_wait(http, POLLOUT, http->read_ms);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      n = send(http->fd, data, len, MSG_NOSIGNAL);
+      if (n < 0)
+        {
+          if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+            {
+              continue;
+            }
+
+          return -errno;
+        }
+
+      data += n;
+      len -= n;
+    }
+
+  return OK;
+}
+
+/* Read a line into http->line, without its CR LF, cut short if longer
+ * (*cut), the rest of it read and dropped; more than max bytes in all is
+ * not HTTP
+ */
+
+static int http_line(FAR struct pnut_http_s *http, size_t max,
+                     FAR size_t *used, FAR bool *cut)
+{
+  size_t n = 0;
+  size_t total = 0;
+  ssize_t got;
+  char c;
+
+  *cut = false;
+  for (; ; )
+    {
+      if (http->pos >= http->len)
+        {
+          got = http_recv(http, http->buf, sizeof(http->buf));
+          if (got <= 0)
+            {
+              return got < 0 ? (int)got : -EIO;
+            }
+
+          http->pos = 0;
+          http->len = (uint16_t)got;
+        }
+
+      c = http->buf[http->pos++];
+      if (++total > max)
+        {
+          return -EPROTO;
+        }
+
+      if (c == '\n')
+        {
+          break;
+        }
+
+      if (n < sizeof(http->line) - 1)
+        {
+          http->line[n++] = c;
+        }
+      else if (c != '\r')
+        {
+          *cut = true;
+        }
+    }
+
+  if (n > 0 && http->line[n - 1] == '\r')
+    {
+      n--;
+    }
+
+  http->line[n] = '\0';
+  *used = total;
+  return OK;
+}
+
+/* Copy a header's value, cut short at a whole UTF-8 character, control
+ * characters as spaces
+ */
+
+static void http_copy(FAR char *dst, size_t size, FAR const char *src)
+{
+  size_t n = strlen(src);
+  size_t i;
+
+  if (n >= size)
+    {
+      n = size - 1;
+      while (n > 0 && ((uint8_t)src[n] & 0xc0) == 0x80)
+        {
+          n--;
+        }
+    }
+
+  for (i = 0; i < n; i++)
+    {
+      dst[i] = (uint8_t)src[i] < 0x20 || src[i] == 0x7f ? ' ' : src[i];
+    }
+
+  dst[n] = '\0';
+}
+
+static bool http_has_word(FAR const char *text, FAR const char *word)
+{
+  size_t n = strlen(word);
+
+  for (; *text != '\0'; text++)
+    {
+      if (strncasecmp(text, word, n) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/* The status line: "HTTP/1.x NNN ..." or "ICY NNN ..." */
+
+static int http_status(FAR struct pnut_http_s *http)
+{
+  FAR const char *p = http->line;
+
+  if (strncmp(p, "HTTP/1.", 7) == 0 && isdigit((uint8_t)p[7]))
+    {
+      p += 8;
+    }
+  else if (strncmp(p, "ICY", 3) == 0)
+    {
+      p += 3;
+      http->icy = true;
+    }
+  else
+    {
+      return -EPROTO;
+    }
+
+  if (*p != ' ')
+    {
+      return -EPROTO;
+    }
+
+  while (*p == ' ')
+    {
+      p++;
+    }
+
+  if (!isdigit((uint8_t)p[0]) || !isdigit((uint8_t)p[1]) ||
+      !isdigit((uint8_t)p[2]) || isdigit((uint8_t)p[3]) || p[0] == '0')
+    {
+      return -EPROTO;
+    }
+
+  http->status = (p[0] - '0') * 100 + (p[1] - '0') * 10 + (p[2] - '0');
+  return OK;
+}
+
+/* A header line: the fields kept; a Location cut short is too long */
+
+static void http_header(FAR struct pnut_http_s *http, bool cut,
+                        FAR bool *longloc)
+{
+  FAR char *name = http->line;
+  FAR char *value;
+  FAR char *end;
+  long long length;
+
+  value = strchr(name, ':');
+  if (value == NULL)
+    {
+      return;
+    }
+
+  *value++ = '\0';
+  while (*value == ' ' || *value == '\t')
+    {
+      value++;
+    }
+
+  end = value + strlen(value);
+  while (end > value && (*(end - 1) == ' ' || *(end - 1) == '\t'))
+    {
+      end--;
+      *end = '\0';
+    }
+
+  if (strcasecmp(name, "Content-Type") == 0)
+    {
+      http_copy(http->type, sizeof(http->type), value);
+    }
+  else if (strcasecmp(name, "Content-Length") == 0)
+    {
+      if (isdigit((uint8_t)*value))
+        {
+          errno = 0;
+          length = strtoll(value, &end, 10);
+          if (errno == 0 && *end == '\0' && length >= 0)
+            {
+              http->length = length;
+            }
+        }
+    }
+  else if (strcasecmp(name, "Transfer-Encoding") == 0)
+    {
+      http->chunked = http_has_word(value, "chunked");
+    }
+  else if (strcasecmp(name, "Location") == 0)
+    {
+      *longloc = cut || strlen(value) >= sizeof(http->location);
+      if (!*longloc)
+        {
+          strcpy(http->location, value);
+        }
+    }
+  else if (strcasecmp(name, "icy-br") == 0)
+    {
+      http->bitrate = atoi(value);
+      if (http->bitrate < 0 || http->bitrate > 100000)
+        {
+          http->bitrate = 0;
+        }
+    }
+  else if (strcasecmp(name, "icy-name") == 0)
+    {
+      http_copy(http->name, sizeof(http->name), value);
+    }
+}
+
+static bool http_redirect(int status)
+{
+  return status == 301 || status == 302 || status == 303 ||
+         status == 307 || status == 308;
+}
+
+/* The response's status and headers */
+
+static int http_response(FAR struct pnut_http_s *http)
+{
+  size_t budget = PNUT_HTTP_HEADERS;
+  size_t used;
+  bool longloc = false;
+  bool cut;
+  int ret;
+
+  ret = http_line(http, budget, &used, &cut);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  budget -= used;
+  ret = http_status(http);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  for (; ; )
+    {
+      ret = http_line(http, budget, &used, &cut);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      budget -= used;
+      if (http->line[0] == '\0')
+        {
+          break;
+        }
+
+      http_header(http, cut, &longloc);
+    }
+
+  if (http_redirect(http->status) && longloc)
+    {
+      return -ENAMETOOLONG;
+    }
+
+  return OK;
+}
+
+/* The host as the Host header and a URL name it: an IPv6 address in
+ * brackets, the port unless it is 80
+ */
+
+static void http_hostport(FAR const struct pnut_http_url_s *parts,
+                          FAR char *buf, size_t size)
+{
+  bool v6 = strchr(parts->host, ':') != NULL;
+
+  if (parts->port == 80)
+    {
+      snprintf(buf, size, v6 ? "[%s]" : "%s", parts->host);
+    }
+  else
+    {
+      snprintf(buf, size, v6 ? "[%s]:%u" : "%s:%u", parts->host,
+               parts->port);
+    }
+}
+
+static int http_request(FAR struct pnut_http_s *http,
+                        FAR const struct pnut_http_url_s *parts)
+{
+  static const char hex[] = "0123456789ABCDEF";
+  FAR const char *p;
+  size_t size = sizeof(http->buf);
+  size_t n;
+  uint8_t c;
+  int ret;
+
+  /* The path, from the URL to its fragment, bytes no URL may hold
+   * escaped: a space, a control character, past ASCII
+   */
+
+  n = 4;
+  memcpy(http->buf, "GET ", n);
+  if (parts->path[0] != '/')
+    {
+      http->buf[n++] = '/';
+    }
+
+  for (p = parts->path; *p != '\0' && *p != '#'; p++)
+    {
+      if (n + 3 >= size)
+        {
+          return -ENAMETOOLONG;
+        }
+
+      c = (uint8_t)*p;
+      if (c <= 0x20 || c >= 0x7f)
+        {
+          http->buf[n++] = '%';
+          http->buf[n++] = hex[c >> 4];
+          http->buf[n++] = hex[c & 0xf];
+        }
+      else
+        {
+          http->buf[n++] = (char)c;
+        }
+    }
+
+  http_hostport(parts, http->line, sizeof(http->line));
+  ret = snprintf(http->buf + n, size - n,
+                 " HTTP/1.1\r\nHost: %s\r\n%s%s%sAccept: */*\r\n"
+                 "Connection: close\r\n\r\n",
+                 http->line, http->agent != NULL ? "User-Agent: " : "",
+                 http->agent != NULL ? http->agent : "",
+                 http->agent != NULL ? "\r\n" : "");
+  if (ret < 0 || (size_t)ret >= size - n)
+    {
+      return -ENAMETOOLONG;
+    }
+
+  return http_send(http, http->buf, n + ret);
+}
+
+static int http_connect(FAR struct pnut_http_s *http,
+                        FAR const struct pnut_http_url_s *parts)
+{
+  FAR struct addrinfo *res;
+  FAR struct addrinfo *ai;
+  struct addrinfo hints;
+  socklen_t optlen;
+  char port[8];
+  int err = -ENXIO;
+  int soerr;
+  int fd;
+  int ret;
+
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  snprintf(port, sizeof(port), "%u", parts->port);
+
+  ret = getaddrinfo(parts->host, port, &hints, &res);
+  if (http->cancelled)
+    {
+      if (ret == 0)
+        {
+          freeaddrinfo(res);
+        }
+
+      return -ECANCELED;
+    }
+
+  if (ret != 0)
+    {
+      return -ENXIO;
+    }
+
+  for (ai = res; ai != NULL; ai = ai->ai_next)
+    {
+      fd = socket(ai->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                  0);
+      if (fd < 0)
+        {
+          err = -errno;
+          continue;
+        }
+
+      http->fd = fd;
+      if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
+        {
+          err = OK;
+          break;
+        }
+
+      if (errno != EINPROGRESS)
+        {
+          err = -errno;
+        }
+      else
+        {
+          err = http_wait(http, POLLOUT, http->connect_ms);
+          if (err == OK)
+            {
+              soerr = 0;
+              optlen = sizeof(soerr);
+              if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &optlen) < 0)
+                {
+                  soerr = errno;
+                }
+
+              if (soerr == 0)
+                {
+                  break;
+                }
+
+              err = -soerr;
+            }
+        }
+
+      http_close(http);
+      if (err == -ECANCELED)
+        {
+          break;
+        }
+    }
+
+  freeaddrinfo(res);
+  return err;
+}
+
+/* The URL a redirect's Location names, from the URL redirected, into
+ * http->url
+ */
+
+static int http_follow(FAR struct pnut_http_s *http,
+                       FAR const struct pnut_http_url_s *parts)
+{
+  FAR const char *loc = http->location;
+  FAR const char *path = parts->path;
+  char base[PNUT_HTTP_HOST_MAX + 8];
+  size_t dir;
+  int ret;
+
+  if (strncasecmp(loc, "https://", 8) == 0)
+    {
+      return -EPROTONOSUPPORT;
+    }
+
+  http_hostport(parts, base, sizeof(base));
+
+  if (strncmp(loc, "//", 2) == 0)
+    {
+      ret = snprintf(http->line, sizeof(http->line), "http:%s", loc);
+    }
+  else if (loc[strcspn(loc, ":/?#")] == ':')
+    {
+      /* A scheme of its own: http://, or one that is refused */
+
+      ret = snprintf(http->line, sizeof(http->line), "%s", loc);
+    }
+  else if (loc[0] == '/')
+    {
+      ret = snprintf(http->line, sizeof(http->line), "http://%s%s", base,
+                     loc);
+    }
+  else
+    {
+      /* Relative to the path's directory */
+
+      dir = strcspn(path, "?#");
+      while (dir > 0 && path[dir - 1] != '/')
+        {
+          dir--;
+        }
+
+      ret = snprintf(http->line, sizeof(http->line), "http://%s%s%.*s%s",
+                     base, dir == 0 ? "/" : "", (int)dir, path, loc);
+    }
+
+  if (ret < 0 || (size_t)ret >= sizeof(http->url))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  strcpy(http->url, http->line);
+  return OK;
+}
+
+/* Copy out what the read-ahead holds, or receive into buf */
+
+static ssize_t http_body(FAR struct pnut_http_s *http, FAR void *buf,
+                         size_t len)
+{
+  size_t n;
+
+  if (http->pos < http->len)
+    {
+      n = http->len - http->pos;
+      if (n > len)
+        {
+          n = len;
+        }
+
+      memcpy(buf, http->buf + http->pos, n);
+      http->pos += n;
+      return n;
+    }
+
+  return http_recv(http, buf, len);
+}
+
+/* A chunk's size line: hexadecimal, extensions after a ';' */
+
+static int http_chunk_size(FAR struct pnut_http_s *http)
+{
+  FAR const char *p = http->line;
+  int64_t size = 0;
+  int digit;
+
+  while (*p == ' ' || *p == '\t')
+    {
+      p++;
+    }
+
+  if (!isxdigit((uint8_t)*p))
+    {
+      return -EPROTO;
+    }
+
+  for (; isxdigit((uint8_t)*p); p++)
+    {
+      digit = isdigit((uint8_t)*p) ? *p - '0' :
+                                     tolower((uint8_t)*p) - 'a' + 10;
+      if (size > (INT64_MAX >> 4))
+        {
+          return -EPROTO;
+        }
+
+      size = (size << 4) | digit;
+    }
+
+  if (*p != '\0' && *p != ';' && *p != ' ' && *p != '\t')
+    {
+      return -EPROTO;
+    }
+
+  http->left = size;
+  http->state = size == 0 ? HTTP_TRAILER : HTTP_CHUNK_DATA;
+  return OK;
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int pnut_http_init(FAR struct pnut_http_s *http, FAR const char *agent,
+                   int connect_ms, int read_ms)
+{
+  memset(http, 0, sizeof(*http));
+  http->agent = agent;
+  http->connect_ms = connect_ms;
+  http->read_ms = read_ms;
+  http->fd = -1;
+  http->length = -1;
+
+  http->wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (http->wake < 0)
+    {
+      return -errno;
+    }
+
+  return OK;
+}
+
+void pnut_http_deinit(FAR struct pnut_http_s *http)
+{
+  http_close(http);
+  if (http->wake >= 0)
+    {
+      close(http->wake);
+      http->wake = -1;
+    }
+}
+
+void pnut_http_cancel(FAR struct pnut_http_s *http)
+{
+  uint64_t one = 1;
+  ssize_t n;
+
+  http->cancelled = true;
+  n = write(http->wake, &one, sizeof(one));
+  (void)n;
+}
+
+int pnut_http_parse_url(FAR const char *url,
+                        FAR struct pnut_http_url_s *parts)
+{
+  FAR const char *host;
+  FAR const char *p;
+  FAR char *end;
+  unsigned long port;
+  size_t n;
+  size_t i;
+
+  if (strncasecmp(url, "https://", 8) == 0)
+    {
+      return -EPROTONOSUPPORT;
+    }
+
+  if (strncasecmp(url, "http://", 7) != 0)
+    {
+      return -EINVAL;
+    }
+
+  if (strlen(url) >= PNUT_HTTP_URL_MAX)
+    {
+      return -ENAMETOOLONG;
+    }
+
+  p = url + 7;
+  if (*p == '[')
+    {
+      host = p + 1;
+      p = strchr(host, ']');
+      if (p == NULL)
+        {
+          return -EINVAL;
+        }
+
+      n = p - host;
+      p++;
+    }
+  else
+    {
+      host = p;
+      n = strcspn(p, ":/?#");
+      p += n;
+    }
+
+  if (n == 0)
+    {
+      return -EINVAL;
+    }
+
+  if (n >= sizeof(parts->host))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  /* No user in the URL, no space nor control character in the name */
+
+  for (i = 0; i < n; i++)
+    {
+      if ((uint8_t)host[i] <= 0x20 || host[i] == 0x7f || host[i] == '@' ||
+          host[i] == '[' || host[i] == ']')
+        {
+          return -EINVAL;
+        }
+    }
+
+  memcpy(parts->host, host, n);
+  parts->host[n] = '\0';
+  parts->port = 80;
+
+  if (*p == ':')
+    {
+      p++;
+      if (!isdigit((uint8_t)*p))
+        {
+          return -EINVAL;
+        }
+
+      port = strtoul(p, &end, 10);
+      if (port == 0 || port > 65535)
+        {
+          return -EINVAL;
+        }
+
+      parts->port = (uint16_t)port;
+      p = end;
+    }
+
+  if (*p != '\0' && *p != '/' && *p != '?' && *p != '#')
+    {
+      return -EINVAL;
+    }
+
+  parts->path = p;
+  return OK;
+}
+
+int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
+{
+  struct pnut_http_url_s parts;
+  int ret;
+
+  http_close(http);
+  http->status = 0;
+  http->icy = false;
+  http->chunked = false;
+  http->length = -1;
+  http->bitrate = 0;
+  http->redirects = 0;
+  http->type[0] = '\0';
+  http->name[0] = '\0';
+
+  if (http->cancelled)
+    {
+      return -ECANCELED;
+    }
+
+  if (strlen(url) >= sizeof(http->url))
+    {
+      return -ENAMETOOLONG;
+    }
+
+  memmove(http->url, url, strlen(url) + 1);
+
+  for (; ; )
+    {
+      ret = pnut_http_parse_url(http->url, &parts);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      ret = http_connect(http, &parts);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      http->location[0] = '\0';
+      ret = http_request(http, &parts);
+      if (ret == OK)
+        {
+          ret = http_response(http);
+        }
+
+      if (ret < 0)
+        {
+          http_close(http);
+          return ret;
+        }
+
+      if (!http_redirect(http->status) || http->location[0] == '\0')
+        {
+          break;
+        }
+
+      /* Followed afresh: this response's fields are not the next one's */
+
+      http_close(http);
+      if (http->redirects == PNUT_HTTP_REDIRECTS)
+        {
+          return -ELOOP;
+        }
+
+      ret = http_follow(http, &parts);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
+      http->redirects++;
+      http->status = 0;
+      http->icy = false;
+      http->chunked = false;
+      http->length = -1;
+      http->bitrate = 0;
+      http->type[0] = '\0';
+      http->name[0] = '\0';
+    }
+
+  if (http->status < 200 || http->status == 204 || http->status == 304)
+    {
+      http->state = HTTP_DONE;
+    }
+  else if (http->chunked)
+    {
+      http->state = HTTP_CHUNK_SIZE;
+    }
+  else if (http->length >= 0)
+    {
+      http->left = http->length;
+      http->state = http->length > 0 ? HTTP_LENGTH : HTTP_DONE;
+    }
+  else
+    {
+      http->state = HTTP_CLOSE;
+    }
+
+  return OK;
+}
+
+ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
+                       size_t len)
+{
+  size_t used;
+  ssize_t n;
+  bool cut;
+  int ret;
+
+  if (http->cancelled)
+    {
+      return -ECANCELED;
+    }
+
+  for (; ; )
+    {
+      switch (http->state)
+        {
+          case HTTP_IDLE:
+            return -ENOTCONN;
+
+          case HTTP_DONE:
+            return 0;
+
+          case HTTP_CLOSE:
+            n = http_body(http, buf, len);
+            if (n == 0 && len > 0)
+              {
+                http->state = HTTP_DONE;
+              }
+
+            return n;
+
+          case HTTP_LENGTH:
+          case HTTP_CHUNK_DATA:
+            if (len == 0)
+              {
+                return 0;
+              }
+
+            n = http_body(http, buf, (int64_t)len < http->left ?
+                                     len : (size_t)http->left);
+            if (n <= 0)
+              {
+                return n < 0 ? n : -EIO;
+              }
+
+            http->left -= n;
+            if (http->left == 0)
+              {
+                http->state = http->state == HTTP_LENGTH ? HTTP_DONE :
+                                                           HTTP_CHUNK_END;
+              }
+
+            return n;
+
+          case HTTP_CHUNK_SIZE:
+            ret = http_line(http, HTTP_CHUNK_LINE, &used, &cut);
+            if (ret == OK)
+              {
+                ret = http_chunk_size(http);
+              }
+
+            if (ret < 0)
+              {
+                return ret;
+              }
+
+            break;
+
+          case HTTP_CHUNK_END:
+            ret = http_line(http, HTTP_CHUNK_LINE, &used, &cut);
+            if (ret < 0)
+              {
+                return ret;
+              }
+
+            if (http->line[0] != '\0')
+              {
+                return -EPROTO;
+              }
+
+            http->state = HTTP_CHUNK_SIZE;
+            break;
+
+          case HTTP_TRAILER:
+            ret = http_line(http, PNUT_HTTP_HEADERS, &used, &cut);
+            if (ret < 0)
+              {
+                return ret;
+              }
+
+            if (http->line[0] == '\0')
+              {
+                http->state = HTTP_DONE;
+              }
+
+            break;
+
+          default:
+            return -EINVAL;
+        }
+    }
+}

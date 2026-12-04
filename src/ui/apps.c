@@ -34,6 +34,7 @@
 #define UI_ID_FILES     "org.pnut.files"
 #define UI_ID_REMINDERS "org.pnut.reminders"
 #define UI_ID_CALCULATOR  "org.pnut.calculator"
+#define UI_ID_TWOFOLD   "org.pnut.twofold"
 
 /****************************************************************************
  * Private Data
@@ -50,7 +51,7 @@ static const struct ui_app_s g_tools[] =
 static const struct ui_app_s g_games[] =
 {
   { N_("Chess"),      UI_ICON_CHESS,      NULL, false },
-  { N_("2048"),       UI_ICON_GAME_2048,  NULL, false },
+  { N_("Twofold"),    UI_ICON_TWOFOLD,    NULL, false, UI_ID_TWOFOLD },
 };
 
 /****************************************************************************

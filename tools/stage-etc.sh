@@ -10,8 +10,9 @@
 # pnut-os's files for the image's /etc (RFC 0010), staged for NuttX's
 # ETC_OVERLAY: etc/; the target's description, compiled from
 # configs/<target>/board.toml into pnut/board.pb (RFC 0024), which every
-# target has; and its settings' defaults, compiled from
-# configs/<target>/defaults.toml into pnut/defaults.pb (RFC 0025).
+# target has; its settings' defaults, compiled from
+# configs/<target>/defaults.toml into pnut/defaults.pb (RFC 0025); and
+# the boot screen's picture, pnut/boot.pbm (src/boot).
 #
 #   tools/stage-etc.sh <root> <out> <target> <python> <gen>
 #
@@ -56,6 +57,14 @@ if [ -f "$defaults" ]; then
     "$python" "$root/tools/settings-defaults" "$gen/descriptors.pb" \
     "$defaults" "$new/pnut/defaults.pb"
 fi
+
+# The boot screen's picture: the one its test draws in the system UI's
+# fonts and keeps, tests/screens/boot.png, made the PBM the boot program
+# reads.  Made here at each build, so that the device shows what the
+# screens' check holds to the fonts, never a copy of its own.
+
+"$python" "$root/tools/screens.py" pbm "$root/tests/screens/boot.png" \
+  "$new/pnut/boot.pbm"
 
 # The built-in apps' manifests (RFC 0037), until Packages: each app's
 # manifest.toml, encoded into /etc/apps/<id>.manifest

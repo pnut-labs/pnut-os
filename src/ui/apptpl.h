@@ -325,6 +325,35 @@ struct tpl_month_s
   uint8_t weeks;
 };
 
+/* The Grid's (UiGrid): its size, each cell's style as drawn (0xff: none
+ * yet); a move told (MOVE) and not answered, and the last one made
+ * meanwhile (its direction, 0: none); a cell's side and the gap between
+ * cells, the board's place in the area (px); where a touch was pressed;
+ * its parts
+ */
+
+#define TPL_GRID_SIDE     8
+#define TPL_GRID_CELLS    (TPL_GRID_SIDE * TPL_GRID_SIDE)
+
+struct tpl_grid_s
+{
+  uint8_t rows;
+  uint8_t columns;
+  uint8_t styles[TPL_GRID_CELLS];
+  bool asked;
+  uint8_t pending;
+  bool pressed;
+  int16_t side;
+  int16_t gap;
+  int16_t x;
+  int16_t y;
+  lv_point_t press;
+  FAR lv_obj_t *area;
+  FAR lv_obj_t *status;
+  FAR lv_obj_t *board;
+  FAR lv_obj_t *cells[TPL_GRID_CELLS];
+};
+
 /* What a key or a tap did to a Date sheet */
 
 #define TPL_DATE_OTHER   0        /* Not its own: Cancel, Back from days */
@@ -423,6 +452,7 @@ struct app_scr_s
       struct tpl_editor_s editor;
       struct tpl_readout_s readout;
       struct tpl_month_s month;
+      struct tpl_grid_s grid;
     } t;
 };
 
@@ -462,6 +492,7 @@ extern const struct app_tpl_s g_tpl_choice;
 extern const struct app_tpl_s g_tpl_editor;
 extern const struct app_tpl_s g_tpl_readout;
 extern const struct app_tpl_s g_tpl_month;
+extern const struct app_tpl_s g_tpl_grid;
 
 /****************************************************************************
  * Public Function Prototypes

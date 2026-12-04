@@ -1,0 +1,11 @@
+############################################################################
+# pnut-os/src/apps/netradio/Make.defs
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+ifneq ($(CONFIG_PNUT_APP_NETRADIO),)
+CONFIGURED_APPS += $(APPDIR)/external/apps/netradio
+endif

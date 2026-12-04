@@ -1,0 +1,11 @@
+# The Twofold app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.twofold.manifest
+
+id = "org.pnut.twofold"
+icon = "twofold"
+name = "Twofold"
+templates = [
+  "ui_template_grid",
+  "ui_template_confirm",
+  "ui_template_choice",
+]

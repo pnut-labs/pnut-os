@@ -1,0 +1,33 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_BOOT
+	bool "The boot screen"
+	default n
+	depends on PNUT_LIB && VIDEO_FB
+	---help---
+		The boot program, pnut_boot: NxInit runs it before anything
+		else (etc/init.d/pnut.rc), and waits for it.  It puts the
+		picture /etc/pnut/boot.pbm on the screen, /dev/fb0, a full
+		refresh, and exits: on a panel whose driver refreshes from a
+		thread of its own (the UC8253's, LCD_UC8253_ASYNC), as soon as
+		the frame is written.  No picture, or no screen: it logs why,
+		and the boot goes on.  The picture is the one its test draws
+		in the system UI's fonts (tests/screens/boot.png), made into a
+		PBM as /etc is staged.
+
+if PNUT_BOOT
+
+config PNUT_BOOT_STACKSIZE
+	int "The program's stack, in bytes"
+	default 4096
+	---help---
+		It may log, through the system log, for which 2048 bytes are
+		short on Xtensa's windowed ABI (as the UC8253 driver's thread
+		found).  Taken for the moment the program runs.
+
+endif

@@ -38,7 +38,7 @@
 
 /* The catalogue level served, and what Welcome tells of lists */
 
-#define HOST_LEVEL      4
+#define HOST_LEVEL      5
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
 
