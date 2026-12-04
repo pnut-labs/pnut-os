@@ -6,7 +6,9 @@
 // Sounds play mixed together, each with a use that sets its volume and how
 // it meets the others: alarm and ring mute the lower uses while they play,
 // a notification ducks them, the interface's sounds and media mix as they
-// are.  So far: built-in sounds, by name.
+// are.  So far: built-in sounds, by name, and a stream from the network
+// (an http:// URL of MP3), which Audio fetches, decodes and mixes itself,
+// so that it plays whatever the owner opens.
 
 syntax = "proto3";
 
@@ -29,6 +31,14 @@ service Audio {
   rpc Stop (AudioStopRequest) returns (AudioReply) {
     option (pnut.method) = 2;
   }
+
+  // A stream of MP3 from an http:// URL, with its use: answered with a
+  // handle at once, before it connects; the audio topic says how it goes.
+  // One stream at a time: a new one replaces the one playing.  Stopped by
+  // its handle, as a sound
+  rpc PlayStream (AudioStreamRequest) returns (AudioPlayReply) {
+    option (pnut.method) = 3;
+  }
 }
 
 message AudioError {
@@ -38,6 +48,7 @@ message AudioError {
     NO_SOUND = 2;                 // No built-in sound of that name
     FULL = 3;                     // As many sounds play as can
     NOT_PLAYING = 4;              // Stop: no sound of that handle
+    BAD_URL = 5;                  // PlayStream: not http://, or too long
   }
 }
 
@@ -60,6 +71,30 @@ message AudioPlayReply {
   uint32 handle = 1;
 }
 
+message AudioStreamRequest {
+  string url = 1 [(nanopb).max_size = 256];
+  AudioUse use = 2;
+}
+
+// How the stream goes
+enum AudioStreamState {
+  AUDIO_STREAM_NONE = 0;          // None, or stopped
+  AUDIO_STREAM_CONNECTING = 1;    // Asked, not yet heard
+  AUDIO_STREAM_PLAYING = 2;
+  AUDIO_STREAM_BUFFERING = 3;     // Silent, waiting for the network
+  AUDIO_STREAM_FAILED = 4;        // Ended: its reason says why
+}
+
+enum AudioStreamReason {
+  AUDIO_STREAM_REASON_NONE = 0;
+  AUDIO_STREAM_REASON_NO_NETWORK = 1;  // No name, no connection, no answer
+  AUDIO_STREAM_REASON_HTTP = 2;        // An answer other than 200: its status
+  AUDIO_STREAM_REASON_NOT_MP3 = 3;     // What came is not MP3
+  AUDIO_STREAM_REASON_HTTPS = 4;       // https://, or a redirect to it: not yet
+  AUDIO_STREAM_REASON_ENDED = 5;       // The server ended it
+  AUDIO_STREAM_REASON_NO_SPEAKER = 6;
+}
+
 message AudioStopRequest {
   uint32 handle = 1;
 }
@@ -73,6 +108,14 @@ message AudioInfo {
   option (pnut.topic) = "audio";
 
   uint32 uses = 1;
+
+  // The stream: its handle (0: none), how it goes, the HTTP status with
+  // the reason HTTP, and its bitrate as decoded (kbps)
+  uint32 stream = 2;
+  AudioStreamState stream_state = 3;
+  AudioStreamReason stream_reason = 4;
+  uint32 stream_http = 5;
+  uint32 stream_kbps = 6;
 }
 
 message AudioSettings {
