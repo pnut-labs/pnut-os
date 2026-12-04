@@ -116,6 +116,11 @@ message AudioInfo {
   AudioStreamReason stream_reason = 4;
   uint32 stream_http = 5;
   uint32 stream_kbps = 6;
+
+  // How much of it waits to be played (ms, to a tenth of a second), and
+  // the times it ran dry while playing; told once a second at most
+  uint32 stream_buffered_ms = 7;
+  uint32 stream_underruns = 8;
 }
 
 message AudioSettings {
