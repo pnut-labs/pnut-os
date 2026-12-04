@@ -80,6 +80,7 @@ SRCS    += $(NETWORK)/network.c $(NETWORK)/wifi.c
 
 SRCS    += $(MEDIA)/haptics.c $(MEDIA)/audio.c $(MEDIA)/mixer.c
 SRCS    += $(MEDIA)/wav.c
+SRCS    += $(MEDIA)/stream.c
 
 # The radios program's Radio; its LoRa radio is NuttX's SX126x driver:
 # the tests give a fake
@@ -199,6 +200,11 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
 
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
+
+# Audio's stream: the same server, serving MP3
+
+$(BUILD)/test_stream: fake_server.c fake_server.h
+$(BUILD)/test_stream: TEST_SRCS := fake_server.c
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
