@@ -19,6 +19,7 @@
 
 #include <pnut/language.h>
 #include <pnut/module.h>
+#include <pnut/timer.h>
 
 #include "pnut/ui.pnut.h"
 
@@ -39,9 +40,18 @@
 #define FOLDAPP_ID        "org.pnut.twofold"
 #define FOLDAPP_UI        "ui"
 
-/* The game in play, kept in the app's data, written on every change */
+/* The game in play, kept in the app's data */
 
 #define FOLDAPP_PATH      "/var/lib/apps/org.pnut.twofold/data/game"
+
+/* A change written this long after it (ms), with those made meanwhile,
+ * and at once when the app goes: writing the game took a quarter to half
+ * a second on the T-Deck Max (measured), its loop held meanwhile, and a
+ * flash write holds the whole phone while it lasts; so a burst of moves
+ * is written once
+ */
+
+#define FOLDAPP_KEEP_DELAY 2000
 
 /* Its strings, English, translated in its own domain, its id (RFC 0037):
  * _() a text, NG_() a plural.  Without gettext (the tests), the English.
@@ -89,9 +99,10 @@ enum foldapp_ask_e
 };
 
 /* The app: its connection, the game, its file and its random numbers (the
- * tests' own), what the sheet asks, the size chosen for a new game asked
- * about, the primary action (Undo) as last shown; the requests it makes
- * (large, so in this state, which main() takes from the heap)
+ * tests' own), the write due and its delay (the tests' own too), what the
+ * sheet asks, the size chosen for a new game asked about, the primary
+ * action (Undo) as last shown; the requests it makes (large, so in this
+ * state, which main() takes from the heap)
  */
 
 struct foldapp_s
@@ -108,6 +119,9 @@ struct foldapp_s
   FAR const char *path;
   fold_random_t random;
   FAR void *random_arg;
+  FAR struct pnut_timer_s *keep;  /* The write due, or NULL */
+  uint32_t keep_delay;            /* FOLDAPP_KEEP_DELAY */
+  bool changed;                   /* Since the game was written */
   uint8_t ask;                    /* enum foldapp_ask_e */
   uint8_t size;                   /* FOLDAPP_ASK_RESIZE's */
   bool undo_on;

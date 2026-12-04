@@ -58,6 +58,7 @@ static char g_dir[] = "/tmp/pnut-foldapp-XXXXXX";
 static char g_path[64];
 static FAR struct pnut_loop_s *g_loop;
 static struct foldapp_s *g_app;
+static uint32_t g_keep_delay;     /* The app's, short but for one test */
 static int g_calls;               /* The random source's */
 static bool g_kept_undo;          /* keep(): a move to undo, its first
                                    * square empty before it */
@@ -238,6 +239,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   foldapp_init(g_app);
   g_app->path   = g_path;
   g_app->random = first_one;
+  g_app->keep_delay = g_keep_delay;
   assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
   for (i = 0; i < nsteps; i++)
     {
@@ -360,6 +362,7 @@ static int setup(void **state)
   snprintf(g_path, sizeof(g_path), "%s/data/game", g_dir);
   g_app = calloc(1, sizeof(*g_app));
   assert_non_null(g_app);
+  g_keep_delay = 20;              /* Written before the steps look */
   g_calls = 0;
   g_kept_undo = false;
   g_streaming = false;
@@ -981,6 +984,75 @@ static void test_foldapp_shown(void **state)
 }
 
 /****************************************************************************
+ * Name: test_foldapp_kept_late
+ *
+ * Description:
+ *   A change is written keep_delay after it, with the changes made
+ *   meanwhile: two moves, nothing in the file until the delay since the
+ *   first has passed, then the game after both.  A third move, and the
+ *   loop stops before its write is due: the game written as the app
+ *   stops, though it never left.
+ ****************************************************************************/
+
+static void late_first(void)
+{
+  move(PNUT_UI_INPUT_DIRECTION_RIGHT);
+}
+
+static void late_second(void)
+{
+  struct fold_s game;
+
+  assert_int_equal(kept(&game), -1);
+  move(PNUT_UI_INPUT_DIRECTION_LEFT);
+}
+
+static void late_none_yet(void)
+{
+  struct fold_s game;
+
+  assert_int_equal(kept(&game), -1);
+}
+
+static void late_written(void)
+{
+  struct fold_s game;
+
+  assert_int_equal(kept(&game), 0);
+  assert_int_equal(game.moves, 2);
+  move(PNUT_UI_INPUT_DIRECTION_RIGHT);
+}
+
+static void late_third_not_yet(void)
+{
+  struct fold_s game;
+
+  assert_int_equal(kept(&game), 0);
+  assert_int_equal(game.moves, 2);
+}
+
+static void test_foldapp_kept_late(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, late_first },          /* Its write due at 600 */
+    { 300, late_second },
+    { 500, late_none_yet },
+    { 700, late_written },        /* The third's due at 1100 */
+    { 800, late_third_not_yet },
+    { 900, NULL },
+  };
+
+  struct fold_s game;
+
+  g_keep_delay = 400;
+  run(steps, 6);
+  assert_int_equal(g_leaves, 0);
+  assert_int_equal(kept(&game), 0);
+  assert_int_equal(game.moves, 3);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -999,6 +1071,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_foldapp_new, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_size, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_shown, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_foldapp_kept_late, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("foldapp", tests, NULL, NULL);

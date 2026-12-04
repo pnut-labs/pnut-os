@@ -10,8 +10,10 @@
  * its game (fold.c) on one screen, a Grid: the board's tiles by level,
  * bold, 6 and up inverted, the score and the best under the header.  Each
  * move the system UI sends is played and answered with the board at once
- * (now: one partial refresh), then the game is written to its file, so
- * that it is there after the app is left or the phone restarts.  Undo is
+ * (now: one partial refresh), and the game is kept: written to its file
+ * two seconds after the change, with those made meanwhile, and at once
+ * when the app goes, so that it is there after the app is left or the
+ * phone restarts.  Undo is
  * the primary action, U and Options › Undo too; Options › New game asks
  * first while a game is under way; Options › Board size, 4 x 4 or 5 x 5,
  * a new game.  No moves left: a sheet says so, New game; Cancel leaves the
@@ -129,6 +131,62 @@ static void foldapp_done(FAR struct pnut_ui_client_s *client, int status,
     }
 }
 
+/* The game written to its file now if it changed since, the write due
+ * then cancelled; a failure logged
+ */
+
+static void foldapp_write(FAR struct foldapp_s *d)
+{
+  int ret;
+
+  if (d->keep != NULL)
+    {
+      pnut_timer_cancel(d->module.loop, d->keep);
+      d->keep = NULL;
+    }
+
+  if (!d->changed)
+    {
+      return;
+    }
+
+  d->changed = false;
+  ret = foldapp_save(d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "game not saved: %d", ret);
+    }
+}
+
+static void foldapp_keep_due(FAR struct pnut_loop_s *loop,
+                             FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct foldapp_s *d = arg;
+
+  d->keep = NULL;                 /* It ran once: its handle is gone */
+  foldapp_write(d);
+}
+
+/* The game changed: written keep_delay after, with the changes made
+ * meanwhile (FOLDAPP_KEEP_DELAY says why); at once without a timer
+ */
+
+static void foldapp_keep(FAR struct foldapp_s *d)
+{
+  d->changed = true;
+  if (d->keep != NULL)
+    {
+      return;                     /* Due already */
+    }
+
+  if (pnut_timer_start(d->module.loop, d->keep_delay, 0, foldapp_keep_due,
+                       d, &d->keep) < 0)
+    {
+      d->keep = NULL;
+      foldapp_write(d);
+    }
+}
+
 /* Leave: the app is done; its loop stops once the system UI answers */
 
 static void foldapp_left(FAR struct pnut_ui_client_s *client, int status,
@@ -149,23 +207,12 @@ static void foldapp_leave(FAR struct foldapp_s *d)
       return;
     }
 
+  foldapp_write(d);               /* Kept before it goes */
   d->leaving = true;
   memset(&in, 0, sizeof(in));
   if (pnut_ui_leave(&d->ui, &in, FOLDAPP_TIMEOUT, foldapp_left, d) < 0)
     {
       pnut_loop_stop(d->module.loop, d->ret);
-    }
-}
-
-/* The game written to its file, a failure logged */
-
-static void foldapp_keep(FAR struct foldapp_s *d)
-{
-  int ret = foldapp_save(d);
-
-  if (ret < 0)
-    {
-      pnut_log(&d->module, PNUT_LOG_WARNING, "game not saved: %d", ret);
     }
 }
 
@@ -486,7 +533,7 @@ static void foldapp_event(FAR struct pnut_ui_client_s *client, int status,
 
       case PNUT_UI_EVENT_STOP_TAG:
 
-        /* Kept already, after every change: it leaves */
+        /* It leaves, the game written first */
 
         foldapp_leave(d);
         break;
@@ -558,6 +605,7 @@ static void foldapp_stop(FAR struct pnut_module_s *module,
 {
   FAR struct foldapp_s *d = (FAR struct foldapp_s *)module;
 
+  foldapp_write(d);               /* However it ends: the game kept */
   pnut_ui_disconnect(&d->ui);
 }
 
@@ -765,4 +813,5 @@ void foldapp_init(FAR struct foldapp_s *d)
   d->module.stop  = foldapp_stop;
   d->path         = FOLDAPP_PATH;
   d->random       = foldapp_random;
+  d->keep_delay   = FOLDAPP_KEEP_DELAY;
 }
