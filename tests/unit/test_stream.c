@@ -10,7 +10,8 @@
  * serving silent MP3 frames built here (as test_mp3's): the states it
  * goes through, redirects, an HTTP status, https refused, what is not
  * MP3, the server ending it, running dry and back, cancelled while it
- * connects and while it reads.  The test is the mixer: it reads the
+ * connects and while it reads, bitrates low and high, and a server's
+ * icy-br too low.  The test is the mixer: it reads the
  * stream's ring as the output's thread would, no faster than the stream
  * is decoded but where it means to run it dry.  The samples are silent:
  * their values, the resampling and the volumes are test_mixer's.
@@ -50,6 +51,15 @@
 
 #define FRAME_BYTES    417
 #define FRAMES_1S      38          /* About a second of them */
+
+/* Likewise at 32 kbps (104 bytes) and at 320 (1044): the third byte of
+ * their headers
+ */
+
+#define LOW_BYTES      104
+#define LOW_HEAD       0x10
+#define HIGH_BYTES     1044
+#define HIGH_HEAD      0xe0
 
 #define AGENT          "pnut-os/0.1"
 #define TIMEOUT_MS     500         /* The stream's, short for the tests */
@@ -94,6 +104,7 @@ struct st_s
  ****************************************************************************/
 
 static uint8_t g_frame[FRAME_BYTES];
+static uint8_t g_rate[HIGH_BYTES];
 static uint8_t g_junk[1024];
 
 /****************************************************************************
@@ -152,6 +163,16 @@ static void st_notify(FAR void *arg)
     }
 
   pthread_mutex_unlock(&t->lock);
+}
+
+/* A silent frame at another bitrate, into g_rate */
+
+static void make_rate(uint8_t head2)
+{
+  memset(g_rate, 0, sizeof(g_rate));
+  g_rate[0] = 0xff;
+  g_rate[1] = 0xfb;
+  g_rate[2] = head2;
 }
 
 static FAR struct st_s *st_new(void)
@@ -710,6 +731,88 @@ static void test_stream_cancel(void **state)
 }
 
 /****************************************************************************
+ * Name: test_stream_rates
+ *
+ * Description:
+ *   At 32 kbps, where 4 s fit whole in the decoder's 16 KB, and at 320,
+ *   where the 64 KB before it fill first: ten seconds played, no
+ *   underrun, the server sending as fast as it is read.
+ *
+ ****************************************************************************/
+
+static void st_rate(uint8_t head2, size_t bytes, uint32_t kbps)
+{
+  FAR struct fake_server_s *srv = fake_server_new(1);
+  FAR struct st_s *t = st_new();
+  struct stream_status_s st;
+
+  make_rate(head2);
+  fake_server_reply(srv, 0, OK_HEAD);
+  fake_server_body(srv, 0, g_rate, bytes, 20 * FRAMES_1S, 0);
+  srv->stall[0] = true;
+  fake_server_go(srv);
+
+  st_start(t, "/rate");
+  st_wait(t, PLAYING);
+  st_status(t, &st);
+  assert_int_equal(st.kbps, kbps);
+  st_play(t, 10 * MIXER_RATE, false);
+  st_status(t, &st);
+  assert_int_equal(st.state, PLAYING);
+  assert_int_equal(st.underruns, 0);
+  st_end(t);
+  st_states(t, 2, CONNECTING, PLAYING);
+  fake_server_end(srv);
+  free(t);
+}
+
+static void test_stream_rates(void **state)
+{
+  st_rate(LOW_HEAD, LOW_BYTES, 32);
+  st_rate(HIGH_HEAD, HIGH_BYTES, 320);
+}
+
+/****************************************************************************
+ * Name: test_stream_icy_low
+ *
+ * Description:
+ *   A server saying 8 kbps, or 1, of a stream at 128: its 4 s, until a
+ *   frame says otherwise, fit in the decoder, which decodes only with
+ *   more: it plays all the same, a second with no underrun.
+ *
+ ****************************************************************************/
+
+static void st_icy(FAR const char *br)
+{
+  FAR struct fake_server_s *srv = fake_server_new(1);
+  FAR struct st_s *t = st_new();
+  struct stream_status_s st;
+
+  fake_server_reply(srv, 0, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg"
+                    "\r\nicy-br: %s\r\n\r\n", br);
+  fake_server_body(srv, 0, g_frame, FRAME_BYTES, 10 * FRAMES_1S, 0);
+  srv->stall[0] = true;
+  fake_server_go(srv);
+
+  st_start(t, "/icy");
+  st_wait(t, PLAYING);
+  st_status(t, &st);
+  assert_int_equal(st.kbps, 128);
+  st_play(t, MIXER_RATE, false);
+  st_status(t, &st);
+  assert_int_equal(st.underruns, 0);
+  st_end(t);
+  fake_server_end(srv);
+  free(t);
+}
+
+static void test_stream_icy_low(void **state)
+{
+  st_icy("8");
+  st_icy("1");
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -724,6 +827,8 @@ int main(void)
     cmocka_unit_test(test_stream_ends),
     cmocka_unit_test(test_stream_buffering),
     cmocka_unit_test(test_stream_cancel),
+    cmocka_unit_test(test_stream_rates),
+    cmocka_unit_test(test_stream_icy_low),
   };
 
   return cmocka_run_group_tests_name("stream", tests, NULL, NULL);

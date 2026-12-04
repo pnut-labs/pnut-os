@@ -11,7 +11,9 @@
  *
  * The reader GETs the URL (libpnut's client, its User-Agent the caller's,
  * no metadata asked for) and keeps about 4 s of the MP3 ahead in a ring
- * of its own, waiting for the network as long as it has to; the decoder
+ * of its own, and more than the decoder's 16 KB in all (at 32 kbps and
+ * less, 4 s fit in the decoder, which decodes only with more behind a
+ * frame), waiting for the network as long as it has to; the decoder
  * decodes just in time, a frame whenever the mixer's ring has room for
  * one, waiting for nothing but a short tick, so a network falling behind
  * never stops it while MP3 waits.  Two threads, since the client's calls
@@ -322,10 +324,15 @@ static FAR void *stream_reader(FAR void *arg)
 
   for (; ; )
     {
-      /* Room for more, while less than 4 s wait */
+      /* Room for more, while less than 4 s wait, or no more than the
+       * decoder's 16 KB in all: it never waits while the decoder cannot
+       * go on, and what the decoder then takes from the ring
+       * (stream_feed()) wakes it
+       */
 
       while (!s->quit && (s->in_count == STREAM_IN ||
-                          stream_ahead_ms(s) >= STREAM_AHEAD_MS))
+                          (stream_ahead_ms(s) >= STREAM_AHEAD_MS &&
+                           s->in_count + s->held > PNUT_MP3_INPUT)))
         {
           pthread_cond_wait(&s->cond, &s->lock);
         }
@@ -563,7 +570,10 @@ static FAR void *stream_decoder(FAR void *arg)
               __atomic_store_n(&s->ring.ended, true, __ATOMIC_RELEASE);
             }
 
+          /* Less held, the bitrate known: the reader may read again */
+
           s->held = PNUT_MP3_INPUT - (uint32_t)pnut_mp3_room(s->mp3);
+          pthread_cond_broadcast(&s->cond);
         }
 
       changed = stream_step(s);

@@ -31,8 +31,9 @@
                                    * AudioStreamRequest's */
 #define STREAM_TIMEOUT_MS  10000  /* To connect, and for each byte */
 
-/* What is kept ahead: the MP3 as it comes, about 4 s of it (64 KB, and
- * the decoder's 16 KB: 5 s at 128 kbps, 2 s at 320), decoded just in
+/* What is kept ahead: the MP3 as it comes, about 4 s of it, at most
+ * 64 KB and the decoder's 16 KB (5 s at 128 kbps, 2 s at 320), at least
+ * more than those 16 KB (4 s at 32 kbps, 16 s at 8), decoded just in
  * time into half a second of the output's frames (96 KB), which rides
  * out the decoding thread kept from running for a few hundred ms (the
  * scheduler stalled by a flash write elsewhere, a busier thread above
