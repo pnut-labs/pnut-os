@@ -84,6 +84,7 @@ struct st_s
   int states[STATES];             /* As the stream told them, in order */
   int nstates;
   int notified;
+  uint64_t taken;                 /* Frames the test's mixer took */
   char url[STREAM_URL];
   int16_t out[CHUNK * MIXER_CHANNELS];
 };
@@ -191,6 +192,7 @@ static void st_start_ms(FAR struct st_s *t, FAR const char *path,
   assert_int_equal(stream_start(&config, &t->s), 0);
   t->states[0] = CONNECTING;
   t->nstates   = 1;
+  t->taken     = 0;
   pthread_mutex_unlock(&t->lock);
   assert_int_equal(mixer_attach(&t->m, stream_ring(t->s)), 0);
 }
@@ -265,7 +267,11 @@ static void st_play(FAR struct st_s *t, uint32_t frames, bool dry)
           waits = false;
         }
 
+      /* The tail is the mixer's: what it took */
+
+      ms = (int)r->tail;
       mixer_fill(&t->m, t->out, n, ended);
+      t->taken += (r->tail + r->size - (uint32_t)ms) % r->size;
       read += n;
     }
 }
@@ -330,10 +336,10 @@ static void st_failed(FAR struct st_s *t, int reason, uint32_t http)
  * Name: test_stream_plays
  *
  * Description:
- *   CONNECTING, then PLAYING once 2 s are buffered, at 128 kbps; the
- *   request names the client and asks for no metadata; a second read
- *   with no underrun, and its 44.1 kHz frames at the output's rate;
- *   cancelled while it plays, both threads end.
+ *   CONNECTING, then PLAYING once 2 s are buffered, 200 ms of them
+ *   decoded, at 128 kbps; the request names the client and asks for no
+ *   metadata; a second read with no underrun; cancelled while it plays,
+ *   both threads end.
  *
  ****************************************************************************/
 
@@ -355,6 +361,7 @@ static void test_stream_plays(void **state)
   assert_int_equal(st.reason, R_NONE);
   assert_int_equal(st.kbps, 128);
   assert_true(st.buffered_ms >= STREAM_START_MS);
+  assert_true(mixer_stream_level(stream_ring(t->s)) >= MIXER_RATE / 5);
   assert_true(stream_ring(t->s)->heard);
   assert_int_equal(mixer_uses(&t->m), 1u << PNUT_AUDIO_USE_AUDIO_USE_MEDIA);
 
@@ -535,8 +542,10 @@ static void test_stream_not_mp3(void **state)
  *
  * Description:
  *   Three seconds and the server closes: it plays them out, then FAILED,
- *   ENDED, no underrun counted; a second and a half, the server closing:
- *   played all the same, short of the 2 s.
+ *   ENDED, no underrun counted; its 114 frames of 1152 samples at
+ *   44.1 kHz were 48 kHz's 142941 (the last sample, with none after it
+ *   to be interpolated to, left out); a second and a half, the server
+ *   closing: played all the same, short of the 2 s.
  *
  ****************************************************************************/
 
@@ -560,6 +569,7 @@ static void test_stream_ends(void **state)
   st_status(t, &st);
   assert_int_equal(st.underruns, 0);
   assert_false(stream_ring(t->s)->run);
+  assert_true(t->taken + 2 >= 142941 && t->taken <= 142941 + 2);
   st_end(t);
   st_states(t, 3, CONNECTING, PLAYING, FAILED);
 

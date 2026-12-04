@@ -71,7 +71,7 @@ config PNUT_AUDIO_STREAM
 	---help---
 		A stream of MP3 from an http:// URL, one at a time, which
 		Audio reads and decodes on two threads of its own (about
-		220 KB of the heap while it plays, their stacks among it)
+		230 KB of the heap while it plays, their stacks among it)
 		and mixes in: the Radio app's stations.
 
 config PNUT_AUDIO_STREAM_PRIORITY

@@ -91,7 +91,7 @@ struct stream_status_s
  *
  * Description:
  *   Start a stream: its state, its buffers and its two threads' stacks on
- *   the heap (about 220 KB).  One thread reads it over HTTP, following up
+ *   the heap (about 230 KB).  One thread reads it over HTTP, following up
  *   to 3 redirects; the other decodes it, as the ring (stream_ring())
  *   needs, and says how it goes: CONNECTING, then PLAYING once about 2 s
  *   are buffered, BUFFERING while it has run dry (the mixer said so), and

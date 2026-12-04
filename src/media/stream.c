@@ -55,7 +55,20 @@
 
 #define STREAM_KBPS         128   /* Until its frames say */
 #define STREAM_READ         4096  /* Bytes read at a time, at most */
-#define STREAM_READER_STACK 8192  /* The client's, getaddrinfo()'s */
+
+/* The reader's stack: the client's and getaddrinfo()'s.  radiobench's
+ * list, the same calls and the directory's reader besides, runs on a
+ * command's 8 KB on the T-Deck Max; half as much again for room
+ */
+
+#define STREAM_READER_STACK 12288
+
+/* Played (again) only with this much of the output's frames decoded
+ * ahead, 200 ms, unless it is all there is: the output takes 85 ms at
+ * once when it starts
+ */
+
+#define STREAM_PCM_READY    (MIXER_RATE / 5)
 
 /* The decoder's tick: it looks again this often while it waits; a burst
  * of decoding stops after STREAM_BURST_MS, for STREAM_YIELD_MS, so that
@@ -434,11 +447,14 @@ static bool stream_step(FAR struct stream_s *s)
       case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING:
       case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING:
 
-        /* About 2 s, or as much as fits, or all there is */
+        /* About 2 s, or as much as fits, or all there is; 200 ms of it
+         * decoded
+         */
 
-        ready = s->buffered_ms >= STREAM_START_MS ||
-                s->in_count == STREAM_IN || s->eof;
-        if (level > 0 && ready)
+        ready = (s->buffered_ms >= STREAM_START_MS ||
+                 s->in_count == STREAM_IN || s->eof) &&
+                (level >= STREAM_PCM_READY || (s->drained && level > 0));
+        if (ready)
           {
             s->state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
             __atomic_store_n(&s->ring.heard, true, __ATOMIC_RELEASE);
@@ -513,7 +529,7 @@ static int stream_decode(FAR struct stream_s *s, bool end)
 
 static FAR void *stream_decoder(FAR void *arg)
 {
-  FAR struct stream_s *s = arg;
+  FAR struct stream_s *s = (FAR struct stream_s *)arg;
   struct timespec burst;
   bool changed;
   bool end;
