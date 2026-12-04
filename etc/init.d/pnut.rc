@@ -108,8 +108,10 @@ on property:svc.system.state=ready
 
 #ifdef CONFIG_PNUT_MEDIA
 
-/* The media program (RFC 0007): Haptics (RFC 0033), once the system
- * program is ready: it asks Board for the vibration motor.
+/* The media program (RFC 0007): Haptics (RFC 0033) and Audio (RFC 0032),
+ * once the system program is ready: they ask Board for the vibration
+ * motor and the speaker, and Audio reads its sounds in /usr, which the
+ * system program mounts before it is.
  */
 
 service media pnut_media

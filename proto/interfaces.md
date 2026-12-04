@@ -16,6 +16,7 @@ Every interface has a number, given in its `.proto` file with
 | 7 | `pnut.Log`, the kept log and the crash reports (RFC 0026) | `proto/pnut/log.proto` |
 | 8 | `pnut.Wifi`, the Wi-Fi radio (RFC 0031) | `proto/pnut/wifi.proto` |
 | 9 | `pnut.Haptics`, the vibration motor (RFC 0033) | `proto/pnut/haptics.proto` |
+| 10 | `pnut.Audio`, the speaker (RFC 0032) | `proto/pnut/audio.proto` |
 | 11 | `pnut.Radio`, the low-power packet radios (RFC 0034) | `proto/pnut/radio.proto` |
 | 12 | `pnut.Location`, the GNSS receiver (RFC 0035) | `proto/pnut/location.proto` |
 | 13 | `pnut.Motion`, the motion sensors (RFC 0036) | `proto/pnut/motion.proto` |
