@@ -41,13 +41,15 @@
 #define AUDIO_PATH     32
 
 /* A stream's: its requests' User-Agent; how often the topic says how much
- * it has buffered, at most; the streams stopped whose threads may still
- * be ending (a name being looked up), at most
+ * it has buffered, at most; the streams whose threads may still run, at
+ * most: the one going and those stopped whose threads are still ending (a
+ * name being looked up, which nothing interrupts), about 230 KB of the
+ * heap each
  */
 
 #define AUDIO_AGENT        "pnut-os/0.1"
 #define AUDIO_STREAM_MS    1000
-#define AUDIO_ENDING       2
+#define AUDIO_STREAMS      3
 
 /****************************************************************************
  * Public Types
@@ -120,15 +122,17 @@ struct audio_s
 
 #ifdef CONFIG_PNUT_AUDIO_STREAM
   /* The stream: the one going (NULL once it failed or stopped), what the
-   * topic says of it (its handle 0: none), those stopped whose threads
-   * may still be ending, the timer that says how it goes meanwhile
+   * topic says of it (its handle 0: none), the timer that says how it
+   * goes meanwhile; and every stream whose threads may still run, the one
+   * going among them, each in the place it took to start until its
+   * threads have ended
    */
 
   FAR struct stream_s *stream;
   uint32_t stream_handle;
   struct stream_status_s stream_status;
-  FAR struct stream_s *ending[AUDIO_ENDING];
   FAR struct pnut_timer_s *stream_timer;
+  FAR struct stream_s *streams[AUDIO_STREAMS];
 #endif
 
   /* The output's thread tells the loop that sounds ended, or that the

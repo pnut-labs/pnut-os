@@ -257,37 +257,46 @@ static void audio_stream_reap(FAR struct audio_s *audio)
 {
   int i;
 
-  for (i = 0; i < AUDIO_ENDING; i++)
+  for (i = 0; i < AUDIO_STREAMS; i++)
     {
-      if (audio->ending[i] != NULL && stream_ended(audio->ending[i]))
+      if (audio->streams[i] != NULL &&
+          audio->streams[i] != audio->stream &&
+          stream_ended(audio->streams[i]))
         {
-          stream_free(audio->ending[i]);
-          audio->ending[i] = NULL;
+          stream_free(audio->streams[i]);
+          audio->streams[i] = NULL;
         }
     }
 }
 
-/* Whether a stream can be stopped without waiting for its threads */
+/****************************************************************************
+ * Name: audio_stream_place
+ *
+ * Description:
+ *   A place for a stream to start, its own until its threads have ended:
+ *   so stopping it, or its failing, never waits for them on the loop (a
+ *   name being looked up, which nothing interrupts, can take as long as
+ *   the DNS client's retries).
+ *
+ * Returned Value:
+ *   The place, or NULL: AUDIO_STREAMS streams' threads still run.
+ *
+ ****************************************************************************/
 
-static bool audio_stream_room(FAR struct audio_s *audio)
+static FAR struct stream_s **audio_stream_place(FAR struct audio_s *audio)
 {
   int i;
 
-  if (audio->stream == NULL)
-    {
-      return true;
-    }
-
   audio_stream_reap(audio);
-  for (i = 0; i < AUDIO_ENDING; i++)
+  for (i = 0; i < AUDIO_STREAMS; i++)
     {
-      if (audio->ending[i] == NULL)
+      if (audio->streams[i] == NULL)
         {
-          return true;
+          return &audio->streams[i];
         }
     }
 
-  return false;
+  return NULL;
 }
 
 /****************************************************************************
@@ -295,15 +304,14 @@ static bool audio_stream_room(FAR struct audio_s *audio)
  *
  * Description:
  *   The stream going no more: out of the mixer, its threads asked to end,
- *   freed once they have (audio_stream_reap()); the topic still says what
- *   it last said of it.
+ *   freed once they have (audio_stream_reap()), never waited for; the
+ *   topic still says what it last said of it.
  *
  ****************************************************************************/
 
 static void audio_stream_end(FAR struct audio_s *audio)
 {
   FAR struct stream_s *s = audio->stream;
-  int i;
 
   if (audio->stream_timer != NULL)
     {
@@ -325,19 +333,9 @@ static void audio_stream_end(FAR struct audio_s *audio)
 
   pthread_mutex_unlock(&audio->lock);
 
+  /* In its place until its threads have ended */
+
   stream_cancel(s);
-  for (i = 0; i < AUDIO_ENDING; i++)
-    {
-      if (audio->ending[i] == NULL)
-        {
-          audio->ending[i] = s;
-          return;
-        }
-    }
-
-  /* No room (audio_stream_room() says first): waited for */
-
-  stream_free(s);
 }
 
 /* The stream stopped: the topic says none */
@@ -496,6 +494,7 @@ static void audio_on_play_stream(FAR struct pnut_audio_server_s *server,
   FAR struct audio_s *audio = arg;
   struct stream_config_s config;
   pnut_audio_play_reply_t reply;
+  FAR struct stream_s **place;
   FAR struct stream_s *s = NULL;
   uint32_t handle;
   bool https;
@@ -517,20 +516,21 @@ static void audio_on_play_stream(FAR struct pnut_audio_server_s *server,
       return;
     }
 
-  if (!audio_stream_room(audio))
-    {
-      pnut_audio_fail(server, req, PNUT_STATUS_BUSY,
-                      PNUT_AUDIO_ERROR_CODE_FULL,
-                      "streams still ending");
-      return;
-    }
-
   /* Started before the one going is stopped: if it cannot be, that one
    * goes on
    */
 
   if (!https && audio->speaker)
     {
+      place = audio_stream_place(audio);
+      if (place == NULL)
+        {
+          pnut_audio_fail(server, req, PNUT_STATUS_BUSY,
+                          PNUT_AUDIO_ERROR_CODE_FULL,
+                          "streams still ending");
+          return;
+        }
+
       memset(&config, 0, sizeof(config));
       config.url        = in->url;
       config.use        = (uint8_t)in->use;
@@ -547,6 +547,8 @@ static void audio_on_play_stream(FAR struct pnut_audio_server_s *server,
                           PNUT_AUDIO_ERROR_CODE_FULL, "no room for it");
           return;
         }
+
+      *place = s;
     }
 
   audio_stream_stop(audio);
@@ -977,12 +979,12 @@ static void audio_module_stop(FAR struct pnut_module_s *module,
    */
 
   audio_stream_stop(audio);
-  for (i = 0; i < AUDIO_ENDING; i++)
+  for (i = 0; i < AUDIO_STREAMS; i++)
     {
-      if (audio->ending[i] != NULL)
+      if (audio->streams[i] != NULL)
         {
-          stream_free(audio->ending[i]);
-          audio->ending[i] = NULL;
+          stream_free(audio->streams[i]);
+          audio->streams[i] = NULL;
         }
     }
 #endif
