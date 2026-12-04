@@ -6,7 +6,7 @@
 // Sounds play mixed together, each with a use that sets its volume and how
 // it meets the others: alarm and ring mute the lower uses while they play,
 // a notification ducks them, the interface's sounds and media mix as they
-// are.  So far: built-in sounds, by name.
+// are.  So far: built-in sounds, by name, and the media volume set.
 
 syntax = "proto3";
 
@@ -28,6 +28,16 @@ service Audio {
   // A sound, by its handle
   rpc Stop (AudioStopRequest) returns (AudioReply) {
     option (pnut.method) = 2;
+  }
+
+  // The media volume, 0 to 10 (above 10 is 10), for an app's volume
+  // control: in effect at once, and kept as the setting volume.media;
+  // answered with the volume now in effect, which the audio topic says
+  // too.  Unavailable while Settings cannot be reached; should Settings
+  // not keep it, the volume goes back to the setting's.  Any caller may
+  // set it, for now
+  rpc SetMediaVolume (AudioVolumeRequest) returns (AudioVolumeReply) {
+    option (pnut.method) = 4;
   }
 }
 
@@ -67,12 +77,21 @@ message AudioStopRequest {
 message AudioReply {
 }
 
+message AudioVolumeRequest {
+  uint32 volume = 1;
+}
+
+message AudioVolumeReply {
+  uint32 volume = 1;              // Now in effect
+}
+
 // What plays: a bit for each use playing (1 << use), for the system UI and
-// tests
+// tests; and the media volume in effect, for an app's volume control
 message AudioInfo {
   option (pnut.topic) = "audio";
 
   uint32 uses = 1;
+  uint32 volume_media = 9;        // 0 to 10
 }
 
 message AudioSettings {

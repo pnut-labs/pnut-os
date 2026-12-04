@@ -118,6 +118,17 @@ struct audio_s
   uint32_t handle;                /* The last given */
   uint32_t uses;                  /* As last published */
 
+  /* The media volume in effect, and as last published.  A caller's
+   * (SetMediaVolume) is written to Settings, one write at a time; while
+   * one is under way the setting's value read back is not taken, being
+   * older than the caller's.
+   */
+
+  uint8_t media;
+  uint8_t published_media;
+  bool writing;
+  uint8_t written;                /* The value under way */
+
   /* The output's thread tells the loop that sounds ended, or that the
    * output failed
    */
