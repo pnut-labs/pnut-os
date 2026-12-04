@@ -205,10 +205,12 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
-# Audio's stream: the same server, serving MP3
+# Audio's stream: the same server, serving MP3; the stream's test counts
+# the decoder's top-ups on their way (the linker's --wrap)
 
 $(BUILD)/test_stream $(BUILD)/test_audio: fake_server.c fake_server.h
 $(BUILD)/test_stream $(BUILD)/test_audio: TEST_SRCS := fake_server.c
+$(BUILD)/test_stream: TEST_CFLAGS := -Wl,--wrap=pnut_mp3_push
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

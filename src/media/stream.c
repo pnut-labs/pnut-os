@@ -97,6 +97,20 @@
 
 #define STREAM_FRAME_MOST   (3456 + 2)
 
+/* The decoder is topped up only once this much of its input is free: a
+ * top-up moves the bytes it holds to the start of its input
+ * (pnut_mp3_push()), near 16 KB each time if it came after every frame
+ * (#193).  No more than the input less PNUT_MP3_LOW, so that it never
+ * waits for MP3 the ring holds: holding too little to decode, it has at
+ * least this much free.
+ */
+
+#define STREAM_TOP_UP       (PNUT_MP3_INPUT / 2)
+
+#if STREAM_TOP_UP > PNUT_MP3_INPUT - PNUT_MP3_LOW
+#  error "The decoder would wait for MP3 the ring holds"
+#endif
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -398,7 +412,8 @@ out:
  *
  * Description:
  *   The decoder's, under the lock: the MP3 waiting into the decoder, as
- *   much as it has room for.
+ *   much as it has room for, once half its input is free
+ *   (STREAM_TOP_UP).
  *
  ****************************************************************************/
 
@@ -409,7 +424,11 @@ static void stream_feed(FAR struct stream_s *s)
   uint32_t first;
 
   n = (uint32_t)pnut_mp3_room(s->mp3);
-  if (n > s->in_count)
+  if (n < STREAM_TOP_UP)
+    {
+      n = 0;
+    }
+  else if (n > s->in_count)
     {
       n = s->in_count;
     }

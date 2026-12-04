@@ -10,11 +10,13 @@
  * serving silent MP3 frames built here (as test_mp3's): the states it
  * goes through, redirects, an HTTP status, https refused, what is not
  * MP3, the server ending it, running dry and back, cancelled while it
- * connects and while it reads, bitrates low and high, and a server's
- * icy-br too low or none of MP3's.  The test is the mixer: it reads the
- * stream's ring as the output's thread would, no faster than the stream
- * is decoded but where it means to run it dry.  The samples are silent:
- * their values, the resampling and the volumes are test_mixer's.
+ * connects and while it reads, bitrates low and high, a server's icy-br
+ * too low or none of MP3's, and how often the decoder is topped up.  The
+ * test is the mixer: it reads the stream's ring as the output's thread
+ * would, no faster than the stream is decoded but where it means to run
+ * it dry.  The samples are silent: their values, the resampling and the
+ * volumes are test_mixer's; the decoder's top-ups are counted on their
+ * way (the linker's --wrap, the Makefile).
  */
 
 /****************************************************************************
@@ -38,6 +40,8 @@
 #include <sys/socket.h>
 
 #include <cmocka.h>
+
+#include <pnut/mp3.h>
 
 #include "fake_server.h"
 #include "mixer.h"
@@ -106,6 +110,22 @@ struct st_s
 static uint8_t g_frame[FRAME_BYTES];
 static uint8_t g_rate[HIGH_BYTES];
 static uint8_t g_junk[1024];
+
+/* The decoder's top-ups (pnut_mp3_push()) and their bytes, counted on
+ * the decoding thread; read once the stream's threads are joined
+ */
+
+static uint32_t g_pushes;
+static uint64_t g_pushed;
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/* The decoder's own, which the linker's --wrap renames (the Makefile) */
+
+size_t __real_pnut_mp3_push(FAR struct pnut_mp3_s *mp3,
+                            FAR const void *data, size_t len);
 
 /****************************************************************************
  * Private Functions
@@ -858,8 +878,64 @@ static void test_stream_icy_unlikely(void **state)
 }
 
 /****************************************************************************
+ * Name: test_stream_top_up
+ *
+ * Description:
+ *   The decoder topped up only once half its input is free, not after
+ *   each frame, so that it seldom moves what it holds to the start of its
+ *   input (#193): eight seconds played at 128 kbps, no underrun, its
+ *   top-ups 2 KB each at least on average (each frame's would be 417
+ *   bytes).
+ *
+ ****************************************************************************/
+
+static void test_stream_top_up(void **state)
+{
+  FAR struct fake_server_s *srv = fake_server_new(1);
+  FAR struct st_s *t = st_new();
+  struct stream_status_s st;
+
+  fake_server_reply(srv, 0, OK_HEAD);
+  fake_server_body(srv, 0, g_frame, FRAME_BYTES, 12 * FRAMES_1S, 0);
+  srv->stall[0] = true;
+  fake_server_go(srv);
+
+  g_pushes = 0;
+  g_pushed = 0;
+  st_start(t, "/live");
+  st_wait(t, PLAYING);
+  st_play(t, 8 * MIXER_RATE, false);
+  st_status(t, &st);
+  assert_int_equal(st.state, PLAYING);
+  assert_int_equal(st.underruns, 0);
+  st_end(t);
+
+  assert_true(g_pushes > 0);
+  assert_true(g_pushed >= 8 * FRAMES_1S * FRAME_BYTES);
+  if (g_pushed / g_pushes < 2048)
+    {
+      fail_msg("%u top-ups of %u bytes on average", g_pushes,
+               (unsigned)(g_pushed / g_pushes));
+    }
+
+  st_states(t, 2, CONNECTING, PLAYING);
+  fake_server_end(srv);
+  free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+/* The decoder's top-ups, counted (the linker's --wrap) */
+
+size_t __wrap_pnut_mp3_push(FAR struct pnut_mp3_s *mp3,
+                            FAR const void *data, size_t len)
+{
+  g_pushes++;
+  g_pushed += len;
+  return __real_pnut_mp3_push(mp3, data, len);
+}
 
 int main(void)
 {
@@ -875,6 +951,7 @@ int main(void)
     cmocka_unit_test(test_stream_rates),
     cmocka_unit_test(test_stream_icy_low),
     cmocka_unit_test(test_stream_icy_unlikely),
+    cmocka_unit_test(test_stream_top_up),
   };
 
   return cmocka_run_group_tests_name("stream", tests, NULL, NULL);
