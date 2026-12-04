@@ -107,6 +107,15 @@ HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
+# test_uc8253 needs the nuttx submodule's driver (its rule, below): left
+# out here, before run and screens name TESTS, where it is not checked out
+
+UC8253  := $(wildcard $(ROOT)/nuttx/drivers/lcd/uc8253.c)
+
+ifeq ($(UC8253),)
+TESTS   := $(filter-out $(BUILD)/test_uc8253,$(TESTS))
+endif
+
 # The system UI's tests (test_ui_*): its files but those of the device
 # alone, the fonts and icons made for it (build/ui), and LVGL, built once
 # into a library from lv_conf.h here, which follows the LVGL options of
@@ -209,6 +218,19 @@ UI_BOOT_SRCS := $(wildcard $(UIGEN)/boot/*.c)
 
 $(BUILD)/test_ui_boot: $(UI_BOOT_SRCS)
 $(BUILD)/test_ui_boot: TEST_SRCS := $(UI_BOOT_SRCS)
+
+# The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
+# the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
+# for the rest, after the computer's.  Only where the nuttx submodule is
+# checked out (UC8253, above), which the unit job on GitHub does not do.
+
+ifneq ($(UC8253),)
+$(BUILD)/test_uc8253: test_uc8253.c $(UC8253) $(wildcard fake_nuttx/nuttx/*.h)
+	@mkdir -p $(BUILD)
+	$(CC) -std=gnu11 -O1 -g -Wall -Werror -I$(CURDIR)/fake_nuttx \
+	  -I$(dir $(UC8253)) -idirafter $(ROOT)/nuttx/include $(CMOCKA_CFLAGS) \
+	  -o $@ $< $(CMOCKA_LIBS)
+endif
 
 # The HTTP client's and the Radio directory's: a server of the tests'
 # own, on 127.0.0.1

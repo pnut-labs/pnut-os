@@ -133,7 +133,9 @@ static int boot_show(FAR const char *path, FAR const char *screen)
     }
 
   /* A full refresh: the glass shows what it showed before the reset,
-   * which a partial one would leave a ghost of
+   * which a partial one would leave a ghost of.  It is the first refresh
+   * after the reset, which the UC8253's driver would otherwise begin with
+   * a clear to white; being full, it goes out alone, a second sooner.
    */
 
 #ifdef CONFIG_LCD_UC8253
