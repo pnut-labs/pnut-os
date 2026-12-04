@@ -193,7 +193,11 @@ $(OBJS): $(BUILD)/obj/plain/%.o: /%.c
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
-$(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c | $(BUILD)/inc/lvgl
+# The UI's objects are compiled after LVGL's library, and again with each
+# new one: another LVGL's headers keep their release's dates, older than
+# the objects, so -MMD alone would leave the objects as they are
+
+$(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c $(LVGL_LIB) | $(BUILD)/inc/lvgl
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c -o $@ $<
 
