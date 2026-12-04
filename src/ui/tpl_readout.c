@@ -917,7 +917,7 @@ static void readout_submit(FAR struct screen_s *s, bool held)
     }
 
   t->typing = false;              /* Submitted: no echo owed */
-  app_text_row(s, row, t->typed, held);
+  app_text_row(s, row, t->typed, held, true);
 }
 
 /* Whether a Readout holds together: its rows of ids, never two alike */

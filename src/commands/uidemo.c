@@ -1069,7 +1069,8 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
 
       case PNUT_UI_EVENT_TEXT_TAG:
         printf("uidemo: text %s, %zu bytes\n",
-               item->kind.text.live ? "echoed" : "submitted",
+               item->kind.text.live ? "echoed" :
+               item->kind.text.submitted ? "submitted" : "left",
                strlen(item->kind.text.text));
         if (item->kind.text.row != 0)
           {

@@ -323,13 +323,20 @@ message UiNotified {
 // field the app marks live, echoed as it is typed, at most every 0.5 s.
 // held: a Readout's line submitted by Enter, or the middle softkey's key
 // (F2), held 0.5 s (UiReadout's hold), whether or not the app asked for
-// it.
+// it.  A Form's text row is committed too as the owner leaves it (Back,
+// the focus moved away, a tap elsewhere, a sheet or the views' menu over
+// it, the Options key), so that nothing typed is lost: submitted is then
+// not set.  An app that acts on Enter alone (a search) reads it.
 message UiText {
   uint32 screen = 1;
   string text = 2 [(nanopb).max_size = 481];
   bool live = 3;                  // Echoed, not submitted
   uint32 row = 4;                 // A Form's text row; 0: the composer
   bool held = 5;                  // Submitted by Enter or F2 held
+  bool submitted = 6;             // By Enter, the middle softkey or Find+E
+                                  // (a Readout's enter key and a tap on a
+                                  // row too); not for an echo, nor for a
+                                  // Form's row left
 }
 
 // An Editor's text sent up, kept for ReadText under this serial (never 0,

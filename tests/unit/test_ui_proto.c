@@ -223,6 +223,7 @@ static void test_conversation_fits(void **state)
   ev.kind.text.live = true;
   ev.kind.text.row = 0xffffffff;
   ev.kind.text.held = true;
+  ev.kind.text.submitted = true;
   assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
 }
 
@@ -606,6 +607,14 @@ static void test_event_roundtrip(void **state)
   ev.kind.edited.why = PNUT_UI_EDITED_WHY_DONE;
   ev.kind.edited.edited = true;
   ev.kind.edited.cursor = 100;
+  roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = 5;
+  ev.kind.text.row = 2;
+  strcpy(ev.kind.text.text, "jazz");
+  ev.kind.text.submitted = true;
   roundtrip(&ev);
 }
 

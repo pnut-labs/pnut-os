@@ -1412,20 +1412,22 @@ void app_text_event(FAR struct screen_s *s, FAR const char *text, bool live)
   ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
   ev.kind.text.screen = app_state(s)->screen;
   strlcpy(ev.kind.text.text, text, sizeof(ev.kind.text.text));
-  ev.kind.text.live = live;
+  ev.kind.text.live      = live;
+  ev.kind.text.submitted = !live;     /* Not an echo: the composer's */
   host_event(&s->ui->host, &ev);
 }
 
 void app_text_row(FAR struct screen_s *s, uint32_t row,
-                  FAR const char *text, bool held)
+                  FAR const char *text, bool held, bool submitted)
 {
   pnut_ui_event_t ev;
 
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
-  ev.kind.text.screen = app_state(s)->screen;
-  ev.kind.text.row    = row;
-  ev.kind.text.held   = held;
+  ev.kind.text.screen    = app_state(s)->screen;
+  ev.kind.text.row       = row;
+  ev.kind.text.held      = held;
+  ev.kind.text.submitted = submitted;
   strlcpy(ev.kind.text.text, text, sizeof(ev.kind.text.text));
   host_event(&s->ui->host, &ev);
 }
