@@ -1038,9 +1038,9 @@ static void test_foldapp_kept_late(void **state)
     { 200, late_first },          /* Its write due at 600 */
     { 300, late_second },
     { 500, late_none_yet },
-    { 700, late_written },        /* The third's due at 1100 */
-    { 800, late_third_not_yet },
-    { 900, NULL },
+    { 1000, late_written },       /* The third's due at 1400 */
+    { 1100, late_third_not_yet },
+    { 1200, NULL },
   };
 
   struct fold_s game;
@@ -1050,6 +1050,53 @@ static void test_foldapp_kept_late(void **state)
   assert_int_equal(g_leaves, 0);
   assert_int_equal(kept(&game), 0);
   assert_int_equal(game.moves, 3);
+}
+
+/****************************************************************************
+ * Name: test_foldapp_kept_retried
+ *
+ * Description:
+ *   A write that failed (its folder read-only) leaves the game still to
+ *   write: written as the app stops, once the folder takes it.
+ ****************************************************************************/
+
+static void retried_move(void)
+{
+  move(PNUT_UI_INPUT_DIRECTION_RIGHT);
+}
+
+static void retried_failed(void)
+{
+  char dir[80];
+  struct fold_s game;
+
+  assert_int_equal(kept(&game), -1);
+  snprintf(dir, sizeof(dir), "%s/data", g_dir);
+  assert_int_equal(chmod(dir, 0700), 0);
+}
+
+static void test_foldapp_kept_retried(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, retried_move },        /* Its write due at 220, refused */
+    { 300, retried_failed },
+    { 400, NULL },
+  };
+
+  char dir[80];
+  struct fold_s game;
+
+  if (geteuid() == 0)
+    {
+      skip();                     /* Root writes in a read-only folder */
+    }
+
+  snprintf(dir, sizeof(dir), "%s/data", g_dir);
+  assert_int_equal(mkdir(dir, 0500), 0);
+  run(steps, 3);
+  assert_int_equal(kept(&game), 0);
+  assert_int_equal(game.moves, 1);
 }
 
 /****************************************************************************
@@ -1072,6 +1119,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_foldapp_size, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_shown, setup, teardown),
     cmocka_unit_test_setup_teardown(test_foldapp_kept_late, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_foldapp_kept_retried, setup,
                                     teardown),
   };
 

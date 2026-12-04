@@ -132,7 +132,7 @@ static void foldapp_done(FAR struct pnut_ui_client_s *client, int status,
 }
 
 /* The game written to its file now if it changed since, the write due
- * then cancelled; a failure logged
+ * then cancelled; a failure logged, the game still to write
  */
 
 static void foldapp_write(FAR struct foldapp_s *d)
@@ -150,12 +150,18 @@ static void foldapp_write(FAR struct foldapp_s *d)
       return;
     }
 
-  d->changed = false;
   ret = foldapp_save(d);
   if (ret < 0)
     {
+      /* Still changed: tried again with the next change, as it leaves or
+       * as it stops
+       */
+
       pnut_log(&d->module, PNUT_LOG_WARNING, "game not saved: %d", ret);
+      return;
     }
+
+  d->changed = false;
 }
 
 static void foldapp_keep_due(FAR struct pnut_loop_s *loop,
