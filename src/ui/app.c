@@ -133,6 +133,8 @@ app_template(FAR const pnut_ui_show_request_t *in)
         return &g_tpl_readout;
       case PNUT_UI_SHOW_REQUEST_MONTH_TAG:
         return &g_tpl_month;
+      case PNUT_UI_SHOW_REQUEST_GRID_TAG:
+        return &g_tpl_grid;
 
       default:
         return NULL;

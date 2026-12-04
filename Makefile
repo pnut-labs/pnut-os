@@ -406,6 +406,7 @@ I18N_DOMAINS := pnut-ui:src/ui \
 I18N_DOMAINS += pnut:src/lib/daynames.c
 I18N_DOMAINS += org.pnut.reminders:src/apps/reminders
 I18N_DOMAINS += org.pnut.calculator:src/apps/calculator
+I18N_DOMAINS += org.pnut.twofold:src/apps/twofold
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs
 

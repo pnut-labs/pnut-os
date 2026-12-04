@@ -64,6 +64,7 @@ static lv_obj_t *g_target;        /* Has the keys */
 static lv_obj_t *g_button;        /* Takes taps */
 static lv_obj_t *g_label;
 static uint32_t g_keys[64];
+static bool g_repeats[64];        /* Each key marked a held key's repeat */
 static int g_nkeys;
 static int g_clicks;
 static int g_updates;
@@ -89,6 +90,7 @@ static const struct display_ops_s g_ops =
 static void on_key(lv_event_t *e)
 {
   assert_true(g_nkeys < 64);
+  g_repeats[g_nkeys] = input_repeated(&g_input);
   g_keys[g_nkeys++] = lv_event_get_key(e);
   if (g_reenter)
     {
@@ -121,6 +123,21 @@ static int count(uint32_t key)
   for (i = 0; i < g_nkeys; i++)
     {
       n += g_keys[i] == key;
+    }
+
+  return n;
+}
+
+/* The keys of a code marked repeats */
+
+static int repeats(uint32_t key)
+{
+  int n = 0;
+  int i;
+
+  for (i = 0; i < g_nkeys; i++)
+    {
+      n += g_keys[i] == key && g_repeats[i];
     }
 
   return n;
@@ -283,7 +300,10 @@ static void test_input_typing(void **state)
   run(steps, 4);
 }
 
-/* test_input_hold: 'w' held 700 ms repeats at 500, 550, ...; 'q' not */
+/* test_input_hold: 'w' held 700 ms repeats at 500, 550, ..., each but
+ * the press marked a repeat (input_repeated), never outside a key's
+ * handling; 'q' not
+ */
 
 static void hold_w(void)
 {
@@ -315,6 +335,10 @@ static void hold_check(void)
   assert_true(g_at >= 4 && g_at <= 6);
   assert_int_equal(count(UI_KEY(UI_ACT_UP)), g_at);
   assert_int_equal(count(UI_KEY(UI_ACT_BACK)), 1);
+  assert_false(g_repeats[0]);
+  assert_int_equal(repeats(UI_KEY(UI_ACT_UP)), g_at - 1);
+  assert_int_equal(repeats(UI_KEY(UI_ACT_BACK)), 0);
+  assert_false(input_repeated(&g_input));
 }
 
 static void test_input_hold(void **state)
@@ -369,6 +393,7 @@ static void home_check(void)
   assert_int_equal(count(UI_KEY(UI_ACT_HOME)), 2);
   assert_int_equal(count(UI_KEY(UI_ACT_BACK)), 1);
   assert_int_equal(g_nkeys, 3);
+  assert_int_equal(repeats(UI_KEY(UI_ACT_HOME)), 0);  /* Held, sent once */
 }
 
 static void test_input_home(void **state)

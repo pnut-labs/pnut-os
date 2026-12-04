@@ -23,6 +23,7 @@
 // ReadText (UiEditor says how).
 // Level 4: Readout (the dialler's and the calculator's, #142).
 // Level 4: Month (Calendar's, and a date picker over the whole screen).
+// Level 5: Grid (rows and columns of short cells: a board's game).
 
 syntax = "proto3";
 
@@ -121,6 +122,7 @@ enum UiTemplate {
   UI_TEMPLATE_EDITOR = 12;        // Catalogue level 4
   UI_TEMPLATE_READOUT = 13;       // Catalogue level 4
   UI_TEMPLATE_MONTH = 14;         // Catalogue level 4
+  UI_TEMPLATE_GRID = 15;          // Catalogue level 5
 }
 
 message UiReply {
@@ -235,6 +237,20 @@ message UiInput {
                                   // view, another than the one shown
     DAY_FOCUSED = 22;             // Month: the grid's focus moved to day;
                                   // answered with an Update of the month
+    MOVE = 25;                    // Grid: a steering key or a swipe, its
+                                  // direction; answered with an Update of
+                                  // the grid
+    CELL_CHOSEN = 26;             // Grid: a cell tapped, row its number
+                                  // from 1, row by row
+  }
+
+  // A move's way (Grid)
+  enum Direction {
+    DIRECTION_NONE = 0;           // (NONE is Action's)
+    UP = 1;
+    DOWN = 2;
+    LEFT = 3;
+    RIGHT = 4;
   }
 
   uint32 screen = 1;              // The screen's or the sheet's id
@@ -248,6 +264,7 @@ message UiInput {
     int64 number = 6;
     UiDay day = 7;
     uint32 minutes = 8;           // Since midnight
+    Direction direction = 32;     // MOVE's
   }
 
   // Back on an Editor: its text was typed into since its Show (the app
@@ -731,6 +748,43 @@ message UiMonthEvent {
   string value = 7 [(nanopb).max_size = 17];
 }
 
+// A Grid (catalogue level 5): rows by columns of cells, each up to 4
+// characters in a style, under a status line ("Score 12 · Best 57"), the
+// board as large as the screen allows, its cells square.  Generic, for a
+// board's game or a table of short values.  The cells are the app's: the
+// system UI moves nothing on its own.
+//
+// W, A, S and D (Find held too) and a swipe across the screen are each a
+// move, sent as MOVE with its direction, a key held one move (its repeats
+// are not moves); at most one is unanswered: the app answers each with an
+// Update of the grid (the same grid when the move moved nothing), and a
+// move made meanwhile, the last one, is told once that comes.  A tap on a
+// cell sends it, CELL_CHOSEN.  Enter, E and the primary action are the
+// app's (MIDDLE).  An option's letter typed on the board chooses it, as in
+// Options (OPTION_CHOSEN).  An Update of the grid redraws only the cells
+// that changed, and the status line if it did.  Not on a sheet.
+message UiGrid {
+  uint32 rows = 1;                // 1 to 8
+  uint32 columns = 2;             // 1 to 8
+  repeated UiGridCell cells = 3 [(nanopb).max_count = 64];  // Row by row;
+                                                            // those not
+                                                            // given empty
+  string status = 4 [(nanopb).max_size = 65];
+}
+
+// A cell of a Grid: up to 4 characters, drawn as its style says
+message UiGridCell {
+  enum Style {
+    EMPTY = 0;                    // A thin outline, nothing in it
+    PLAIN = 1;                    // A thin outline, its text
+    BOLD = 2;                     // A thick outline, its text bold
+    INVERTED = 3;                 // Black, its text bold in white
+  }
+
+  string text = 1 [(nanopb).max_size = 17];
+  Style style = 2;
+}
+
 message UiShowRequest {
   // The app's id for it; never 0.  A sheet's differs from the screen's
   // beneath (MALFORMED).
@@ -762,6 +816,7 @@ message UiShowRequest {
     UiEditor editor = 21;         // Catalogue level 4
     UiReadout readout = 22;
     UiMonth month = 23;           // Catalogue level 4
+    UiGrid grid = 32;             // Catalogue level 5
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -813,6 +868,8 @@ message UiUpdateRequest {
     // A Month's marks and its day's events, for its focus (UiMonth says
     // what is taken)
     UiMonth month = 19;
+    // A Grid's cells and status line, all, replaced
+    UiGrid grid = 22;
   }
 
   // As a Show's (e-paper)
