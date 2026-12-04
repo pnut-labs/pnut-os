@@ -7,8 +7,11 @@
  ****************************************************************************/
 
 /* Audio (RFC 0032) on a real loop with Settings, a fake output and sounds
- * written here: what plays, the errors, the volumes.  The test mixes
- * itself, calling audio_fill() as the output's thread would.
+ * written here: what plays, the errors, the volumes; a stream
+ * (PlayStream) from a server of the test's on 127.0.0.1 serving silent
+ * MP3 frames: what the topic says of it, replaced, stopped, refused.
+ * The test mixes itself, calling audio_fill() as the output's thread
+ * would.  How a stream goes in all its cases is test_stream's.
  */
 
 /****************************************************************************
@@ -36,6 +39,7 @@
 #include "pnut/settings.pnut.h"
 
 #include "audio.h"
+#include "fake_server.h"
 #include "settings.h"
 
 /****************************************************************************
@@ -50,6 +54,23 @@
 #define USE_NOTIFICATION  PNUT_AUDIO_USE_AUDIO_USE_NOTIFICATION
 #define USE_RING          PNUT_AUDIO_USE_AUDIO_USE_RING
 #define USE_ALARM         PNUT_AUDIO_USE_AUDIO_USE_ALARM
+
+/* A stream's: silent frames of MPEG-1 layer III, 128 kbps, 44.1 kHz,
+ * stereo, 417 bytes, 26.1 ms each; its states and reasons
+ */
+
+#define FRAME_BYTES       417
+#define FRAMES_1S         38
+#define S_NONE            PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_NONE
+#define S_CONNECTING      PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING
+#define S_PLAYING         PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING
+#define S_FAILED          PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED
+#define R_HTTP            PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTP
+#define R_HTTPS           PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS
+#define R_NO_SPEAKER      \
+  PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NO_SPEAKER
+#define OK_HEAD           "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n"
+#define STATES            16
 
 /****************************************************************************
  * Private Types
@@ -79,6 +100,9 @@ struct aud_s
   uint32_t handle;
   uint32_t handles[MIXER_VOICES];
   uint32_t uses;                  /* The topic's last */
+  pnut_audio_info_t info;         /* Likewise, whole */
+  int states[STATES];             /* The stream's, as the topic told */
+  int nstates;
   bool open_fails;
   bool opened;
   int wakes;
@@ -273,6 +297,58 @@ static void aud_expect(FAR struct aud_s *t, int status, uint32_t code)
   assert_int_equal(t->status, status);
   assert_int_equal(t->code, code);
 }
+
+/* A stream asked for, and the URL of a path on the tests' server */
+
+static void aud_stream(FAR struct aud_s *t, FAR const char *url, int use)
+{
+  pnut_audio_stream_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  strlcpy(req.url, url, sizeof(req.url));
+  req.use    = use;
+  t->waiting = true;
+  assert_int_equal(pnut_audio_play_stream(&t->client, &req, 0, aud_played,
+                                          t), 0);
+}
+
+static FAR const char *aud_url(FAR const char *path)
+{
+  static char url[64];
+
+  snprintf(url, sizeof(url), "http://127.0.0.1:%u%s",
+           fake_server()->port, path);
+  return url;
+}
+
+static void aud_states(FAR struct aud_s *t, int n, ...)
+{
+  va_list ap;
+  int i;
+
+  va_start(ap, n);
+  for (i = 0; i < n; i++)
+    {
+      int want = va_arg(ap, int);
+
+      if (i >= t->nstates || t->states[i] != want)
+        {
+          va_end(ap);
+          fail_msg("state %d: %d, not %d", i,
+                   i < t->nstates ? t->states[i] : -1, want);
+        }
+    }
+
+  va_end(ap);
+  assert_int_equal(t->nstates, n);
+}
+
+/* A silent frame, as test_mp3 builds it */
+
+static uint8_t g_frame[FRAME_BYTES] =
+{
+  0xff, 0xfb, 0x90, 0x00
+};
 
 /****************************************************************************
  * Name: aud_plays
@@ -547,6 +623,354 @@ static bool aud_no_speaker(FAR struct aud_s *t)
 }
 
 /****************************************************************************
+ * Name: aud_stream_refused
+ *
+ * Description:
+ *   A URL not http:// (another scheme, none, no host), a use there is not:
+ *   refused.  https://: a handle, the topic FAILED, HTTPS; stopped by it,
+ *   the topic says no stream; stopped again, no such handle.
+ *
+ ****************************************************************************/
+
+static bool aud_stream_refused(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        aud_stream(t, "ftp://example.org/live", USE_MEDIA);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_INVALID, PNUT_AUDIO_ERROR_CODE_BAD_URL);
+        aud_stream(t, "", USE_MEDIA);
+        break;
+
+      case 2:
+        aud_expect(t, PNUT_STATUS_INVALID, PNUT_AUDIO_ERROR_CODE_BAD_URL);
+        aud_stream(t, "http://", USE_MEDIA);
+        break;
+
+      case 3:
+        aud_expect(t, PNUT_STATUS_INVALID, PNUT_AUDIO_ERROR_CODE_BAD_URL);
+        aud_stream(t, "http://127.0.0.1/live", 9);
+        break;
+
+      case 4:
+        aud_expect(t, PNUT_STATUS_INVALID, PNUT_AUDIO_ERROR_CODE_NONE);
+        aud_stream(t, "HTTPS://radio.example.org/live", USE_MEDIA);
+        break;
+
+      case 5:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->handle, 1);
+        if (t->info.stream != 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream_state, S_FAILED);
+        assert_int_equal(t->info.stream_reason, R_HTTPS);
+        assert_int_equal(t->info.uses, 0);
+        assert_int_equal(t->wakes, 0);
+        aud_stop(t, 1);
+        break;
+
+      case 6:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream != 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream_state, S_NONE);
+        assert_int_equal(t->info.stream_reason, 0);
+        aud_stop(t, 1);
+        break;
+
+      case 7:
+        aud_expect(t, PNUT_STATUS_NOTFOUND,
+                   PNUT_AUDIO_ERROR_CODE_NOT_PLAYING);
+        aud_states(t, 3, S_NONE, S_FAILED, S_NONE);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_stream_plays
+ *
+ * Description:
+ *   A stream plays: a handle at once, the topic CONNECTING, then PLAYING
+ *   at 128 kbps with media among the uses, the output woken; its requests
+ *   Audio's own; a notification over it; the topic says how much is
+ *   buffered; stopped, the topic says no stream and nothing plays.
+ *
+ ****************************************************************************/
+
+static bool aud_stream_plays(FAR struct aud_s *t)
+{
+  FAR struct fake_server_s *srv = fake_server();
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        aud_stream(t, aud_url("/live"), USE_MEDIA);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->handle, 1);
+        if (t->info.stream_state != S_PLAYING)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream, 1);
+        assert_int_equal(t->info.stream_kbps, 128);
+        assert_true(t->info.stream_buffered_ms >= 2000);
+        assert_int_equal(t->info.uses, 1u << USE_MEDIA);
+        assert_int_equal(t->wakes, 1);
+        assert_non_null(strstr(srv->request[0],
+                               "User-Agent: " AUDIO_AGENT "\r\n"));
+        assert_null(strstr(srv->request[0], "cy-MetaData"));
+
+        /* Played, as the output's thread would: silent frames */
+
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], 0);
+        aud_play(t, "beep", USE_NOTIFICATION, false);
+        break;
+
+      case 2:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->handle, 2);
+        if (t->info.uses != ((1u << USE_MEDIA) | (1u << USE_NOTIFICATION)))
+          {
+            return false;
+          }
+
+        assert_true(aud_fill(t, BEEP_FRAMES * 3));
+        assert_int_equal(t->out[0], SAMPLE * 8231 / 32768);
+        break;
+
+      case 3:
+
+        /* Media alone again, still playing; then stopped */
+
+        assert_true(aud_fill(t, 4));
+        if (t->info.uses != 1u << USE_MEDIA)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream_state, S_PLAYING);
+        aud_stop(t, 1);
+        break;
+
+      case 4:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream != 0 || t->info.uses != 0)
+          {
+            return false;
+          }
+
+        assert_false(aud_fill(t, 4));
+        aud_states(t, 4, S_NONE, S_CONNECTING, S_PLAYING, S_NONE);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_stream_replace
+ *
+ * Description:
+ *   A second stream replaces the first: its own handle, the topic on it;
+ *   the first's handle no longer stops anything, its threads end and it
+ *   is freed; one that cannot connect fails (HTTP 404), media no longer
+ *   plays, and stopping it clears the topic.
+ *
+ ****************************************************************************/
+
+static bool aud_stream_replace(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        aud_stream(t, aud_url("/one"), USE_MEDIA);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream_state != S_PLAYING)
+          {
+            return false;
+          }
+
+        aud_stream(t, aud_url("/two"), USE_MEDIA);
+        break;
+
+      case 2:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->handle, 2);
+        assert_int_equal(t->info.stream, 2);
+        assert_true(t->info.stream_state == S_CONNECTING ||
+                    t->info.stream_state == S_PLAYING);
+        aud_stop(t, 1);
+        break;
+
+      case 3:
+        aud_expect(t, PNUT_STATUS_NOTFOUND,
+                   PNUT_AUDIO_ERROR_CODE_NOT_PLAYING);
+        if (t->info.stream_state != S_PLAYING)
+          {
+            return false;
+          }
+
+        /* The first freed once its threads ended */
+
+        if (t->audio.ending[0] != NULL || t->audio.ending[1] != NULL)
+          {
+            return false;
+          }
+
+        aud_stream(t, aud_url("/three"), USE_MEDIA);
+        break;
+
+      case 4:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream_state != S_FAILED)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream, 3);
+        assert_int_equal(t->info.stream_reason, R_HTTP);
+        assert_int_equal(t->info.stream_http, 404);
+        assert_null(t->audio.stream);
+        if (t->info.uses != 0)
+          {
+            return false;
+          }
+
+        aud_stop(t, 3);
+        break;
+
+      case 5:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream != 0)
+          {
+            return false;
+          }
+
+        aud_states(t, 8, S_NONE, S_CONNECTING, S_PLAYING, S_CONNECTING,
+                   S_PLAYING, S_CONNECTING, S_FAILED, S_NONE);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_stream_speaker
+ *
+ * Description:
+ *   The speaker failing while a stream plays: FAILED, NO_SPEAKER.
+ *
+ ****************************************************************************/
+
+static bool aud_stream_speaker(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        aud_stream(t, aud_url("/live"), USE_MEDIA);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream_state != S_PLAYING)
+          {
+            return false;
+          }
+
+        audio_failed(&t->audio, -EIO);
+        break;
+
+      case 2:
+        if (t->info.stream_state != S_FAILED)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream_reason, R_NO_SPEAKER);
+        assert_int_equal(t->info.uses, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_stream_no_speaker
+ *
+ * Description:
+ *   No speaker: a stream has a handle all the same, and fails at once.
+ *
+ ****************************************************************************/
+
+static bool aud_stream_no_speaker(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        aud_stream(t, "http://127.0.0.1:9/live", USE_MEDIA);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.stream != t->handle)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.stream_state, S_FAILED);
+        assert_int_equal(t->info.stream_reason, R_NO_SPEAKER);
+        assert_int_equal(t->wakes, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: aud_run
  ****************************************************************************/
 
@@ -572,6 +996,12 @@ static void aud_state(FAR struct pnut_audio_info_reader_s *reader,
   FAR struct aud_s *t = arg;
 
   t->uses = msg->uses;
+  t->info = *msg;
+  if (t->nstates < STATES && (t->nstates == 0 ||
+      t->states[t->nstates - 1] != (int)msg->stream_state))
+    {
+      t->states[t->nstates++] = msg->stream_state;
+    }
 }
 
 static int aud_start(FAR struct pnut_module_s *module,
@@ -681,6 +1111,7 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
   aconfig.device   = "/dev/fake_pcm";
   aconfig.sounds   = t->sounds;
   aconfig.highpass = 0;           /* The samples exact */
+  aconfig.stream_timeout_ms = 2000;
   audio_init(&t->audio, &aconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->audio.module), 0);
 
@@ -722,6 +1153,69 @@ static void test_audio_no_speaker(void **state)
   aud_run(aud_no_speaker, 1, true);
 }
 
+static void test_audio_stream_refused(void **state)
+{
+  aud_run(aud_stream_refused, 7, false);
+}
+
+/* The tests' server: a stream for each connection, n of them, of seconds
+ * of silent frames, waiting after them
+ */
+
+static FAR struct fake_server_s *aud_server(int n, int seconds)
+{
+  FAR struct fake_server_s *srv = fake_server_new(n);
+  int i;
+
+  for (i = 0; i < n; i++)
+    {
+      fake_server_reply(srv, i, OK_HEAD);
+      fake_server_body(srv, i, g_frame, FRAME_BYTES, seconds * FRAMES_1S,
+                       0);
+    }
+
+  return srv;
+}
+
+static void test_audio_stream_plays(void **state)
+{
+  FAR struct fake_server_s *srv = aud_server(1, 20);
+
+  srv->stall[0] = true;
+  fake_server_go(srv);
+  aud_run(aud_stream_plays, 4, false);
+  fake_server_end(srv);
+}
+
+static void test_audio_stream_replace(void **state)
+{
+  FAR struct fake_server_s *srv = aud_server(3, 20);
+
+  /* Each served until its client goes: the next then */
+
+  fake_server_reply(srv, 2, "HTTP/1.1 404 Not Found\r\n"
+                    "Content-Length: 0\r\n\r\n");
+  srv->body[2] = NULL;
+  fake_server_go(srv);
+  aud_run(aud_stream_replace, 5, false);
+  fake_server_end(srv);
+}
+
+static void test_audio_stream_speaker(void **state)
+{
+  FAR struct fake_server_s *srv = aud_server(1, 20);
+
+  srv->stall[0] = true;
+  fake_server_go(srv);
+  aud_run(aud_stream_speaker, 2, false);
+  fake_server_end(srv);
+}
+
+static void test_audio_stream_no_speaker(void **state)
+{
+  aud_run(aud_stream_no_speaker, 1, true);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -734,6 +1228,11 @@ int main(void)
     cmocka_unit_test(test_audio_errors),
     cmocka_unit_test(test_audio_volumes),
     cmocka_unit_test(test_audio_no_speaker),
+    cmocka_unit_test(test_audio_stream_refused),
+    cmocka_unit_test(test_audio_stream_plays),
+    cmocka_unit_test(test_audio_stream_replace),
+    cmocka_unit_test(test_audio_stream_speaker),
+    cmocka_unit_test(test_audio_stream_no_speaker),
   };
 
   return cmocka_run_group_tests_name("audio", tests, NULL, NULL);

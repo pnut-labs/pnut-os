@@ -167,6 +167,12 @@ ifneq ($(shell grep -s '^CONFIG_PNUT_APP_NETRADIO=y' configs/$(TARGET)/fragment.
   TARGET_MP3 := $(MINIMP3)/minimp3.h
 endif
 
+# And one with Audio's streams
+
+ifneq ($(shell grep -s '^CONFIG_PNUT_AUDIO_STREAM=y' configs/$(TARGET)/fragment.config),)
+  TARGET_MP3 := $(MINIMP3)/minimp3.h
+endif
+
 $(TARGET): $(NUTTX)/.config $(GEN)/.stamp $(TARGET_UI) $(TARGET_MP3) | external
 	$(nanopb_link)
 	$(ROOT)/tools/stage-etc.sh $(ROOT) $(ETC) $(TARGET) $(PYTHON) $(GEN)

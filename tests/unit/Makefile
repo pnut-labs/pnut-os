@@ -48,6 +48,10 @@ CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
 
+# Audio's streams, which a server of the tests' serves on 127.0.0.1
+
+CFLAGS  += -DCONFIG_PNUT_AUDIO_STREAM=1
+
 # The files the system ships (etc), which tests read as they are
 
 CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
@@ -203,8 +207,8 @@ $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 
 # Audio's stream: the same server, serving MP3
 
-$(BUILD)/test_stream: fake_server.c fake_server.h
-$(BUILD)/test_stream: TEST_SRCS := fake_server.c
+$(BUILD)/test_stream $(BUILD)/test_audio: fake_server.c fake_server.h
+$(BUILD)/test_stream $(BUILD)/test_audio: TEST_SRCS := fake_server.c
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

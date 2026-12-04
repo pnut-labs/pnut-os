@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include <pnut/module.h>
+#include <pnut/timer.h>
 
 #include "pnut/audio.pnut.h"
 #include "pnut/audio.settings.h"
@@ -26,6 +27,9 @@
 #include "pnut/board.pnut.h"
 
 #include "mixer.h"
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+#  include "stream.h"
+#endif
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -35,6 +39,15 @@
 #define AUDIO_SOUNDS   8          /* Built-in sounds, at most */
 #define AUDIO_NAME     16         /* A sound's name, with its NUL */
 #define AUDIO_PATH     32
+
+/* A stream's: its requests' User-Agent; how often the topic says how much
+ * it has buffered, at most; the streams stopped whose threads may still
+ * be ending (a name being looked up), at most
+ */
+
+#define AUDIO_AGENT        "pnut-os/0.1"
+#define AUDIO_STREAM_MS    1000
+#define AUDIO_ENDING       2
 
 /****************************************************************************
  * Public Types
@@ -70,6 +83,8 @@ struct audio_config_s
 
   FAR const char *sounds;         /* The built-in sounds' directory */
   uint32_t highpass;              /* The speaker's high-pass, Hz; 0: none */
+  int stream_timeout_ms;          /* A stream's, to connect and for each
+                                   * byte; 0: STREAM_TIMEOUT_MS */
 };
 
 struct audio_sound_s
@@ -101,7 +116,20 @@ struct audio_s
   uint8_t nsounds;
 
   uint32_t handle;                /* The last given */
-  uint32_t uses;                  /* As last published */
+  pnut_audio_info_t info;         /* As last published */
+
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  /* The stream: the one going (NULL once it failed or stopped), what the
+   * topic says of it (its handle 0: none), those stopped whose threads
+   * may still be ending, the timer that says how it goes meanwhile
+   */
+
+  FAR struct stream_s *stream;
+  uint32_t stream_handle;
+  struct stream_status_s stream_status;
+  FAR struct stream_s *ending[AUDIO_ENDING];
+  FAR struct pnut_timer_s *stream_timer;
+#endif
 
   /* The output's thread tells the loop that sounds ended, or that the
    * output failed
