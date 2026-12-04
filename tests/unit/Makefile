@@ -31,7 +31,7 @@ BUILD  := $(ROOT)/build/unit
 GEN    ?= $(ROOT)/build/gen
 NANOPB ?= $(firstword $(wildcard $(ROOT)/build/nanopb-*))
 
-# minimp3, which the Radio app's decoder includes: the top-level Makefile
+# minimp3, which libpnut's MP3 decoder includes: the top-level Makefile
 # fetches it (make minimp3) and names it (make test)
 
 MINIMP3 ?= $(firstword $(wildcard $(ROOT)/build/minimp3-*))
