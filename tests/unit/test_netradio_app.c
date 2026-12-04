@@ -780,6 +780,12 @@ static void see_stopped(void)
   g_seen[4] = &copy;
 }
 
+static void topic_ended(void)
+{
+  audio_publish(g_given, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED,
+                PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_ENDED, 0, 0);
+}
+
 static void back_to_list(void)
 {
   input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
@@ -800,6 +806,7 @@ static void test_app_play(void **state)
     { 2400, topic_playing },
     { 2600, see_later },
     { 2700, back_to_list },
+    { 2800, topic_ended },        /* Its row's mark taken off */
     { 2900, enter_playing },      /* About a screen it left: nothing */
     { 3000, open_first },
     { 3300, topic_playing },
@@ -857,6 +864,19 @@ static void test_app_play(void **state)
                    PNUT_UI_ROW_TEXT_TAG);
   assert_string_equal(in->content.list.rows[0].value.text, "Playing");
   assert_int_equal(in->focus, 1);
+
+  /* The stream ended while the list was on top: its row replaced, the
+   * mark off
+   */
+
+  assert_int_equal(g_nupdates, 1);
+  assert_int_equal(g_updates[0].screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(g_updates[0].which_change,
+                   PNUT_UI_UPDATE_REQUEST_ROW_TAG);
+  assert_int_equal(g_updates[0].change.row.id, 1);
+  assert_int_equal(g_updates[0].change.row.which_value, 0);
+  assert_string_equal(g_updates[0].change.row.detail,
+                      "jazz, lounge, smooth \xc2\xb7 128 kbps");
 
   /* Enter stopped it, by Audio's handle (the second stream's); Enter
    * played it again

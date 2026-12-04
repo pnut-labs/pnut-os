@@ -302,10 +302,18 @@ static void app_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
                "out", j->ret, j->dir.dropped);
     }
 
+  /* A list waiting: read now; or, without Wi-Fi or leaving, not read, so
+   * that it is read once shown again
+   */
+
   d->pending = 0;
   if (pending != 0 && d->wifi && !d->leaving)
     {
       app_load(d, pending);
+    }
+  else if (pending != 0)
+    {
+      netradio_app_list(d, pending)->state = NETRADIO_LIST_NONE;
     }
 
   /* The view on top shows it */
@@ -850,7 +858,6 @@ static void app_search(FAR struct netradio_app_s *d, FAR const char *text)
       return;
     }
 
-  pnut_log(&d->module, PNUT_LOG_DEBUG, "search: %s", d->words);
   l->state = NETRADIO_LIST_NONE;
   l->count = 0;
   d->view  = NETRADIO_VIEW_SEARCH;
