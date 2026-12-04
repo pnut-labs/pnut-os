@@ -107,7 +107,10 @@ static struct addrinfo g_lookup_ai[LOOKUP_MAX];
 static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
 static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
 
-/* Each range's first and last address, and those just outside it */
+/* Each range's first and last address, and those just outside it; the
+ * IPv6 forms that carry an IPv4 address with a public one and a local
+ * one, so that wrong bytes or a wrong prefix show
+ */
 
 static const struct addr_case_s g_addrs[] =
 {
@@ -163,31 +166,79 @@ static const struct addr_case_s g_addrs[] =
   {"::7f00:1", false},
   {"::808:808", false},
   {"::ffff:ffff", false},
-  {"0:0:0:0:0:1::", true},
-  {"::1:0:0:0", true},
+  {"0:0:0:0:0:1::", false},
+  {"::1:0:0:0", false},
   {"::ffff:0.0.0.0", false},
   {"::ffff:127.0.0.1", false},
   {"::ffff:10.1.2.3", false},
   {"::ffff:192.168.1.1", false},
   {"::ffff:255.255.255.255", false},
   {"::ffff:8.8.8.8", true},
-  {"::fffe:7f00:1", true},
-  {"::1:ffff:7f00:1", true},
+  {"::fffe:7f00:1", false},
+  {"::fffe:808:808", false},
+  {"::1:ffff:7f00:1", false},
+  {"::1:ffff:808:808", false},
+  {"::ffff:0:0:0", false},
+  {"::ffff:0:a00:1", false},
+  {"::ffff:0:7f00:1", false},
+  {"::ffff:0:808:808", true},
+  {"::ffff:0:ffff:ffff", false},
+  {"::fffe:0:808:808", false},
+  {"::1:ffff:0:808:808", false},
+  {"::ffff:1:808:808", false},
   {"64:ff9b::7f00:1", false},
   {"64:ff9b::a00:1", false},
   {"64:ff9b::c0a8:101", false},
   {"64:ff9b::808:808", true},
-  {"64:ff9b:0:0:0:1:7f00:1", true},
-  {"64:ff9b:1::7f00:1", true},
-  {"64:ff9a:ffff:ffff:ffff:ffff:7f00:1", true},
+  {"64:ff9b:0:0:0:1:7f00:1", false},
+  {"64:ff9b:0:0:0:1:808:808", false},
+  {"64:ff9b:1::7f00:1", false},
+  {"64:ff9b:1::808:808", false},
+  {"64:ff9b:1:ffff:ffff:ffff:ffff:ffff", false},
+  {"64:ff9b:2::808:808", false},
+  {"64:ff9a:ffff:ffff:ffff:ffff:7f00:1", false},
+  {"64:ff9a:ffff:ffff:ffff:ffff:808:808", false},
+  {"64:ff9c::808:808", false},
+  {"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2000::", true},
+  {"2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2001:0::", false},
+  {"2001:0:ffff::", false},
+  {"2001:0:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2001:1::", true},
+  {"2001:b8::", true},
+  {"2001:a00:1::", true},
+  {"2001:cb8::", true},
+  {"2001:d00::", true},
+  {"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2001:db8::", false},
+  {"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2001:db9::", true},
   {"2001:4860:4860::8888", true},
+  {"2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2002::", false},
+  {"2002:0a00:0001::", false},
+  {"2002:a00:1::808:808", false},
+  {"2002:7f00:1::", false},
+  {"2002:c0a8:101::", false},
+  {"2002:0808:0808::", true},
+  {"2002:808:808::7f00:1", true},
+  {"2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2003::", true},
+  {"2003:a00:1::", true},
+  {"2102:a00:1::", true},
   {"2a00:1450:4001::1", true},
-  {"fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"3001::", true},
+  {"3001:db8::", true},
+  {"3002:a00:1::", true},
+  {"3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"4000::", false},
+  {"fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
   {"fc00::", false},
   {"fd12:3456::1", false},
   {"fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
-  {"fe00::", true},
-  {"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"fe00::", false},
+  {"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
   {"fe80::", false},
   {"fe80::1", false},
   {"febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
@@ -1070,6 +1121,17 @@ static void test_http_public(void **state)
   assert_true(pnut_http_public((FAR struct sockaddr *)&in, sizeof(in)));
   assert_false(pnut_http_public((FAR struct sockaddr *)&in,
                                 sizeof(in) - 1));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in, 0));
+
+  memset(&in6, 0, sizeof(in6));
+  in6.sin6_family = AF_INET6;
+  assert_int_equal(inet_pton(AF_INET6, "2a00:1450:4001::1",
+                             &in6.sin6_addr), 1);
+  assert_true(pnut_http_public((FAR struct sockaddr *)&in6, sizeof(in6)));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in6,
+                                sizeof(in6) - 1));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in6,
+                                sizeof(struct sockaddr_in)));
 
   memset(&other, 0, sizeof(other));
   other.sa_family = AF_UNIX;

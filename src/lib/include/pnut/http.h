@@ -220,11 +220,16 @@ int pnut_http_parse_url(FAR const char *url,
  *     IPv4  0/8, 10/8, 100.64/10 (an operator's NAT), 127/8, 169.254/16,
  *           172.16/12, 192.0.0/24, 192.168/16, 198.18/15, 224/4 and 240/4
  *           (255.255.255.255 with it)
- *     IPv6  ::/96 (::, ::1 and the old IPv4-compatible addresses),
- *           fe80::/10, fec0::/10, fc00::/7 and ff00::/8
- *   An IPv4 address in IPv6, mapped (::ffff:0:0/96) or NAT64's
- *   (64:ff9b::/96), is judged as the IPv4 address.  Another family is not
- *   public.  pnut_http_get() asks it of each address it connects to.
+ *     IPv6  one that carries an IPv4 address is judged as that address:
+ *           mapped (::ffff:0:0/96), translated (::ffff:0:0:0/96) or
+ *           NAT64's (64:ff9b::/96), in the last 4 bytes; 6to4's
+ *           (2002::/16), in bytes 2 to 5.  Any other is public only in
+ *           2000::/3, global unicast, and there not Teredo's 2001::/32
+ *           nor documentation's 2001:db8::/32; so not ::/96 (::, ::1),
+ *           64:ff9b:1::/48 (a local NAT64's), fc00::/7, fe80::/10,
+ *           fec0::/10, ff00::/8 nor any other outside 2000::/3
+ *   Another family is not public.  pnut_http_get() asks it of each
+ *   address it connects to.
  *
  * Input Parameters:
  *   addr - The address, as getaddrinfo() gives it.

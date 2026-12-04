@@ -121,7 +121,9 @@ static bool http_public4(FAR const uint8_t *a)
   return true;
 }
 
-/* Whether an IPv6 address, its 16 bytes, is public */
+/* Whether an IPv6 address, its 16 bytes, is public: one that carries an
+ * IPv4 address judged as that address, any other global unicast only
+ */
 
 static bool http_public6(FAR const uint8_t *a)
 {
@@ -130,32 +132,51 @@ static bool http_public6(FAR const uint8_t *a)
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff
   };
 
+  static const uint8_t translated[12] =
+  {
+    0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0
+  };
+
   static const uint8_t nat64[12] =
   {
     0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0
   };
 
-  static const uint8_t zero[12];
-
-  /* An IPv4 address in its last 4 bytes, mapped (::ffff:0:0/96) or
-   * NAT64's (64:ff9b::/96): as that address
+  /* An IPv4 address in its last 4 bytes, mapped (::ffff:0:0/96),
+   * translated (::ffff:0:0:0/96) or NAT64's (64:ff9b::/96): as that
+   * address
    */
 
-  if (memcmp(a, mapped, 12) == 0 || memcmp(a, nat64, 12) == 0)
+  if (memcmp(a, mapped, 12) == 0 || memcmp(a, translated, 12) == 0 ||
+      memcmp(a, nat64, 12) == 0)
     {
       return http_public4(a + 12);
     }
 
-  /* ::/96: ::, ::1 and the IPv4-compatible addresses (old); fe80::/10,
-   * link-local; fec0::/10, site-local (old); fc00::/7, unique local;
-   * ff00::/8, multicast
+  /* 6to4 (2002::/16): as the IPv4 address in its bytes 2 to 5 */
+
+  if (a[0] == 0x20 && a[1] == 0x02)
+    {
+      return http_public4(a + 2);
+    }
+
+  /* Teredo (2001::/32), a tunnel through any IPv4 address, and
+   * documentation's (2001:db8::/32)
    */
 
-  return memcmp(a, zero, 12) != 0 &&
-         !(a[0] == 0xfe && (a[1] & 0xc0) == 0x80) &&
-         !(a[0] == 0xfe && (a[1] & 0xc0) == 0xc0) &&
-         (a[0] & 0xfe) != 0xfc &&
-         a[0] != 0xff;
+  if (a[0] == 0x20 && a[1] == 0x01 &&
+      ((a[2] == 0 && a[3] == 0) || (a[2] == 0x0d && a[3] == 0xb8)))
+    {
+      return false;
+    }
+
+  /* Global unicast (2000::/3) only.  Outside it: ::/96 (::, ::1, the old
+   * IPv4-compatible addresses), the local NAT64s' (64:ff9b:1::/48),
+   * fc00::/7 (unique local), fe80::/10 (link-local), fec0::/10
+   * (site-local, old), ff00::/8 (multicast) and those not given out
+   */
+
+  return (a[0] & 0xe0) == 0x20;
 }
 
 static void http_close(FAR struct pnut_http_s *http)
@@ -982,6 +1003,11 @@ bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
 {
   struct sockaddr_in6 in6;
   struct sockaddr_in in;
+
+  if (len < sizeof(sa_family_t))
+    {
+      return false;
+    }
 
   if (addr->sa_family == AF_INET && len >= sizeof(in))
     {
