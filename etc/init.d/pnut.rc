@@ -6,13 +6,27 @@
  *
  ****************************************************************************/
 
-/* NxInit's configuration for pnut-os (RFC 0006): the board's own first,
- * for its file systems and console, then pnut-os's programs.  NxInit
- * reads this file (CONFIG_SYSTEM_NXINIT_RC_FILE_PATH); the build lays
- * pnut-os's etc/ over the board's /etc (ETC_OVERLAY).
+/* NxInit's configuration for pnut-os (RFC 0006): the boot screen, then
+ * the board's own, for its file systems and console, then pnut-os's
+ * programs.  NxInit reads this file (CONFIG_SYSTEM_NXINIT_RC_FILE_PATH);
+ * the build lays pnut-os's etc/ over the board's /etc (ETC_OVERLAY).
  */
 
 #include <nuttx/config.h>
+
+#ifdef CONFIG_PNUT_BOOT
+
+/* The boot screen (src/boot), before anything else: the actions of one
+ * trigger run in the order they are read, an import's where it stands,
+ * so this one, above the board's, first.  exec waits for the program,
+ * which exits once the picture is in the screen's frame (the panel's
+ * refresh goes on in its driver's thread); not a service, it is never
+ * restarted, and Service states never sees it.
+ */
+
+on init
+   exec -- pnut_boot
+#endif
 
 import /etc/init.d/init.rc
 

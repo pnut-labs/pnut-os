@@ -23,6 +23,7 @@ MEDIA  := $(ROOT)/src/media
 RADIOS := $(ROOT)/src/radios
 SENSORS := $(ROOT)/src/sensors
 APPS_SRC := $(ROOT)/src/apps
+BOOT   := $(ROOT)/src/boot
 BUILD  := $(ROOT)/build/unit
 
 # The interfaces' code and nanopb: the top-level Makefile names them
@@ -41,7 +42,7 @@ CMOCKA_LIBS   ?= -lcmocka
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
-CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages
+CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages -I$(BOOT)
 CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests
@@ -93,12 +94,27 @@ SRCS    += $(SENSORS)/location.c $(SENSORS)/ubx.c $(SENSORS)/motion.c
 # The native apps' logic (RFC 0037), each app a program of its own
 
 SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
+
+# The boot program's picture, read and drawn into a frame; its screen is
+# NuttX's framebuffer: the tests give a frame in memory
+
+SRCS    += $(BOOT)/boot.c
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
 HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
+HDRS    += $(wildcard $(BOOT)/*.h)
 HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
+
+# test_uc8253 needs the nuttx submodule's driver (its rule, below): left
+# out here, before run and screens name TESTS, where it is not checked out
+
+UC8253  := $(wildcard $(ROOT)/nuttx/drivers/lcd/uc8253.c)
+
+ifeq ($(UC8253),)
+TESTS   := $(filter-out $(BUILD)/test_uc8253,$(TESTS))
+endif
 
 # The system UI's tests (test_ui_*): its files but those of the device
 # alone, the fonts and icons made for it (build/ui), and LVGL, built once
@@ -147,6 +163,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_reminders
 SCREEN_TESTS += $(BUILD)/test_ui_calc
 SCREEN_TESTS += $(BUILD)/test_ui_grid
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
+SCREEN_TESTS += $(BUILD)/test_ui_boot
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -193,6 +210,27 @@ $(BUILD)/test_daynames: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
+
+# The boot screen's picture (src/boot): its word's font, made for this
+# test alone (build/ui/boot, UI_BOOT_FONTS in the top-level Makefile)
+
+UI_BOOT_SRCS := $(wildcard $(UIGEN)/boot/*.c)
+
+$(BUILD)/test_ui_boot: $(UI_BOOT_SRCS)
+$(BUILD)/test_ui_boot: TEST_SRCS := $(UI_BOOT_SRCS)
+
+# The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
+# the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
+# for the rest, after the computer's.  Only where the nuttx submodule is
+# checked out (UC8253, above), which the unit job on GitHub does not do.
+
+ifneq ($(UC8253),)
+$(BUILD)/test_uc8253: test_uc8253.c $(UC8253) $(wildcard fake_nuttx/nuttx/*.h)
+	@mkdir -p $(BUILD)
+	$(CC) -std=gnu11 -O1 -g -Wall -Werror -I$(CURDIR)/fake_nuttx \
+	  -I$(dir $(UC8253)) -idirafter $(ROOT)/nuttx/include $(CMOCKA_CFLAGS) \
+	  -o $@ $< $(CMOCKA_LIBS)
+endif
 
 # The HTTP client's and the Radio directory's: a server of the tests'
 # own, on 127.0.0.1
