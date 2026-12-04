@@ -9,9 +9,9 @@
 /* The Grid template (tpl_grid.c), catalogue level 5, shown by a fake app:
  * boards of 4 by 4, 5 by 5 and 8 by 8, the cells' four styles, the status
  * line; the moves the steering keys and swipes make, one unanswered at
- * most; a cell tapped; the primary action, an option's letter; the app's
- * grid drawn again for the cells that changed alone.  The pictures go to
- * SCREENS_DIR.
+ * most, a key held one move; a cell tapped; the primary action, an
+ * option's letter; the app's grid drawn again for the cells that changed
+ * alone.  The pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -704,6 +704,77 @@ static void test_grid_held(void **state)
 }
 
 /****************************************************************************
+ * Name: test_grid_held_answered
+ *
+ * Description:
+ *   D held 1.5 s, the app answering each move as it comes: one move, the
+ *   key's repeats none (one a move would play many, the screen showing
+ *   only where they ended); D pressed again, a second move.
+ ****************************************************************************/
+
+static void answered_down(void)
+{
+  mark();
+  input_key(&g_input, 'd', false, true);
+}
+
+/* The app answers the move told, if one is */
+
+static void answered_answer(void)
+{
+  if (grid()->asked)
+    {
+      answer();
+    }
+}
+
+static void answered_up(void)
+{
+  int dir;
+
+  input_key(&g_input, 'd', false, false);
+  g_seen[0] = moved(&dir) == 1 && dir == PNUT_UI_INPUT_DIRECTION_RIGHT &&
+              grid()->pending == 0;
+}
+
+static void answered_again(void)
+{
+  key('d', false);
+}
+
+static void answered_twice(void)
+{
+  int dir;
+
+  g_seen[1] = moved(&dir) == 2 && dir == PNUT_UI_INPUT_DIRECTION_RIGHT;
+}
+
+static void test_grid_held_answered(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_grid },
+    { 300, answered_down },
+    { 400, answered_answer },
+    { 900, answered_answer },
+    { 1200, answered_answer },
+    { 1500, answered_answer },
+    { 1800, answered_up },
+    { 1900, answered_answer },
+    { 2000, answered_again },
+    { 2100, answered_twice },
+    { 2200, NULL },
+  };
+
+  write_manifest(FAKE_NOTES, "calendar", 1, g_templates);
+  run(steps, 13);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_grid_invalid
  *
  * Description:
@@ -843,6 +914,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_grid_resized, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_held, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_grid_held_answered, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_invalid, setup,
                                     fake_teardown),
   };

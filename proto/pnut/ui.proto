@@ -755,14 +755,14 @@ message UiMonthEvent {
 // system UI moves nothing on its own.
 //
 // W, A, S and D (Find held too) and a swipe across the screen are each a
-// move, sent as MOVE with its direction; at most one is unanswered: the
-// app answers each with an Update of the grid (the same grid when the move
-// moved nothing), and a move made meanwhile, the last one, is told once
-// that comes.  A tap on a cell sends it, CELL_CHOSEN.  Enter, E and the
-// primary action are the app's (MIDDLE).  An option's letter typed on the
-// board chooses it, as in Options (OPTION_CHOSEN).  An Update of the grid
-// redraws only the cells that changed, and the status line if it did.
-// Not on a sheet.
+// move, sent as MOVE with its direction, a key held one move (its repeats
+// are not moves); at most one is unanswered: the app answers each with an
+// Update of the grid (the same grid when the move moved nothing), and a
+// move made meanwhile, the last one, is told once that comes.  A tap on a
+// cell sends it, CELL_CHOSEN.  Enter, E and the primary action are the
+// app's (MIDDLE).  An option's letter typed on the board chooses it, as in
+// Options (OPTION_CHOSEN).  An Update of the grid redraws only the cells
+// that changed, and the status line if it did.  Not on a sheet.
 message UiGrid {
   uint32 rows = 1;                // 1 to 8
   uint32 columns = 2;             // 1 to 8

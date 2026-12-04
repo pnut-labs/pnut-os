@@ -11,8 +11,9 @@
  * style, under a status line.  The cells are the app's: a steering key or
  * a swipe is a move, sent to the app (MOVE, one unanswered at most), and
  * the app answers with the grid, of which only the cells that changed are
- * drawn again, so that a move costs e-paper one partial refresh.  A tap on
- * a cell sends it; an option's letter typed on the board chooses it.
+ * drawn again, so that a move costs e-paper one partial refresh.  A
+ * steering key held is one move: its repeats are not moves.  A tap on a
+ * cell sends it; an option's letter typed on the board chooses it.
  */
 
 /****************************************************************************
@@ -326,6 +327,22 @@ static void grid_move(FAR struct screen_s *s, FAR struct tpl_grid_s *g,
   grid_tell(s, g, direction);
 }
 
+/* A steering key: a move, but not its repeats while it is held.  Each
+ * would be played, and the screen, which shows a move half a second after
+ * its key, would show only where they ended: a key held is one move.
+ */
+
+static void grid_steer(FAR struct screen_s *s, FAR struct tpl_grid_s *g,
+                       uint8_t direction)
+{
+  FAR struct input_s *in = s->ui->config.input;
+
+  if (in == NULL || !input_repeated(in))
+    {
+      grid_move(s, g, direction);
+    }
+}
+
 /* The cell under a point of the screen, or -1 (a gap, outside) */
 
 static int grid_cell_at(FAR struct tpl_grid_s *g, FAR const lv_point_t *p)
@@ -437,8 +454,8 @@ static int grid_build(FAR struct screen_s *s,
   return 0;
 }
 
-/* The steering keys a move; Enter, E and the primary action the app's;
- * an option's letter the option, as Options would choose it
+/* The steering keys a move (held, one); Enter, E and the primary action
+ * the app's; an option's letter the option, as Options would choose it
  */
 
 static bool grid_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -450,19 +467,19 @@ static bool grid_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   switch (action)
     {
       case UI_ACT_UP:
-        grid_move(s, g, PNUT_UI_INPUT_DIRECTION_UP);
+        grid_steer(s, g, PNUT_UI_INPUT_DIRECTION_UP);
         return true;
 
       case UI_ACT_DOWN:
-        grid_move(s, g, PNUT_UI_INPUT_DIRECTION_DOWN);
+        grid_steer(s, g, PNUT_UI_INPUT_DIRECTION_DOWN);
         return true;
 
       case UI_ACT_LEFT:
-        grid_move(s, g, PNUT_UI_INPUT_DIRECTION_LEFT);
+        grid_steer(s, g, PNUT_UI_INPUT_DIRECTION_LEFT);
         return true;
 
       case UI_ACT_RIGHT:
-        grid_move(s, g, PNUT_UI_INPUT_DIRECTION_RIGHT);
+        grid_steer(s, g, PNUT_UI_INPUT_DIRECTION_RIGHT);
         return true;
 
       case UI_ACT_OPEN:
