@@ -778,9 +778,11 @@ static bool app_unplace(FAR struct netradio_app_s *d,
  * The events
  ****************************************************************************/
 
-/* Whether Audio's stream plays now, for the first screen: one of another
- * handle than the one asked for is shown as playing too, its station not
- * known (asked before the app kept its handle, it is that one)
+/* Whether Audio's stream plays now, for the first screen and Now playing:
+ * one of another handle than the one asked for is shown as playing too,
+ * its station not known, what came of the request before forgotten
+ * (asked before the app kept its handle, it is that one; unless Audio
+ * refused that request)
  */
 
 static bool app_playing_now(FAR struct netradio_app_s *d)
@@ -795,10 +797,13 @@ static bool app_playing_now(FAR struct netradio_app_s *d)
       return false;
     }
 
-  if (!d->asked || (d->last.handle != 0 &&
-                    d->last.handle != d->info.stream))
+  if (!d->asked || d->why != 0 ||
+      (d->last.handle != 0 && d->last.handle != d->info.stream))
     {
       memset(&d->last, 0, sizeof(d->last));
+      d->why       = 0;
+      d->stopping  = false;
+      d->stop_owed = false;
     }
 
   d->last.handle = d->info.stream;
@@ -833,14 +838,16 @@ static void app_welcome(FAR struct netradio_app_s *d,
   netradio_app_go(d, app_playing_now(d) ? NETRADIO_SCR_PLAYING : d->view);
 }
 
-/* Now playing: Playing shown, for the stream Audio plays now if it plays
- * one (taken as when the app starts: one of another handle is a station
- * not known), else for the station last asked for
+/* Now playing: Playing shown for the station last asked for while its
+ * stream plays or connects (Audio's answer may come before its topic
+ * tells of it); else for the stream Audio plays now if it plays one
+ * (taken as when the app starts: one of another handle is a station not
+ * known); else for the station last asked for, stopped
  */
 
 static void app_now(FAR struct netradio_app_s *d)
 {
-  if (!d->waiting)
+  if (!netradio_app_active(d))
     {
       app_playing_now(d);
     }

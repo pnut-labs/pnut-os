@@ -1751,6 +1751,111 @@ static void test_app_now_resumed(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_now_asked
+ *
+ * Description:
+ *   Now playing just after another station was asked for, Audio's answer
+ *   come but its topic still telling of the one before: Playing for the
+ *   station asked for (Connecting...), not the one before taken for a
+ *   station not known.
+ ****************************************************************************/
+
+static void open_second(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void now_on_popular(void)
+{
+  input(NETRADIO_SCR_POPULAR, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 0,
+        NETRADIO_OPT_NOW);
+}
+
+static void test_app_now_asked(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, topic_playing },      /* Stream 7 */
+    { 1500, back_to_list },
+    { 1700, open_second },        /* Stream 8, the topic still on 7 */
+    { 1900, back_to_list },
+    { 2100, now_on_popular },
+    { 2400, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  assert_int_equal(g_nstreams, 2);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(g_show.title, "Fjord Talk");
+  assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+  assert_int_equal(g_app->last.handle, 8);
+}
+
+/****************************************************************************
+ * Name: test_app_now_other
+ *
+ * Description:
+ *   The station asked for refused by Audio, then a stream of another
+ *   handle playing: Now playing shows that one playing (a station not
+ *   known), not the refusal of the one before.
+ ****************************************************************************/
+
+static void refuse_streams(void)
+{
+  g_refuse = PNUT_STATUS_UNAVAILABLE;
+}
+
+static void topic_other(void)
+{
+  audio_publish(12, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0,
+                128);
+}
+
+static void test_app_now_other(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1100, refuse_streams },
+    { 1200, open_first },
+    { 1400, back_to_list },
+    { 1500, topic_other },
+    { 1700, now_on_popular },
+    { 2000, enter_playing },
+    { 2300, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in = NULL;
+  int i;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Playing for the stream that plays, the first Show after Now playing
+   * (Enter stopped it after)
+   */
+
+  for (i = g_nshows - 1; i >= 0 && g_shows[i].screen ==
+       NETRADIO_SCR_PLAYING; i--)
+    {
+      in = &g_shows[i];
+    }
+
+  assert_non_null(in);
+  assert_string_equal(in->title, "Station");
+  assert_string_equal(item(in, "Now"), "Playing");
+  assert_string_equal(in->middle, "Stop");
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+}
+
+/****************************************************************************
  * Name: test_app_far_row
  *
  * Description:
@@ -1954,6 +2059,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_pages, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_now, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_now_resumed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_now_asked, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_now_other, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_far_row, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_show_again, setup,
