@@ -425,7 +425,11 @@ static void view(uint32_t screen, uint32_t id)
   push(&ev);
 }
 
-static void text(FAR const char *t)
+/* The Form's words: submitted (Enter), or committed as the owner left
+ * the row (Back, the views' menu)
+ */
+
+static void words(FAR const char *t, bool submitted)
 {
   pnut_ui_event_t ev;
 
@@ -433,8 +437,14 @@ static void text(FAR const char *t)
   ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
   ev.kind.text.screen = NETRADIO_SCR_FORM;
   ev.kind.text.row = NETRADIO_ROW_WORDS;
+  ev.kind.text.submitted = submitted;
   strlcpy(ev.kind.text.text, t, sizeof(ev.kind.text.text));
   push(&ev);
+}
+
+static void text(FAR const char *t)
+{
+  words(t, true);
 }
 
 /* A step of Playing's volume, as the system UI sends it */
@@ -2623,6 +2633,97 @@ static void test_app_volume_steps(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_search_enter
+ *
+ * Description:
+ *   The search's words searched on Enter alone.  Left otherwise (the
+ *   views' menu, Back), they are kept, the Form shows them next, but the
+ *   directory is not asked; Enter searches them.  Back from the Form
+ *   with other words typed after a search: the results of the words
+ *   searched, the others not searched.
+ ****************************************************************************/
+
+static pnut_ui_show_request_t g_form_again;
+static int g_form_shows;
+
+static void type_left(void)
+{
+  words("Kiwi Jazz", false);
+}
+
+static void leave_for_popular(void)
+{
+  view(NETRADIO_SCR_FORM, NETRADIO_VIEW_POPULAR);
+}
+
+static void see_form_again(void)
+{
+  g_form_again = *last_of(NETRADIO_SCR_FORM);
+  g_form_shows = g_nshows;
+  assert_int_equal(shows_of(NETRADIO_SCR_SEARCH), 0);
+  assert_string_equal(g_app->words, "");
+}
+
+static void type_entered(void)
+{
+  words("Kiwi Jazz", true);
+}
+
+static void type_other_left(void)
+{
+  words("Zzyzx", false);
+}
+
+static void test_app_search_enter(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, choose_search },
+    { 1400, type_left },
+    { 1500, leave_for_popular },
+    { 1700, choose_search },
+    { 1900, see_form_again },
+    { 2000, type_entered },
+    { 3000, new_search },
+    { 3200, type_other_left },
+    { 3300, press_back },
+    { 3600, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  directory(4);
+  answer_five(1);
+  fake_server_reply(g_server, 2, "HTTP/1.0 200 OK\r\n\r\n["
+                    "{\"name\":\"Kiwi Jazz Lounge\",\"url_resolved\":"
+                    "\"http://kiwi.example:8000/jazz\",\"codec\":\"MP3\","
+                    "\"bitrate\":128}]");
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Left, the words kept for the Form, nothing searched */
+
+  assert_int_equal(g_form_again.which_content,
+                   PNUT_UI_SHOW_REQUEST_FORM_TAG);
+  assert_string_equal(g_form_again.content.form.rows[0].value.text,
+                      "Kiwi Jazz");
+
+  /* Enter: searched, once; the other words left on the Form, Back: the
+   * results of those searched
+   */
+
+  assert_non_null(strstr(g_server->request[2], "&name=Kiwi%20Jazz "));
+  assert_int_equal(g_server->request[3][0], '\0');
+  in = last_of(NETRADIO_SCR_SEARCH);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_SEARCH);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.count, 1);
+  assert_string_equal(g_app->words, "Kiwi Jazz");
+  assert_string_equal(g_app->draft, "Zzyzx");
+  assert_int_equal(g_leaves, 0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2662,6 +2763,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_place, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_volume, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_volume_steps, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_search_enter, setup,
                                     teardown),
   };
 

@@ -275,6 +275,7 @@ static void no_wifi(void)
 static void search_form(void)
 {
   strcpy(g_d->words, "jazz");
+  strcpy(g_d->draft, "jazz");     /* The Form's: the words searched */
   g_d->view   = NETRADIO_VIEW_SEARCH;
   g_d->screen = NETRADIO_SCR_FORM;
   send_show();

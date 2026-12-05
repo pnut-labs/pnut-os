@@ -988,6 +988,7 @@ static bool app_unplace(FAR struct netradio_app_s *d,
   d->screen = t->bytes[2];
   d->focus[d->view] = app_get32(t->bytes + 3);
   memcpy(d->words, words, len + 1);
+  strlcpy(d->draft, d->words, sizeof(d->draft));
   return true;
 }
 
@@ -1139,6 +1140,7 @@ static void app_search(FAR struct netradio_app_s *d, FAR const char *text)
       d->words[--len] = '\0';
     }
 
+  strlcpy(d->draft, d->words, sizeof(d->draft));
   if (len == 0)
     {
       netradio_app_go(d, NETRADIO_SCR_FORM);
@@ -1455,7 +1457,20 @@ static void app_event(FAR struct pnut_ui_client_s *client, int status,
             d->screen == NETRADIO_SCR_FORM && !ev->kind.text.live &&
             ev->kind.text.row == NETRADIO_ROW_WORDS)
           {
-            app_search(d, ev->kind.text.text);
+            /* Enter searches; the row left unsubmitted (Back, the views'
+             * menu, Options) only keeps the words, which the Form shows
+             * next
+             */
+
+            if (ev->kind.text.submitted)
+              {
+                app_search(d, ev->kind.text.text);
+              }
+            else
+              {
+                netradio_name_cut(ev->kind.text.text, d->draft,
+                                  sizeof(d->draft));
+              }
           }
 
         break;

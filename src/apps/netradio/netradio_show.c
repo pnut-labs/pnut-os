@@ -347,7 +347,9 @@ static void show_view(FAR struct netradio_app_s *d,
           sizeof(d->marked));
 }
 
-/* The search's Form: the words */
+/* The search's Form: the words searched, or those the owner typed and
+ * left it with
+ */
 
 static void show_form(FAR struct netradio_app_s *d,
                       FAR pnut_ui_show_request_t *in)
@@ -373,7 +375,7 @@ static void show_form(FAR struct netradio_app_s *d,
   r->kind = PNUT_UI_FORM_ROW_KIND_TEXT;
   strlcpy(r->label, _("Station name"), sizeof(r->label));
   r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
-  strlcpy(r->value.text, d->words, sizeof(r->value.text));
+  strlcpy(r->value.text, d->draft, sizeof(r->value.text));
 }
 
 /* The media volume, a level the owner steps in place, as Audio tells it

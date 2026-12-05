@@ -214,12 +214,15 @@ struct netradio_app_s
 
   uint32_t item;
 
-  /* The lists, by view less one; the search's words; a list waiting for
-   * the worker (its view; 0 for none)
+  /* The lists, by view less one; the search's words, those last
+   * submitted; what its Form shows, those words or the text the owner
+   * left it with, not submitted; a list waiting for the worker (its view;
+   * 0 for none)
    */
 
   struct netradio_list_s lists[NETRADIO_VIEWS];
   char words[NETRADIO_SEARCH_MAX + 1];
+  char draft[NETRADIO_SEARCH_MAX + 1];
   uint8_t pending;
 
   /* The media volume as Playing shows it: the audio topic's, or the
