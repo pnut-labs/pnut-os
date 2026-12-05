@@ -161,8 +161,8 @@ void audio_init(FAR struct audio_s *audio,
  * Name: audio_fill
  *
  * Description:
- *   The output's thread: mix frames of sound (stereo, 16 bits, at
- *   MIXER_RATE) into out.
+ *   The output's thread: mix frames of sound (MIXER_CHANNELS, mono, 16
+ *   bits, at MIXER_RATE) into out.
  *
  * Returned Value:
  *   Whether anything still plays.

@@ -7,9 +7,10 @@
  ****************************************************************************/
 
 /* Audio's mixer (RFC 0032): every sound playing, resampled to the
- * output's rate by linear interpolation, scaled by its use's volume, ducked
- * or muted under a higher use, summed, high-passed for the speaker, and
- * clipped.  Pure computation: the output's thread calls it with a buffer.
+ * output's rate by linear interpolation (a stereo one averaged to the mono
+ * output), scaled by its use's volume, ducked or muted under a higher use,
+ * summed, high-passed for the speaker, and clipped.  Pure computation: the
+ * output's thread calls it with a buffer.
  */
 
 /****************************************************************************
@@ -49,8 +50,32 @@ static const uint16_t g_mixer_gain[MIXER_LEVELS] =
  * Private Functions
  ****************************************************************************/
 
-/* A sample of a voice's sound at its position, interpolated: channel 0 or
- * 1 (a mono sound's one for both)
+/* A frame of a sound for one of the output's channels: a mono sound's one
+ * sample for every channel; a stereo sound's own channel on a stereo
+ * output, and on a mono one its two averaged, (L + R) / 2, summed in 32
+ * bits so never overflowing
+ */
+
+static int32_t mixer_frame(FAR const struct mixer_sound_s *s, uint32_t i,
+                           int channel)
+{
+  FAR const int16_t *f = &s->samples[i * s->channels];
+
+  if (s->channels == 1)
+    {
+      return f[0];
+    }
+
+  if (MIXER_CHANNELS == 1)
+    {
+      return ((int32_t)f[0] + (int32_t)f[1]) / 2;
+    }
+
+  return f[channel];
+}
+
+/* A sample of a voice's sound at its position, interpolated, for one of
+ * the output's channels
  */
 
 static int32_t mixer_sample(FAR const struct mixer_voice_s *v, int channel)
@@ -61,7 +86,6 @@ static int32_t mixer_sample(FAR const struct mixer_voice_s *v, int channel)
   int32_t frac = (int32_t)((v->pos >> 17) & 0x7fff);   /* Q15 */
   int32_t a;
   int32_t b;
-  int c = s->channels == 2 ? channel : 0;
 
   if (i >= s->frames)
     {
@@ -73,8 +97,8 @@ static int32_t mixer_sample(FAR const struct mixer_voice_s *v, int channel)
       j = v->loop ? 0 : i;
     }
 
-  a = s->samples[i * s->channels + c];
-  b = s->samples[j * s->channels + c];
+  a = mixer_frame(s, i, channel);
+  b = mixer_frame(s, j, channel);
   return a + (((b - a) * frac) >> 15);
 }
 
@@ -251,8 +275,10 @@ int mixer_fill(FAR struct mixer_s *m, FAR int16_t *out, size_t frames,
 
   for (n = 0; n < frames; n++)
     {
-      acc[0] = 0;
-      acc[1] = 0;
+      for (c = 0; c < MIXER_CHANNELS; c++)
+        {
+          acc[c] = 0;
+        }
 
       for (i = 0; i < MIXER_VOICES; i++)
         {

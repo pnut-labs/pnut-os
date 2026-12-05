@@ -699,7 +699,7 @@ void audio_clock_start(FAR struct audio_clock_s *c,
  *   than the DMA plays them, but for those the driver holds when a
  *   window starts: three at most besides the one that starts it, of the
  *   output's four.  So a window of 16 takes at least 13 buffers' time
- *   (277 ms at 21 ms a buffer) against a limit of 8 (171 ms), on a clock
+ *   (2.2 s at 170 ms a buffer) against a limit of 8 (1.4 s), on a clock
  *   read in 10 ms ticks; a failing I2S takes well under one.  Measured
  *   since the start instead, half an hour of radio would hide as long a
  *   failure.

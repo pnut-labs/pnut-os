@@ -179,9 +179,9 @@ static void test_wav_formats(void **state)
  * Name: test_mixer_basic
  *
  * Description:
- *   A sound at the output's rate at volume 10 passes as it is, stereo, and
- *   ends with its handle; one at half the rate lasts twice as long, its
- *   samples interpolated.
+ *   A sound at the output's rate at volume 10 passes as it is, frame by
+ *   frame, and ends with its handle; one at half the rate lasts twice as
+ *   long, its samples interpolated.
  *
  ****************************************************************************/
 
@@ -208,7 +208,7 @@ static void test_mixer_basic(void **state)
   assert_int_equal(mixer_fill(&m, out, 6, ended), 1);
   assert_int_equal(ended[0], 7);
   assert_int_equal(out[0], 9999);
-  assert_int_equal(out[1], 9999);
+  assert_int_equal(out[1 * MIXER_CHANNELS], 9999);
   assert_int_equal(out[3 * MIXER_CHANNELS], 9999);
   assert_int_equal(out[4 * MIXER_CHANNELS], 0);   /* Over */
   assert_int_equal(mixer_uses(&m), 0);
@@ -225,6 +225,82 @@ static void test_mixer_basic(void **state)
   assert_int_equal(out[1 * MIXER_CHANNELS], 499);
   assert_int_equal(out[2 * MIXER_CHANNELS], 999);
   assert_int_equal(out[4 * MIXER_CHANNELS], 0);
+}
+
+/****************************************************************************
+ * Name: test_mixer_stereo
+ *
+ * Description:
+ *   A stereo WAV plays on the mono output as its two channels averaged,
+ *   (L + R) / 2, not its left one, and never overflowing at the extremes;
+ *   resampled, the average interpolated.
+ *
+ ****************************************************************************/
+
+static void test_mixer_stereo(void **state)
+{
+  /* Left, right, a frame at a time */
+
+  static const int16_t lr[] =
+  {
+    10000, 2000,
+    32767, 32767,
+    -32768, -32768,
+    32767, -32768,
+    -3001, 0
+  };
+
+  static const int16_t slow[] =
+  {
+    0, 1000,
+    2000, 3000
+  };
+
+  struct mixer_s m;
+  struct mixer_sound_s s;
+  uint8_t buf[128];
+  int16_t out[8 * MIXER_CHANNELS];
+  uint32_t ended[MIXER_VOICES];
+  size_t n;
+
+  assert_int_equal(MIXER_CHANNELS, 1);
+
+  /* At the output's rate, volume 10 (32767 / 32768) */
+
+  n = make_wav(buf, 1, 2, MIXER_RATE, 16, (FAR const uint8_t *)lr,
+               sizeof(lr), false);
+  assert_int_equal(wav_parse(buf, n, &s), 0);
+  assert_int_equal(s.channels, 2);
+  assert_int_equal(s.frames, 5);
+
+  mixer_init(&m, 0);
+  m.volume[USE_MEDIA] = 10;
+  assert_int_equal(mixer_add(&m, &s, USE_MEDIA, false, 1), 0);
+  assert_int_equal(mixer_fill(&m, out, 6, ended), 1);
+  assert_int_equal(ended[0], 1);
+  assert_int_equal(out[0], 5999);         /* 6000, not the left's 10000 */
+  assert_int_equal(out[1], 32766);        /* 32767, not wrapped */
+  assert_int_equal(out[2], -32767);       /* -32768, not wrapped */
+  assert_int_equal(out[3], 0);            /* -1 / 2 */
+  assert_int_equal(out[4], -1500);
+  assert_int_equal(out[5], 0);            /* Over */
+  wav_free(&s);
+
+  /* At half the rate: 500, 2500, and between them 1500 (the left alone
+   * would be 1000)
+   */
+
+  n = make_wav(buf, 1, 2, MIXER_RATE / 2, 16, (FAR const uint8_t *)slow,
+               sizeof(slow), false);
+  assert_int_equal(wav_parse(buf, n, &s), 0);
+  assert_int_equal(mixer_add(&m, &s, USE_MEDIA, false, 2), 0);
+  assert_int_equal(mixer_fill(&m, out, 5, ended), 1);
+  assert_int_equal(out[0], 499);
+  assert_int_equal(out[1], 1499);
+  assert_int_equal(out[2], 2499);
+  assert_int_equal(out[3], 2499);
+  assert_int_equal(out[4], 0);
+  wav_free(&s);
 }
 
 /****************************************************************************
@@ -368,6 +444,7 @@ int main(void)
   {
     cmocka_unit_test(test_wav_formats),
     cmocka_unit_test(test_mixer_basic),
+    cmocka_unit_test(test_mixer_stereo),
     cmocka_unit_test(test_mixer_uses),
     cmocka_unit_test(test_mixer_limits),
   };

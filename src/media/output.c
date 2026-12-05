@@ -10,13 +10,12 @@
  * a thread of its own.  The device stays open with its buffers; it is
  * reserved only while sounds play and for a while after, since the board
  * switches the amplifier on and keeps the chip from light sleep while it
- * is.  Each time: reserved, set to 48 kHz stereo (the codec's reset
- * after a stop takes its volume back to the driver's own), the buffers
- * filled from the mixer and queued, started, the volume set; each buffer
- * that comes back filled again, until two seconds of silence: stopped,
- * the buffers back, released.  Buffers back much faster than they play
- * stop it too, failed (output_thread()).  Stereo even though the speaker
- * is one: mono plays twice as fast on this I2S driver (BACKLOG).
+ * is.  Each time: reserved, set to 48 kHz mono, the codec's one channel
+ * (its reset after a stop takes its volume back to the driver's own), the
+ * buffers filled from the mixer and queued, started, the volume set; each
+ * buffer that comes back filled again, until two seconds of silence:
+ * stopped, the buffers back, released.  Buffers back much faster than
+ * they play stop it too, failed (output_thread()).
  */
 
 /****************************************************************************
@@ -44,19 +43,43 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* The buffers: 4 of 1024 frames, 21 ms each, so a sound starts at most
- * 85 ms after it is asked for (the driver's own default, 8 of 8192 bytes,
- * would be 340 ms), with the I2S driver's two in flight and the time of
- * one to fill.  Then the frames of silence before the output stops.
+/* The buffers: 4 of 16368 bytes, 8184 frames of mono, 170 ms each.  How
+ * well the output plays follows how many buffers a second the I2S driver
+ * is handed, not the rate: each hand-off glitches on the ESP32-S3's.
+ * Buffers of 1024 stereo frames, 21 ms, 47 a second, distorted every sound
+ * at every volume; these, under 6 a second, play clean.  16368 bytes
+ * (4 x 4092, the size listened to on the device) is within the most the
+ * driver takes, its 4 DMA descriptors (CONFIG_I2S_DMADESC_NUM) of 4095
+ * bytes: 16380.  RFC 0032 starts with 20 ms periods; this is the first
+ * device's.
+ *
+ * The cost: a sound asked for while others play waits behind the buffers
+ * queued, up to 4 x 170 ms, and so does a stop or a volume change; a sound
+ * from idle starts at once, the buffers filled before the start.  Then the
+ * frames of silence before the output stops: counted as they are mixed,
+ * so more than the buffers queued, none of which a stop then cuts short.
  */
 
 #define OUTPUT_BUFFERS   4
-#define OUTPUT_BYTES     (1024 * MIXER_CHANNELS * 2)
+#define OUTPUT_BYTES     (4 * 4092)
 #define OUTPUT_HOLD      (2 * MIXER_RATE)
 #define OUTPUT_VOLUME    730      /* The driver's 0 dB: volume is the
                                    * mixer's */
 #define OUTPUT_STACK     4096     /* As nxplayer's: the start's path */
 #define OUTPUT_DRAIN_MS  2000     /* A stop's buffers back by then */
+
+#if OUTPUT_BYTES % (MIXER_CHANNELS * 2) != 0
+#  error "OUTPUT_BYTES is not a whole number of frames"
+#endif
+
+#if defined(CONFIG_I2S_DMADESC_NUM) && \
+    OUTPUT_BYTES > CONFIG_I2S_DMADESC_NUM * 4095
+#  error "OUTPUT_BYTES is more than the I2S driver's DMA descriptors take"
+#endif
+
+#if OUTPUT_HOLD <= OUTPUT_BUFFERS * OUTPUT_BYTES / (MIXER_CHANNELS * 2)
+#  error "OUTPUT_HOLD is no more than the buffers queued"
+#endif
 
 /* The thread's own messages, on the queue the driver writes to */
 
