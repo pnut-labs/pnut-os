@@ -34,6 +34,10 @@
 #define SHOW_DOT        " \xc2\xb7 "
 #define SHOW_ROWS       20        /* A Show's rows, then pages */
 
+/* A value not known yet: a dash */
+
+#define SHOW_NONE       "\xe2\x80\x94"
+
 /* A row's tags, in bytes with their NUL, so that its second line fits the
  * screen's width (the system UI cuts it, the bitrate first): beside the
  * bitrate, beside it on the row marked playing, alone
@@ -379,7 +383,9 @@ static void show_form(FAR struct netradio_app_s *d,
 }
 
 /* The media volume, a level the owner steps in place, as Audio tells it
- * on its topic (none shown before it does)
+ * on its topic; a dash before it does (a level then would be a volume
+ * the owner steps from that Audio does not have), replaced by the level
+ * in place
  */
 
 static void show_volume(FAR struct netradio_app_s *d,
@@ -389,6 +395,8 @@ static void show_volume(FAR struct netradio_app_s *d,
 
   if (!d->info_known)
     {
+      it = show_item(dt, _("Volume"), SHOW_NONE);
+      it->id = NETRADIO_ITEM_VOLUME;
       return;
     }
 
@@ -400,7 +408,15 @@ static void show_volume(FAR struct netradio_app_s *d,
   it->value.level.max   = NETRADIO_VOLUME_MAX;
 }
 
-/* Playing: the station asked for, how its stream goes, the volume */
+/* Playing: the station asked for, how its stream goes, the volume.  Its
+ * items are the same from Connecting on, as long as the stream plays or
+ * connects, a dash for a value not known yet (the volume, the bitrate,
+ * the time played), so that what the stream does changes them in place
+ * (Update) and the focus stays where the owner put it: the system UI
+ * does not tell the app of a focus moved, and a Show would move it.
+ * Stopped or failed, the bitrate and the time played go: that Show is
+ * due anyway, its middle softkey and options changed.
+ */
 
 static void show_playing(FAR struct netradio_app_s *d,
                          FAR pnut_ui_show_request_t *in)
@@ -412,6 +428,7 @@ static void show_playing(FAR struct netradio_app_s *d,
   FAR pnut_ui_item_t *it;
   char text[sizeof(dt->items[0].value.text)];
   bool active = netradio_app_active(d);
+  bool sounds;
   int64_t played;
   uint32_t http;
   uint16_t why;
@@ -437,22 +454,28 @@ static void show_playing(FAR struct netradio_app_s *d,
 
   show_volume(d, dt);
 
-  if (state == NETRADIO_PLAY_PLAYING || state == NETRADIO_PLAY_BUFFERING)
+  if (active)
     {
-      if (d->info.stream_kbps > 0)
+      sounds = state == NETRADIO_PLAY_PLAYING ||
+               state == NETRADIO_PLAY_BUFFERING;
+      strlcpy(text, SHOW_NONE, sizeof(text));
+      if (sounds && d->info.stream_kbps > 0)
         {
           show_kbps(d->info.stream_kbps, text, sizeof(text));
-          it = show_item(dt, _("Bitrate"), text);
-          it->id = NETRADIO_ITEM_BITRATE;
         }
 
+      it = show_item(dt, _("Bitrate"), text);
+      it->id = NETRADIO_ITEM_BITRATE;
+
+      strlcpy(text, SHOW_NONE, sizeof(text));
       played = d->now(d->now_arg) - d->last.asked;
-      if (d->last.asked > 0 && played >= 0)
+      if (sounds && d->last.asked > 0 && played >= 0)
         {
           show_minutes(played, text, sizeof(text));
-          it = show_item(dt, _("Played"), text);
-          it->id = NETRADIO_ITEM_PLAYED;
         }
+
+      it = show_item(dt, _("Played"), text);
+      it->id = NETRADIO_ITEM_PLAYED;
     }
 
   netradio_name_tags(st->tags, text, sizeof(text));
@@ -466,8 +489,10 @@ static void show_playing(FAR struct netradio_app_s *d,
       show_item(dt, _("Wi-Fi"), _("Connect to Wi-Fi to play radio"));
     }
 
-  /* The focus on the item the owner last used, if it is shown, else on
-   * the state
+  /* The focus on the item the owner last used, if it is shown; else on
+   * the state, which is then the item last used, the focus being there
+   * (the bitrate stopped: it does not take the focus back as it comes
+   * again)
    */
 
   in->focus = NETRADIO_ITEM_STATE;
@@ -478,6 +503,8 @@ static void show_playing(FAR struct netradio_app_s *d,
           in->focus = d->item;
         }
     }
+
+  d->item = in->focus;
 
   strlcpy(in->middle, active ? _("Stop") : _("Play"), sizeof(in->middle));
   in->middle_off = !active && (!d->wifi || st->url[0] == '\0');

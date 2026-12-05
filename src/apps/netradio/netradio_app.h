@@ -91,10 +91,11 @@
 #define NETRADIO_OPT_NOW          6     /* Now playing: Playing shown */
 
 /* The search's Form: its one row.  Playing: its items with an id, each
- * of which takes the focus and is replaced in place when only its value
- * changed (an Update keeps the owner's focus where a Show would move it):
- * the state, the volume, a level the owner steps in place, the bitrate
- * and the time played; Enter on any of them stops and plays again
+ * of which takes the focus and is replaced in place when only it changed
+ * (an Update keeps the owner's focus where a Show would move it): the
+ * state, the volume, a level the owner steps in place (a dash until
+ * Audio tells it), the bitrate and the time played (while the stream
+ * plays or connects); Enter on any of them stops and plays again
  */
 
 #define NETRADIO_ROW_WORDS        1
@@ -208,8 +209,9 @@ struct netradio_app_s
   uint8_t asking;
   uint32_t focus[NETRADIO_VIEWS + 1];
 
-  /* Playing's item the owner last used (Enter, a step of the volume),
-   * focused when Playing is shown again; 0 for its first
+  /* Playing's item the owner last used (Enter, an option, a step of the
+   * volume), focused when Playing is shown again; the state when that
+   * item is not shown (the focus goes there); 0 for its first
    */
 
   uint32_t item;

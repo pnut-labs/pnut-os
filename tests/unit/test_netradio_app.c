@@ -953,13 +953,14 @@ static void test_app_popular(void **state)
  *
  * Description:
  *   A row opened: Audio asked to PlayStream its URL as media, Playing
- *   shown at once (Connecting...), then as the audio topic says: Playing,
- *   the volume, the bitrate as decoded, the time played by the minute,
- *   Buffering... (the state and the time played changed by their items'
- *   Updates, no Show); the list's row marked playing.  Enter stops it
- *   (Stop with Audio's handle): Stopped; Enter again plays it again.  The
- *   station asked for is kept in its file.  Leaving the app never stops
- *   the stream.
+ *   shown at once (Connecting..., the volume, the bitrate and the time
+ *   played a dash each), then as the audio topic says: Playing, the
+ *   volume, the bitrate as decoded, the time played by the minute,
+ *   Buffering... (each changed by its item's Update, no Show); the list's
+ *   row marked playing.  Enter stops it (Stop with Audio's handle):
+ *   Stopped, the bitrate and the time played gone; Enter again plays it
+ *   again.  The station asked for is kept in its file.  Leaving the app
+ *   never stops the stream.
  ****************************************************************************/
 
 static pnut_ui_show_request_t g_seen[8];   /* Playing as drawn */
@@ -1060,10 +1061,22 @@ static void test_app_play(void **state)
   assert_true(has_option(in, NETRADIO_OPT_ADD));
   assert_true(has_option(in, NETRADIO_OPT_STOP));
   assert_string_equal(item(in, "Tags"), "jazz, lounge, smooth");
-  assert_int_equal(volume_of(in), -1);   /* Audio's topic not heard yet */
+
+  /* Audio's topic not heard yet: the volume, the bitrate and the time
+   * played there already, a dash each
+   */
+
+  assert_string_equal(item(in, "Volume"), "\xe2\x80\x94");
+  assert_int_equal(item_of(in, "Volume")->id, NETRADIO_ITEM_VOLUME);
+  assert_string_equal(item(in, "Bitrate"), "\xe2\x80\x94");
+  assert_int_equal(item_of(in, "Bitrate")->id, NETRADIO_ITEM_BITRATE);
+  assert_string_equal(item(in, "Played"), "\xe2\x80\x94");
+  assert_int_equal(item_of(in, "Played")->id, NETRADIO_ITEM_PLAYED);
+  assert_int_equal(in->content.detail.items_count, 5);
 
   /* Playing: the volume under Now, as the topic says, then the bitrate
-   * and the time played, items of their own
+   * and the time played, their items replaced in place: no Show since
+   * Connecting's
    */
 
   in = &g_seen[1];
@@ -1074,6 +1087,8 @@ static void test_app_play(void **state)
   assert_int_equal(item_of(in, "Bitrate")->id, NETRADIO_ITEM_BITRATE);
   assert_string_equal(item(in, "Played"), "0 min");
   assert_int_equal(item_of(in, "Played")->id, NETRADIO_ITEM_PLAYED);
+  assert_int_equal(g_seen_shows[0], 1);
+  assert_int_equal(g_seen_shows[1], 1);
 
   /* Buffering..., Playing again two minutes on: no Show, their items
    * updated
@@ -1129,6 +1144,8 @@ static void test_app_play(void **state)
   assert_string_equal(in->middle, "Play");
   assert_false(has_option(in, NETRADIO_OPT_STOP));
   assert_null(item(in, "Played"));
+  assert_null(item(in, "Bitrate"));
+  assert_int_equal(volume_of(in), 6);
   assert_string_equal(g_streams[2].url, "http://kiwi.example:8000/jazz");
 
   /* Leaving stopped nothing; what it asked for last is kept */
@@ -1174,8 +1191,9 @@ static void topic_uses(void)
 
 static void count_quiet(void)
 {
-  FAR const pnut_ui_show_request_t *in = last_of(NETRADIO_SCR_PLAYING);
+  FAR const pnut_ui_show_request_t *in = &g_show;   /* As drawn */
 
+  assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
   assert_string_equal(item(in, "Now"), "Playing");
   assert_string_equal(item(in, "Played"), "0 min");
   g_quiet = shows_of(NETRADIO_SCR_PLAYING);
@@ -1354,8 +1372,9 @@ static void test_app_no_audio(void **state)
  *   Started while a stream plays: the station it asked for read from its
  *   file, and Playing shown at once with its name, as the topic says;
  *   Stop by that handle.  A stream of another handle is shown as a
- *   station not known, and Stop stops it.  Stopped by the system UI, the
- *   app leaves and the stream plays on.
+ *   station not known (the time it played not known: a dash), and Stop
+ *   stops it.  Stopped by the system UI, the app leaves and the stream
+ *   plays on.
  ****************************************************************************/
 
 static void test_app_remote(void **state)
@@ -1415,7 +1434,7 @@ static void test_app_foreign(void **state)
   assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
   assert_string_equal(in->title, "Station");
   assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
-  assert_null(item(in, "Played"));
+  assert_string_equal(item(in, "Played"), "\xe2\x80\x94");  /* Not known */
   assert_false(has_option(in, NETRADIO_OPT_ADD));
   assert_string_equal(in->middle, "Stop");
   assert_int_equal(g_nstops, 1);
@@ -2389,7 +2408,8 @@ static void test_app_place(void **state)
  * Name: test_app_volume
  *
  * Description:
- *   Playing's Volume, a level of 10 under Now, as the audio topic says.
+ *   Playing's Volume, a level of 10 under Now, as the audio topic says,
+ *   in place of Connecting's dash (its item's Update: Playing shown once).
  *   A step (VALUE_CHANGED, as the system UI sends it once drawn) asks
  *   Audio to SetMediaVolume, and nothing goes back to the system UI: no
  *   Update, no Show.  The volume set elsewhere (the topic): its item
@@ -2416,6 +2436,13 @@ static void see_unsent(void)
 
 static void see_volume(void)
 {
+  FAR const pnut_ui_item_t *it;
+
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 1);
+  item_updates(0, NETRADIO_ITEM_VOLUME, &it);
+  assert_non_null(it);
+  assert_int_equal(it->which_value, PNUT_UI_ITEM_LEVEL_TAG);
+  assert_int_equal(it->value.level.value, 4);
   assert_int_equal(volume_of(&g_show), 4);
   assert_int_equal(g_show.focus, NETRADIO_ITEM_STATE);
   mark();
@@ -2633,6 +2660,90 @@ static void test_app_volume_steps(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_focus_kept
+ *
+ * Description:
+ *   Playing's focus, where the owner put it, kept: the system UI does not
+ *   tell the app of a focus moved (S to the Volume), so nothing the stream
+ *   does while it connects and plays shows Playing again: the volume
+ *   heard, Playing, the bitrate known go as their items' Updates.  An
+ *   option chosen on the Volume (Add to favourites): the Show it leads to
+ *   focused on the Volume.  Options' Stop on the Bitrate: Stopped, the
+ *   Bitrate gone, the focus on Now, where it stays as the stream plays
+ *   again and the Bitrate comes back.
+ ****************************************************************************/
+
+static void see_shape(void)
+{
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 1);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_int_equal(volume_of(&g_show), 4);
+  assert_string_equal(item(&g_show, "Bitrate"), "128 kbps");
+  assert_string_equal(item(&g_show, "Played"), "0 min");
+}
+
+static void add_on_volume(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN,
+        NETRADIO_ITEM_VOLUME, NETRADIO_OPT_ADD);
+}
+
+static void see_added(void)
+{
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 2);
+  assert_true(has_option(&g_show, NETRADIO_OPT_REMOVE));
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_VOLUME);
+}
+
+static void stop_on_bitrate(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN,
+        NETRADIO_ITEM_BITRATE, NETRADIO_OPT_STOP);
+}
+
+static void see_stopped_on_now(void)
+{
+  assert_int_equal(g_nstops, 1);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+  assert_null(item(&g_show, "Bitrate"));
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_STATE);
+}
+
+static void test_app_focus_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, topic_playing },
+    { 1600, see_shape },
+    { 1700, add_on_volume },
+    { 1900, see_added },
+    { 2000, stop_on_bitrate },
+    { 2200, see_stopped_on_now },
+    { 2300, enter_playing },
+    { 2500, topic_playing },
+    { 2700, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_volume = 4;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Played again: Connecting's Show focused on Now, the Bitrate back in
+   * place, by its Update, the focus left there
+   */
+
+  assert_int_equal(g_nstreams, 2);
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 4);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_string_equal(item(&g_show, "Bitrate"), "128 kbps");
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_STATE);
+  assert_int_equal(g_app->item, NETRADIO_ITEM_STATE);
+}
+
+/****************************************************************************
  * Name: test_app_search_enter
  *
  * Description:
@@ -2764,6 +2875,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_volume, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_volume_steps, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_app_focus_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_search_enter, setup,
                                     teardown),
   };

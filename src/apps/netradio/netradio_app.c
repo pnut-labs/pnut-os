@@ -170,10 +170,11 @@ static void app_updated(FAR struct pnut_ui_client_s *client, int status,
   app_done(client, status, out, err, arg);
 }
 
-/* Playing again, nothing changed but values of its items with an id:
- * those items replaced in place (Update), so that the owner's focus
- * stays where it is (a Show would move it, the volume's level with it).
- * False when anything else changed: a Show is due.
+/* Playing again, nothing changed but its items with an id, each in its
+ * place (a dash become a level too): those items replaced in place
+ * (Update), so that the owner's focus stays where it is (a Show would
+ * move it, the volume's level with it).  False when anything else
+ * changed: a Show is due.
  */
 
 static bool app_send_items(FAR struct netradio_app_s *d)
@@ -195,10 +196,10 @@ static bool app_send_items(FAR struct netradio_app_s *d)
 
   for (i = 0; i < now->items_count; i++)
     {
-      if (memcmp(&now->items[i].value, &was->items[i].value,
-                 sizeof(now->items[i].value)) != 0)
+      if (memcmp(&now->items[i], &was->items[i],
+                 sizeof(now->items[i])) != 0)
         {
-          if (now->items[i].id == 0)
+          if (now->items[i].id == 0 || now->items[i].id != was->items[i].id)
             {
               return false;
             }
@@ -207,7 +208,7 @@ static bool app_send_items(FAR struct netradio_app_s *d)
         }
     }
 
-  /* The rest as sent: the Show sent, with these values and this focus
+  /* The rest as sent: the Show sent, with these items and this focus
    * (an Update leaves the focus where the owner put it), is this one
    */
 
@@ -215,7 +216,7 @@ static bool app_send_items(FAR struct netradio_app_s *d)
     {
       if ((changed & (1u << i)) != 0)
         {
-          was->items[i].value = now->items[i].value;
+          was->items[i] = now->items[i];
         }
     }
 
@@ -1309,7 +1310,16 @@ static void app_playing_input(FAR struct netradio_app_s *d,
 
         break;
 
+      /* An option, with the item focused (the system UI's row): the
+       * Show it leads to focused there
+       */
+
       case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+        if (in->row != 0)
+          {
+            d->item = in->row;
+          }
+
         if (in->option == NETRADIO_OPT_ADD)
           {
             app_add(d, &d->last.station);
