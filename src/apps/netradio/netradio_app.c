@@ -370,13 +370,21 @@ static void app_job_start(FAR struct netradio_app_s *d, uint8_t view)
            view == NETRADIO_VIEW_SEARCH ? "search" : "popular");
 }
 
-/* A view's list read: now, or once the worker is free */
+/* A view's list read: now, or once the worker is free.  One list waits:
+ * another one waiting, no longer shown, is read once it is shown again,
+ * not left loading with no reading of its own
+ */
 
 static void app_load(FAR struct netradio_app_s *d, uint8_t view)
 {
   netradio_app_list(d, view)->state = NETRADIO_LIST_LOADING;
   if (d->job.running)
     {
+      if (d->pending != 0 && d->pending != view)
+        {
+          netradio_app_list(d, d->pending)->state = NETRADIO_LIST_NONE;
+        }
+
       d->pending = view;
       return;
     }

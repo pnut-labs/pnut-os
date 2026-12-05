@@ -20,12 +20,15 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <poll.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <netdb.h>
 
 #include <cmocka.h>
 
@@ -45,6 +48,7 @@
 #define FAKE_STREAMS  8
 #define FAKE_VOLUMES  8
 #define CLOSED        "127.0.0.1:1"   /* Nothing listens: refused at once */
+#define STALL_HOST    "stall.example" /* Its first lookup held */
 
 /****************************************************************************
  * Private Types
@@ -129,9 +133,55 @@ static pnut_audio_info_t g_info_now;      /* Its topic's last message */
 
 static FAR struct fake_server_s *g_server;
 
+/* STALL_HOST's first lookup, held until the test writes to the pipe
+ * (while the test holds it)
+ */
+
+static int g_stall[2];
+static bool g_holding;
+static bool g_stalled;
+
+/****************************************************************************
+ * Private Function Prototypes
+ ****************************************************************************/
+
+int __real_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* A name's lookup, on the worker: STALL_HOST is 127.0.0.1, its first
+ * lookup held until the test lets it go (5 s at most), as a lookup that a
+ * cancel does not end; every other name as it is
+ */
+
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res)
+{
+  struct pollfd pfd;
+
+  if (host != NULL && strcmp(host, STALL_HOST) == 0)
+    {
+      if (g_holding && !g_stalled)
+        {
+          g_stalled = true;
+          pfd.fd = g_stall[0];
+          pfd.events = POLLIN;
+          poll(&pfd, 1, 5000);
+        }
+
+      host = "127.0.0.1";
+    }
+
+  return __real_getaddrinfo(host, service, hints, res);
+}
 
 static int64_t fake_now(FAR void *arg)
 {
@@ -2835,6 +2885,99 @@ static void test_app_search_enter(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_pending_replaced
+ *
+ * Description:
+ *   One list waits while the worker reads another; a second one asked
+ *   for meanwhile takes its place, and the first, no longer waiting, is
+ *   read once shown again, not left on Busy.  A search held in the
+ *   directory's lookup, which its cancel (Back) does not end; Popular
+ *   asked for meanwhile, then the search again; the lookup let go: the
+ *   search is read, and Popular, shown again, too.
+ ****************************************************************************/
+
+static void search_from_favourites(void)
+{
+  view(NETRADIO_SCR_FAVOURITES, NETRADIO_VIEW_SEARCH);
+}
+
+static void search_kiwi(void)
+{
+  text("Kiwi");
+}
+
+static void popular_again(void)
+{
+  view(g_show.screen, NETRADIO_VIEW_POPULAR);
+}
+
+static void search_again(void)
+{
+  view(g_show.screen, NETRADIO_VIEW_SEARCH);
+}
+
+static void let_lookup_go(void)
+{
+  assert_int_equal(write(g_stall[1], "", 1), 1);
+}
+
+static void test_app_pending_replaced(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, search_from_favourites },
+    { 600, search_kiwi },
+    { 800, press_back },          /* Busy's: cancelled, still looked up */
+    { 1000, popular_again },
+    { 1200, search_again },
+    { 1400, let_lookup_go },
+    { 2000, popular_again },
+    { 2800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *in;
+
+  /* Opened on a favourite, Popular not read; the directory looked up by
+   * a name whose first lookup is held
+   */
+
+  write_text(g_favs, "pnut-radio favourites 1\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+  directory(3);
+  snprintf(g_lookup, sizeof(g_lookup), STALL_HOST ":%u", g_server->port);
+  fake_server_reply(g_server, 1, "HTTP/1.0 200 OK\r\n\r\n["
+                    "{\"name\":\"Kiwi Jazz Lounge\",\"url_resolved\":"
+                    "\"http://kiwi.example:8000/jazz\",\"codec\":\"MP3\","
+                    "\"bitrate\":128}]");
+  answer_five(2);
+  fake_server_go(g_server);
+  assert_int_equal(pipe(g_stall), 0);
+  g_holding = true;
+  g_stalled = false;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  g_holding = false;
+  close(g_stall[0]);
+  close(g_stall[1]);
+
+  assert_true(g_stalled);
+  assert_memory_equal(g_server->request[0], "GET /json/servers ", 18);
+  assert_non_null(strstr(g_server->request[1], "&name=Kiwi "));
+  assert_non_null(strstr(g_server->request[2],
+                         "GET /json/stations/search?"));
+  assert_null(strstr(g_server->request[2], "&name="));
+
+  in = last_of(NETRADIO_SCR_SEARCH);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.count, 1);
+  in = last_of(NETRADIO_SCR_POPULAR);
+  assert_int_equal(in->which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(in->content.list.count, 5);
+  assert_int_equal(g_app->pending, 0);
+  assert_int_equal(g_leaves, 0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2877,6 +3020,8 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_focus_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_app_search_enter, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_pending_replaced, setup,
                                     teardown),
   };
 

@@ -283,12 +283,13 @@ $(BUILD)/test_http: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo
 
 # The Radio app's: its directory a server of the tests' own too; its
-# fake system UI takes a List as the system UI does (applist.c)
+# fake system UI takes a List as the system UI does (applist.c); its
+# getaddrinfo() the test's, a lookup held as a cancel does not end one
 
 $(BUILD)/test_netradio_app: fake_server.c fake_server.h $(UI)/applist.c \
                             $(UI)/applist.h
 $(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c $(UI)/applist.c
-$(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI)
+$(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
