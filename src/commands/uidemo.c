@@ -12,7 +12,7 @@
  * on its screen leaves.
  *
  *   uidemo list       a List of 40 rows, pulled a page at a time
- *   uidemo detail     a Detail
+ *   uidemo detail     a Detail, with a level (a volume) stepped in place
  *   uidemo empty      an Empty
  *   uidemo confirm    a List, and a Confirm sheet over it
  *   uidemo busy       a Busy screen whose bar fills, then a List
@@ -281,6 +281,7 @@ static void uidemo_detail(FAR struct uidemo_s *d)
     };
 
   FAR pnut_ui_show_request_t *in = &d->show;
+  FAR pnut_ui_item_t *level;
   int i;
 
   memset(in, 0, sizeof(*in));
@@ -288,7 +289,7 @@ static void uidemo_detail(FAR struct uidemo_s *d)
   strcpy(in->title, "Someone");
   strcpy(in->middle, "Call");
   in->which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
-  in->content.detail.items_count = 4;
+  in->content.detail.items_count = 5;
   for (i = 0; i < 4; i++)
     {
       in->content.detail.items[i].id = i == 2 ? 0 : i + 1;
@@ -297,6 +298,15 @@ static void uidemo_detail(FAR struct uidemo_s *d)
       strcpy(in->content.detail.items[i].value.text, values[i]);
       strcpy(in->content.detail.items[i].icon, icons[i]);
     }
+
+  /* A level, A and D or a tap on its bar's halves stepping it */
+
+  level = &in->content.detail.items[4];
+  level->id = 5;
+  strcpy(level->label, "Volume");
+  level->which_value = PNUT_UI_ITEM_LEVEL_TAG;
+  level->value.level.value = 6;
+  level->value.level.max = 10;
 
   uidemo_send(d);
 }
@@ -960,7 +970,14 @@ static void uidemo_input(FAR struct uidemo_s *d,
         break;
 
       case PNUT_UI_INPUT_ACTION_VALUE_CHANGED:
-        d->relay = in->value.on;
+        if (in->which_value == PNUT_UI_INPUT_NUMBER_TAG)
+          {
+            printf("uidemo: level %lld\n", (long long)in->value.number);
+          }
+        else
+          {
+            d->relay = in->value.on;
+          }
         break;
 
       case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
@@ -1069,7 +1086,8 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
 
       case PNUT_UI_EVENT_TEXT_TAG:
         printf("uidemo: text %s, %zu bytes\n",
-               item->kind.text.live ? "echoed" : "submitted",
+               item->kind.text.live ? "echoed" :
+               item->kind.text.submitted ? "submitted" : "left",
                strlen(item->kind.text.text));
         if (item->kind.text.row != 0)
           {

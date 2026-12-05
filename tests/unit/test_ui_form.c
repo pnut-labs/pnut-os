@@ -302,6 +302,24 @@ static void enter(void)
   key(KEYMAP_ENTER, true);
 }
 
+/* The committed texts (not live) since g_from: the nth, or NULL */
+
+static FAR const pnut_ui_text_t *committed(int n)
+{
+  int i;
+
+  for (i = g_from; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+          !g_app.events[i].kind.text.live && n-- == 0)
+        {
+          return &g_app.events[i].kind.text;
+        }
+    }
+
+  return NULL;
+}
+
 /* A row's middle, at y of the row index i under the header */
 
 static void tap_row(int i)
@@ -468,8 +486,8 @@ static void test_form_open(void **state)
  *
  * Description:
  *   A text row typed in place: Enter takes the keys, letters type, Enter
- *   commits (Text, with the row); Back leaves the field, and commits too,
- *   never leaving the screen.
+ *   commits (Text, with the row), submitted; Back leaves the field, and
+ *   commits too, not submitted, never leaving the screen.
  ****************************************************************************/
 
 static void text_start(void)
@@ -530,6 +548,10 @@ static void test_form_text(void **state)
   assert_int_equal(app_texts(&g_app, g_from, false, &t), 2);
   assert_int_equal(t->row, ROW_NAME);
   assert_string_equal(t->text, "M-7F3Axz");
+  assert_false(t->submitted);             /* Back: the row left */
+  assert_string_equal(committed(0)->text, "M-7F3Ax");
+  assert_true(committed(0)->submitted);   /* Enter */
+  assert_false(committed(0)->held);
   assert_int_equal(app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_BACK,
                               &in), 0);
 }
@@ -986,6 +1008,116 @@ static void test_choice_sheet(void **state)
   assert_int_equal(in->screen, REGION);
   assert_int_equal(app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_BACK,
                               &in), 0);
+}
+
+/****************************************************************************
+ * Name: test_form_text_left
+ *
+ * Description:
+ *   A text row is submitted by Enter, the middle softkey and Find+E; left
+ *   by Back (F3, Find+Q), the Options key, the focus moved away (Find+S),
+ *   a tap on another row and a sheet over it: each commits what was typed,
+ *   only the first three submitted.
+ ****************************************************************************/
+
+/* The name row given the keys, and a letter typed */
+
+static void left_type(uint32_t letter)
+{
+  enter();
+  key(letter, false);
+}
+
+static void left_keys(void)
+{
+  mark();
+  left_type('a');
+  key(KEYMAP_F2, true);                   /* The middle softkey */
+  left_type('b');
+  steer('e');                             /* Find+E: the primary action */
+  left_type('c');
+  key(KEYMAP_F3, true);                   /* Back */
+  left_type('d');
+  steer('q');                             /* Find+Q: leaves the field */
+  left_type('e');
+  key(KEYMAP_F1, true);                   /* Options */
+}
+
+static void left_away(void)
+{
+  left_type('f');
+  steer('s');                             /* Find+S: the focus moves down */
+}
+
+static void left_up(void)
+{
+  look();
+  g_seen[0] = g_focus == 2 && !g_typing;  /* Region, the field left */
+  key('w', false);
+  left_type('g');
+}
+
+static void left_tap(void)
+{
+  tap_row(1);                             /* Region, which opens */
+}
+
+static void left_again(void)
+{
+  key('w', false);
+  left_type('h');
+}
+
+static void left_after(void)
+{
+  look();
+  g_seen[1] = !g_typing && shows("M-7F3Aabcdefgh");
+}
+
+static void test_form_text_left(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_lora },
+    { 300, left_keys },
+    { 400, left_away },
+    { 500, left_up },
+    { 550, left_tap },
+    { 600, left_again },
+    { 650, show_region },                 /* A sheet over it */
+    { 750, left_after },
+    { 850, NULL },
+  };
+
+  static const char *const texts[] =
+  {
+    "M-7F3Aa", "M-7F3Aab", "M-7F3Aabc", "M-7F3Aabcd", "M-7F3Aabcde",
+    "M-7F3Aabcdef", "M-7F3Aabcdefg", "M-7F3Aabcdefgh"
+  };
+
+  static const bool submitted[] =
+  {
+    true, true, false, false, false, false, false, false
+  };
+
+  FAR const pnut_ui_text_t *t;
+  int i;
+
+  memset(g_seen, 0, sizeof(g_seen));
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 11);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_int_equal(app_texts(&g_app, g_from, false, &t), 8);
+  for (i = 0; i < 8; i++)
+    {
+      t = committed(i);
+      assert_int_equal(t->row, ROW_NAME);
+      assert_string_equal(t->text, texts[i]);
+      assert_int_equal(t->submitted, submitted[i]);
+    }
 }
 
 /****************************************************************************
@@ -2011,6 +2143,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_form_text, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_text_sideways, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_form_text_left, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_long_text, fake_setup,
                                     fake_teardown),

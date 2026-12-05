@@ -53,7 +53,8 @@ struct tpl_list_s
 };
 
 /* The Detail template's: its items, in a column that scrolls; an item's
- * block is numbered by its index + 1 when the app numbered the item
+ * block is numbered by its index + 1 when the app numbered the item; a
+ * level's value and max as drawn (max 0: not a level)
  */
 
 #define TPL_DETAIL_ITEMS \
@@ -64,6 +65,9 @@ struct tpl_detail_s
 {
   struct list_s list;
   uint32_t ids[TPL_DETAIL_ITEMS];
+  uint8_t values[TPL_DETAIL_ITEMS];
+  uint8_t maxes[TPL_DETAIL_ITEMS];
+  uint8_t count;
 };
 
 /* A Busy's parts, on its screen or its sheet: the heading, the bar of
@@ -580,17 +584,20 @@ bool tpl_date_valid(FAR const pnut_ui_day_t *day);
 uint32_t tpl_readout_focused(FAR struct screen_s *s);
 void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
-/* The Form's text row being typed, committed (a sheet comes over it) */
+/* The Form's text row being typed, committed, not submitted (a sheet
+ * comes over it)
+ */
 
 void tpl_form_commit(FAR struct screen_s *s);
 
 /* A Form's text row committed, or a Readout's line submitted (held: by
- * Enter or F2 held); an event with what was set (its screen 0: the app's
+ * Enter or F2 held; submitted: by Enter or the primary action, not by
+ * leaving the row); an event with what was set (its screen 0: the app's
  * screen's)
  */
 
 void app_text_row(FAR struct screen_s *s, uint32_t row,
-                  FAR const char *text, bool held);
+                  FAR const char *text, bool held, bool submitted);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 
 /* The middle softkey's label changed with the focus (a List's opens) */
