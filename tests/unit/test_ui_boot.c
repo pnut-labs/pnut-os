@@ -15,7 +15,7 @@
  *
  * White; "pnut" in the largest bold font, the Sleep screen's clock's
  * (IBM Plex Mono Bold, 58 px), centred, a little above the middle; under
- * it three dots in the plain font.  No other text: the boot screen shows
+ * it three bullets in the plain font.  No other text: the boot screen shows
  * before Settings is read, so before the language is known.
  */
 
@@ -54,9 +54,11 @@
 
 #define BOOT_RAISE  24
 
-/* Three middle dots, U+00B7, a space between them */
+/* Three bullets, U+2022, a space between them: 3 by 3 pixels each in the
+ * plain font, where middle dots were 1 by 2
+ */
 
-#define BOOT_DOTS   "\xc2\xb7 \xc2\xb7 \xc2\xb7"
+#define BOOT_DOTS   "\xe2\x80\xa2 \xe2\x80\xa2 \xe2\x80\xa2"
 
 #ifndef SCREENS_DIR
 #  define SCREENS_DIR  "screens"
@@ -147,7 +149,7 @@ static void test_boot_picture(void **state)
 
   dots = lv_label_create(scr);
   theme_label(dots, &g_ui_sans_14);
-  lv_label_set_text(dots, "· · ·");
+  lv_label_set_text(dots, BOOT_DOTS);
   lv_obj_align_to(dots, word, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
 
   memset(g_frame, 0x00, sizeof(g_frame));
