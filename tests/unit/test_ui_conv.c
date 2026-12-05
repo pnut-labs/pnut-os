@@ -365,6 +365,7 @@ static void test_conv_send(void **state)
   assert_int_equal(app_texts(&g_app, g_from, false, &t), 1);
   assert_int_equal(t->screen, THREAD);
   assert_string_equal(t->text, "See you th");
+  assert_true(t->submitted);
   assert_string_equal(g_draft, "");
 }
 
@@ -406,6 +407,7 @@ static void test_conv_live(void **state)
   n = app_texts(&g_app, g_from, true, &t);
   assert_true(n >= 2 && n <= 3);
   assert_string_equal(t->text, "abcd");
+  assert_false(t->submitted);             /* An echo */
   assert_int_equal(app_texts(&g_app, g_from, false, &t), 0);
 }
 

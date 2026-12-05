@@ -9,7 +9,8 @@
 /* The Radio app's directory client: its reader on answers made up here
  * (every station invented), whole, split at every byte and cut short at
  * every byte, and its requests to a server of the tests' own on
- * 127.0.0.1.
+ * 127.0.0.1, local addresses allowed for it; the directory's own client
+ * refuses them.
  */
 
 /****************************************************************************
@@ -17,6 +18,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <poll.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -24,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <cmocka.h>
 
@@ -139,9 +142,12 @@ static bool valid_utf8(FAR const char *s)
   return true;
 }
 
+/* The client, local addresses allowed: the tests' server is on 127.0.0.1 */
+
 static int setup(void **state)
 {
   assert_int_equal(netradio_dir_init(&g_dir), 0);
+  g_dir.http.local = true;
   return 0;
 }
 
@@ -450,6 +456,35 @@ static void test_dir_failures(void **state)
                    -ENAMETOOLONG);
 }
 
+/* The directory as made, public addresses only: its servers on 127.0.0.1
+ * refused, before any connection
+ */
+
+static void test_dir_public(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pollfd pfd;
+  char lookup[64];
+
+  netradio_dir_deinit(&g_dir);
+  assert_int_equal(netradio_dir_init(&g_dir), 0);
+  assert_false(g_dir.http.local);
+
+  snprintf(lookup, sizeof(lookup), "127.0.0.1:%u", s->port);
+  assert_int_equal(netradio_dir_server(&g_dir, lookup, lookup, 0), 1);
+  assert_int_equal(netradio_dir_popular(&g_dir, g_got, 5), -EACCES);
+  assert_int_equal(netradio_dir_search(&g_dir, "jazz", g_got, 5),
+                   -EACCES);
+
+  pfd.fd = s->fd;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  assert_int_equal(poll(&pfd, 1, 100), 0);
+  close(s->fd);
+  close(s->stop[0]);
+  close(s->stop[1]);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -467,6 +502,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_dir_escape, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_requests, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_failures, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_dir_public, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("netradio_dir", tests, NULL, NULL);

@@ -48,6 +48,7 @@ static uint8_t g_frame[STRIDE * HEIGHT];
 static struct ui_s g_ui;
 static struct input_s g_input;
 static int g_updates;
+static int g_fulls;
 static bool g_ready;
 
 /****************************************************************************
@@ -58,6 +59,7 @@ static int fake_update(FAR void *arg, int16_t x, int16_t y, int16_t w,
                        int16_t h, bool full)
 {
   g_updates++;
+  g_fulls += full;
   return 0;
 }
 
@@ -101,6 +103,7 @@ static void run(FAR const char *board,
   assert_int_equal(pnut_module_add(loop, &g_input.module), 0);
 
   g_updates = 0;
+  g_fulls   = 0;
   g_ready   = false;
   assert_int_equal(pnut_timer_start(loop, 300, 0, check, NULL, NULL), 0);
   assert_int_equal(pnut_loop_run(loop), 0);
@@ -123,6 +126,12 @@ static void test_ui_screen(void **state)
   run(NULL, &screen);
   assert_true(g_ready);
   assert_int_equal(g_updates, 1);
+
+  /* Home, the first draw, a full refresh: the boot screen's picture is
+   * on the glass, whose ghost a partial one would leave
+   */
+
+  assert_int_equal(g_fulls, 1);
 }
 
 static void test_ui_no_board(void **state)

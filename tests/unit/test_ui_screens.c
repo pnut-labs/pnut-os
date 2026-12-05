@@ -308,7 +308,7 @@ static void test_menu_order(void **state)
     }
 
   assert_string_equal(g_ui_menu.apps[19].folder->apps[0].name, "Chess");
-  assert_string_equal(g_ui_menu.apps[19].folder->apps[1].name, "2048");
+  assert_string_equal(g_ui_menu.apps[19].folder->apps[1].name, "Twofold");
 
   assert_int_equal(g_ui_shortcuts.count, 6);
   for (i = 0; i < 6; i++)

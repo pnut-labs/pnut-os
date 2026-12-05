@@ -51,6 +51,7 @@ struct input_key_s
 {
   uint32_t key;                   /* LVGL's: UI_KEY(action), a character */
   bool pressed;
+  bool repeat;                    /* A held key's repeat, not a press */
 };
 
 /* A device read by input_dev.c: a keyboard (the keys, the function keys)
@@ -82,6 +83,7 @@ struct input_s
   struct input_key_s queue[INPUT_QUEUE];
   uint8_t head;
   uint8_t count;
+  bool repeated;                  /* The key LVGL handles is a repeat */
   uint32_t last;                  /* The key LVGL read last */
   FAR lv_group_t *group;
   FAR lv_indev_t *keypad;
@@ -144,6 +146,14 @@ void input_line(FAR struct input_s *in, bool line);
  */
 
 void input_holding(FAR struct input_s *in, bool holding);
+
+/* Whether the key LVGL hands out now (LV_EVENT_KEY's) is a held key's
+ * repeat rather than its press: for a screen that takes a key held as one
+ * press (a Grid's move), the others repeating as ever.  Outside a key's
+ * handling, false.
+ */
+
+bool input_repeated(FAR const struct input_s *in);
 
 /* Make LVGL's keypad and pointer, once the screen is open: Input's start
  * does, if it is by then

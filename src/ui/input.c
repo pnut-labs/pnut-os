@@ -14,10 +14,11 @@
  * character typed.  LVGL's keypad is fed a press and a release at once, so
  * that LVGL's own long press and repeat never happen: repeat is Input's,
  * from a timer of the loop, which reads the keys already waiting on the
- * keyboards before it judges a key held.  Touches reach LVGL as a pointer,
- * read when they come (event mode: no polling).  Each key opens the
- * redraw's gathering window first, so what it changes is drawn with the
- * keys that follow it within half a second.
+ * keyboards before it judges a key held; each repeat is marked one, for a
+ * screen that takes a key held as one press (input_repeated: a Grid).
+ * Touches reach LVGL as a pointer, read when they come (event mode: no
+ * polling).  Each key opens the redraw's gathering window first, so what
+ * it changes is drawn with the keys that follow it within half a second.
  */
 
 /****************************************************************************
@@ -49,18 +50,20 @@ static void input_read_keypad(FAR lv_indev_t *indev,
 
   if (in->count == 0)
     {
-      data->key   = in->last;
-      data->state = LV_INDEV_STATE_RELEASED;
+      data->key    = in->last;
+      data->state  = LV_INDEV_STATE_RELEASED;
+      in->repeated = false;
       return;
     }
 
   k = &in->queue[in->head];
   in->head = (in->head + 1) % INPUT_QUEUE;
   in->count--;
-  in->last    = k->key;
-  data->key   = k->key;
-  data->state = k->pressed ? LV_INDEV_STATE_PRESSED :
-                             LV_INDEV_STATE_RELEASED;
+  in->last     = k->key;
+  in->repeated = k->repeat;
+  data->key    = k->key;
+  data->state  = k->pressed ? LV_INDEV_STATE_PRESSED :
+                              LV_INDEV_STATE_RELEASED;
 }
 
 static void input_read_pointer(FAR lv_indev_t *indev,
@@ -94,13 +97,14 @@ static void input_drain(FAR struct input_s *in)
     }
 }
 
-/* A key for LVGL, pressed and released, and LVGL told of it.  A key sent
- * while LVGL handles input (from a key's or a tap's handler) is queued,
- * and delivered once that is over: LVGL's input processing is not
- * re-entrant.
+/* A key for LVGL, pressed and released, and LVGL told of it; repeat, a
+ * held key's repeat.  A key sent while LVGL handles input (from a key's
+ * or a tap's handler) is queued, and delivered once that is over: LVGL's
+ * input processing is not re-entrant.
  */
 
-static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch)
+static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
+                       bool repeat)
 {
   uint32_t key = action == UI_ACT_CHAR ? ch : UI_KEY(action);
   int i;
@@ -114,6 +118,7 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch)
     {
       in->queue[(in->head + in->count) % INPUT_QUEUE].key     = key;
       in->queue[(in->head + in->count) % INPUT_QUEUE].pressed = i == 0;
+      in->queue[(in->head + in->count) % INPUT_QUEUE].repeat  = repeat;
       in->count++;
     }
 
@@ -122,6 +127,7 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch)
       in->sending = true;
       display_input(in->config.display);
       input_drain(in);
+      in->repeated = false;
       in->sending = false;
     }
 }
@@ -140,6 +146,7 @@ static void input_repeat(FAR struct pnut_loop_s *loop,
                          FAR struct pnut_timer_s *timer, FAR void *arg)
 {
   FAR struct input_s *in = arg;
+  bool hold;
 
   in->timer = NULL;
 
@@ -156,9 +163,12 @@ static void input_repeat(FAR struct pnut_loop_s *loop,
       in->pending(in);
     }
 
+  /* A repeat, or a key's hold action, sent once: no repeat */
+
+  hold = in->repeat.hold != UI_ACT_NONE;
   if (keyrepeat_fire(&in->repeat, glue_now()))
     {
-      input_send(in, in->repeat.action, in->repeat.ch);
+      input_send(in, in->repeat.action, in->repeat.ch, !hold);
     }
 
   input_arm(in);
@@ -280,7 +290,7 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
           input_stop_repeat(in);
           if (owed != UI_ACT_NONE)
             {
-              input_send(in, owed, 0);
+              input_send(in, owed, 0, false);
             }
         }
 
@@ -309,7 +319,7 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
     {
       owed = keyrepeat_release(&in->repeat);
       input_stop_repeat(in);
-      input_send(in, owed, 0);
+      input_send(in, owed, 0, false);
     }
 
   keyrepeat_press(&in->repeat, glue_now(), &r);
@@ -318,7 +328,7 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
   input_arm(in);
   if (r.hold == UI_ACT_NONE)
     {
-      input_send(in, r.action, r.ch);
+      input_send(in, r.action, r.ch, false);
     }
 }
 
@@ -400,6 +410,11 @@ void input_holding(FAR struct input_s *in, bool holding)
       input_stop_repeat(in);
       in->state.holding = holding;
     }
+}
+
+bool input_repeated(FAR const struct input_s *in)
+{
+  return in->repeated;
 }
 
 int input_attach(FAR struct input_s *in)

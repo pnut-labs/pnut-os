@@ -477,14 +477,15 @@ static void run(FAR const struct step_s *steps, int nsteps)
       assert_int_equal(pnut_audio_info_publish(g_info_pub, &g_info0), 0);
     }
 
-  /* The app as made, but its files, its directory and its clock the
-   * test's
+  /* The app as made, but its files, its directory (on 127.0.0.1, local
+   * addresses allowed) and its clock the test's
    */
 
   g_app->favs_path = g_favs;
   g_app->last_path = g_last;
   g_app->lookup    = g_lookup;
   g_app->fallback  = CLOSED;
+  g_app->local     = true;
   g_app->now       = fake_now;
   assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
   for (i = 0; i < nsteps; i++)

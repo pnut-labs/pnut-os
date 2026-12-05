@@ -252,6 +252,7 @@ static void app_job_start(FAR struct netradio_app_s *d, uint8_t view)
       strlcpy(j->words, d->words, sizeof(j->words));
       strlcpy(j->lookup, d->lookup, sizeof(j->lookup));
       strlcpy(j->fallback, d->fallback, sizeof(j->fallback));
+      j->dir.http.local = d->local;
       ret = pnut_job_submit(d->module.loop, app_job_run, app_job_done, j);
     }
 

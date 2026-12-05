@@ -199,7 +199,7 @@ static void check_drawn(FAR const pnut_ui_show_request_t *in)
     }
 }
 
-static void send(void)
+static void send_show(void)
 {
   netradio_app_build(g_d);
   check_drawn(&g_d->show);
@@ -236,7 +236,7 @@ static void popular(void)
   topic(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 128);
   g_d->view   = NETRADIO_VIEW_POPULAR;
   g_d->screen = NETRADIO_SCR_POPULAR;
-  send();
+  send_show();
   assert_string_equal(g_d->show.content.list.rows[2].title, "Radio Kedr");
   assert_string_equal(g_d->show.content.list.rows[3].title,
                       "XP \xc2\xb7 news, talk");
@@ -247,21 +247,21 @@ static void busy(void)
 {
   g_d->lists[0].state = NETRADIO_LIST_LOADING;
   g_d->screen = NETRADIO_SCR_POPULAR;
-  send();
+  send_show();
 }
 
 static void unreachable(void)
 {
   g_d->lists[0].state = NETRADIO_LIST_FAILED;
   g_d->screen = NETRADIO_SCR_POPULAR;
-  send();
+  send_show();
 }
 
 static void no_wifi(void)
 {
   g_d->wifi   = false;
   g_d->screen = NETRADIO_SCR_POPULAR;
-  send();
+  send_show();
 }
 
 static void search_form(void)
@@ -269,7 +269,7 @@ static void search_form(void)
   strcpy(g_d->words, "jazz");
   g_d->view   = NETRADIO_VIEW_SEARCH;
   g_d->screen = NETRADIO_SCR_FORM;
-  send();
+  send_show();
 }
 
 static void search_results(void)
@@ -285,7 +285,7 @@ static void search_results(void)
   strcpy(g_d->words, "jazz");
   g_d->view   = NETRADIO_VIEW_SEARCH;
   g_d->screen = NETRADIO_SCR_SEARCH;
-  send();
+  send_show();
 }
 
 static void search_none(void)
@@ -295,7 +295,7 @@ static void search_none(void)
   strcpy(g_d->words, "zzyzx");
   g_d->view   = NETRADIO_VIEW_SEARCH;
   g_d->screen = NETRADIO_SCR_SEARCH;
-  send();
+  send_show();
 }
 
 static void favourites_empty(void)
@@ -304,7 +304,7 @@ static void favourites_empty(void)
   g_d->lists[2].state = NETRADIO_LIST_LOADED;
   g_d->view   = NETRADIO_VIEW_FAVOURITES;
   g_d->screen = NETRADIO_SCR_FAVOURITES;
-  send();
+  send_show();
 }
 
 static void favourites(void)
@@ -312,7 +312,7 @@ static void favourites(void)
   fill_favourites();
   g_d->view   = NETRADIO_VIEW_FAVOURITES;
   g_d->screen = NETRADIO_SCR_FAVOURITES;
-  send();
+  send_show();
 }
 
 static void favourites_full(void)
@@ -326,7 +326,7 @@ static void playing_in(int state, int reason, uint32_t http)
   asked_kiwi();
   topic(state, reason, http, 128);
   g_d->screen = NETRADIO_SCR_PLAYING;
-  send();
+  send_show();
 }
 
 static void play_connecting(void)
@@ -334,7 +334,7 @@ static void play_connecting(void)
   asked_kiwi();
   g_d->waiting = true;
   g_d->screen  = NETRADIO_SCR_PLAYING;
-  send();
+  send_show();
   g_d->waiting = false;
 }
 
@@ -387,7 +387,7 @@ static void far_playing(void)
   topic(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 88);
   g_d->view   = NETRADIO_VIEW_POPULAR;
   g_d->screen = NETRADIO_SCR_PLAYING;
-  send();
+  send_show();
 }
 
 static void far_list(void)
@@ -395,7 +395,7 @@ static void far_list(void)
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
   g_d->focus[NETRADIO_VIEW_POPULAR] = 25;
   g_d->screen = NETRADIO_SCR_POPULAR;
-  send();
+  send_show();
 }
 
 static void far_taken(void)

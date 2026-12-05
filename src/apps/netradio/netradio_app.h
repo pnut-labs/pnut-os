@@ -223,7 +223,8 @@ struct netradio_app_s
 
   FAR struct pnut_timer_s *tick;  /* Played's minute */
 
-  /* Where its files are, the directory's names, and its clock (ms, the
+  /* Where its files are, the directory's names (at public addresses
+   * only, unless local: the tests' server), and its clock (ms, the
    * monotonic clock): the device's, or the tests'
    */
 
@@ -231,6 +232,7 @@ struct netradio_app_s
   FAR const char *last_path;
   FAR const char *lookup;
   FAR const char *fallback;
+  bool local;
   CODE int64_t (*now)(FAR void *arg);
   FAR void *now_arg;
 
