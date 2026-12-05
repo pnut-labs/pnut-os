@@ -7,8 +7,9 @@
  ****************************************************************************/
 
 /* Audio (RFC 0032) on a real loop with Settings, a fake output and sounds
- * written here: what plays, the errors, the volumes.  The test mixes
- * itself, calling audio_fill() as the output's thread would.
+ * written here: what plays, the errors, the volumes, the media volume a
+ * caller sets.  The test mixes itself, calling audio_fill() as the
+ * output's thread would.
  */
 
 /****************************************************************************
@@ -24,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -50,6 +52,21 @@
 #define USE_NOTIFICATION  PNUT_AUDIO_USE_AUDIO_USE_NOTIFICATION
 #define USE_RING          PNUT_AUDIO_USE_AUDIO_USE_RING
 #define USE_ALARM         PNUT_AUDIO_USE_AUDIO_USE_ALARM
+
+/* The output's buffers (output.c): their frames, the time they play; and
+ * the device's clock tick
+ */
+
+#define CLOCK_FRAMES      1024
+#define CLOCK_PLAY_NS     (UINT64_C(1000000000) * CLOCK_FRAMES / MIXER_RATE)
+#define CLOCK_TICK_NS     10000000
+
+/* aud_run()'s flags */
+
+#define AUD_OPEN_FAILS    1       /* The speaker does not open */
+#define AUD_NO_SETTINGS   2       /* Settings is not there */
+
+#define AUD_VOLUMES       8       /* The topic's media volumes kept */
 
 /****************************************************************************
  * Private Types
@@ -79,11 +96,30 @@ struct aud_s
   uint32_t handle;
   uint32_t handles[MIXER_VOICES];
   uint32_t uses;                  /* The topic's last */
+  uint32_t volume;                /* The topic's last media volume */
+  uint32_t volumes[AUD_VOLUMES];  /* Its changes */
+  int nvolumes;
+  int infos;                      /* The topic's messages */
+  int pending;                    /* SetMediaVolume calls unanswered */
+  uint32_t replied[AUD_VOLUMES];  /* Their answers, as they came, */
+  uint8_t mixed[AUD_VOLUMES];     /* and the mixer's media volume then */
+  int nreplied;
+  int64_t setting;                /* Settings' Get's last answer */
+  uint32_t version;               /* Settings' last change, as noted */
+  int idle;                       /* Ticks settled */
   bool open_fails;
   bool opened;
   int wakes;
   int16_t out[BEEP_FRAMES * 3 * MIXER_CHANNELS];
 };
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* Settings refuses Audio's writes, as if not its owner's */
+
+static bool g_aud_deny;
 
 /****************************************************************************
  * Private Functions
@@ -256,6 +292,77 @@ static void aud_set(FAR struct aud_s *t, FAR const char *key, int value)
   t->waiting = true;
   assert_int_equal(pnut_settings_set(&t->other, &req, 0, aud_set_done, t),
                    0);
+}
+
+/* SetMediaVolume, several in flight at once if asked one after the other;
+ * the mixer's media volume read as each answer comes
+ */
+
+static void aud_volume_set(FAR struct pnut_audio_client_s *client,
+                           int status,
+                           FAR const pnut_audio_volume_reply_t *out,
+                           FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct aud_s *t = arg;
+
+  t->status = status;
+  t->code   = err != NULL ? err->code : 0;
+  if (status == PNUT_STATUS_OK && t->nreplied < AUD_VOLUMES)
+    {
+      t->replied[t->nreplied] = out->volume;
+      t->mixed[t->nreplied]   = t->audio.mixer.volume[USE_MEDIA];
+      t->nreplied++;
+    }
+
+  t->waiting = --t->pending > 0;
+}
+
+static void aud_volume(FAR struct aud_s *t, uint32_t volume)
+{
+  pnut_audio_volume_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  req.volume = volume;
+  t->pending++;
+  t->waiting = true;
+  assert_int_equal(pnut_audio_set_media_volume(&t->client, &req, 0,
+                                               aud_volume_set, t), 0);
+}
+
+static void aud_got(FAR struct pnut_settings_client_s *client, int status,
+                    FAR const pnut_setting_value_t *out,
+                    FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct aud_s *t = arg;
+
+  assert_int_equal(status, PNUT_STATUS_OK);
+  assert_int_equal(out->which_value, PNUT_SETTING_VALUE_INTEGER_TAG);
+  t->setting = out->value.integer;
+  t->waiting = false;
+}
+
+static void aud_get(FAR struct aud_s *t, FAR const char *key)
+{
+  pnut_settings_get_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  strlcpy(req.owner, PNUT_AUDIO_SETTINGS_OWNER, sizeof(req.owner));
+  strlcpy(req.key, key, sizeof(req.key));
+  t->setting = -1;
+  t->waiting = true;
+  assert_int_equal(pnut_settings_get(&t->other, &req, 0, aud_got, t), 0);
+}
+
+/* The media volume settled: in the mixer, on the topic, and read back
+ * from Settings into Audio's cache, no write under way
+ */
+
+static bool aud_settled(FAR struct aud_s *t, uint32_t volume)
+{
+  return t->volume == volume && t->audio.media == volume &&
+         t->audio.mixer.volume[USE_MEDIA] == volume &&
+         t->audio.settings.values.volume_media == volume &&
+         !t->audio.writing;
 }
 
 /* The output's thread's part: frames mixed; whether anything plays */
@@ -444,7 +551,7 @@ static bool aud_errors(FAR struct aud_s *t)
  *
  * Description:
  *   The ring volume at 0 silences a ring, but an alarm plays at 1; the
- *   media volume at 10 plays a sound as it is.
+ *   media volume at 10 plays a sound as it is, and the topic says it.
  *
  ****************************************************************************/
 
@@ -495,7 +602,7 @@ static bool aud_volumes(FAR struct aud_s *t)
         break;
 
       case 6:
-        if (t->audio.mixer.volume[USE_MEDIA] != 10)
+        if (t->audio.mixer.volume[USE_MEDIA] != 10 || t->volume != 10)
           {
             return false;
           }
@@ -547,6 +654,238 @@ static bool aud_no_speaker(FAR struct aud_s *t)
 }
 
 /****************************************************************************
+ * Name: aud_media
+ *
+ * Description:
+ *   A caller's media volume: in the mixer once answered, then on the topic
+ *   and kept in Settings; above 10 is 10, and a sound plays at it.  Three
+ *   set one after the other: each answered with its own, the last kept,
+ *   the topic never going back on the way.  The setting changed in
+ *   Settings comes in too, and is not written back.
+ *
+ ****************************************************************************/
+
+static bool aud_media(FAR struct aud_s *t)
+{
+  int i;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        if (t->infos == 0 || !aud_settled(t, 6))
+          {
+            return false;
+          }
+
+        aud_volume(t, 3);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->nreplied, 1);
+        assert_int_equal(t->replied[0], 3);
+        assert_int_equal(t->mixed[0], 3);
+        if (!aud_settled(t, 3))
+          {
+            return false;
+          }
+
+        aud_get(t, "volume.media");
+        break;
+
+      case 2:
+        assert_int_equal(t->setting, 3);
+        t->nreplied = 0;
+        aud_volume(t, 25);
+        break;
+
+      case 3:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->nreplied, 1);
+        assert_int_equal(t->replied[0], 10);
+        assert_int_equal(t->mixed[0], 10);
+        if (!aud_settled(t, 10))
+          {
+            return false;
+          }
+
+        aud_get(t, "volume.media");
+        break;
+
+      case 4:
+        assert_int_equal(t->setting, 10);
+        aud_play(t, "long", USE_MEDIA, false);
+        break;
+
+      case 5:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], SAMPLE * 32767 / 32768);
+        aud_stop(t, t->handle);
+        break;
+
+      case 6:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        t->nreplied = 0;
+        t->nvolumes = 0;
+        aud_volume(t, 7);
+        aud_volume(t, 8);
+        aud_volume(t, 9);
+        break;
+
+      case 7:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->nreplied, 3);
+        assert_int_equal(t->replied[0], 7);
+        assert_int_equal(t->replied[1], 8);
+        assert_int_equal(t->replied[2], 9);
+
+        /* Settled for a while: the topic went only up, to 9 */
+
+        if (!aud_settled(t, 9))
+          {
+            t->idle = 0;
+            return false;
+          }
+
+        if (++t->idle < 5)
+          {
+            return false;
+          }
+
+        assert_true(t->nvolumes > 0);
+        assert_int_equal(t->volumes[t->nvolumes - 1], 9);
+        for (i = 1; i < t->nvolumes; i++)
+          {
+            assert_true(t->volumes[i] > t->volumes[i - 1]);
+          }
+
+        aud_get(t, "volume.media");
+        break;
+
+      case 8:
+        assert_int_equal(t->setting, 9);
+
+        /* As from the shell: one change in Settings, Audio's own none */
+
+        t->nvolumes = 0;
+        t->idle     = 0;
+        t->version  = t->settings.version;
+        aud_set(t, "volume.media", 5);
+        break;
+
+      case 9:
+        if (!aud_settled(t, 5))
+          {
+            t->idle = 0;
+            return false;
+          }
+
+        if (++t->idle < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->nvolumes, 1);
+        assert_int_equal(t->volumes[0], 5);
+        assert_int_equal(t->settings.version, t->version + 1);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_media_refused
+ *
+ * Description:
+ *   Settings does not keep the caller's media volume: answered, in effect
+ *   at once, then back to the setting's.
+ *
+ ****************************************************************************/
+
+static bool aud_media_refused(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        if (t->infos == 0 || !aud_settled(t, 6))
+          {
+            return false;
+          }
+
+        g_aud_deny = true;
+        aud_volume(t, 4);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_int_equal(t->nreplied, 1);
+        assert_int_equal(t->replied[0], 4);
+        if (!aud_settled(t, 6))
+          {
+            return false;
+          }
+
+        g_aud_deny = false;
+        assert_int_equal(t->volumes[t->nvolumes - 1], 6);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: aud_media_no_settings
+ *
+ * Description:
+ *   Settings cannot be reached: the media volume refused, nothing changed.
+ *
+ ****************************************************************************/
+
+static bool aud_media_no_settings(FAR struct aud_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        if (t->infos == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->volume, 6);
+        aud_volume(t, 4);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_UNAVAILABLE, PNUT_AUDIO_ERROR_CODE_NONE);
+        assert_int_equal(t->nreplied, 0);
+        assert_int_equal(t->audio.media, 6);
+        assert_int_equal(t->audio.mixer.volume[USE_MEDIA], 6);
+        assert_int_equal(t->volume, 6);
+        assert_int_equal(t->infos, 1);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: aud_run
  ****************************************************************************/
 
@@ -571,7 +910,15 @@ static void aud_state(FAR struct pnut_audio_info_reader_s *reader,
 {
   FAR struct aud_s *t = arg;
 
-  t->uses = msg->uses;
+  if ((t->infos == 0 || msg->volume_media != t->volume) &&
+      t->nvolumes < AUD_VOLUMES)
+    {
+      t->volumes[t->nvolumes++] = msg->volume_media;
+    }
+
+  t->uses   = msg->uses;
+  t->volume = msg->volume_media;
+  t->infos++;
 }
 
 static int aud_start(FAR struct pnut_module_s *module,
@@ -619,10 +966,10 @@ static int aud_who(FAR void *arg, pid_t pid, FAR const char **programp)
 static bool aud_runs(FAR void *arg, FAR const char *program,
                      FAR const char *service)
 {
-  return strcmp(program, "media") == 0;
+  return strcmp(program, "media") == 0 && !g_aud_deny;
 }
 
-static void aud_run(aud_step_t steps, int last, bool open_fails)
+static void aud_run(aud_step_t steps, int last, int flags)
 {
   static const struct settings_limits_s limits =
   {
@@ -641,7 +988,8 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
   assert_non_null(t);
   t->steps      = steps;
   t->last       = last;
-  t->open_fails = open_fails;
+  t->open_fails = (flags & AUD_OPEN_FAILS) != 0;
+  g_aud_deny    = false;
 
   snprintf(t->dir, sizeof(t->dir), "/tmp/pnut-audio-%d", (int)getpid());
   snprintf(t->sdir, sizeof(t->sdir), "%s/s", t->dir);
@@ -666,14 +1014,17 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
   config.rundir = t->dir;
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
-  memset(&sconfig, 0, sizeof(sconfig));
-  sconfig.dir    = t->sdir;
-  sconfig.limits = limits;
-  sconfig.delay  = 20;
-  sconfig.who    = aud_who;
-  sconfig.runs   = aud_runs;
-  settings_init(&t->settings, &sconfig);
-  assert_int_equal(pnut_module_add(t->loop, &t->settings.module), 0);
+  if ((flags & AUD_NO_SETTINGS) == 0)
+    {
+      memset(&sconfig, 0, sizeof(sconfig));
+      sconfig.dir    = t->sdir;
+      sconfig.limits = limits;
+      sconfig.delay  = 20;
+      sconfig.who    = aud_who;
+      sconfig.runs   = aud_runs;
+      settings_init(&t->settings, &sconfig);
+      assert_int_equal(pnut_module_add(t->loop, &t->settings.module), 0);
+    }
 
   memset(&aconfig, 0, sizeof(aconfig));
   aconfig.ops      = &g_fake;
@@ -692,7 +1043,10 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
   pnut_timer_start(t->loop, 10000, 0, aud_timeout, NULL, NULL);
   ret = pnut_loop_run(t->loop);
   pnut_loop_destroy(t->loop);
-  settings_deinit(&t->settings);
+  if ((flags & AUD_NO_SETTINGS) == 0)
+    {
+      settings_deinit(&t->settings);
+    }
 
   assert_int_equal(ret, 0);
   assert_int_equal(t->step, last + 1);
@@ -704,22 +1058,190 @@ static void aud_run(aud_step_t steps, int last, bool open_fails)
 
 static void test_audio_plays(void **state)
 {
-  aud_run(aud_plays, 4, false);
+  aud_run(aud_plays, 4, 0);
 }
 
 static void test_audio_errors(void **state)
 {
-  aud_run(aud_errors, 10, false);
+  aud_run(aud_errors, 10, 0);
 }
 
 static void test_audio_volumes(void **state)
 {
-  aud_run(aud_volumes, 8, false);
+  aud_run(aud_volumes, 8, 0);
 }
 
 static void test_audio_no_speaker(void **state)
 {
-  aud_run(aud_no_speaker, 1, true);
+  aud_run(aud_no_speaker, 1, AUD_OPEN_FAILS);
+}
+
+static void test_audio_media_volume(void **state)
+{
+  aud_run(aud_media, 9, 0);
+}
+
+static void test_audio_media_refused(void **state)
+{
+  aud_run(aud_media_refused, 1, 0);
+}
+
+static void test_audio_media_no_settings(void **state)
+{
+  aud_run(aud_media_no_settings, 1, AUD_NO_SETTINGS);
+}
+
+/* The output's clock (output.c), on a clock of the test's own: buffers of
+ * the output's size coming back from the driver, as they play, much
+ * faster, or late and then together.  Times as the device reads them: in
+ * 10 ms ticks.
+ */
+
+static void clock_at(FAR struct timespec *ts, uint64_t ns)
+{
+  ns         -= ns % CLOCK_TICK_NS;
+  ts->tv_sec  = 1000 + ns / 1000000000;
+  ts->tv_nsec = ns % 1000000000;
+}
+
+static void clock_start(FAR struct audio_clock_s *c, uint64_t ns)
+{
+  struct timespec now;
+
+  clock_at(&now, ns);
+  audio_clock_start(c, &now);
+}
+
+static bool clock_back(FAR struct audio_clock_s *c, uint64_t ns)
+{
+  struct timespec now;
+
+  clock_at(&now, ns);
+  return audio_clock_back(c, &now, CLOCK_FRAMES);
+}
+
+/* As they play, the first a buffer's time after the start: never failing,
+ * over a long time
+ */
+
+static void test_audio_clock_steady(void **state)
+{
+  struct audio_clock_s c;
+  uint32_t k;
+
+  clock_start(&c, 0);
+  for (k = 1; k <= 100000; k++)
+    {
+      assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+    }
+}
+
+/* Back at once, as when the I2S cannot allocate its internal buffer:
+ * failing within a window; and at 40% of their time too, but not at 60%
+ */
+
+static void test_audio_clock_fast(void **state)
+{
+  static const uint64_t every[] =
+  {
+    100000,                       /* The thread circling: 0.1 ms */
+    CLOCK_PLAY_NS * 4 / 10,
+  };
+
+  struct audio_clock_s c;
+  uint32_t k;
+  int i;
+
+  for (i = 0; i < sizeof(every) / sizeof(every[0]); i++)
+    {
+      clock_start(&c, 0);
+      for (k = 1; !clock_back(&c, k * every[i]); k++)
+        {
+          assert_true(k < AUDIO_CLOCK_BUFFERS);
+        }
+
+      assert_int_equal(k, AUDIO_CLOCK_BUFFERS);
+    }
+
+  clock_start(&c, 0);
+  for (k = 1; k <= 1000; k++)
+    {
+      assert_false(clock_back(&c, k * (CLOCK_PLAY_NS * 6 / 10)));
+    }
+}
+
+/* Half an hour as they play (a radio), then back at once: failing within
+ * two windows all the same, not after as many buffers again
+ */
+
+static void test_audio_clock_late_failure(void **state)
+{
+  const uint32_t steady = 30 * 60 * MIXER_RATE / CLOCK_FRAMES;
+  struct audio_clock_s c;
+  uint64_t ns;
+  uint32_t k;
+
+  clock_start(&c, 0);
+  for (k = 1; k <= steady; k++)
+    {
+      assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+    }
+
+  ns = steady * CLOCK_PLAY_NS;
+  for (k = 1; ; k++)
+    {
+      ns += 100000;
+      if (clock_back(&c, ns))
+        {
+          break;
+        }
+
+      assert_true(k < 2 * AUDIO_CLOCK_BUFFERS);
+    }
+}
+
+/* The thread held off for a while: the four buffers back together after
+ * it, then as they play again.  Never failing, wherever the hold falls in
+ * a window.
+ */
+
+static void test_audio_clock_held_off(void **state)
+{
+  static const uint64_t holds[] =
+  {
+    100000000,
+    1000000000,
+  };
+
+  struct audio_clock_s c;
+  uint64_t ns;
+  uint32_t k;
+  int offset;
+  int h;
+  int j;
+
+  for (h = 0; h < sizeof(holds) / sizeof(holds[0]); h++)
+    {
+      for (offset = 0; offset < AUDIO_CLOCK_BUFFERS; offset++)
+        {
+          clock_start(&c, 0);
+          for (k = 1; k <= 3 * AUDIO_CLOCK_BUFFERS + offset; k++)
+            {
+              assert_false(clock_back(&c, k * CLOCK_PLAY_NS));
+            }
+
+          ns = (k - 1) * CLOCK_PLAY_NS + holds[h];
+          for (j = 0; j < 4; j++)
+            {
+              assert_false(clock_back(&c, ns));
+            }
+
+          for (k = 1; k <= 4 * AUDIO_CLOCK_BUFFERS; k++)
+            {
+              assert_false(clock_back(&c, ns + k * CLOCK_PLAY_NS));
+            }
+        }
+    }
 }
 
 /****************************************************************************
@@ -734,6 +1256,13 @@ int main(void)
     cmocka_unit_test(test_audio_errors),
     cmocka_unit_test(test_audio_volumes),
     cmocka_unit_test(test_audio_no_speaker),
+    cmocka_unit_test(test_audio_media_volume),
+    cmocka_unit_test(test_audio_media_refused),
+    cmocka_unit_test(test_audio_media_no_settings),
+    cmocka_unit_test(test_audio_clock_steady),
+    cmocka_unit_test(test_audio_clock_fast),
+    cmocka_unit_test(test_audio_clock_late_failure),
+    cmocka_unit_test(test_audio_clock_held_off),
   };
 
   return cmocka_run_group_tests_name("audio", tests, NULL, NULL);

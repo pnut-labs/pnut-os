@@ -9,8 +9,10 @@
 /* Audio (RFC 0032), a module of the media program: it serves pnut.Audio,
  * playing the built-in sounds by name, each with a use, mixed together
  * (mixer.c) and sent to the speaker by the output's thread (output.c).
- * The sounds are read whole at start; the volumes are its settings.  So
- * far no files handed over, no streams, no microphone and no call route.
+ * The sounds are read whole at start; the volumes are its settings, and
+ * a caller may set the media volume, which Audio writes to its setting.
+ * So far no files handed over, no streams, no microphone and no call
+ * route.
  */
 
 /****************************************************************************
@@ -49,7 +51,8 @@
  * Name: audio_publish
  *
  * Description:
- *   Say what plays, if it changed (or always, with force).
+ *   Say what plays and the media volume, if either changed (or always,
+ *   with force).
  *
  ****************************************************************************/
 
@@ -62,36 +65,50 @@ static void audio_publish(FAR struct audio_s *audio, bool force)
   uses = mixer_uses(&audio->mixer);
   pthread_mutex_unlock(&audio->lock);
 
-  if (audio->topic == NULL || (uses == audio->uses && !force))
+  if (audio->topic == NULL ||
+      (uses == audio->uses && audio->media == audio->published_media &&
+       !force))
     {
       return;
     }
 
-  audio->uses = uses;
+  audio->uses            = uses;
+  audio->published_media = audio->media;
   memset(&msg, 0, sizeof(msg));
-  msg.uses = uses;
+  msg.uses         = uses;
+  msg.volume_media = audio->media;
   pnut_audio_info_publish(audio->topic, &msg);
+}
+
+/****************************************************************************
+ * Name: audio_level
+ *
+ * Description:
+ *   A volume, 0 to 10: above 10 is 10.
+ *
+ ****************************************************************************/
+
+static uint8_t audio_level(uint32_t volume)
+{
+  return volume < MIXER_LEVELS ? (uint8_t)volume : MIXER_LEVELS - 1;
 }
 
 /****************************************************************************
  * Name: audio_volumes
  *
  * Description:
- *   The volume settings into the mixer: ring for every use but media
- *   (RFC 0032); calls' is not the mixer's.
+ *   The volumes into the mixer: the ring setting's for every use but
+ *   media (RFC 0032), the media volume in effect for media; calls' is not
+ *   the mixer's.
  *
  ****************************************************************************/
 
 static void audio_volumes(FAR struct audio_s *audio)
 {
-  FAR const pnut_audio_settings_t *v = &audio->settings.values;
-  uint8_t ring  = v->volume_ring < MIXER_LEVELS ? v->volume_ring :
-                  MIXER_LEVELS - 1;
-  uint8_t media = v->volume_media < MIXER_LEVELS ? v->volume_media :
-                  MIXER_LEVELS - 1;
+  uint8_t ring = audio_level(audio->settings.values.volume_ring);
 
   pthread_mutex_lock(&audio->lock);
-  audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_MEDIA]        = media;
+  audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_MEDIA]        = audio->media;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_INTERFACE]    = ring;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_NOTIFICATION] = ring;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_RING]         = ring;
@@ -99,10 +116,103 @@ static void audio_volumes(FAR struct audio_s *audio)
   pthread_mutex_unlock(&audio->lock);
 }
 
+/****************************************************************************
+ * Name: audio_changed
+ *
+ * Description:
+ *   A volume setting changed, or the values were read: into the mixer and
+ *   the topic.  Nothing is written from here, so a write's own change
+ *   comes back once and stops.  While a caller's media volume is being
+ *   written, the setting's value read back is older than it (the reads
+ *   and the writes share one connection to Settings, answered in turn),
+ *   and is not taken: a read after the write brings the newer.
+ *
+ ****************************************************************************/
+
 static void audio_changed(FAR struct pnut_settings_cache_s *cache,
                           int index, FAR void *arg)
 {
-  audio_volumes(arg);
+  FAR struct audio_s *audio = arg;
+
+  if (!audio->writing &&
+      (index == PNUT_SETTINGS_CACHE_ALL ||
+       index == PNUT_AUDIO_SETTINGS_VOLUME_MEDIA))
+    {
+      audio->media = audio_level(audio->settings.values.volume_media);
+    }
+
+  audio_volumes(audio);
+  audio_publish(audio, false);
+}
+
+/****************************************************************************
+ * Name: audio_write, audio_written
+ *
+ * Description:
+ *   A caller's media volume written to its setting, one write at a time:
+ *   once one is answered, the volume set meanwhile is written next.  If
+ *   Settings does not keep one, the volume goes back to the setting's,
+ *   and any set meanwhile with it.
+ *
+ ****************************************************************************/
+
+static void audio_written(FAR struct pnut_settings_cache_s *cache,
+                          int status, uint32_t code, FAR void *arg);
+
+static int audio_write(FAR struct audio_s *audio)
+{
+  int ret;
+
+  if (!audio->settings_open)
+    {
+      return -ENOTCONN;
+    }
+
+  ret = pnut_audio_settings_set_volume_media(&audio->settings, audio->media,
+                                             audio_written, audio);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  audio->writing = true;
+  audio->written = audio->media;
+  return OK;
+}
+
+static void audio_written(FAR struct pnut_settings_cache_s *cache,
+                          int status, uint32_t code, FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  int ret;
+
+  audio->writing = false;
+  if (status == PNUT_STATUS_OK)
+    {
+      if (audio->media == audio->written)
+        {
+          return;
+        }
+
+      ret = audio_write(audio);
+      if (ret >= 0)
+        {
+          return;
+        }
+
+      pnut_log(&audio->module, PNUT_LOG_WARNING,
+               "Cannot write the media volume: %d", ret);
+    }
+  else
+    {
+      pnut_log(&audio->module, PNUT_LOG_WARNING,
+               "Settings did not keep the media volume: status %d, "
+               "code %" PRIu32, status, code);
+    }
+
+  audio->media = audio_level(audio->settings.values.volume_media);
+  audio_volumes(audio);
+  audio_publish(audio, false);
 }
 
 /****************************************************************************
@@ -289,10 +399,51 @@ static void audio_on_stop(FAR struct pnut_audio_server_s *server,
   pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &reply);
 }
 
+/****************************************************************************
+ * Name: audio_on_volume
+ *
+ * Description:
+ *   A caller's media volume: in effect at once, and written to the
+ *   setting, or after the write under way.  Refused, nothing changed,
+ *   while Settings cannot be reached.
+ *
+ ****************************************************************************/
+
+static void audio_on_volume(FAR struct pnut_audio_server_s *server,
+                            FAR const struct pnut_request_s *req,
+                            FAR const pnut_audio_volume_request_t *in,
+                            FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  pnut_audio_volume_reply_t reply;
+  uint8_t was = audio->media;
+
+  audio->media = audio_level(in->volume);
+  if (!audio->writing && audio_write(audio) < 0)
+    {
+      audio->media = was;
+      pnut_audio_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                      PNUT_AUDIO_ERROR_CODE_NONE,
+                      "settings cannot be reached");
+      return;
+    }
+
+  audio_volumes(audio);
+  audio_publish(audio, false);
+  pnut_log(&audio->module, PNUT_LOG_DEBUG, "Media volume %d",
+           audio->media);
+
+  memset(&reply, 0, sizeof(reply));
+  reply.volume = audio->media;
+  pnut_audio_set_media_volume_reply(server, req, PNUT_STATUS_OK, &reply);
+}
+
 static const struct pnut_audio_handlers_s g_audio_handlers =
 {
   audio_on_play,
-  audio_on_stop
+  audio_on_stop,
+  NULL,                           /* PlayStream: refused, not built yet */
+  audio_on_volume
 };
 
 /****************************************************************************
@@ -492,6 +643,7 @@ static int audio_module_start(FAR struct pnut_module_s *module,
       audio->settings_open = true;
     }
 
+  audio->media = audio_level(audio->settings.values.volume_media);
   audio_volumes(audio);
   audio_load(audio);
 
@@ -567,6 +719,7 @@ static void audio_module_stop(FAR struct pnut_module_s *module,
     {
       pnut_audio_settings_close(&audio->settings);
       audio->settings_open = false;
+      audio->writing       = false;
     }
 
   if (audio->topic != NULL)
@@ -676,4 +829,53 @@ void audio_played(FAR struct audio_s *audio, uint32_t buffers, uint32_t ms)
   pthread_mutex_unlock(&audio->lock);
 
   eventfd_write(audio->eventfd, 1);
+}
+
+/****************************************************************************
+ * Name: audio_clock_start
+ ****************************************************************************/
+
+void audio_clock_start(FAR struct audio_clock_s *c,
+                       FAR const struct timespec *now)
+{
+  c->start   = *now;
+  c->buffers = 0;
+}
+
+/****************************************************************************
+ * Name: audio_clock_back
+ *
+ * Description:
+ *   Windows one after the other, each from the last buffer of the one
+ *   before: a wait that held buffers back stays in the window of those
+ *   that came together after it.  Buffers playing come back no faster
+ *   than the DMA plays them, but for those the driver holds when a
+ *   window starts: three at most besides the one that starts it, of the
+ *   output's four.  So a window of 16 takes at least 13 buffers' time
+ *   (277 ms at 21 ms a buffer) against a limit of 8 (171 ms), on a clock
+ *   read in 10 ms ticks; a failing I2S takes well under one.  Measured
+ *   since the start instead, half an hour of radio would hide as long a
+ *   failure.
+ *
+ ****************************************************************************/
+
+bool audio_clock_back(FAR struct audio_clock_s *c,
+                      FAR const struct timespec *now, uint32_t frames)
+{
+  int64_t ms;
+  bool fast;
+
+  if (++c->buffers < AUDIO_CLOCK_BUFFERS)
+    {
+      return false;
+    }
+
+  ms = (int64_t)(now->tv_sec - c->start.tv_sec) * 1000 +
+       (now->tv_nsec - c->start.tv_nsec) / 1000000;
+  fast = ms < 0 || (uint64_t)ms * 2 * MIXER_RATE <
+                   (uint64_t)c->buffers * frames * 1000;
+
+  c->start   = *now;
+  c->buffers = 0;
+  return fast;
 }
