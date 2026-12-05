@@ -1,0 +1,169 @@
+# AGENTS.md
+
+How to work in this repository: for AI coding agents, and for the people
+who work with them or without them. The rules here hold for everyone;
+[CONTRIBUTING.md](CONTRIBUTING.md) says how a change gets in.
+
+## The project
+
+pnut-os is an operating system for small phones, built on Apache NuttX,
+for the LilyGo T-Deck Max (ESP32-S3, e-paper screen, keyboard, LTE modem,
+Wi-Fi, LoRa, GNSS). Services run as modules in a few programs; the
+system UI draws every screen; native apps describe theirs in its
+templates. Every part is written from an RFC in
+[pnut-labs/design](https://github.com/pnut-labs/design).
+
+## What to read
+
+The docs site is <https://pnut-labs.github.io/docs/>; the paths below are
+under it. The whole site, listed for language models:
+<https://pnut-labs.github.io/docs/llms.txt>.
+
+| Task | Read |
+|---|---|
+| Any change | `traps/`, `testing/` |
+| Building, running, flashing | `getting-started/building/`, `getting-started/flashing/` |
+| A service or a program | `architecture/programs/`, `architecture/loop/`, `architecture/ipc/`, the service's page under `subsystems/`, and its RFC |
+| An interface, a topic, a setting | `architecture/generated/`, `architecture/topics-settings/`, `interfaces/` |
+| Logging | `architecture/logging/` |
+| A new program, a large struct | `architecture/memory/` |
+| An app | `apps/` (Writing an app), `system-ui/apps/`, `system-ui/templates/` |
+| The system UI | `system-ui/screens/`, `system-ui/input/`, `system-ui/epaper/` |
+| A string shown on screen | `system-ui/languages/` |
+| The shell, the phone | `getting-started/shell/` |
+| The docs themselves | `writing/` |
+| Taking part | `contributing/` |
+| Why a part is as it is | the RFCs: <https://github.com/pnut-labs/design/tree/master/rfcs> |
+
+## Repository map
+
+| Path | What |
+|---|---|
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client; its headers in `src/lib/include/pnut/` |
+| `src/system/` | `pnut_system`: Board, Service states, Settings, Time and alarms, Power, the log, Notifications |
+| `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
+| `src/network/` | `pnut_network`: Network, Wi-Fi |
+| `src/data/` | `pnut_data`: Messages, Contacts and the call history, Storage |
+| `src/media/`, `src/radios/`, `src/sensors/` | Haptics; Radio (LoRa); Location and Motion |
+| `src/ui/` | `pnut_ui`: the system UI and Input; screens `scr_*.c`, templates `tpl_*.c`, app hosting `host.c`, fonts and icons in `theme/` |
+| `src/apps/<name>/` | a native app: its program and `manifest.toml`; `common/` is shared; `netradio/` is the Radio app's library, with no app yet |
+| `src/boot/` | `pnut_boot`, the boot screen |
+| `src/commands/` | the developer shell's commands |
+| `src/tests/` | builds libpnut's and the system program's tests, from `tests/unit`, as programs for the simulator |
+| `proto/pnut/` | the interfaces, one `.proto` each; their numbers in `proto/interfaces.md` |
+| `etc/init.d/pnut.rc` | what NxInit starts, and when |
+| `etc/pnut/programs` | which services each program runs |
+| `configs/<target>/` | `target.mk`, `fragment.config` (pnut-os's NuttX options), `board.toml`, `defaults.toml` |
+| `po/` | translations: `po/<domain>/<language>.po`, and `po/languages` |
+| `tests/unit/` | the unit tests (cmocka) and the shared fakes |
+| `tests/screens/` | the system UI's screens as images |
+| `tests/tools/` | the tests of the Python tools |
+| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh`, `app-manifest`, `i18n.py`, `screens.py`, `ram_statics.py` and others |
+| `tools/device/` | `nsh.py`, `uiscreen.py`: the phone's serial console |
+| `nuttx/`, `apps/` | submodules: the forks of NuttX and nuttx-apps |
+| `build/` | everything the build makes; never committed |
+
+## Commands
+
+Run them from the repository's root. The README's "What you need" lists
+the tools.
+
+| Command | Does | Needs |
+|---|---|---|
+| `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
+| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | cmocka, libsodium, protoc; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules |
+| One test | after a `make test`: `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop` | the same |
+| `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
+| `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |
+| `make sim run`, `make sim test` | the simulator; its tests inside it | the submodules, the tools every target needs, gcc, zlib's headers |
+| `make tdeck-max` | the device's image | the submodules, the tools every target needs, `UI_PYTHON`, Espressif's `xtensa-esp-elf` 14.2, esptool, imgtool, CMake |
+| `make tdeck-max ram-check` | builds it, then fails if an object of `src/` keeps more than 1024 bytes of statics in internal RAM | the same; `make ram-check` reads the last build's map |
+| `make po`, `make packs` | newly marked strings into every catalogue; the language packs | Python 3 alone |
+
+CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
+`make test` and `make style` on every pull request. It does not run
+`ram-check`.
+
+## Conventions
+
+- **C11 in NuttX's style,** checked by `make style`. A new C file starts
+  with the header block the others have: its path, the SPDX line, a
+  copyright line. Comments say why, in plain words.
+- **Generated code is never edited.** `build/gen` comes from the `.proto`
+  files and `tools/protoc-gen-pnut`; `build/ui` from `src/ui/theme`.
+  Change the source.
+- **A `.proto` file's comments are published** as the docs site's
+  Interfaces pages. Write them for a reader, with made-up examples. An
+  interface's number, in `proto/interfaces.md`, is never reused.
+- **Tests use fakes,** not mocks: a test runs the real libpnut loop and
+  talks to fake servers of the interfaces its code calls. A test is seen
+  to fail before it is trusted: break the rule it checks, watch it fail,
+  put it back.
+- **Screens are images.** A change to what the UI draws runs
+  `make screens`; look at every image it changed and commit them. The
+  pull request shows them.
+- **Strings** shown to the owner are marked (`_()`, `N_()`, `NG_()`,
+  `C_()`), written into the catalogues with `make po`, and translated in
+  every one (Polish and French today): `make test` fails otherwise.
+- **Within 200 ms,** an app answers an event that needs a new screen. A
+  loop's handler that runs past its budget is logged; slow work (a file
+  read or written) goes to a job on a worker thread.
+- **Internal RAM runs out first.** A program's state goes on its heap
+  (`calloc()` at its start), a table never written is `const`. Run
+  `make tdeck-max ram-check` for a new program or a large struct.
+- **Read the traps page** before touching the device, the modem, files on
+  flash, or network code.
+- **Behaviour changes come with docs:** a pull request in
+  [pnut-labs/docs](https://github.com/pnut-labs/docs), merged after the
+  one here.
+
+## Hard rules
+
+- **Made-up data only,** in code, tests, comments, docs, commit messages,
+  issues, pull requests and screenshots: no real phone number, IMEI,
+  ICCID, PIN, person's name, message text, Wi-Fi network name or
+  passphrase, position, key or private URL. An example app's id is under
+  `org.example`.
+- **Logging** (as `architecture/logging/` states it): no passphrase, PIN
+  or key at any level; no phone number, message text or position above
+  debug.
+- **No secrets in files:** no keys, tokens, passphrases or PINs in the
+  tree, its tests or its history.
+- **On a real phone,** tests and tools never dial, answer or send (SMS,
+  LoRa), and never call an emergency number. Telephony is tested against
+  the fake modem (`tests/unit/test_call.c`, `test_telephony.c`). A test
+  never deletes or changes the owner's data, and never sends a PIN not
+  known to be right: three wrong ones block the SIM.
+- **The modem's stored settings** are never changed by hand, by tests or
+  by tools: no `AT+ICF` (it cut the link until a power cycle), no
+  `AT+CNMP` or `AT+CNBP` experiments. Telephony sets what it needs itself.
+- **An agent does not flash or drive a phone** unless the person it works
+  for asks, and then only a phone with made-up data on it.
+- **Design first.** A new interface, a change to one, or a change to what
+  a service, an app or the system UI is meant to do, needs an accepted
+  RFC, or an amendment, in pnut-labs/design first. A fix that makes the
+  code do what its RFC says needs none.
+- **NuttX changes go to the forks,**
+  [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
+  [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps): one
+  change per pull request, named after the part it touches
+  (`drivers/lcd/uc8253: ...`), then a pnut-os pull request moves the
+  submodule. They are not proposed to Apache NuttX from this project.
+- **Never** commit `build/`, push to `master`, or force-push a branch under
+  review.
+
+## Finishing a change
+
+1. Run `make style` and `make test`. After a UI change, `make screens`,
+   and look at the images. After a change to libpnut or the system
+   program, `make sim test`. After device code, `make tdeck-max`.
+2. Commit. The subject names the part, then what changed, as the log
+   does: `Unit tests: each source compiled once, not once per test`. The
+   body says what and why, and how it was tested. Name the issue it
+   closes (`#123`). Made with an AI tool: an
+   `Assisted-by: <tool>:<model>` trailer.
+3. Open the pull request: one topic. Say what changes and why, how it was
+   tested (the commands, the target, on a phone or not), which screens
+   changed, and the RFC and the docs pull request it goes with. It is
+   squash-merged: its title and description become the commit on
+   `master`, so write them as one, `Assisted-by:` trailer included.

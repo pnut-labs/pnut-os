@@ -1,0 +1,108 @@
+# Contributing to pnut-os
+
+Thank you for helping. This page holds the rules, and the way a change
+gets in. Where to start, and what help is wanted, is on the docs site's
+[How to help](https://pnut-labs.github.io/docs/contributing/) page. The
+working rules for code, the same for people and AI agents, are in
+[AGENTS.md](AGENTS.md).
+
+## Before you start
+
+- **A small fix** (a typo, a clear bug with a clear fix): open a pull
+  request.
+- **Anything larger:** open an [issue](https://github.com/pnut-labs/pnut-os/issues)
+  first. Say what you want to change and why, and wait for an answer
+  before you write much code. Someone may be on it already, or the design
+  may say otherwise.
+- **A change to the design** (a new service or interface, or a change to
+  what a part does) starts as an RFC in
+  [pnut-labs/design](https://github.com/pnut-labs/design): copy its
+  template and open a pull request there. The code follows once the RFC
+  is accepted.
+- **A change to NuttX** (the kernel, a driver, the board) goes to the fork,
+  [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
+  [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps), one
+  change per pull request. The forks have no issues of their own: report
+  their problems here.
+
+## Rules
+
+- **Made-up data only.** Code, tests, comments, docs, commit messages,
+  issues, pull requests and screenshots never hold a real phone number,
+  IMEI, ICCID, PIN, person's name, message, Wi-Fi network name or
+  passphrase, position, key or private URL. Use made-up ones; an
+  example app's id is under `org.example`.
+- **Personal data stays out** of logs, issues and screenshots. Logs, shell
+  output, modem answers and pictures of the screen can show other
+  people's numbers, names, messages, networks and where the phone was.
+  Replace them with made-up values before you post.
+- **Licence.** pnut-os is under [Apache-2.0](LICENSE). What you contribute
+  is under Apache-2.0 too, as section 5 of the licence says. There is no
+  CLA, and no sign-off is needed. Keep the copyright lines a file has; a
+  new file has the header block the others have, with your own copyright
+  line.
+- **AI-assisted contributions are welcome,** on these terms:
+  - The person who opens the pull request is responsible for every line
+    in it: they have read it, understand it, and can answer questions
+    about it.
+  - Say so with a trailer naming the tool and the model, in the form the
+    NuttX forks use: `Assisted-by: <tool>:<model>`. It ends each commit
+    made with the tool, and the pull request's description, which
+    becomes the commit message on `master`.
+  - Run the checks yourself (below), and say in the pull request what
+    you ran.
+
+## Making a change
+
+1. Fork the repository and branch from `master`.
+2. Build and test as the [README](README.md) says.
+3. Write the test with the code. A fix comes with a test that fails
+   without it. The tests use fakes of the services the code talks to; see
+   [Testing](https://pnut-labs.github.io/docs/testing/).
+4. Run `make style` and `make test`. A change to what the system UI draws
+   also runs `make screens`: look at each image it changed, and commit
+   them.
+5. A new or changed string on screen is translated in every catalogue
+   under `po/` (Polish and French today), or `make test` fails. See
+   [Languages](https://pnut-labs.github.io/docs/system-ui/languages/).
+6. Write the commit message as the log does. The subject names the part,
+   then says what changed: `Unit tests: each source compiled once, not
+   once per test`. The body says what and why, and how it was tested.
+7. A change of behaviour also changes the docs: a pull request in
+   [pnut-labs/docs](https://github.com/pnut-labs/docs), merged after this
+   one.
+
+## Pull requests
+
+- **One topic** per pull request.
+- **CI must pass:** every target builds, the tests pass on the computer
+  and in the simulator, and the style check passes.
+- **The description** says what changes and why, how it was tested (the
+  commands, the target, on a phone or not), which screens changed, and
+  the issue or RFC it belongs to. The template lists it.
+- **An automated reviewer may comment.** Answer its comments as you would
+  a person's: fix, or say why not.
+- **During review,** push new commits. Do not force-push or rebase a
+  branch under review.
+- **Maintainers squash-merge:** the pull request becomes one commit on
+  `master`, its title the subject and its description the body. Write
+  them as a commit message.
+
+## Reporting bugs
+
+Open an [issue](https://github.com/pnut-labs/pnut-os/issues/new/choose)
+with the bug template. Say what happened, what you expected, how to make
+it happen, and on what: the target, the commit, built how. Add the log
+lines that matter (`logs warning`, `logs crashes`, `dmesg` on the phone),
+with personal data removed.
+
+## Security
+
+Do not report a vulnerability in a public issue. See
+[SECURITY.md](SECURITY.md).
+
+## Where to ask
+
+- About the code: open an [issue](https://github.com/pnut-labs/pnut-os/issues).
+- About the design, or an idea before it is a proposal: the design
+  repository's [Discussions](https://github.com/pnut-labs/design/discussions).
