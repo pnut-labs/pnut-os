@@ -148,7 +148,10 @@ CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps): one
   change per pull request, named after the part it touches
   (`drivers/lcd/uc8253: ...`), then a pnut-os pull request moves the
-  submodule. They are not proposed to Apache NuttX from this project.
+  submodule. Offering a change to Apache NuttX is not assumed
+  ([RFC 0003](https://github.com/pnut-labs/design/blob/master/rfcs/0003-repositories.md#offering-changes-upstream)):
+  an agent never offers one; a person may, under NuttX's rules, when
+  they have reviewed it, can explain it, and take responsibility for it.
 - **Never** commit `build/`, push to `master`, or force-push a branch under
   review.
 

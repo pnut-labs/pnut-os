@@ -2,14 +2,14 @@
 
 ## Reporting a vulnerability
 
-Report it privately, on GitHub: open the repository's **Security** tab
-and press **Report a vulnerability**. Only you and the maintainers see
-the report.
+Report it privately. Never report a vulnerability in a public issue, a
+pull request, a discussion, or anywhere else in public.
 
-Never report a vulnerability in a public issue, a pull request, a
-discussion, or anywhere else in public. If the button is missing, open an
-issue that says only that you have a security report and asks for a
-private way to send it, with no details.
+- If the repository's **Security** tab has a **Report a vulnerability**
+  button, use it. Only you and the maintainers see a report sent there.
+- If it has none, open an issue that says only that you have a security
+  report and asks for a private way to send it. Put no details in the
+  issue.
 
 Problems in the NuttX forks, [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx)
 and [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps), as
@@ -30,6 +30,6 @@ pnut-os builds them, are reported here too.
 ## What happens next
 
 pnut-os is a small project. The maintainers read each report, may ask you
-questions in the report, and work on a fix. The fix and an advisory are
+questions in private, and work on a fix. The fix and an advisory are
 published once the fix is ready. Tell us if you want to be credited, and
 under what name.
