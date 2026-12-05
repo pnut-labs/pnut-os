@@ -1,13 +1,14 @@
 /****************************************************************************
- * pnut-os/src/apps/netradio/netradio_mp3.c
+ * pnut-os/src/lib/mp3.c
  *
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Mateusz Pianka
  *
  ****************************************************************************/
 
-/* The Radio app's MP3 decoder: minimp3 (RFC 0032), fed a stream's bytes
- * as they come, giving 16-bit samples a frame at a time.  minimp3's
+/* An MP3 decoder (pnut/mp3.h), Audio's for a stream and radiobench's:
+ * minimp3 (RFC 0032), fed a stream's bytes as they come, giving 16-bit
+ * samples a frame at a time.  minimp3's
  * implementation is compiled here, layer III alone, in plain C on every
  * machine (no SSE on the computer, as the device has none), so that the
  * tests decode as the device does.
@@ -20,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "netradio_mp3.h"
+#include <pnut/mp3.h>
 
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
@@ -32,16 +33,16 @@
  * Private Types
  ****************************************************************************/
 
-struct netradio_mp3_s
+struct pnut_mp3_s
 {
   mp3dec_t dec;                   /* minimp3's state between frames */
-  struct netradio_mp3_stats_s stats;
+  struct pnut_mp3_stats_s stats;
   bool found;                     /* A frame was found since the last
                                    * search began */
   size_t pos;                     /* The next byte to decode */
   size_t len;                     /* The bytes held, from in[0] */
-  int16_t pcm[NETRADIO_MP3_SAMPLES];
-  uint8_t in[NETRADIO_MP3_INPUT];
+  int16_t pcm[PNUT_MP3_SAMPLES];
+  uint8_t in[PNUT_MP3_INPUT];
 };
 
 /****************************************************************************
@@ -50,7 +51,7 @@ struct netradio_mp3_s
 
 /* Move the bytes not decoded yet to the start */
 
-static void mp3_compact(FAR struct netradio_mp3_s *mp3)
+static void mp3_compact(FAR struct pnut_mp3_s *mp3)
 {
   if (mp3->pos > 0)
     {
@@ -64,25 +65,25 @@ static void mp3_compact(FAR struct netradio_mp3_s *mp3)
  * Public Functions
  ****************************************************************************/
 
-FAR struct netradio_mp3_s *netradio_mp3_new(void)
+FAR struct pnut_mp3_s *pnut_mp3_new(void)
 {
-  FAR struct netradio_mp3_s *mp3;
+  FAR struct pnut_mp3_s *mp3;
 
   mp3 = malloc(sizeof(*mp3));
   if (mp3 != NULL)
     {
-      netradio_mp3_reset(mp3);
+      pnut_mp3_reset(mp3);
     }
 
   return mp3;
 }
 
-void netradio_mp3_free(FAR struct netradio_mp3_s *mp3)
+void pnut_mp3_free(FAR struct pnut_mp3_s *mp3)
 {
   free(mp3);
 }
 
-void netradio_mp3_reset(FAR struct netradio_mp3_s *mp3)
+void pnut_mp3_reset(FAR struct pnut_mp3_s *mp3)
 {
   mp3dec_init(&mp3->dec);
   memset(&mp3->stats, 0, sizeof(mp3->stats));
@@ -91,22 +92,22 @@ void netradio_mp3_reset(FAR struct netradio_mp3_s *mp3)
   mp3->len = 0;
 }
 
-size_t netradio_mp3_room(FAR const struct netradio_mp3_s *mp3)
+size_t pnut_mp3_room(FAR const struct pnut_mp3_s *mp3)
 {
-  return NETRADIO_MP3_INPUT - (mp3->len - mp3->pos);
+  return PNUT_MP3_INPUT - (mp3->len - mp3->pos);
 }
 
-size_t netradio_mp3_push(FAR struct netradio_mp3_s *mp3,
+size_t pnut_mp3_push(FAR struct pnut_mp3_s *mp3,
                          FAR const void *data, size_t len)
 {
-  if (len > NETRADIO_MP3_INPUT - mp3->len)
+  if (len > PNUT_MP3_INPUT - mp3->len)
     {
       mp3_compact(mp3);
     }
 
-  if (len > NETRADIO_MP3_INPUT - mp3->len)
+  if (len > PNUT_MP3_INPUT - mp3->len)
     {
-      len = NETRADIO_MP3_INPUT - mp3->len;
+      len = PNUT_MP3_INPUT - mp3->len;
     }
 
   memcpy(mp3->in + mp3->len, data, len);
@@ -114,8 +115,8 @@ size_t netradio_mp3_push(FAR struct netradio_mp3_s *mp3,
   return len;
 }
 
-int netradio_mp3_next(FAR struct netradio_mp3_s *mp3, bool end,
-                      FAR struct netradio_pcm_s *pcm)
+int pnut_mp3_next(FAR struct pnut_mp3_s *mp3, bool end,
+                      FAR struct pnut_mp3_pcm_s *pcm)
 {
   mp3dec_frame_info_t info;
   size_t avail;
@@ -125,7 +126,7 @@ int netradio_mp3_next(FAR struct netradio_mp3_s *mp3, bool end,
   for (; ; )
     {
       avail = mp3->len - mp3->pos;
-      if (avail == 0 || (!end && avail <= NETRADIO_MP3_LOW))
+      if (avail == 0 || (!end && avail <= PNUT_MP3_LOW))
         {
           if (avail == 0)
             {
@@ -159,8 +160,8 @@ int netradio_mp3_next(FAR struct netradio_mp3_s *mp3, bool end,
           drop = avail;
           if (!end)
             {
-              drop = avail > NETRADIO_MP3_KEEP ?
-                     avail - NETRADIO_MP3_KEEP : 0;
+              drop = avail > PNUT_MP3_KEEP ?
+                     avail - PNUT_MP3_KEEP : 0;
             }
 
           mp3->stats.skipped += drop;
@@ -205,18 +206,18 @@ int netradio_mp3_next(FAR struct netradio_mp3_s *mp3, bool end,
     }
 }
 
-void netradio_mp3_stats(FAR const struct netradio_mp3_s *mp3,
-                        FAR struct netradio_mp3_stats_s *stats)
+void pnut_mp3_stats(FAR const struct pnut_mp3_s *mp3,
+                        FAR struct pnut_mp3_stats_s *stats)
 {
   *stats = mp3->stats;
 }
 
-size_t netradio_mp3_size(void)
+size_t pnut_mp3_size(void)
 {
-  return sizeof(struct netradio_mp3_s);
+  return sizeof(struct pnut_mp3_s);
 }
 
-size_t netradio_mp3_stack(void)
+size_t pnut_mp3_stack(void)
 {
   return sizeof(mp3dec_scratch_t) + sizeof(bs_t);
 }

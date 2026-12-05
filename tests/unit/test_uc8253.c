@@ -61,10 +61,12 @@ struct fake_panel_s
   uint8_t win[7];               /* The partial window, as PTL gives it */
   uint8_t ram[2][FRAME_SIZE];   /* DTM1 and DTM2 */
   uint8_t glass[FRAME_SIZE];    /* What the glass shows */
-  uint8_t first[FRAME_SIZE];    /* What it showed after the first refresh */
+  uint8_t first[FRAME_SIZE];    /* The glass after the first good refresh */
   int refreshes;                /* Refreshes the panel was asked for */
   int partials;                 /* Of them, partial */
+  char kinds[8];                /* Each: h hung, f full, p partial */
   int hang;                     /* Refreshes still to hang */
+  bool shown;                   /* One has changed the glass */
   bool busy;
 };
 
@@ -100,13 +102,14 @@ static void panel_command(uint8_t cmd)
         break;
 
       case UC8253_DRF:
+        assert_true((size_t)g_panel.refreshes < sizeof(g_panel.kinds) - 1);
         if (g_panel.hang > 0)
           {
             /* It stays busy, and the glass does not change */
 
             g_panel.hang--;
             g_panel.busy = true;
-            g_panel.refreshes++;
+            g_panel.kinds[g_panel.refreshes++] = 'h';
             break;
           }
 
@@ -126,15 +129,18 @@ static void panel_command(uint8_t cmd)
               }
 
             g_panel.partials++;
+            g_panel.kinds[g_panel.refreshes++] = 'p';
           }
         else
           {
             memcpy(g_panel.glass, g_panel.ram[1], FRAME_SIZE);
+            g_panel.kinds[g_panel.refreshes++] = 'f';
           }
 
-        if (g_panel.refreshes++ == 0)
+        if (!g_panel.shown)
           {
             memcpy(g_panel.first, g_panel.glass, FRAME_SIZE);
+            g_panel.shown = true;
           }
         break;
 
@@ -376,18 +382,28 @@ static void test_first_clears(void **state)
 }
 
 /* The first full refresh hangs: the next redraw clears first, as after
- * any reset, and still puts the picture on the glass
+ * any reset, and still puts the picture on the glass.  A failed refresh
+ * leaves the glass unknown: three refreshes, all full, the hung one, the
+ * clear to white, the picture.
  */
 
 static void test_first_full_hangs(void **state)
 {
+  uint8_t white[FRAME_SIZE];
+
   reset();
   draw_picture();
   full_refresh();
   g_panel.hang = 1;
   assert_int_equal(g_plane.redraw(g_dev), -ETIMEDOUT);
+  assert_string_equal(g_panel.kinds, "h");
 
   assert_int_equal(g_plane.redraw(g_dev), OK);
+  assert_int_equal(g_panel.refreshes, 3);
+  assert_int_equal(g_panel.partials, 0);
+  assert_string_equal(g_panel.kinds, "hff");
+  memset(white, 0xff, sizeof(white));
+  assert_memory_equal(g_panel.first, white, FRAME_SIZE);
   assert_memory_equal(g_panel.glass, g_picture, FRAME_SIZE);
 }
 

@@ -10,6 +10,9 @@
  * output's rate by linear interpolation, scaled by its use's volume, ducked
  * or muted under a higher use, summed, high-passed for the speaker, and
  * clipped.  Pure computation: the output's thread calls it with a buffer.
+ * A stream's sound comes resampled already, into a ring its decoding
+ * thread fills (mixer_resample()) and the mixer reads, neither waiting on
+ * the other.
  */
 
 /****************************************************************************
@@ -113,6 +116,42 @@ static int16_t mixer_clip(float x)
   return x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int16_t)x;
 }
 
+/* A use's gain, Q15, with the highest use playing (top; -1 none): its
+ * volume's, muted under alarm and ring, ducked under a notification
+ */
+
+static int32_t mixer_gain(FAR const struct mixer_s *m, uint8_t use, int top)
+{
+  uint8_t level = m->volume[use] < MIXER_LEVELS ? m->volume[use] :
+                  MIXER_LEVELS - 1;
+  int32_t gain;
+
+  if (use == USE_ALARM && level == 0)
+    {
+      level = 1;                  /* An alarm is never silent */
+    }
+
+  gain = g_mixer_gain[level];
+  if (use < top && top >= USE_RING)
+    {
+      gain = 0;
+    }
+  else if (use < top && top == USE_NOTIFICATION)
+    {
+      gain = gain * GAIN_DUCKED / GAIN_ONE;
+    }
+
+  return gain;
+}
+
+/* The frames between a ring's tail and head */
+
+static uint32_t mixer_held(FAR const struct mixer_stream_s *s,
+                           uint32_t head, uint32_t tail)
+{
+  return head >= tail ? head - tail : head + s->size - tail;
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -180,8 +219,113 @@ int mixer_remove(FAR struct mixer_s *m, uint32_t handle)
   return -ENOENT;
 }
 
+int mixer_attach(FAR struct mixer_s *m, FAR struct mixer_stream_s *s)
+{
+  if (s == NULL || s->frames == NULL || s->size < 2 || s->use >= MIXER_USES)
+    {
+      return -EINVAL;
+    }
+
+  if (m->stream != NULL)
+    {
+      return -EBUSY;
+    }
+
+  m->stream = s;
+  return OK;
+}
+
+void mixer_detach(FAR struct mixer_s *m)
+{
+  m->stream = NULL;
+}
+
+uint32_t mixer_stream_level(FAR const struct mixer_stream_s *s)
+{
+  return mixer_held(s, __atomic_load_n(&s->head, __ATOMIC_ACQUIRE),
+                    __atomic_load_n(&s->tail, __ATOMIC_ACQUIRE));
+}
+
+uint32_t mixer_stream_room(FAR const struct mixer_stream_s *s)
+{
+  return s->size - 1 - mixer_stream_level(s);
+}
+
+uint32_t mixer_resample_most(uint32_t frames, uint32_t rate)
+{
+  return rate == 0 ? 0 :
+         (uint32_t)((uint64_t)frames * MIXER_RATE / rate) + 2;
+}
+
+uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
+                        FAR const int16_t *in, uint32_t frames,
+                        uint32_t rate, uint8_t channels,
+                        FAR struct mixer_stream_s *s)
+{
+  FAR int16_t *out;
+  uint32_t head = s->head;        /* The producer's own */
+  uint32_t n = 0;
+  uint32_t k;
+  int32_t frac;
+  int32_t a;
+  int32_t b;
+  int c;
+  int ic;
+
+  if (frames == 0 || rate == 0 || (channels != 1 && channels != 2))
+    {
+      return 0;
+    }
+
+  /* The first block, or another rate: afresh, at its first frame */
+
+  if (rate != r->rate)
+    {
+      r->rate    = rate;
+      r->step    = ((uint64_t)rate << 32) / MIXER_RATE;
+      r->pos     = (uint64_t)1 << 32;
+      r->last[0] = in[0];
+      r->last[1] = in[channels - 1];
+    }
+
+  /* Position k is the last block's last frame (0) or this one's k - 1:
+   * each output frame between k and k + 1, while k + 1 is in this block
+   */
+
+  for (; ; )
+    {
+      k = (uint32_t)(r->pos >> 32);
+      if (k >= frames)
+        {
+          break;
+        }
+
+      frac = (int32_t)((r->pos >> 17) & 0x7fff);   /* Q15 */
+      out  = &s->frames[head * MIXER_CHANNELS];
+      for (c = 0; c < MIXER_CHANNELS; c++)
+        {
+          ic = channels == 2 ? c : 0;
+          a  = k == 0 ? r->last[c] : in[(k - 1) * channels + ic];
+          b  = in[k * channels + ic];
+          out[c] = (int16_t)(a + (((b - a) * frac) >> 15));
+        }
+
+      head = head + 1 == s->size ? 0 : head + 1;
+      r->pos += r->step;
+      n++;
+    }
+
+  r->pos    -= (uint64_t)frames << 32;
+  r->last[0] = in[(frames - 1) * channels];
+  r->last[1] = in[(frames - 1) * channels + channels - 1];
+
+  __atomic_store_n(&s->head, head, __ATOMIC_RELEASE);
+  return n;
+}
+
 uint32_t mixer_uses(FAR const struct mixer_s *m)
 {
+  FAR const struct mixer_stream_s *s = m->stream;
   uint32_t uses = 0;
   int i;
 
@@ -193,6 +337,11 @@ uint32_t mixer_uses(FAR const struct mixer_s *m)
         }
     }
 
+  if (s != NULL && __atomic_load_n(&s->heard, __ATOMIC_ACQUIRE))
+    {
+      uses |= 1u << s->use;
+    }
+
   return uses;
 }
 
@@ -201,11 +350,15 @@ int mixer_fill(FAR struct mixer_s *m, FAR int16_t *out, size_t frames,
 {
   int32_t gain[MIXER_VOICES];
   FAR struct mixer_voice_s *v;
+  FAR struct mixer_stream_s *s = m->stream;
+  FAR const int16_t *sf = NULL;
   uint32_t uses = mixer_uses(m);
+  uint32_t take = 0;              /* The stream's frames, this fill */
+  uint32_t at = 0;                /* The stream's next */
+  int32_t sgain = 0;
   int nended = 0;
   int top = -1;
   int32_t acc[MIXER_CHANNELS];
-  uint8_t level;
   size_t n;
   int c;
   int i;
@@ -226,33 +379,54 @@ int mixer_fill(FAR struct mixer_s *m, FAR int16_t *out, size_t frames,
   for (i = 0; i < MIXER_VOICES; i++)
     {
       v = &m->voices[i];
-      if (v->sound == NULL)
+      if (v->sound != NULL)
         {
-          continue;
+          gain[i] = mixer_gain(m, v->use, top);
+        }
+    }
+
+  /* The stream, while it runs: as many frames as it holds, up to the
+   * fill's; fewer, and it has run dry: the rest silent, it stops, and it
+   * counts an underrun, unless it ended.  Read whatever its gain, so it
+   * keeps its pace.
+   */
+
+  if (s != NULL && __atomic_load_n(&s->run, __ATOMIC_ACQUIRE))
+    {
+      at   = s->tail;             /* The mixer's own */
+      take = mixer_held(s, __atomic_load_n(&s->head, __ATOMIC_ACQUIRE),
+                        at);
+      if (take < frames)
+        {
+          __atomic_store_n(&s->run, false, __ATOMIC_RELEASE);
+          if (!__atomic_load_n(&s->ended, __ATOMIC_ACQUIRE))
+            {
+              __atomic_fetch_add(&s->underruns, 1, __ATOMIC_RELAXED);
+            }
+        }
+      else
+        {
+          take = (uint32_t)frames;
         }
 
-      level = m->volume[v->use] < MIXER_LEVELS ? m->volume[v->use] :
-              MIXER_LEVELS - 1;
-      if (v->use == USE_ALARM && level == 0)
-        {
-          level = 1;              /* An alarm is never silent */
-        }
-
-      gain[i] = g_mixer_gain[level];
-      if (v->use < top && top >= USE_RING)
-        {
-          gain[i] = 0;
-        }
-      else if (v->use < top && top == USE_NOTIFICATION)
-        {
-          gain[i] = gain[i] * GAIN_DUCKED / GAIN_ONE;
-        }
+      sf    = s->frames;
+      sgain = mixer_gain(m, s->use, top);
     }
 
   for (n = 0; n < frames; n++)
     {
       acc[0] = 0;
       acc[1] = 0;
+
+      if (n < take)
+        {
+          for (c = 0; c < MIXER_CHANNELS; c++)
+            {
+              acc[c] += (sf[at * MIXER_CHANNELS + c] * sgain) >> 15;
+            }
+
+          at = at + 1 == s->size ? 0 : at + 1;
+        }
 
       for (i = 0; i < MIXER_VOICES; i++)
         {
@@ -296,6 +470,11 @@ int mixer_fill(FAR struct mixer_s *m, FAR int16_t *out, size_t frames,
             mixer_clip(m->hp ? mixer_hp(&m->filter, c, (float)acc[c]) :
                        (float)acc[c]);
         }
+    }
+
+  if (take > 0)
+    {
+      __atomic_store_n(&s->tail, at, __ATOMIC_RELEASE);
     }
 
   return nended;

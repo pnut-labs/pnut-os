@@ -132,4 +132,13 @@ config PNUT_LIB_SENDBUF
 		wait for their answers at most, and those after them in the
 		socket.
 
+config PNUT_LIB_MP3
+	bool "An MP3 decoder (pnut/mp3.h)"
+	default n
+	---help---
+		minimp3 (RFC 0032), layer III alone, fed a stream's bytes as
+		they come: Audio's for a stream it plays (PNUT_AUDIO_STREAM)
+		and radiobench's.  The top-level Makefile fetches it (make
+		minimp3).
+
 endif # PNUT_LIB

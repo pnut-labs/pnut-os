@@ -32,7 +32,7 @@ BUILD  := $(ROOT)/build/unit
 GEN    ?= $(ROOT)/build/gen
 NANOPB ?= $(firstword $(wildcard $(ROOT)/build/nanopb-*))
 
-# minimp3, which the Radio app's decoder includes: the top-level Makefile
+# minimp3, which libpnut's MP3 decoder includes: the top-level Makefile
 # fetches it (make minimp3) and names it (make test)
 
 MINIMP3 ?= $(firstword $(wildcard $(ROOT)/build/minimp3-*))
@@ -48,6 +48,10 @@ CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 # Time's NTP, which the host's network can serve the tests
 
 CFLAGS  += -DCONFIG_PNUT_TIME_NTP=1
+
+# Audio's streams, which a server of the tests' serves on 127.0.0.1
+
+CFLAGS  += -DCONFIG_PNUT_AUDIO_STREAM=1
 
 # The files the system ships (etc), which tests read as they are
 
@@ -81,6 +85,7 @@ SRCS    += $(NETWORK)/network.c $(NETWORK)/wifi.c
 
 SRCS    += $(MEDIA)/haptics.c $(MEDIA)/audio.c $(MEDIA)/mixer.c
 SRCS    += $(MEDIA)/wav.c
+SRCS    += $(MEDIA)/stream.c
 
 # The radios program's Radio; its LoRa radio is NuttX's SX126x driver:
 # the tests give a fake
@@ -284,6 +289,17 @@ $(BUILD)/test_netradio_app: fake_server.c fake_server.h $(UI)/applist.c \
                             $(UI)/applist.h
 $(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c $(UI)/applist.c
 $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI)
+
+# Audio's stream: the same server, serving MP3, which the stream's HTTP
+# client, public addresses only, is let reach (the tests' own
+# pnut_http_init(), the linker's --wrap); the stream's test counts the
+# decoder's top-ups on their way (the same)
+
+$(BUILD)/test_stream $(BUILD)/test_audio: fake_server.c fake_server.h
+$(BUILD)/test_stream $(BUILD)/test_audio: TEST_SRCS := fake_server.c
+$(BUILD)/test_stream: TEST_CFLAGS := \
+  -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
+$(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

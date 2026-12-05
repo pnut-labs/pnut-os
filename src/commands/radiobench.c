@@ -53,9 +53,9 @@
 #include <unistd.h>
 
 #include <pnut/http.h>
+#include <pnut/mp3.h>
 
 #include "netradio_dir.h"
-#include "netradio_mp3.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -102,7 +102,7 @@ struct bench_stats_s
 struct bench_s
 {
   struct pnut_http_s http;
-  FAR struct netradio_mp3_s *mp3;
+  FAR struct pnut_mp3_s *mp3;
   pthread_t thread;
   pthread_mutex_t lock;
   volatile bool stop;
@@ -311,7 +311,7 @@ static void bench_drain(FAR struct bench_s *b, int64_t now)
 /* A frame decoded: the buffer filled by its length; play starts once full */
 
 static void bench_frame(FAR struct bench_s *b,
-                        FAR const struct netradio_pcm_s *pcm, int64_t took)
+                        FAR const struct pnut_mp3_pcm_s *pcm, int64_t took)
 {
   FAR struct bench_stats_s *s = &b->stats;
   int64_t now = bench_now();
@@ -369,7 +369,7 @@ static bool bench_room(FAR struct bench_s *b)
 static FAR void *bench_main(FAR void *arg)
 {
   FAR struct bench_s *b = arg;
-  struct netradio_pcm_s pcm;
+  struct pnut_mp3_pcm_s pcm;
   size_t room;
   ssize_t n;
   int64_t t;
@@ -394,7 +394,7 @@ static FAR void *bench_main(FAR void *arg)
           continue;
         }
 
-      room = netradio_mp3_room(b->mp3);
+      room = pnut_mp3_room(b->mp3);
       n = pnut_http_read(&b->http, b->buf,
                          room < sizeof(b->buf) ? room : sizeof(b->buf));
       if (n <= 0)
@@ -407,11 +407,11 @@ static FAR void *bench_main(FAR void *arg)
       b->stats.bytes += n;
       pthread_mutex_unlock(&b->lock);
 
-      netradio_mp3_push(b->mp3, b->buf, n);
+      pnut_mp3_push(b->mp3, b->buf, n);
       for (; ; )
         {
           t = bench_now();
-          ret = netradio_mp3_next(b->mp3, false, &pcm);
+          ret = pnut_mp3_next(b->mp3, false, &pcm);
           if (ret <= 0)
             {
               break;
@@ -426,7 +426,7 @@ static FAR void *bench_main(FAR void *arg)
   for (; error == 1; )
     {
       t = bench_now();
-      if (netradio_mp3_next(b->mp3, true, &pcm) <= 0)
+      if (pnut_mp3_next(b->mp3, true, &pcm) <= 0)
         {
           break;
         }
@@ -468,11 +468,11 @@ static void bench_summary(FAR struct bench_s *b,
                           FAR const struct bench_stats_s *s,
                           int64_t elapsed, int heap0, int heap)
 {
-  struct netradio_mp3_stats_s ms;
+  struct pnut_mp3_stats_s ms;
   uint64_t rate;
   uint32_t permille;
 
-  netradio_mp3_stats(b->mp3, &ms);
+  pnut_mp3_stats(b->mp3, &ms);
   rate = elapsed > 0 ? s->bytes * 1000000 / elapsed : 0;
   permille = s->audio_us > 0 ?
              (uint32_t)(s->decode_us * 1000 / s->audio_us) : 0;
@@ -509,7 +509,7 @@ static void bench_summary(FAR struct bench_s *b,
          ms.empty, ms.resyncs);
   printf("  heap       %d KB used, %d KB of it play's (decoder %zu, "
          "thread's stack %d)\n", heap / 1024, (heap - heap0) / 1024,
-         netradio_mp3_size(), NETRADIO_MP3_STACK);
+         pnut_mp3_size(), PNUT_MP3_STACK);
 }
 
 /* A stream played: url at a local address too when local is set */
@@ -536,7 +536,7 @@ static int bench_play(FAR const char *url, int seconds, bool local)
       return -ENOMEM;
     }
 
-  b->mp3 = netradio_mp3_new();
+  b->mp3 = pnut_mp3_new();
   if (b->mp3 == NULL)
     {
       free(b);
@@ -548,7 +548,7 @@ static int bench_play(FAR const char *url, int seconds, bool local)
                        BENCH_READ_MS);
   if (ret < 0)
     {
-      netradio_mp3_free(b->mp3);
+      pnut_mp3_free(b->mp3);
       free(b);
       return ret;
     }
@@ -557,7 +557,7 @@ static int bench_play(FAR const char *url, int seconds, bool local)
 
   pthread_mutex_init(&b->lock, NULL);
   pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, NETRADIO_MP3_STACK);
+  pthread_attr_setstacksize(&attr, PNUT_MP3_STACK);
   b->start_us = bench_now();
   b->tick_us = b->start_us;
   ret = -pthread_create(&b->thread, &attr, bench_main, b);
@@ -566,7 +566,7 @@ static int bench_play(FAR const char *url, int seconds, bool local)
     {
       pnut_http_deinit(&b->http);
       pthread_mutex_destroy(&b->lock);
-      netradio_mp3_free(b->mp3);
+      pnut_mp3_free(b->mp3);
       free(b);
       return ret;
     }
@@ -649,7 +649,7 @@ static int bench_play(FAR const char *url, int seconds, bool local)
 out:
   pnut_http_deinit(&b->http);
   pthread_mutex_destroy(&b->lock);
-  netradio_mp3_free(b->mp3);
+  pnut_mp3_free(b->mp3);
   free(b);
   return ret;
 }

@@ -1,16 +1,16 @@
 /****************************************************************************
- * pnut-os/tests/unit/test_netradio_mp3.c
+ * pnut-os/tests/unit/test_mp3.c
  *
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Mateusz Pianka
  *
  ****************************************************************************/
 
-/* The Radio app's MP3 decoder, on frames built here: silent MPEG-1 and
- * MPEG-2 layer III frames (a header, side information of zeros, no main
- * data), fed whole, in pieces of every size, and among bytes that are not
- * MP3.  No encoder is needed: the frames' count, length, rate and
- * channels are what is checked, and their silence.
+/* libpnut's MP3 decoder (pnut/mp3.h), on frames built here: silent
+ * MPEG-1 and MPEG-2 layer III frames (a header, side information of
+ * zeros, no main data), fed whole, in pieces of every size, and among
+ * bytes that are not MP3.  No encoder is needed: the frames' count,
+ * length, rate and channels are what is checked, and their silence.
  */
 
 /****************************************************************************
@@ -27,7 +27,7 @@
 
 #include <cmocka.h>
 
-#include "netradio_mp3.h"
+#include <pnut/mp3.h>
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -109,13 +109,13 @@ static size_t add_junk(FAR uint8_t *at, size_t n, uint32_t seed)
   return n;
 }
 
-static void take(FAR struct netradio_mp3_s *mp3, bool end,
+static void take(FAR struct pnut_mp3_s *mp3, bool end,
                  FAR struct result_s *r)
 {
-  struct netradio_pcm_s pcm;
+  struct pnut_mp3_pcm_s pcm;
   int i;
 
-  while (netradio_mp3_next(mp3, end, &pcm) == 1)
+  while (pnut_mp3_next(mp3, end, &pcm) == 1)
     {
       if (r->frames > 0 && (pcm.rate != r->rate ||
                             pcm.channels != r->channels ||
@@ -143,7 +143,7 @@ static void take(FAR struct netradio_mp3_s *mp3, bool end,
  * come, as a reader of the network would
  */
 
-static void feed(FAR struct netradio_mp3_s *mp3, FAR const uint8_t *data,
+static void feed(FAR struct pnut_mp3_s *mp3, FAR const uint8_t *data,
                  size_t len, size_t piece, FAR struct result_s *r)
 {
   size_t at = 0;
@@ -154,12 +154,12 @@ static void feed(FAR struct netradio_mp3_s *mp3, FAR const uint8_t *data,
   while (at < len)
     {
       n = len - at < piece ? len - at : piece;
-      taken = netradio_mp3_push(mp3, data + at, n);
+      taken = pnut_mp3_push(mp3, data + at, n);
       at += taken;
       if (taken < n)
         {
           take(mp3, false, r);
-          assert_true(netradio_mp3_room(mp3) > 0);
+          assert_true(pnut_mp3_room(mp3) > 0);
         }
     }
 
@@ -169,12 +169,12 @@ static void feed(FAR struct netradio_mp3_s *mp3, FAR const uint8_t *data,
 
 static void test_mp3_stereo_whole(void **state)
 {
-  FAR struct netradio_mp3_s *mp3;
-  struct netradio_mp3_stats_s stats;
+  FAR struct pnut_mp3_s *mp3;
+  struct pnut_mp3_stats_s stats;
   struct result_s r;
   size_t len;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
 
   len = add_frames(g_stream, 40, false);
@@ -188,12 +188,12 @@ static void test_mp3_stereo_whole(void **state)
   assert_false(r.loud);
   assert_false(r.mixed);
 
-  netradio_mp3_stats(mp3, &stats);
+  pnut_mp3_stats(mp3, &stats);
   assert_int_equal(stats.frames, 40);
   assert_int_equal(stats.skipped, 0);
   assert_int_equal(stats.resyncs, 0);
   assert_int_equal(stats.empty, 0);
-  netradio_mp3_free(mp3);
+  pnut_mp3_free(mp3);
 }
 
 /* Pieces of any size give the same frames: none lost at a piece's edge */
@@ -205,38 +205,38 @@ static void test_mp3_stereo_pieces(void **state)
     1, 2, 3, 7, 100, 416, 417, 418, 1000, 4095, 4096, 4097, 16384
   };
 
-  FAR struct netradio_mp3_s *mp3;
-  struct netradio_mp3_stats_s stats;
+  FAR struct pnut_mp3_s *mp3;
+  struct pnut_mp3_stats_s stats;
   struct result_s r;
   size_t len;
   size_t i;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
   len = add_frames(g_stream, 60, false);
 
   for (i = 0; i < sizeof(pieces) / sizeof(pieces[0]); i++)
     {
-      netradio_mp3_reset(mp3);
+      pnut_mp3_reset(mp3);
       feed(mp3, g_stream, len, pieces[i], &r);
       assert_int_equal(r.frames, 60);
       assert_int_equal(r.samples, 60 * 1152);
       assert_false(r.mixed);
-      netradio_mp3_stats(mp3, &stats);
+      pnut_mp3_stats(mp3, &stats);
       assert_int_equal(stats.skipped, 0);
       assert_int_equal(stats.resyncs, 0);
     }
 
-  netradio_mp3_free(mp3);
+  pnut_mp3_free(mp3);
 }
 
 static void test_mp3_mono_mpeg2(void **state)
 {
-  FAR struct netradio_mp3_s *mp3;
+  FAR struct pnut_mp3_s *mp3;
   struct result_s r;
   size_t len;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
 
   len = add_frames(g_stream, 50, true);
@@ -248,7 +248,7 @@ static void test_mp3_mono_mpeg2(void **state)
   assert_int_equal(r.channels, 1);
   assert_int_equal(r.kbps, 64);
   assert_false(r.loud);
-  netradio_mp3_free(mp3);
+  pnut_mp3_free(mp3);
 }
 
 /* Junk before the frames, and between them: found again past it.  The
@@ -258,12 +258,12 @@ static void test_mp3_mono_mpeg2(void **state)
 
 static void test_mp3_resync(void **state)
 {
-  FAR struct netradio_mp3_s *mp3;
-  struct netradio_mp3_stats_s stats;
+  FAR struct pnut_mp3_s *mp3;
+  struct pnut_mp3_stats_s stats;
   struct result_s r;
   size_t len = 0;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
 
   len += add_junk(g_stream + len, 1000, 1);
@@ -277,11 +277,11 @@ static void test_mp3_resync(void **state)
   assert_false(r.mixed);
   assert_false(r.loud);
 
-  netradio_mp3_stats(mp3, &stats);
+  pnut_mp3_stats(mp3, &stats);
   assert_int_equal(stats.frames, 39);
   assert_int_equal(stats.skipped, 1000 + STEREO_BYTES + 777);
   assert_int_equal(stats.resyncs, 1);
-  netradio_mp3_free(mp3);
+  pnut_mp3_free(mp3);
 }
 
 /* Nothing but junk: no frame, the bytes dropped as they come, never full
@@ -290,53 +290,53 @@ static void test_mp3_resync(void **state)
 
 static void test_mp3_junk(void **state)
 {
-  FAR struct netradio_mp3_s *mp3;
-  struct netradio_mp3_stats_s stats;
+  FAR struct pnut_mp3_s *mp3;
+  struct pnut_mp3_stats_s stats;
   struct result_s r;
   size_t len;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
 
   len = add_junk(g_stream, 50000, 3);
   feed(mp3, g_stream, len, 1460, &r);
   assert_int_equal(r.frames, 0);
 
-  netradio_mp3_stats(mp3, &stats);
+  pnut_mp3_stats(mp3, &stats);
   assert_int_equal(stats.frames, 0);
   assert_int_equal(stats.skipped, 50000);
-  assert_int_equal(netradio_mp3_room(mp3), NETRADIO_MP3_INPUT);
+  assert_int_equal(pnut_mp3_room(mp3), PNUT_MP3_INPUT);
 
   /* And frames after it, once reset */
 
-  netradio_mp3_reset(mp3);
+  pnut_mp3_reset(mp3);
   len = add_frames(g_stream, 12, false);
   feed(mp3, g_stream, len, len, &r);
   assert_int_equal(r.frames, 12);
-  netradio_mp3_free(mp3);
+  pnut_mp3_free(mp3);
 }
 
 /* Full: push takes what fits, and frames taken out make room */
 
 static void test_mp3_full(void **state)
 {
-  FAR struct netradio_mp3_s *mp3;
-  struct netradio_pcm_s pcm;
+  FAR struct pnut_mp3_s *mp3;
+  struct pnut_mp3_pcm_s pcm;
   size_t len;
 
-  mp3 = netradio_mp3_new();
+  mp3 = pnut_mp3_new();
   assert_non_null(mp3);
 
   len = add_frames(g_stream, 60, false);
-  assert_int_equal(netradio_mp3_push(mp3, g_stream, len),
-                   NETRADIO_MP3_INPUT);
-  assert_int_equal(netradio_mp3_room(mp3), 0);
-  assert_int_equal(netradio_mp3_push(mp3, g_stream, 1), 0);
+  assert_int_equal(pnut_mp3_push(mp3, g_stream, len),
+                   PNUT_MP3_INPUT);
+  assert_int_equal(pnut_mp3_room(mp3), 0);
+  assert_int_equal(pnut_mp3_push(mp3, g_stream, 1), 0);
 
-  assert_int_equal(netradio_mp3_next(mp3, false, &pcm), 1);
-  assert_int_equal(netradio_mp3_room(mp3), STEREO_BYTES);
-  assert_int_equal(netradio_mp3_push(mp3, g_stream, 1000), STEREO_BYTES);
-  netradio_mp3_free(mp3);
+  assert_int_equal(pnut_mp3_next(mp3, false, &pcm), 1);
+  assert_int_equal(pnut_mp3_room(mp3), STEREO_BYTES);
+  assert_int_equal(pnut_mp3_push(mp3, g_stream, 1000), STEREO_BYTES);
+  pnut_mp3_free(mp3);
 }
 
 /* What the device's thread and heap must hold (radiobench's sizes) */
@@ -344,9 +344,9 @@ static void test_mp3_full(void **state)
 static void test_mp3_sizes(void **state)
 {
   printf("decoder: %zu bytes of heap, %zu of minimp3's stack\n",
-         netradio_mp3_size(), netradio_mp3_stack());
-  assert_true(netradio_mp3_size() < 32 * 1024);
-  assert_true(netradio_mp3_stack() < 20 * 1024);
+         pnut_mp3_size(), pnut_mp3_stack());
+  assert_true(pnut_mp3_size() < 32 * 1024);
+  assert_true(pnut_mp3_stack() < 20 * 1024);
 }
 
 /****************************************************************************
@@ -366,5 +366,5 @@ int main(void)
     cmocka_unit_test(test_mp3_sizes),
   };
 
-  return cmocka_run_group_tests_name("netradio_mp3", tests, NULL, NULL);
+  return cmocka_run_group_tests_name("mp3", tests, NULL, NULL);
 }

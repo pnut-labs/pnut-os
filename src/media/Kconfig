@@ -63,6 +63,27 @@ config PNUT_AUDIO_HIGHPASS
 		What the speaker cannot play only shakes it, and is heard
 		as distortion: taken out of everything played.
 
+config PNUT_AUDIO_STREAM
+	bool "Streams of MP3 over HTTP (PlayStream)"
+	default y
+	depends on NET_TCP && LIBC_NETDB
+	select PNUT_LIB_MP3
+	---help---
+		A stream of MP3 from an http:// URL, one at a time, which
+		Audio reads and decodes on two threads of its own (about
+		230 KB of the heap while it plays, their stacks among it)
+		and mixes in: the Radio app's stations.
+
+config PNUT_AUDIO_STREAM_PRIORITY
+	int "The stream's decoding thread's priority"
+	default 110
+	depends on PNUT_AUDIO_STREAM
+	---help---
+		Above the programs' (100), so that a busy program (the
+		system UI drawing) does not keep it from decoding on time;
+		below the output's thread.  It decodes for 20 ms at most at
+		a time, then lets the threads below it run.
+
 endif
 
 endif

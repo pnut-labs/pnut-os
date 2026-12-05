@@ -46,10 +46,10 @@ NANOPB_LINK    := $(APPS)/netutils/nanopb/nanopb
 GEN            := $(BUILD)/gen
 UIGEN          := $(BUILD)/ui
 
-# minimp3 (RFC 0032), the Radio app's MP3 decoder: one header, pinned to a
+# minimp3 (RFC 0032), libpnut's MP3 decoder: one header, pinned to a
 # commit and checked (below), in a directory named for it.  NuttX's build
-# finds it through PNUT_MINIMP3 (src/apps/netradio), the unit tests
-# through MINIMP3.
+# finds it through PNUT_MINIMP3 (src/lib), the unit tests through
+# MINIMP3.
 
 MINIMP3_COMMIT := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
 MINIMP3_SHA256 := eb4b44812cfe77a358aa1820462cc877473a8d97206009ebecd18b60a123875a
@@ -164,6 +164,12 @@ endif
 # A target with the Radio app's library needs minimp3
 
 ifneq ($(shell grep -s '^CONFIG_PNUT_APP_NETRADIO=y' configs/$(TARGET)/fragment.config),)
+  TARGET_MP3 := $(MINIMP3)/minimp3.h
+endif
+
+# And one with Audio's streams
+
+ifneq ($(shell grep -s '^CONFIG_PNUT_AUDIO_STREAM=y' configs/$(TARGET)/fragment.config),)
   TARGET_MP3 := $(MINIMP3)/minimp3.h
 endif
 
