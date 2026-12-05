@@ -74,7 +74,10 @@ struct netradio_station_s
 };
 
 /* A client of the directory, for a worker thread (its calls block, as
- * pnut/http.h's): about 7 KB, on the heap
+ * pnut/http.h's): about 7 KB, on the heap.  It connects to public
+ * addresses only, as pnut/http.h's client does unless told: the names of
+ * the directory's servers come from the network.  A station's URL, which
+ * anyone can add to the directory, is for a client that does the same.
  */
 
 struct netradio_dir_s
@@ -145,9 +148,9 @@ int netradio_dir_server(FAR struct netradio_dir_s *dir,
  * Returned Value:
  *   The stations kept, from 0; those read before the answer broke off
  *   (dir->truncated), if any were; else a negated errno value, as
- *   pnut_http_get()'s, and -EIO for an answer other than 200, -EPROTO for
- *   one that is not a list, -ENAMETOOLONG for search words over
- *   NETRADIO_SEARCH_MAX bytes.
+ *   pnut_http_get()'s (-EACCES: the server's addresses are not public),
+ *   and -EIO for an answer other than 200, -EPROTO for one that is not a
+ *   list, -ENAMETOOLONG for search words over NETRADIO_SEARCH_MAX bytes.
  *
  ****************************************************************************/
 

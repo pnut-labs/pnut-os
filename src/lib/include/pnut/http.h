@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 
 #include <pnut/compiler.h>
 
@@ -53,6 +54,16 @@ struct pnut_http_url_s
  * with a length, chunked, or until the server closes.  It logs nothing:
  * its caller has what it needs to.
  *
+ * It connects to public addresses only (pnut_http_public()), unless its
+ * caller sets local after pnut_http_init().  Then the URL the caller
+ * gives may be at a local address, and a redirect may lead to one only
+ * from a server at a local address: a public server's redirect to a
+ * local address is refused.  A host, the URL's or a redirect's, with no
+ * address it may connect to fails with -EACCES.  A URL from the network,
+ * a directory's station or its redirect, could name the owner's router
+ * or the phone itself: anyone can add a station to a directory.  A URL
+ * the owner types may be local, and so may a local server's redirect.
+ *
  * The caller allocates it (about 3 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
  * "The response" are the last response's, to read after pnut_http_get().
@@ -63,6 +74,9 @@ struct pnut_http_s
   FAR const char *agent;          /* User-Agent, the caller's */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
+  bool local;                     /* A local address too: the URL's,
+                                   * a local server's redirect's; false
+                                   * unless the caller sets it */
   int fd;                         /* The connection; -1 for none */
   int wake;                       /* An eventfd: pnut_http_cancel() */
   volatile bool cancelled;
@@ -125,10 +139,13 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  * Description:
  *   GET a URL, closing the connection before: look its host up
  *   (getaddrinfo(), which no cancel interrupts: NuttX's lookup gives up
- *   after its own timeouts), connect, send the request and read the
+ *   after its own timeouts), connect to one of its public addresses (any
+ *   of its addresses with http->local), send the request and read the
  *   response's status and headers, following up to PNUT_HTTP_REDIRECTS
- *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative).
- *   The body is read with pnut_http_read() next.
+ *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative),
+ *   each host's addresses checked as the URL's; a redirect's local only
+ *   with http->local and from a server at a local address.  The body is
+ *   read with pnut_http_read() next.
  *
  * Returned Value:
  *   Zero (OK) with a response, whatever its status (http->status);
@@ -137,6 +154,9 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *     -EINVAL           not an http:// URL
  *     -ENAMETOOLONG     a URL, its host or the request too long
  *     -ENXIO            the host's name has no address
+ *     -EACCES           the host has no public address, and http->local
+ *                       is not set or the host is a redirect's from a
+ *                       public server: nothing was sent to it
  *     -ETIMEDOUT        no connection, or no byte, in time
  *     -ECANCELED        pnut_http_cancel() was called
  *     -EPROTO           the answer is not HTTP, or its headers too long
@@ -196,5 +216,33 @@ void pnut_http_cancel(FAR struct pnut_http_s *http);
 
 int pnut_http_parse_url(FAR const char *url,
                         FAR struct pnut_http_url_s *parts);
+
+/****************************************************************************
+ * Name: pnut_http_public
+ *
+ * Description:
+ *   Whether an address is public: one a server on the Internet can have.
+ *   The phone's own, a local network's and those no server has are not:
+ *     IPv4  0/8, 10/8, 100.64/10 (an operator's NAT), 127/8, 169.254/16,
+ *           172.16/12, 192.0.0/24, 192.168/16, 198.18/15, 224/4 and 240/4
+ *           (255.255.255.255 with it)
+ *     IPv6  one that carries an IPv4 address is judged as that address:
+ *           mapped (::ffff:0:0/96), translated (::ffff:0:0:0/96) or
+ *           NAT64's (64:ff9b::/96), in the last 4 bytes; 6to4's
+ *           (2002::/16), in bytes 2 to 5.  Any other is public only in
+ *           2000::/3, global unicast, and there not Teredo's 2001::/32
+ *           nor documentation's 2001:db8::/32; so not ::/96 (::, ::1),
+ *           64:ff9b:1::/48 (a local NAT64's), fc00::/7, fe80::/10,
+ *           fec0::/10, ff00::/8 nor any other outside 2000::/3
+ *   Another family is not public.  pnut_http_get() asks it of each
+ *   address it connects to.
+ *
+ * Input Parameters:
+ *   addr - The address, as getaddrinfo() gives it.
+ *   len  - Its length: one too short is not public.
+ *
+ ****************************************************************************/
+
+bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len);
 
 #endif /* __PNUT_OS_LIB_PNUT_HTTP_H */
