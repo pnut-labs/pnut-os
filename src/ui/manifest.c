@@ -31,8 +31,8 @@
  ****************************************************************************/
 
 /* The catalogue's templates: the bits of struct manifest_s's templates
- * that can be set, every one the interface names (level 4: LIST to
- * MONTH)
+ * that can be set, every one the interface names (level 5: LIST to
+ * GRID)
  */
 
 #define MANIFEST_CATALOGUE \

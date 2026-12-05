@@ -18,6 +18,11 @@
  *
  * The stations are the Radio Browser directory's (radio-browser.info):
  * MP3 over plain HTTP, 128 kbps at most.  Ctrl-C stops any of them.
+ * Anyone can add a station to the directory, so its servers and a
+ * station of its list are asked at public addresses only (pnut/http.h);
+ * a URL the owner types may be local, a server on the local network or
+ * the phone's own.  A redirect may lead to a local address only from a
+ * local server: a public server's redirect to one is refused.
  *
  * play's thread reads the stream and decodes it, as the app's will; the
  * command prints, once a second and at the end, what came and what it
@@ -127,7 +132,8 @@ static void bench_usage(void)
           "Usage: radiobench list\n"
           "       radiobench search <words>\n"
           "       radiobench play <n|url> [seconds, 20]\n"
-          "  n: a station's number in list; url: an http:// stream\n");
+          "  n: a station's number in list; url: an http:// stream, a "
+          "local one too\n");
 }
 
 static void bench_sigint(int signo)
@@ -164,6 +170,10 @@ static FAR const char *bench_error(int error)
 
       case -ENXIO:
         return "the host's name has no address (no network?)";
+
+      case -EACCES:
+        return "the host's address is local: refused for the directory, "
+               "its stations, and a public server's redirect";
 
       case -ETIMEDOUT:
         return "no answer in time";
@@ -502,7 +512,9 @@ static void bench_summary(FAR struct bench_s *b,
          pnut_mp3_size(), PNUT_MP3_STACK);
 }
 
-static int bench_play(FAR const char *url, int seconds)
+/* A stream played: url at a local address too when local is set */
+
+static int bench_play(FAR const char *url, int seconds, bool local)
 {
   struct bench_stats_s s;
   struct mallinfo mi;
@@ -540,6 +552,8 @@ static int bench_play(FAR const char *url, int seconds)
       free(b);
       return ret;
     }
+
+  b->http.local = local;
 
   pthread_mutex_init(&b->lock, NULL);
   pthread_attr_init(&attr);
@@ -651,6 +665,7 @@ int main(int argc, FAR char *argv[])
   char url[PNUT_HTTP_URL_MAX];
   FAR char *end;
   int seconds = BENCH_SECONDS;
+  bool typed = false;
   size_t n;
   int pick;
   int ret;
@@ -706,8 +721,11 @@ int main(int argc, FAR char *argv[])
 
       if (strstr(argv[2], "://") != NULL)
         {
+          /* Typed by the owner: a local address too */
+
           ret = strlen(argv[2]) < sizeof(url) ? OK : -ENAMETOOLONG;
           strlcpy(url, argv[2], sizeof(url));
+          typed = true;
         }
       else
         {
@@ -723,7 +741,7 @@ int main(int argc, FAR char *argv[])
 
       if (ret >= 0 && !g_interrupted)
         {
-          ret = bench_play(url, seconds);
+          ret = bench_play(url, seconds, typed);
         }
     }
   else

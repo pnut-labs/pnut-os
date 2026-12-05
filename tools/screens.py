@@ -8,6 +8,9 @@ kept in the source, or write those images again.
                                     KEPT/<name>.png, pixel for pixel
     screens.py update DRAWN KEPT    write KEPT/<name>.png from each PBM,
                                     and remove images no test draws
+    screens.py pbm    PNG OUT       write a kept image as a PBM (P4): the
+                                    boot screen's picture, boot.png, for
+                                    the device's /etc (tools/stage-etc.sh)
 
 The tests (tests/unit/test_ui_screens.c) write 1-bit PBM pictures (P4); the
 images kept are PNGs, 8-bit grey, black and white, one pixel a pixel, so
@@ -31,6 +34,20 @@ def read_pbm(path):
     stride = (w + 7) // 8
     return w, h, [[(bits[y * stride + x // 8] >> (7 - x % 8)) & 1
                    for x in range(w)] for y in range(h)]
+
+
+def write_pbm(path, w, h, rows):
+    """A P4 PBM, as the tests write them: "P4", the size, the rows packed
+    to the byte, the leftmost pixel in the most significant bit, 1 black"""
+    stride = (w + 7) // 8
+    bits = bytearray(stride * h)
+    for y, row in enumerate(rows):
+        for x, v in enumerate(row):
+            if v:
+                bits[y * stride + x // 8] |= 0x80 >> (x % 8)
+    with open(path, "wb") as f:
+        f.write(b"P4\n%d %d\n" % (w, h))
+        f.write(bytes(bits))
 
 
 def write_png(path, w, h, rows):
@@ -126,10 +143,17 @@ def update(drawn, kept):
     return 0
 
 
+def pbm(png, out):
+    w, h, rows = read_png(png)
+    write_pbm(out, w, h, rows)
+    return 0
+
+
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("check", "update"):
-        sys.exit("usage: screens.py check|update DRAWN KEPT")
-    run = check if sys.argv[1] == "check" else update
+    if len(sys.argv) != 4 or sys.argv[1] not in ("check", "update", "pbm"):
+        sys.exit("usage: screens.py check|update DRAWN KEPT, "
+                 "screens.py pbm PNG OUT")
+    run = {"check": check, "update": update, "pbm": pbm}[sys.argv[1]]
     sys.exit(run(sys.argv[2], sys.argv[3]))
 
 

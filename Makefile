@@ -346,6 +346,15 @@ ui-assets: $(UIGEN)/.stamp
 
 UI_FONTS  += mono_bold_58:IBMPlexMono-Bold:58:digits
 
+# The boot screen's picture (src/boot) is drawn by its test in the system
+# UI's fonts (tests/unit/test_ui_boot.c, tests/screens/boot.png), its
+# word in the largest bold one, the Sleep screen's clock's, whose set is
+# digits.  The word's font, with the text's letters, is made for the
+# tests alone, in build/ui/boot, which the device's build leaves out: the
+# device has the picture, never the font.
+
+UI_BOOT_FONTS := mono_bold_58_text:IBMPlexMono-Bold:58:text
+
 # The list of fonts and of the theme's files, rewritten only when it
 # changes: a font added or resized, an icon removed, makes them again
 
@@ -353,7 +362,7 @@ UI_FILES := $(sort $(wildcard $(UI_THEME)/fonts/*.ttf $(UI_THEME)/icons/*.svg))
 
 $(BUILD)/ui-inputs: force
 	@mkdir -p $(BUILD)
-	@printf '%s\n' $(UI_FONTS) $(UI_FILES) > $@.new
+	@printf '%s\n' $(UI_FONTS) $(UI_BOOT_FONTS) $(UI_FILES) > $@.new
 	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
@@ -364,6 +373,12 @@ $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
 	  set -- $$(echo $$f | tr : ' '); \
 	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
 	    g_ui_$$1 $$4 $(UIGEN)/$$1.c > /dev/null || exit 1; \
+	done
+	mkdir -p $(UIGEN)/boot
+	@for f in $(UI_BOOT_FONTS); do \
+	  set -- $$(echo $$f | tr : ' '); \
+	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
+	    g_ui_$$1 $$4 $(UIGEN)/boot/$$1.c > /dev/null || exit 1; \
 	done
 	$(UI_PYTHON) $(ROOT)/tools/mkicons.py $(UIGEN) $(UI_THEME)/icons/*.svg \
 	  > /dev/null
@@ -417,6 +432,7 @@ I18N_DOMAINS := pnut-ui:src/ui \
 I18N_DOMAINS += pnut:src/lib/daynames.c
 I18N_DOMAINS += org.pnut.reminders:src/apps/reminders
 I18N_DOMAINS += org.pnut.calculator:src/apps/calculator
+I18N_DOMAINS += org.pnut.twofold:src/apps/twofold
 I18N_LANGS   := $(shell sed -n 's/^\([a-zA-Z_]*\) .*/\1/p' po/languages)
 PACKS        := $(BUILD)/packs
 

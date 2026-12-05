@@ -1,0 +1,26 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_TWOFOLD
+	bool "Twofold"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_UI
+	---help---
+		The Twofold app (RFC 0037), org.pnut.twofold: a slide-and-merge
+		number puzzle of its own on a Grid of 4 by 4 or 5 by 5, its
+		tiles levels, a merge into level n scoring n points, one move
+		undone, the game kept in its data after every move.  A program
+		of its own, pnut_twofold, which the system UI starts when the
+		owner opens it from Menu's Games.
+
+if PNUT_APP_TWOFOLD
+
+config PNUT_APP_TWOFOLD_STACKSIZE
+	int "The program's stack, in bytes"
+	default 6144
+
+endif

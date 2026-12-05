@@ -9,8 +9,9 @@
 /* The Form template (RFC 0037, the canvas's Cat-Form): rows the owner
  * changes, one under the other.  A text row is typed in place: Enter, the
  * middle softkey or a tap gives it the keys, and Enter, Back or leaving it
- * commits it (Text, with the row).  A switch toggles in place (value
- * changed, with its new value).  A choice, a value, a day and a time open
+ * commits it (Text, with the row; submitted by Enter or the middle
+ * softkey, not by leaving).  A switch toggles in place (value changed,
+ * with its new value).  A choice, a value, a day and a time open
  * (row opened): the app answers with its picker, then replaces the row.
  * The system UI formats a day and a time.
  */
@@ -164,9 +165,11 @@ static void form_wipe(FAR struct tpl_form_s *t)
   t->field.label = NULL;
 }
 
-/* The text row being typed: committed, or (cancel) left as it was */
+/* The text row being typed: committed (submitted, or the row left), or
+ * (cancel) left as it was
+ */
 
-static void form_stop(FAR struct screen_s *s, bool commit)
+static void form_stop(FAR struct screen_s *s, bool commit, bool submitted)
 {
   FAR struct tpl_form_s *t = form_of(s);
   FAR pnut_ui_form_row_t *r;
@@ -183,7 +186,7 @@ static void form_stop(FAR struct screen_s *s, bool commit)
     {
       strlcpy(r->value.text, t->field.text, sizeof(r->value.text));
       r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
-      app_text_row(s, r->id, r->value.text, false);
+      app_text_row(s, r->id, r->value.text, false, submitted);
     }
 
   lv_label_set_text(t->field.label,
@@ -338,7 +341,8 @@ static bool form_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
   /* A text row being typed: characters and Delete are its own; left and
    * right (Find held with A or D, an Editor's cursor) nothing, as it has
-   * no cursor; Enter, the middle softkey, Back and leaving it commit it
+   * no cursor; Enter, the middle softkey and Find+E submit it; Back, the
+   * Options key and leaving it commit it, not submitted
    */
 
   if (t->editing >= 0)
@@ -356,12 +360,18 @@ static bool form_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
           case UI_ACT_UP:
           case UI_ACT_DOWN:
-            form_stop(s, true);
+            form_stop(s, true, false);
             form_move(s, action == UI_ACT_DOWN ? 1 : -1);
             return true;
 
+          case UI_ACT_CONFIRM:
+          case UI_ACT_SOFT_MIDDLE:
+          case UI_ACT_OPEN:
+            form_stop(s, true, true);
+            return true;
+
           default:
-            form_stop(s, true);
+            form_stop(s, true, false);
             return true;          /* Never the screen's Back */
         }
     }
@@ -399,7 +409,7 @@ static void form_event(FAR struct screen_s *s, uint16_t id)
           return;
         }
 
-      form_stop(s, true);
+      form_stop(s, true, false);
     }
 
   if (row != NULL)
@@ -439,7 +449,7 @@ static int form_update(FAR struct screen_s *s,
 
   if (t->editing == i)
     {
-      form_stop(s, false);
+      form_stop(s, false, false);
     }
 
   old     = list_find(&t->list, i + 1);
@@ -474,7 +484,7 @@ static void form_leave(FAR struct screen_s *s)
 
 void tpl_form_commit(FAR struct screen_s *s)
 {
-  form_stop(s, true);
+  form_stop(s, true, false);
 }
 
 /****************************************************************************

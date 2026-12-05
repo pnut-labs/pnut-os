@@ -1117,3 +1117,52 @@ void audio_played(FAR struct audio_s *audio, uint32_t buffers, uint32_t ms)
 
   eventfd_write(audio->eventfd, 1);
 }
+
+/****************************************************************************
+ * Name: audio_clock_start
+ ****************************************************************************/
+
+void audio_clock_start(FAR struct audio_clock_s *c,
+                       FAR const struct timespec *now)
+{
+  c->start   = *now;
+  c->buffers = 0;
+}
+
+/****************************************************************************
+ * Name: audio_clock_back
+ *
+ * Description:
+ *   Windows one after the other, each from the last buffer of the one
+ *   before: a wait that held buffers back stays in the window of those
+ *   that came together after it.  Buffers playing come back no faster
+ *   than the DMA plays them, but for those the driver holds when a
+ *   window starts: three at most besides the one that starts it, of the
+ *   output's four.  So a window of 16 takes at least 13 buffers' time
+ *   (277 ms at 21 ms a buffer) against a limit of 8 (171 ms), on a clock
+ *   read in 10 ms ticks; a failing I2S takes well under one.  Measured
+ *   since the start instead, half an hour of radio would hide as long a
+ *   failure.
+ *
+ ****************************************************************************/
+
+bool audio_clock_back(FAR struct audio_clock_s *c,
+                      FAR const struct timespec *now, uint32_t frames)
+{
+  int64_t ms;
+  bool fast;
+
+  if (++c->buffers < AUDIO_CLOCK_BUFFERS)
+    {
+      return false;
+    }
+
+  ms = (int64_t)(now->tv_sec - c->start.tv_sec) * 1000 +
+       (now->tv_nsec - c->start.tv_nsec) / 1000000;
+  fast = ms < 0 || (uint64_t)ms * 2 * MIXER_RATE <
+                   (uint64_t)c->buffers * frames * 1000;
+
+  c->start   = *now;
+  c->buffers = 0;
+  return fast;
+}

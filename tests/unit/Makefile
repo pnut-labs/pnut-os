@@ -23,6 +23,7 @@ MEDIA  := $(ROOT)/src/media
 RADIOS := $(ROOT)/src/radios
 SENSORS := $(ROOT)/src/sensors
 APPS_SRC := $(ROOT)/src/apps
+BOOT   := $(ROOT)/src/boot
 BUILD  := $(ROOT)/build/unit
 
 # The interfaces' code and nanopb: the top-level Makefile names them
@@ -41,7 +42,7 @@ CMOCKA_LIBS   ?= -lcmocka
 
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
-CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages
+CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages -I$(BOOT)
 CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests
@@ -100,12 +101,27 @@ SRCS    += $(SENSORS)/location.c $(SENSORS)/ubx.c $(SENSORS)/motion.c
 # The native apps' logic (RFC 0037), each app a program of its own
 
 SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
+
+# The boot program's picture, read and drawn into a frame; its screen is
+# NuttX's framebuffer: the tests give a frame in memory
+
+SRCS    += $(BOOT)/boot.c
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
 HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
+HDRS    += $(wildcard $(BOOT)/*.h)
 HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
+
+# test_uc8253 needs the nuttx submodule's driver (its rule, below): left
+# out here, before run and screens name TESTS, where it is not checked out
+
+UC8253  := $(wildcard $(ROOT)/nuttx/drivers/lcd/uc8253.c)
+
+ifeq ($(UC8253),)
+TESTS   := $(filter-out $(BUILD)/test_uc8253,$(TESTS))
+endif
 
 # The system UI's tests (test_ui_*): its files but those of the device
 # alone, the fonts and icons made for it (build/ui), and LVGL, built once
@@ -152,6 +168,9 @@ SCREEN_TESTS += $(BUILD)/test_ui_rowact
 SCREEN_TESTS += $(BUILD)/test_ui_views
 SCREEN_TESTS += $(BUILD)/test_ui_reminders
 SCREEN_TESTS += $(BUILD)/test_ui_calc
+SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
+SCREEN_TESTS += $(BUILD)/test_ui_twofold
+SCREEN_TESTS += $(BUILD)/test_ui_boot
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -162,11 +181,43 @@ screens: $(SCREEN_TESTS)
 	@failed=0; for t in $(SCREEN_TESTS); do $$t || failed=1; done; \
 	exit $$failed
 
+# The sources, compiled once into objects for all the tests that compile
+# them the same way (#185): the tests' (obj/plain) and the system UI's
+# tests', with LVGL's flags and the UI's (obj/ui).  An object's path is
+# its source's, under its folder; -MMD -MP name the headers it reads, so
+# that an edit compiles it again and links the tests again.  A test with
+# flags of its own (TEST_CFLAGS: gettext on) compiles the sources itself,
+# with them; a test's own files (TEST_SRCS) are compiled with it.  A
+# test's flags go in TEST_CFLAGS, never in a CFLAGS of its target: the
+# objects it links would take them up.
+
+UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
+UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
+               $(abspath $(SRCS) $(UI_SRCS)))
+
+$(OBJS): $(BUILD)/obj/plain/%.o: /%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# The UI's objects are compiled after LVGL's library, and again with each
+# new one: another LVGL's headers keep their release's dates, older than
+# the objects, so -MMD alone would leave the objects as they are
+
+$(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c $(LVGL_LIB) | $(BUILD)/inc/lvgl
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(UI_CFLAGS) -MMD -MP -c -o $@ $<
+
+# Which tests link which (test_uc8253 none)
+
+$(filter $(BUILD)/test_ui_%,$(TESTS)): $(UI_OBJS)
+$(filter-out $(BUILD)/test_ui_% $(BUILD)/test_uc8253,$(TESTS)): $(OBJS)
+
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
                     $(LVGL_LIB) | $(BUILD)/inc/lvgl
-	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) -I$(UI) -I$(UIGEN) \
-	  -DSCREENS_DIR=\"$(BUILD)/screens\" -o $@ $< $(TEST_SRCS) $(SRCS) \
-	  $(UI_SRCS) $(LVGL_LIB) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
+	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
+	  $(LVGL_LIB) $(LDLIBS)
 
 # The system UI in the packs' languages (#88): gettext on, as on the
 # device, its slot a folder of the build holding links to the packs that
@@ -199,22 +250,52 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The boot screen's picture (src/boot): its word's font, made for this
+# test alone (build/ui/boot, UI_BOOT_FONTS in the top-level Makefile)
+
+UI_BOOT_SRCS := $(wildcard $(UIGEN)/boot/*.c)
+
+$(BUILD)/test_ui_boot: $(UI_BOOT_SRCS)
+$(BUILD)/test_ui_boot: TEST_SRCS := $(UI_BOOT_SRCS)
+
+# The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
+# the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
+# for the rest, after the computer's.  Only where the nuttx submodule is
+# checked out (UC8253, above), which the unit job on GitHub does not do.
+
+ifneq ($(UC8253),)
+$(BUILD)/test_uc8253: test_uc8253.c $(UC8253) $(wildcard fake_nuttx/nuttx/*.h)
+	@mkdir -p $(BUILD)
+	$(CC) -std=gnu11 -O1 -g -Wall -Werror -I$(CURDIR)/fake_nuttx \
+	  -I$(dir $(UC8253)) -idirafter $(ROOT)/nuttx/include $(CMOCKA_CFLAGS) \
+	  -o $@ $< $(CMOCKA_LIBS)
+endif
+
 # The HTTP client's and the Radio directory's: a server of the tests'
-# own, on 127.0.0.1
+# own, on 127.0.0.1.  The HTTP client's connect() is the test's (its
+# __wrap_connect()), which takes a public address to that server; so are
+# getaddrinfo() and freeaddrinfo(), for a name with several addresses.
 
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
+$(BUILD)/test_http: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo
 
-# Audio's stream: the same server, serving MP3; the stream's test counts
-# the decoder's top-ups on their way (the linker's --wrap)
+# Audio's stream: the same server, serving MP3, which the stream's HTTP
+# client, public addresses only, is let reach (the tests' own
+# pnut_http_init(), the linker's --wrap); the stream's test counts the
+# decoder's top-ups on their way (the same)
 
 $(BUILD)/test_stream $(BUILD)/test_audio: fake_server.c fake_server.h
 $(BUILD)/test_stream $(BUILD)/test_audio: TEST_SRCS := fake_server.c
-$(BUILD)/test_stream: TEST_CFLAGS := -Wl,--wrap=pnut_mp3_push
+$(BUILD)/test_stream: TEST_CFLAGS := \
+  -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
+$(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
+	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.
@@ -232,3 +313,8 @@ $(BUILD)/inc/lvgl:
 $(BUILD)/$(LVGL_NAME)/%.o: $(LVGL)/%.c lv_conf.h
 	@mkdir -p $(dir $@)
 	@$(CC) $(LVGL_CFLAGS) -c -o $@ $<
+
+# The headers each object reads (-MMD -MP): after run, which stays the
+# first rule, the one `make test` makes
+
+-include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d))

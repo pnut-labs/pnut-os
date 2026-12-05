@@ -223,6 +223,7 @@ static void test_conversation_fits(void **state)
   ev.kind.text.live = true;
   ev.kind.text.row = 0xffffffff;
   ev.kind.text.held = true;
+  ev.kind.text.submitted = true;
   assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
 }
 
@@ -337,13 +338,15 @@ static void test_readout_fits(void **state)
  * Name: test_detail_fits
  *
  * Description:
- *   A Detail's Show at every limit, twelve items, fits; so do Confirm,
- *   Empty and Busy.
+ *   A Detail's Show at every limit, twelve items, fits; so does one of
+ *   twelve levels, and an Update of an item; so do Confirm, Empty and
+ *   Busy.
  ****************************************************************************/
 
 static void test_detail_fits(void **state)
 {
   static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
   int i;
 
   memset(&in, 0, sizeof(in));
@@ -364,6 +367,27 @@ static void test_detail_fits(void **state)
 
   assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
               PNUT_UI_SHOW_REQUEST_SIZE);
+
+  for (i = 0; i < 12; i++)
+    {
+      in.content.detail.items[i].which_value = PNUT_UI_ITEM_LEVEL_TAG;
+      in.content.detail.items[i].value.level.value = 0xffffffff;
+      in.content.detail.items[i].value.level.max = 0xffffffff;
+    }
+
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_ITEM_TAG;
+  up.change.item = in.content.detail.items[0];
+  up.change.item.which_value = PNUT_UI_ITEM_TEXT_TAG;
+  FILL(up.change.item.value.text, 'v');
+  up.now = true;
+  up.quiet = true;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
 
   memset(&in.content, 0, sizeof(in.content));
   in.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
@@ -607,6 +631,79 @@ static void test_event_roundtrip(void **state)
   ev.kind.edited.edited = true;
   ev.kind.edited.cursor = 100;
   roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = 5;
+  ev.kind.text.row = 2;
+  strcpy(ev.kind.text.text, "jazz");
+  ev.kind.text.submitted = true;
+  roundtrip(&ev);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = 7;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  ev.kind.input.row = 2;
+  ev.kind.input.which_value = PNUT_UI_INPUT_NUMBER_TAG;
+  ev.kind.input.value.number = 20;
+  roundtrip(&ev);
+}
+
+/****************************************************************************
+ * Name: test_grid_fits
+ *
+ * Description:
+ *   A Grid's Show at every limit, 64 cells of 4 characters of 4 bytes and
+ *   the status line, and its Update, fit one message, under the
+ *   Conversation's bound; a move told (MOVE, its direction) adds nothing to
+ *   an event's size, and comes back as it went.
+ ****************************************************************************/
+
+static void test_grid_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
+  static pnut_ui_event_t ev;
+  FAR pnut_ui_grid_t *g = &in.content.grid;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_GRID_TAG;
+  g->rows = 0xffffffff;
+  g->columns = 0xffffffff;
+  g->cells_count = sizeof(g->cells) / sizeof(g->cells[0]);
+  assert_int_equal(g->cells_count, 64);
+  for (i = 0; i < g->cells_count; i++)
+    {
+      FILL(g->cells[i].text, 'c');
+      g->cells[i].style = PNUT_UI_GRID_CELL_STYLE_INVERTED;
+    }
+
+  FILL(g->status, 's');
+  assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
+              PNUT_UI_SHOW_REQUEST_SIZE);
+  assert_true(PNUT_UI_GRID_SIZE < PNUT_UI_CONVERSATION_SIZE);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_GRID_TAG;
+  up.change.grid = *g;
+  up.now = true;
+  up.quiet = true;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
+  assert_true(PNUT_UI_UPDATE_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = 0xffffffff;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_MOVE;
+  ev.kind.input.which_value = PNUT_UI_INPUT_DIRECTION_TAG;
+  ev.kind.input.value.direction = PNUT_UI_INPUT_DIRECTION_RIGHT;
+  assert_true(encoded(PNUT_UI_EVENT_FIELDS, &ev) <= PNUT_UI_EVENT_SIZE);
+  roundtrip(&ev);
 }
 
 /****************************************************************************
@@ -663,6 +760,7 @@ int main(void)
     cmocka_unit_test(test_editor_fits),
     cmocka_unit_test(test_readout_fits),
     cmocka_unit_test(test_month_fits),
+    cmocka_unit_test(test_grid_fits),
     cmocka_unit_test(test_event_roundtrip),
     cmocka_unit_test(test_manifest_fits),
   };

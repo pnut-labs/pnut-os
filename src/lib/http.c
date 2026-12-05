@@ -9,7 +9,10 @@
 /* A client of plain HTTP for worker threads (pnut/http.h): one blocking
  * GET at a time, its body read as it comes.  The socket does not block;
  * every wait polls it and the client's eventfd, which pnut_http_cancel()
- * writes, with the wait's timeout.
+ * writes, with the wait's timeout.  Each address the host's name gives is
+ * checked before a socket is made for it, the address connected to: no
+ * second lookup can give another.  The caller's local addresses are for
+ * its URL, and for a redirect from a server at a local address alone.
  */
 
 /****************************************************************************
@@ -27,6 +30,7 @@
 #include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
 
 #include <pnut/http.h>
 
@@ -41,6 +45,8 @@
 #ifndef MSG_NOSIGNAL
 #  define MSG_NOSIGNAL   0
 #endif
+
+#define HTTP_COUNT(a)    (sizeof(a) / sizeof((a)[0]))
 
 /****************************************************************************
  * Private Types
@@ -60,9 +66,119 @@ enum http_state_e
   HTTP_DONE                       /* The body's end */
 };
 
+/* IPv4 addresses whose first bits are net's */
+
+struct http_range_s
+{
+  uint32_t net;
+  uint8_t bits;
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The IPv4 addresses that are not public (pnut_http_public()), from
+ * IANA's registry of special-purpose addresses
+ */
+
+static const struct http_range_s g_http_local4[] =
+{
+  { 0x00000000, 8 },              /* 0/8: "this network" */
+  { 0x0a000000, 8 },              /* 10/8: private */
+  { 0x64400000, 10 },             /* 100.64/10: an operator's NAT */
+  { 0x7f000000, 8 },              /* 127/8: loopback */
+  { 0xa9fe0000, 16 },             /* 169.254/16: link-local */
+  { 0xac100000, 12 },             /* 172.16/12: private */
+  { 0xc0000000, 24 },             /* 192.0.0/24: the IETF's protocols */
+  { 0xc0a80000, 16 },             /* 192.168/16: private */
+  { 0xc6120000, 15 },             /* 198.18/15: benchmarking */
+  { 0xe0000000, 4 },              /* 224/4: multicast */
+  { 0xf0000000, 4 },              /* 240/4: reserved; the broadcast */
+};
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* Whether an IPv4 address, its 4 bytes, is public */
+
+static bool http_public4(FAR const uint8_t *a)
+{
+  uint32_t addr;
+  size_t i;
+
+  addr = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 |
+         (uint32_t)a[2] << 8 | a[3];
+  for (i = 0; i < HTTP_COUNT(g_http_local4); i++)
+    {
+      if (((addr ^ g_http_local4[i].net) >>
+           (32 - g_http_local4[i].bits)) == 0)
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/* Whether an IPv6 address, its 16 bytes, is public: one that carries an
+ * IPv4 address judged as that address, any other global unicast only
+ */
+
+static bool http_public6(FAR const uint8_t *a)
+{
+  static const uint8_t mapped[12] =
+  {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff
+  };
+
+  static const uint8_t translated[12] =
+  {
+    0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0
+  };
+
+  static const uint8_t nat64[12] =
+  {
+    0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0
+  };
+
+  /* An IPv4 address in its last 4 bytes, mapped (::ffff:0:0/96),
+   * translated (::ffff:0:0:0/96) or NAT64's (64:ff9b::/96): as that
+   * address
+   */
+
+  if (memcmp(a, mapped, 12) == 0 || memcmp(a, translated, 12) == 0 ||
+      memcmp(a, nat64, 12) == 0)
+    {
+      return http_public4(a + 12);
+    }
+
+  /* 6to4 (2002::/16): as the IPv4 address in its bytes 2 to 5 */
+
+  if (a[0] == 0x20 && a[1] == 0x02)
+    {
+      return http_public4(a + 2);
+    }
+
+  /* Teredo (2001::/32), a tunnel through any IPv4 address, and
+   * documentation's (2001:db8::/32)
+   */
+
+  if (a[0] == 0x20 && a[1] == 0x01 &&
+      ((a[2] == 0 && a[3] == 0) || (a[2] == 0x0d && a[3] == 0xb8)))
+    {
+      return false;
+    }
+
+  /* Global unicast (2000::/3) only.  Outside it: ::/96 (::, ::1, the old
+   * IPv4-compatible addresses), the local NAT64s' (64:ff9b:1::/48),
+   * fc00::/7 (unique local), fe80::/10 (link-local), fec0::/10
+   * (site-local, old), ff00::/8 (multicast) and those not given out
+   */
+
+  return (a[0] & 0xe0) == 0x20;
+}
 
 static void http_close(FAR struct pnut_http_s *http)
 {
@@ -520,14 +636,21 @@ static int http_request(FAR struct pnut_http_s *http,
   return http_send(http, http->buf, n + ret);
 }
 
+/* Connect to one of the host's addresses, a local one only when local is
+ * set; *public says whether the address connected to is public
+ */
+
 static int http_connect(FAR struct pnut_http_s *http,
-                        FAR const struct pnut_http_url_s *parts)
+                        FAR const struct pnut_http_url_s *parts, bool local,
+                        FAR bool *public)
 {
   FAR struct addrinfo *res;
   FAR struct addrinfo *ai;
   struct addrinfo hints;
   socklen_t optlen;
   char port[8];
+  bool tried = false;
+  bool pub = true;
   int err = -ENXIO;
   int soerr;
   int fd;
@@ -556,6 +679,22 @@ static int http_connect(FAR struct pnut_http_s *http,
 
   for (ai = res; ai != NULL; ai = ai->ai_next)
     {
+      /* An address that is not public is skipped unless allowed; -EACCES
+       * when no address was left to try
+       */
+
+      pub = pnut_http_public(ai->ai_addr, ai->ai_addrlen);
+      if (!local && !pub)
+        {
+          if (!tried)
+            {
+              err = -EACCES;
+            }
+
+          continue;
+        }
+
+      tried = true;
       fd = socket(ai->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
                   0);
       if (fd < 0)
@@ -601,6 +740,13 @@ static int http_connect(FAR struct pnut_http_s *http,
         {
           break;
         }
+    }
+
+  /* Connected: to the address checked last */
+
+  if (err == OK)
+    {
+      *public = pub;
     }
 
   freeaddrinfo(res);
@@ -868,9 +1014,36 @@ int pnut_http_parse_url(FAR const char *url,
   return OK;
 }
 
+bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+
+  if (len < sizeof(sa_family_t))
+    {
+      return false;
+    }
+
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      return http_public4((FAR const uint8_t *)&in.sin_addr);
+    }
+
+  if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
+    {
+      memcpy(&in6, addr, sizeof(in6));
+      return http_public6(in6.sin6_addr.s6_addr);
+    }
+
+  return false;
+}
+
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
 {
   struct pnut_http_url_s parts;
+  bool local = http->local;
+  bool public = true;
   int ret;
 
   http_close(http);
@@ -903,7 +1076,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return ret;
         }
 
-      ret = http_connect(http, &parts);
+      ret = http_connect(http, &parts, local, &public);
       if (ret < 0)
         {
           return ret;
@@ -941,6 +1114,12 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return ret;
         }
 
+      /* The caller's local addresses are for its URL.  A redirect may
+       * lead to one only from a server at one: a public server's may not
+       * reach the owner's network or the phone itself.
+       */
+
+      local = http->local && !public;
       http->redirects++;
       http->status = 0;
       http->icy = false;

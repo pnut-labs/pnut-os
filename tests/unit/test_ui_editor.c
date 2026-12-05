@@ -411,7 +411,7 @@ static void test_editor_shown(void **state)
 
   run(steps, 6);
   assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
-  assert_int_equal(g_app.events[0].kind.welcome.level, 4);
+  assert_true(g_app.events[0].kind.welcome.level >= 4);  /* The Editor's */
   assert_int_equal(g_written, PNUT_STATUS_OK);
   assert_string_equal(g_top, "app");
   assert_true(g_loaded);

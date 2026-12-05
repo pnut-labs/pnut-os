@@ -1,0 +1,11 @@
+############################################################################
+# pnut-os/src/boot/Make.defs
+#
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Mateusz Pianka
+#
+############################################################################
+
+ifneq ($(CONFIG_PNUT_BOOT),)
+CONFIGURED_APPS += $(APPDIR)/external/boot
+endif

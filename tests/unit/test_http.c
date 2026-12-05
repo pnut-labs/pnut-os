@@ -7,7 +7,11 @@
  ****************************************************************************/
 
 /* libpnut's HTTP client (pnut/http.h) against servers of the test's own,
- * threads listening on 127.0.0.1: nothing leaves the computer.
+ * threads listening on 127.0.0.1: nothing leaves the computer.  Local
+ * addresses are allowed for them; the tests of the public ones refused
+ * reach the server through PUBLIC_ADDR, an address connect() changes
+ * (__wrap_connect(), below).  A name with several addresses is
+ * LOOKUP_HOST, whose lookup is the test's (__wrap_getaddrinfo()).
  */
 
 /****************************************************************************
@@ -26,6 +30,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -43,6 +48,20 @@
 #define AGENT        "pnut-radio/0.1"
 #define FAKE_REPLY_MAX    20480
 
+/* A public address no one has (TEST-NET-3, documentation's): the tests'
+ * connect() takes it to their server on 127.0.0.1
+ */
+
+#define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7 */
+#define PUBLIC_HOST  "203.0.113.7"
+
+/* A name the test's getaddrinfo() answers with a list of its own, never
+ * looked up (.test is reserved, RFC 2606), and that list's length at most
+ */
+
+#define LOOKUP_HOST  "several.test"
+#define LOOKUP_MAX   4
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -53,11 +72,197 @@ struct canceller_s
   int ms;
 };
 
+/* An address and whether pnut_http_public() takes it for public */
+
+struct addr_case_s
+{
+  FAR const char *addr;
+  bool public;
+};
+
+/* An address LOOKUP_HOST's lookup gives, as inet_ntop() writes it, and
+ * the error connect() gives it; 0: connect() as it is for any address
+ */
+
+struct lookup_s
+{
+  FAR const char *addr;
+  int err;
+};
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
 
 static struct pnut_http_s g_http;
+
+/* LOOKUP_HOST's addresses, set for one pnut_http_get() (lookup_get());
+ * the list getaddrinfo() gives of them; the addresses connect() was
+ * given meanwhile, in turn, a space between
+ */
+
+static FAR const struct lookup_s *g_lookup;
+static size_t g_nlookup;
+static struct addrinfo g_lookup_ai[LOOKUP_MAX];
+static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
+static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
+
+/* Each range's first and last address, and those just outside it; the
+ * IPv6 forms that carry an IPv4 address with a public one and a local
+ * one, so that wrong bytes or a wrong prefix show
+ */
+
+static const struct addr_case_s g_addrs[] =
+{
+  {"0.0.0.0", false},
+  {"0.255.255.255", false},
+  {"1.0.0.0", true},
+  {"8.8.8.8", true},
+  {"9.255.255.255", true},
+  {"10.0.0.0", false},
+  {"10.255.255.255", false},
+  {"11.0.0.0", true},
+  {"100.63.255.255", true},
+  {"100.64.0.0", false},
+  {"100.127.255.255", false},
+  {"100.128.0.0", true},
+  {"126.255.255.255", true},
+  {"127.0.0.0", false},
+  {"127.0.0.1", false},
+  {"127.255.255.255", false},
+  {"128.0.0.0", true},
+  {"169.253.255.255", true},
+  {"169.254.0.0", false},
+  {"169.254.255.255", false},
+  {"169.255.0.0", true},
+  {"172.15.255.255", true},
+  {"172.16.0.0", false},
+  {"172.31.255.255", false},
+  {"172.32.0.0", true},
+  {"191.255.255.255", true},
+  {"192.0.0.0", false},
+  {"192.0.0.255", false},
+  {"192.0.1.0", true},
+  {"192.0.2.1", true},
+  {"192.167.255.255", true},
+  {"192.168.0.0", false},
+  {"192.168.1.1", false},
+  {"192.168.255.255", false},
+  {"192.169.0.0", true},
+  {"198.17.255.255", true},
+  {"198.18.0.0", false},
+  {"198.19.255.255", false},
+  {"198.20.0.0", true},
+  {PUBLIC_HOST, true},
+  {"223.255.255.255", true},
+  {"224.0.0.0", false},
+  {"239.255.255.255", false},
+  {"240.0.0.0", false},
+  {"255.255.255.254", false},
+  {"255.255.255.255", false},
+  {"::", false},
+  {"::1", false},
+  {"::2", false},
+  {"::7f00:1", false},
+  {"::808:808", false},
+  {"::ffff:ffff", false},
+  {"0:0:0:0:0:1::", false},
+  {"::1:0:0:0", false},
+  {"::ffff:0.0.0.0", false},
+  {"::ffff:127.0.0.1", false},
+  {"::ffff:10.1.2.3", false},
+  {"::ffff:192.168.1.1", false},
+  {"::ffff:255.255.255.255", false},
+  {"::ffff:8.8.8.8", true},
+  {"::fffe:7f00:1", false},
+  {"::fffe:808:808", false},
+  {"::1:ffff:7f00:1", false},
+  {"::1:ffff:808:808", false},
+  {"::ffff:0:0:0", false},
+  {"::ffff:0:a00:1", false},
+  {"::ffff:0:7f00:1", false},
+  {"::ffff:0:808:808", true},
+  {"::ffff:0:ffff:ffff", false},
+  {"::fffe:0:808:808", false},
+  {"::1:ffff:0:808:808", false},
+  {"::ffff:1:808:808", false},
+  {"64:ff9b::7f00:1", false},
+  {"64:ff9b::a00:1", false},
+  {"64:ff9b::c0a8:101", false},
+  {"64:ff9b::808:808", true},
+  {"64:ff9b:0:0:0:1:7f00:1", false},
+  {"64:ff9b:0:0:0:1:808:808", false},
+  {"64:ff9b:1::7f00:1", false},
+  {"64:ff9b:1::808:808", false},
+  {"64:ff9b:1:ffff:ffff:ffff:ffff:ffff", false},
+  {"64:ff9b:2::808:808", false},
+  {"64:ff9a:ffff:ffff:ffff:ffff:7f00:1", false},
+  {"64:ff9a:ffff:ffff:ffff:ffff:808:808", false},
+  {"64:ff9c::808:808", false},
+  {"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2000::", true},
+  {"2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2001:0::", false},
+  {"2001:0:ffff::", false},
+  {"2001:0:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2001:1::", true},
+  {"2001:b8::", true},
+  {"2001:a00:1::", true},
+  {"2001:cb8::", true},
+  {"2001:d00::", true},
+  {"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2001:db8::", false},
+  {"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2001:db9::", true},
+  {"2001:4860:4860::8888", true},
+  {"2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"2002::", false},
+  {"2002:0a00:0001::", false},
+  {"2002:a00:1::808:808", false},
+  {"2002:7f00:1::", false},
+  {"2002:c0a8:101::", false},
+  {"2002:0808:0808::", true},
+  {"2002:808:808::7f00:1", true},
+  {"2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"2003::", true},
+  {"2003:a00:1::", true},
+  {"2102:a00:1::", true},
+  {"2a00:1450:4001::1", true},
+  {"3001::", true},
+  {"3001:db8::", true},
+  {"3002:a00:1::", true},
+  {"3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
+  {"4000::", false},
+  {"fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"fc00::", false},
+  {"fd12:3456::1", false},
+  {"fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"fe00::", false},
+  {"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"fe80::", false},
+  {"fe80::1", false},
+  {"febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"fec0::", false},
+  {"feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+  {"ff00::", false},
+  {"ff02::1", false},
+  {"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+};
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+int __real_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __real_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+void __real_freeaddrinfo(FAR struct addrinfo *res);
+void __wrap_freeaddrinfo(FAR struct addrinfo *res);
 
 /****************************************************************************
  * Private Functions
@@ -78,6 +283,27 @@ static void sleep_ms(int ms)
   ts.tv_sec = ms / 1000;
   ts.tv_nsec = (ms % 1000) * 1000000L;
   nanosleep(&ts, NULL);
+}
+
+/* An address's text, as inet_ntop() writes it; "?" for another family */
+
+static void addr_text(FAR const struct sockaddr *addr, socklen_t len,
+                      FAR char *buf, size_t size)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+
+  snprintf(buf, size, "?");
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      inet_ntop(AF_INET, &in.sin_addr, buf, size);
+    }
+  else if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
+    {
+      memcpy(&in6, addr, sizeof(in6));
+      inet_ntop(AF_INET6, &in6.sin6_addr, buf, size);
+    }
 }
 
 static void url(FAR char *buf, size_t size, FAR const char *path)
@@ -109,16 +335,65 @@ static ssize_t read_all(FAR struct pnut_http_s *http, FAR char *buf,
     }
 }
 
+/* Whether a connection waits for the server to accept it */
+
+static bool pending(FAR struct fake_server_s *s)
+{
+  struct pollfd pfd;
+
+  pfd.fd = s->fd;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  return poll(&pfd, 1, 100) == 1;
+}
+
+/* The client afresh, local addresses allowed: the server's are */
+
+static void client(int connect_ms, int read_ms)
+{
+  pnut_http_deinit(&g_http);
+  assert_int_equal(pnut_http_init(&g_http, AGENT, connect_ms, read_ms), 0);
+  g_http.local = true;
+}
+
 static int setup(void **state)
 {
   assert_int_equal(pnut_http_init(&g_http, AGENT, 2000, 2000), 0);
+  g_http.local = true;
   return 0;
 }
 
+/* After a test, even one that failed: LOOKUP_HOST's list is let go */
+
 static int teardown(void **state)
 {
+  g_lookup = NULL;
+  g_nlookup = 0;
   pnut_http_deinit(&g_http);
   return 0;
+}
+
+/* pnut_http_get() of LOOKUP_HOST at port, its lookup giving the n
+ * addresses of list; the addresses connect() was given, in g_tried
+ */
+
+static int lookup_get(FAR const struct lookup_s *list, size_t n,
+                      bool local, unsigned int port)
+{
+  char where[64];
+  int ret;
+
+  assert_true(n <= LOOKUP_MAX);
+  client(2000, 2000);
+  g_http.local = local;
+  g_lookup = list;
+  g_nlookup = n;
+  g_tried[0] = '\0';
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/", port);
+  ret = pnut_http_get(&g_http, where);
+  g_lookup = NULL;
+  g_nlookup = 0;
+  return ret;
 }
 
 static void test_http_length(void **state)
@@ -526,8 +801,7 @@ static void test_http_timeout(void **state)
   char body[64];
   int64_t t;
 
-  pnut_http_deinit(&g_http);
-  assert_int_equal(pnut_http_init(&g_http, AGENT, 2000, 200), 0);
+  client(2000, 200);
 
   s = fake_server_new(1);
   s->silent[0] = true;
@@ -577,8 +851,7 @@ static void test_http_cancel(void **state)
   char body[64];
   int64_t t;
 
-  pnut_http_deinit(&g_http);
-  assert_int_equal(pnut_http_init(&g_http, AGENT, 10000, 10000), 0);
+  client(10000, 10000);
 
   fake_server_reply(s, 0,
                     "HTTP/1.0 200 OK\r\n\r\nfirst");
@@ -612,8 +885,7 @@ static void test_http_cancel_headers(void **state)
   char where[128];
   int64_t t;
 
-  pnut_http_deinit(&g_http);
-  assert_int_equal(pnut_http_init(&g_http, AGENT, 10000, 10000), 0);
+  client(10000, 10000);
   s->silent[0] = true;
   fake_server_go(s);
 
@@ -629,9 +901,525 @@ static void test_http_cancel_headers(void **state)
   fake_server_end(s);
 }
 
+/* Local addresses refused by default, before a socket is made: the server
+ * sees no connection, until they are allowed
+ */
+
+static void test_http_local(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(2);
+  static const char *const hosts[] =
+  {
+    "127.0.0.1", "0.0.0.0", "[::ffff:127.0.0.1]", "[::1]", "[::]"
+  };
+
+  char where[128];
+  char body[64];
+  size_t got;
+  size_t i;
+
+  pnut_http_deinit(&g_http);
+  assert_int_equal(pnut_http_init(&g_http, AGENT, 2000, 300), 0);
+  assert_false(g_http.local);
+
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+
+  for (i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
+    {
+      snprintf(where, sizeof(where), "http://%s:%u/", hosts[i], s->port);
+      assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+      assert_int_equal(g_http.status, 0);
+    }
+
+  assert_false(pending(s));
+
+  /* Allowed, the connection comes: it waits, the server not started */
+
+  g_http.local = true;
+  url(where, sizeof(where), "/");
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  assert_true(pending(s));
+
+  fake_server_go(s);
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+  fake_server_end(s);
+}
+
+/* A station at a public address whose redirect names a local address: the
+ * phone's own, refused with no second connection; or the owner's router,
+ * refused after a redirect to the station's own path is followed (had the
+ * router's address been tried, connect() would give -ENETUNREACH)
+ */
+
+static void test_http_redirect_local(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  char where[128];
+
+  pnut_http_deinit(&g_http);
+  assert_int_equal(pnut_http_init(&g_http, AGENT, 2000, 2000), 0);
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+  assert_memory_equal(s->request[0], "GET /stream ", 12);
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 307 Temporary\r\n"
+                    "Location: http://192.168.1.1/\r\n\r\n");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  fake_server_end(s);
+  assert_memory_equal(s->request[0], "GET /stream ", 12);
+  assert_memory_equal(s->request[1], "GET /next ", 10);
+  snprintf(where, sizeof(where), "Host: " PUBLIC_HOST ":%u\r\n", s->port);
+  assert_non_null(strstr(s->request[1], where));
+}
+
+/* A name with several addresses: each is checked in its turn.  One that
+ * is not public is skipped, never given to connect(), wherever it is in
+ * the list.  -EACCES only when no address was left to try; else the last
+ * tried's error, or the connection.  Allowed, a local address is tried
+ * in its turn.
+ */
+
+static void test_http_lookup(void **state)
+{
+  static const struct lookup_s pub_priv[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"192.168.1.1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s priv_pub[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {"198.51.100.1", ECONNREFUSED},
+  };
+
+  static const struct lookup_s privs[] =
+  {
+    {"10.0.0.1", EHOSTUNREACH},
+    {"::1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s mixed[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"10.0.0.1", EHOSTUNREACH},
+    {"192.0.2.1", ENETDOWN},
+    {"127.0.0.1", EHOSTUNREACH},
+  };
+
+  static const struct lookup_s served[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {PUBLIC_HOST, 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  char body[64];
+  size_t got;
+
+  assert_int_equal(lookup_get(pub_priv, 2, false, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "198.51.100.1");
+
+  assert_int_equal(lookup_get(priv_pub, 2, false, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "198.51.100.1");
+
+  assert_int_equal(lookup_get(privs, 2, false, 80), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_string_equal(g_tried, "");
+
+  assert_int_equal(lookup_get(mixed, 4, false, 80), -ENETDOWN);
+  assert_string_equal(g_tried, "198.51.100.1 192.0.2.1");
+
+  /* No address at all: the lookup fails */
+
+  assert_int_equal(lookup_get(pub_priv, 0, false, 80), -ENXIO);
+  assert_string_equal(g_tried, "");
+
+  /* Allowed: the local address first, as the list has it */
+
+  assert_int_equal(lookup_get(priv_pub, 2, true, 80), -ECONNREFUSED);
+  assert_string_equal(g_tried, "192.168.1.1 198.51.100.1");
+
+  /* The public address after a local one is the one connected to */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  assert_int_equal(lookup_get(served, 2, false, s->port), 0);
+  assert_string_equal(g_tried, PUBLIC_HOST);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+  fake_server_end(s);
+  snprintf(where, sizeof(where), "Host: " LOOKUP_HOST ":%u\r\n",
+           s->port);
+  assert_non_null(strstr(s->request[0], where));
+}
+
+/* Local addresses allowed: the URL's may be local, and so may a redirect
+ * from a server at a local address.  A public server's redirect may lead
+ * to a public address only, whatever came before it; the server sees no
+ * connection for a local one.
+ * What counts is the address the hop was connected to, and each request
+ * starts afresh.
+ */
+
+static void test_http_redirect_trust(void **state)
+{
+  static const struct lookup_s pub_last[] =
+  {
+    {"192.168.1.1", EHOSTUNREACH},
+    {PUBLIC_HOST, 0},
+  };
+
+  static const struct lookup_s local_last[] =
+  {
+    {"198.51.100.1", ECONNREFUSED},
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  char body[64];
+  size_t got;
+
+  /* Local to local, twice: followed */
+
+  s = fake_server_new(3);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\nLocation: /c\r\n\r\n");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 2);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+  fake_server_end(s);
+  assert_memory_equal(s->request[2], "GET /c ", 7);
+
+  /* Public to public: followed */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
+  assert_memory_equal(s->request[1], "GET /next ", 10);
+
+  /* Then, on the same client, public to local: refused */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" PUBLIC_HOST ":%u/stream",
+           s->port);
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+  assert_memory_equal(s->request[0], "GET /stream ", 12);
+
+  /* Local, public, then local: the public server's redirect refused */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" PUBLIC_HOST ":%u/b\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), -EACCES);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+  assert_memory_equal(s->request[1], "GET /b ", 7);
+
+  /* After the refusals, local to local is followed again */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 307 Temporary\r\nLocation: /b\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
+
+  /* A name whose local address fails and whose public one connects: the
+   * public server's redirect to a local address refused
+   */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/admin\r\n\r\n",
+                    s->port);
+  fake_server_go(s);
+  assert_int_equal(lookup_get(pub_last, 2, true, s->port), -EACCES);
+  assert_string_equal(g_tried, "192.168.1.1 " PUBLIC_HOST);
+  assert_int_equal(g_http.status, 0);
+  assert_false(pending(s));
+  fake_server_end(s);
+
+  /* One whose public address fails and whose local one connects: the
+   * local server's redirect to a local address followed
+   */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+  assert_int_equal(lookup_get(local_last, 2, true, s->port), 0);
+  assert_string_equal(g_tried, "198.51.100.1 127.0.0.1 127.0.0.1");
+  assert_int_equal(g_http.status, 200);
+  assert_int_equal(g_http.redirects, 1);
+  fake_server_end(s);
+}
+
+/* Which addresses are public: each range's edges; another family, and an
+ * address cut short, are not
+ */
+
+static void test_http_public(void **state)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+  struct sockaddr other;
+  bool got;
+  size_t i;
+
+  for (i = 0; i < sizeof(g_addrs) / sizeof(g_addrs[0]); i++)
+    {
+      if (strchr(g_addrs[i].addr, ':') == NULL)
+        {
+          memset(&in, 0, sizeof(in));
+          in.sin_family = AF_INET;
+          assert_int_equal(inet_pton(AF_INET, g_addrs[i].addr,
+                                     &in.sin_addr), 1);
+          got = pnut_http_public((FAR struct sockaddr *)&in, sizeof(in));
+        }
+      else
+        {
+          memset(&in6, 0, sizeof(in6));
+          in6.sin6_family = AF_INET6;
+          assert_int_equal(inet_pton(AF_INET6, g_addrs[i].addr,
+                                     &in6.sin6_addr), 1);
+          got = pnut_http_public((FAR struct sockaddr *)&in6, sizeof(in6));
+        }
+
+      if (got != g_addrs[i].public)
+        {
+          fail_msg("%s: %s", g_addrs[i].addr,
+                   got ? "public" : "not public");
+        }
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.sin_family = AF_INET;
+  in.sin_addr.s_addr = htonl(0x08080808);
+  assert_true(pnut_http_public((FAR struct sockaddr *)&in, sizeof(in)));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in,
+                                sizeof(in) - 1));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in, 0));
+
+  memset(&in6, 0, sizeof(in6));
+  in6.sin6_family = AF_INET6;
+  assert_int_equal(inet_pton(AF_INET6, "2a00:1450:4001::1",
+                             &in6.sin6_addr), 1);
+  assert_true(pnut_http_public((FAR struct sockaddr *)&in6, sizeof(in6)));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in6,
+                                sizeof(in6) - 1));
+  assert_false(pnut_http_public((FAR struct sockaddr *)&in6,
+                                sizeof(struct sockaddr_in)));
+
+  memset(&other, 0, sizeof(other));
+  other.sa_family = AF_UNIX;
+  assert_false(pnut_http_public(&other, sizeof(other)));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+/* connect(), wrapped (-Wl,--wrap=connect, the Makefile's): PUBLIC_ADDR
+ * reaches the tests' server on 127.0.0.1, so that a server seems to be
+ * on the Internet; the loopback's addresses connect as they are, and any
+ * other is unreachable: nothing leaves the computer.  While LOOKUP_HOST
+ * has a list, each address is noted in g_tried, and one of the list's
+ * gets its error.
+ */
+
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
+{
+  struct sockaddr_in6 in6;
+  struct sockaddr_in in;
+  char text[INET6_ADDRSTRLEN];
+  size_t used;
+  size_t i;
+
+  if (g_lookup != NULL)
+    {
+      addr_text(addr, len, text, sizeof(text));
+      used = strlen(g_tried);
+      snprintf(g_tried + used, sizeof(g_tried) - used, "%s%s",
+               used > 0 ? " " : "", text);
+      for (i = 0; i < g_nlookup; i++)
+        {
+          if (g_lookup[i].err != 0 && strcmp(text, g_lookup[i].addr) == 0)
+            {
+              errno = g_lookup[i].err;
+              return -1;
+            }
+        }
+    }
+
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      if (ntohl(in.sin_addr.s_addr) == PUBLIC_ADDR)
+        {
+          in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+          return __real_connect(fd, (FAR struct sockaddr *)&in,
+                                sizeof(in));
+        }
+
+      if ((ntohl(in.sin_addr.s_addr) >> 24) == 127)
+        {
+          return __real_connect(fd, addr, len);
+        }
+    }
+  else if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
+    {
+      memcpy(&in6, addr, sizeof(in6));
+      if (IN6_IS_ADDR_LOOPBACK(&in6.sin6_addr))
+        {
+          return __real_connect(fd, addr, len);
+        }
+    }
+
+  errno = ENETUNREACH;
+  return -1;
+}
+
+/* getaddrinfo(), wrapped: LOOKUP_HOST's addresses are its list's, in
+ * that order, at the port asked for, with nothing looked up; without a
+ * list, the name is unknown.  Any other name is looked up as it is.
+ */
+
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res)
+{
+  FAR struct sockaddr_in6 *in6;
+  FAR struct sockaddr_in *in;
+  FAR struct addrinfo *ai;
+  uint16_t port;
+  size_t i;
+
+  if (host == NULL || strcmp(host, LOOKUP_HOST) != 0)
+    {
+      return __real_getaddrinfo(host, service, hints, res);
+    }
+
+  if (g_lookup == NULL || g_nlookup == 0)
+    {
+      return EAI_NONAME;
+    }
+
+  port = htons(service != NULL ? atoi(service) : 0);
+  memset(g_lookup_ai, 0, sizeof(g_lookup_ai));
+  memset(g_lookup_sa, 0, sizeof(g_lookup_sa));
+  for (i = 0; i < g_nlookup; i++)
+    {
+      ai = &g_lookup_ai[i];
+      ai->ai_socktype = SOCK_STREAM;
+      ai->ai_addr = (FAR struct sockaddr *)&g_lookup_sa[i];
+      ai->ai_next = i + 1 < g_nlookup ? &g_lookup_ai[i + 1] : NULL;
+      if (strchr(g_lookup[i].addr, ':') == NULL)
+        {
+          in = (FAR struct sockaddr_in *)&g_lookup_sa[i];
+          in->sin_family = AF_INET;
+          in->sin_port = port;
+          assert_int_equal(inet_pton(AF_INET, g_lookup[i].addr,
+                                     &in->sin_addr), 1);
+          ai->ai_family = AF_INET;
+          ai->ai_addrlen = sizeof(*in);
+        }
+      else
+        {
+          in6 = (FAR struct sockaddr_in6 *)&g_lookup_sa[i];
+          in6->sin6_family = AF_INET6;
+          in6->sin6_port = port;
+          assert_int_equal(inet_pton(AF_INET6, g_lookup[i].addr,
+                                     &in6->sin6_addr), 1);
+          ai->ai_family = AF_INET6;
+          ai->ai_addrlen = sizeof(*in6);
+        }
+    }
+
+  *res = g_lookup_ai;
+  return 0;
+}
+
+/* freeaddrinfo(), wrapped: LOOKUP_HOST's list is the test's, not freed */
+
+void __wrap_freeaddrinfo(FAR struct addrinfo *res)
+{
+  if (res != NULL && res != g_lookup_ai)
+    {
+      __real_freeaddrinfo(res);
+    }
+}
 
 int main(void)
 {
@@ -659,6 +1447,13 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel_headers, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_http_local, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_redirect_local, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_http_lookup, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_redirect_trust, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_http_public, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("http", tests, NULL, NULL);

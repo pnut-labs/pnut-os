@@ -14,8 +14,9 @@
  * after a stop takes its volume back to the driver's own), the buffers
  * filled from the mixer and queued, started, the volume set; each buffer
  * that comes back filled again, until two seconds of silence: stopped,
- * the buffers back, released.  Stereo even though the speaker is one:
- * mono plays twice as fast on this I2S driver (BACKLOG).
+ * the buffers back, released.  Buffers back much faster than they play
+ * stop it too, failed (output_thread()).  Stereo even though the speaker
+ * is one: mono plays twice as fast on this I2S driver (BACKLOG).
  */
 
 /****************************************************************************
@@ -98,11 +99,14 @@ struct output_s
   bool quit;
   bool broken;
 
-  /* The buffers back, and when the first and last came: the clock */
+  /* The buffers back, and when the first and last came: told when it
+   * stops; and the clock, checked as they come
+   */
 
   uint32_t back;
   struct timespec first;
   struct timespec last;
+  struct audio_clock_s clock;
 };
 
 /****************************************************************************
@@ -224,6 +228,7 @@ static int output_back(FAR struct output_s *o, FAR struct ap_buffer_s *apb)
 static int output_begin(FAR struct output_s *o)
 {
   struct audio_caps_desc_s caps;
+  struct timespec now;
   int ret;
   int i;
 
@@ -272,6 +277,9 @@ static int output_begin(FAR struct output_s *o)
       goto err;
     }
 
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  audio_clock_start(&o->clock, &now);
+
   /* After the start, as nxplayer does: the stop before set it to mute */
 
   memset(&caps, 0, sizeof(caps));
@@ -292,8 +300,7 @@ err:
  *
  * Description:
  *   Stop, wait for the buffers to come back, release; and say how fast
- *   they came.  Much faster than they play is the I2S failing: the
- *   driver hands such buffers back as if played, and says nothing else.
+ *   they came, from the first to the last before the stop.
  *
  ****************************************************************************/
 
@@ -313,13 +320,6 @@ static void output_end(FAR struct output_s *o)
     }
 
   audio_played(o->audio, o->back, ms);
-  if (o->back > 8 &&
-      (uint64_t)ms * 2 * MIXER_RATE <
-      (uint64_t)(o->back - 1) * (o->bytes / (MIXER_CHANNELS * 2)) * 1000)
-    {
-      audio_failed(o->audio, -EIO);
-    }
-
   output_ioctl(o, AUDIOIOC_STOP, 0);
 
   clock_gettime(CLOCK_REALTIME, &until);
@@ -434,6 +434,22 @@ static FAR void *output_thread(FAR void *arg)
             i = output_back(o, msg.u.ptr);
             if (!playing || i < 0)
               {
+                break;
+              }
+
+            /* Back much faster than they play: the I2S failing, as when
+             * it cannot allocate the internal buffer its DMA needs.  The
+             * driver hands such a buffer back at once, emptied as a played
+             * one is, and says nothing else.  Queued again, the buffers
+             * would circle without a wait, above every thread below:
+             * Audio's loop, which would stop the sound, among them.
+             */
+
+            if (audio_clock_back(&o->clock, &o->last, frames))
+              {
+                output_end(o);
+                playing = false;
+                audio_failed(o->audio, -EIO);
                 break;
               }
 

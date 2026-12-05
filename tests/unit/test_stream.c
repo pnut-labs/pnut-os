@@ -16,7 +16,8 @@
  * would, no faster than the stream is decoded but where it means to run
  * it dry.  The samples are silent: their values, the resampling and the
  * volumes are test_mixer's; the decoder's top-ups are counted on their
- * way (the linker's --wrap, the Makefile).
+ * way (the linker's --wrap, the Makefile).  The stream's HTTP client, made
+ * for public addresses only, is let reach 127.0.0.1 (the same --wrap).
  */
 
 /****************************************************************************
@@ -41,6 +42,7 @@
 
 #include <cmocka.h>
 
+#include <pnut/http.h>
 #include <pnut/mp3.h>
 
 #include "fake_server.h"
@@ -122,10 +124,15 @@ static uint64_t g_pushed;
  * Public Function Prototypes
  ****************************************************************************/
 
-/* The decoder's own, which the linker's --wrap renames (the Makefile) */
+/* The decoder's own and the HTTP client's, which the linker's --wrap
+ * renames (the Makefile)
+ */
 
 size_t __real_pnut_mp3_push(FAR struct pnut_mp3_s *mp3,
                             FAR const void *data, size_t len);
+int __real_pnut_http_init(FAR struct pnut_http_s *http,
+                          FAR const char *agent, int connect_ms,
+                          int read_ms);
 
 /****************************************************************************
  * Private Functions
@@ -935,6 +942,24 @@ size_t __wrap_pnut_mp3_push(FAR struct pnut_mp3_s *mp3,
   g_pushes++;
   g_pushed += len;
   return __real_pnut_mp3_push(mp3, data, len);
+}
+
+/* The stream's client, local addresses allowed: the test's server is on
+ * 127.0.0.1 (the linker's --wrap)
+ */
+
+int __wrap_pnut_http_init(FAR struct pnut_http_s *http,
+                          FAR const char *agent, int connect_ms,
+                          int read_ms)
+{
+  int ret = __real_pnut_http_init(http, agent, connect_ms, read_ms);
+
+  if (ret == 0)
+    {
+      http->local = true;
+    }
+
+  return ret;
 }
 
 int main(void)

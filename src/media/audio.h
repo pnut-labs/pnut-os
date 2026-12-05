@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <pnut/module.h>
 #include <pnut/timer.h>
@@ -50,6 +51,12 @@
 #define AUDIO_AGENT        "pnut-os/0.1"
 #define AUDIO_STREAM_MS    1000
 #define AUDIO_STREAMS      3
+
+/* The output's clock: buffers checked as they come back, in windows of
+ * so many (see audio_clock_back())
+ */
+
+#define AUDIO_CLOCK_BUFFERS  16
 
 /****************************************************************************
  * Public Types
@@ -87,6 +94,14 @@ struct audio_config_s
   uint32_t highpass;              /* The speaker's high-pass, Hz; 0: none */
   int stream_timeout_ms;          /* A stream's, to connect and for each
                                    * byte; 0: STREAM_TIMEOUT_MS */
+};
+
+/* The output's clock: the window's start, and the buffers back since */
+
+struct audio_clock_s
+{
+  struct timespec start;
+  uint32_t buffers;
 };
 
 struct audio_sound_s
@@ -211,5 +226,35 @@ void audio_failed(FAR struct audio_s *audio, int error);
 
 void audio_played(FAR struct audio_s *audio, uint32_t buffers,
                   uint32_t ms);
+
+/****************************************************************************
+ * Name: audio_clock_start
+ *
+ * Description:
+ *   The output's thread: it started the driver, now; the first window
+ *   starts.
+ *
+ ****************************************************************************/
+
+void audio_clock_start(FAR struct audio_clock_s *c,
+                       FAR const struct timespec *now);
+
+/****************************************************************************
+ * Name: audio_clock_back
+ *
+ * Description:
+ *   The output's thread: a buffer of so many frames came back from the
+ *   driver, now (CLOCK_MONOTONIC).  Each AUDIO_CLOCK_BUFFERS buffers end
+ *   a window, the next starting there: buffers back in less than half
+ *   the time they play are the I2S failing, which hands every buffer
+ *   back at once, looking played.
+ *
+ * Returned Value:
+ *   Whether the window just ended says the output fails.
+ *
+ ****************************************************************************/
+
+bool audio_clock_back(FAR struct audio_clock_s *c,
+                      FAR const struct timespec *now, uint32_t frames);
 
 #endif /* __PNUT_OS_MEDIA_AUDIO_H */

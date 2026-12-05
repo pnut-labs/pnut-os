@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/twofold/foldapp.c
+msgid "Undo"
+msgstr "Cofnij"
+
+#: src/apps/twofold/foldapp.c
+msgid "Score %lu · Best %lu"
+msgstr "Wynik %lu · rekord %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "Twofold"
+msgstr "Twofold"
+
+#: src/apps/twofold/foldapp.c
+msgid "New game"
+msgstr "Nowa gra"
+
+#: src/apps/twofold/foldapp.c
+msgid "Board size"
+msgstr "Rozmiar planszy"
+
+#: src/apps/twofold/foldapp.c
+msgid "Best %lu"
+msgstr "Rekord %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "No moves left"
+msgstr "Brak ruchów"
+
+#: src/apps/twofold/foldapp.c
+msgid "%lu point · best %lu"
+msgid_plural "%lu points · best %lu"
+msgstr[0] "%lu punkt · rekord %lu"
+msgstr[1] "%lu punkty · rekord %lu"
+msgstr[2] "%lu punktów · rekord %lu"
+
+#: src/apps/twofold/foldapp.c
+msgid "A new game on %u × %u?"
+msgstr "Nowa gra na planszy %u × %u?"
+
+#: src/apps/twofold/foldapp.c
+msgid "This game ends at %lu point."
+msgid_plural "This game ends at %lu points."
+msgstr[0] "Ta gra kończy się z %lu punktem."
+msgstr[1] "Ta gra kończy się z %lu punktami."
+msgstr[2] "Ta gra kończy się z %lu punktami."
+
+#: src/apps/twofold/foldapp.c
+msgid "Start a new game?"
+msgstr "Zacząć nową grę?"
