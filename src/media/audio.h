@@ -150,6 +150,16 @@ struct audio_s
   FAR struct stream_s *streams[AUDIO_STREAMS];
 #endif
 
+  /* The media volume in effect (as last published: info).  A caller's
+   * (SetMediaVolume) is written to Settings, one write at a time; while
+   * one is under way the setting's value read back is not taken, being
+   * older than the caller's.
+   */
+
+  uint8_t media;
+  bool writing;
+  uint8_t written;                /* The value under way */
+
   /* The output's thread tells the loop that sounds ended, or that the
    * output failed
    */

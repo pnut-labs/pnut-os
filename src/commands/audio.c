@@ -6,10 +6,10 @@
  *
  ****************************************************************************/
 
-/* The audio command: what plays, a built-in sound played, a stream of
- * MP3 played from an http:// URL, a sound or the stream stopped
- * (RFC 0032).  The volumes are settings: settings set audio volume.ring
- * 5.
+/* The audio command: what plays and the media volume, a built-in sound
+ * played, a stream of MP3 played from an http:// URL, a sound or the
+ * stream stopped, the media volume set as an app sets it (RFC 0032).  The
+ * volumes are settings too: settings set audio volume.ring 5.
  */
 
 /****************************************************************************
@@ -49,7 +49,8 @@ enum audio_op_e
   AUDIO_STATE = 0,
   AUDIO_PLAY,
   AUDIO_STOP,
-  AUDIO_STREAM
+  AUDIO_STREAM,
+  AUDIO_VOLUME
 };
 
 struct audio_cmd_s
@@ -64,6 +65,7 @@ struct audio_cmd_s
   pnut_audio_play_request_t play;
   pnut_audio_stop_request_t stop;
   pnut_audio_stream_request_t stream;
+  pnut_audio_volume_request_t volume;
 };
 
 /****************************************************************************
@@ -108,11 +110,14 @@ static void audio_usage(void)
           "       audio play <sound> [<use>] [loop]\n"
           "       audio stream <http://url> [<use>]\n"
           "       audio stop <handle>\n"
+          "       audio volume <0-10>\n"
           "  sounds: ls /usr/share/sounds (click error notification "
           "ring alarm)\n"
           "  uses: media interface notification ring alarm (a stream: "
           "media)\n"
           "  a stream replaces the one playing; audio says how it goes\n"
+          "  volume: the media volume, as an app sets it; prints the "
+          "volume in effect\n"
           "  volumes, 0-10: settings set audio volume.ring|volume.media "
           "<n>\n");
 }
@@ -192,6 +197,24 @@ static void audio_stopped(FAR struct pnut_audio_client_s *client,
   audio_end(cmd, -EIO);
 }
 
+static void audio_volumed(FAR struct pnut_audio_client_s *client,
+                          int status,
+                          FAR const pnut_audio_volume_reply_t *out,
+                          FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct audio_cmd_s *cmd = arg;
+
+  if (status == PNUT_STATUS_OK && out != NULL)
+    {
+      printf("%" PRIu32 "\n", out->volume);
+      audio_end(cmd, OK);
+      return;
+    }
+
+  audio_failure(status, err);
+  audio_end(cmd, -EIO);
+}
+
 /* Connected: the request */
 
 static void audio_state(FAR struct pnut_audio_client_s *client,
@@ -213,6 +236,11 @@ static void audio_state(FAR struct pnut_audio_client_s *client,
     {
       ret = pnut_audio_play_stream(client, &cmd->stream, 0, audio_played,
                                    cmd);
+    }
+  else if (cmd->op == AUDIO_VOLUME)
+    {
+      ret = pnut_audio_set_media_volume(client, &cmd->volume, 0,
+                                        audio_volumed, cmd);
     }
   else
     {
@@ -245,6 +273,7 @@ static void audio_info(FAR struct pnut_audio_info_reader_s *reader,
     }
 
   printf("%s\n", any ? "" : "silent");
+  printf("media volume: %" PRIu32 "\n", msg->volume_media);
 
   /* The stream: its state, why it failed, or how it plays */
 
@@ -387,6 +416,7 @@ static int audio_args(FAR struct audio_cmd_s *cmd, int argc,
 {
   FAR char *end;
   unsigned long handle;
+  unsigned long volume;
   int use = -1;
   int i;
 
@@ -449,6 +479,22 @@ static int audio_args(FAR struct audio_cmd_s *cmd, int argc,
 
       cmd->stop.handle = (uint32_t)handle;
       cmd->op          = AUDIO_STOP;
+      return OK;
+    }
+
+  if (strcmp(argv[1], "volume") == 0 && argc == 3)
+    {
+      /* Above 10 too, to see Audio take it as 10 */
+
+      volume = strtoul(argv[2], &end, 10);
+      if (argv[2][0] < '0' || argv[2][0] > '9' || *end != '\0' ||
+          volume > UINT32_MAX)
+        {
+          return -EINVAL;
+        }
+
+      cmd->volume.volume = (uint32_t)volume;
+      cmd->op            = AUDIO_VOLUME;
       return OK;
     }
 
