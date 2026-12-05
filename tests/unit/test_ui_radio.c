@@ -165,7 +165,9 @@ static void topic(int state, int reason, uint32_t http, uint32_t kbps)
   g_d->info.stream_reason = reason;
   g_d->info.stream_http   = http;
   g_d->info.stream_kbps   = kbps;
+  g_d->info.volume_media  = 6;
   g_d->info_known = true;
+  g_d->volume = 6;
 }
 
 /* Everything the app sends the system UI draws as it is */
@@ -192,6 +194,12 @@ static void check_drawn(FAR const pnut_ui_show_request_t *in)
     {
       for (i = 0; i < in->content.detail.items_count; i++)
         {
+          if (in->content.detail.items[i].which_value !=
+              PNUT_UI_ITEM_TEXT_TAG)
+            {
+              continue;           /* A level: no text */
+            }
+
           describe_name(in->content.detail.items[i].value.text, out,
                         sizeof(out));
           assert_string_equal(out, in->content.detail.items[i].value.text);
@@ -437,6 +445,80 @@ static void far_counted(void)
   assert_int_equal(g_app.code, 0);
 }
 
+/* Playing's volume: S to it (under Now), D a step up; the app's Update
+ * of Played a minute on, the focus kept on the volume, which D steps on;
+ * Enter there, the screen's action
+ */
+
+static void volume_focus(void)
+{
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  g_from = g_app.nevents;
+  key('s', false);
+  key('d', false);
+}
+
+static void volume_stepped(void)
+{
+  FAR const pnut_ui_input_t *in;
+  pnut_ui_update_request_t up;
+  int i;
+
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_VALUE_CHANGED, &in), 1);
+  assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
+  assert_int_equal(in->row, NETRADIO_ITEM_VOLUME);
+  assert_int_equal(in->which_value, PNUT_UI_INPUT_NUMBER_TAG);
+  assert_int_equal(in->value.number, 7);
+
+  g_t += 60000;
+  netradio_app_build(g_d);
+  memset(&up, 0, sizeof(up));
+  up.screen = NETRADIO_SCR_PLAYING;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_ITEM_TAG;
+  for (i = 0; i < g_d->show.content.detail.items_count; i++)
+    {
+      if (g_d->show.content.detail.items[i].id == NETRADIO_ITEM_PLAYED)
+        {
+          up.change.item = g_d->show.content.detail.items[i];
+        }
+    }
+
+  assert_string_equal(up.change.item.value.text, "13 min");
+  app_send_update(&g_app, &up);
+}
+
+static void volume_updated(void)
+{
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_app.code, 0);
+  assert_int_equal(ui_top(&g_ui)->focus, 2);
+  g_from = g_app.nevents;
+  key('d', false);
+}
+
+static void volume_enter(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_VALUE_CHANGED, &in), 1);
+  assert_int_equal(in->row, NETRADIO_ITEM_VOLUME);
+  assert_int_equal(in->value.number, 8);
+  g_from = g_app.nevents;
+  key(KEYMAP_ENTER, true);
+}
+
+static void volume_entered(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_ROW_OPENED, &in), 1);
+  assert_int_equal(in->screen, NETRADIO_SCR_PLAYING);
+  assert_int_equal(in->row, NETRADIO_ITEM_VOLUME);
+}
+
 /* Each screen kept, as radio-<name> */
 
 #define IMG(name, file) \
@@ -465,6 +547,7 @@ IMG(stopped, "radio-playing-stopped")
 IMG(failed, "radio-playing-failed")
 IMG(https, "radio-playing-https")
 IMG(play_no_wifi, "radio-playing-no-wifi")
+IMG(volume, "radio-playing-volume")
 
 static int setup(void **state)
 {
@@ -583,9 +666,11 @@ static void test_radio_favourites(void **state)
  * Name: test_radio_playing
  *
  * Description:
- *   Playing in each state: Connecting..., Playing (bitrate as decoded,
- *   time played), its Options, Buffering..., Stopped, Can't play this
- *   station (the station answered 404; https), Stopped without Wi-Fi.
+ *   Playing in each state: Connecting..., Playing (the volume, 6 of 10,
+ *   bitrate as decoded, time played), its Options, Buffering..., Stopped,
+ *   Can't play this station (the station answered 404; https), Stopped
+ *   without Wi-Fi.  The volume is there once Audio's topic was heard
+ *   (Connecting comes before).
  ****************************************************************************/
 
 static void test_radio_playing(void **state)
@@ -648,6 +733,37 @@ static void test_radio_far_focus(void **state)
 }
 
 /****************************************************************************
+ * Name: test_radio_volume
+ *
+ * Description:
+ *   Playing's Volume as the system UI takes it: S focuses it, under Now;
+ *   D steps it up, sent to the app as its item's VALUE_CHANGED (7); the
+ *   app's Update of Played (a minute on) taken, the focus kept on the
+ *   Volume and its level as stepped, so that D steps it on (8); Enter
+ *   there reaches the app as the Volume's ROW_OPENED, which stops it.
+ ****************************************************************************/
+
+static void test_radio_volume(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, play_playing },
+    { 1100, volume_focus },
+    { 1400, volume_stepped },
+    { 1700, volume_updated },
+    { 2600, img_volume },
+    { 2700, volume_enter },
+    { 3000, volume_entered },
+    { 3050, NULL },
+  };
+
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -662,6 +778,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_radio_playing, setup, teardown),
     cmocka_unit_test_setup_teardown(test_radio_far_focus, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_radio_volume, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_radio", tests, NULL, NULL);

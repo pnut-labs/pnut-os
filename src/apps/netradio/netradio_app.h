@@ -90,12 +90,22 @@
 #define NETRADIO_OPT_STOP         5
 #define NETRADIO_OPT_NOW          6     /* Now playing: Playing shown */
 
-/* The search's Form: its one row; Playing: its item that takes the focus,
- * the state, which Enter stops and plays again
+/* The search's Form: its one row.  Playing: its items with an id, each
+ * of which takes the focus and is replaced in place when only its value
+ * changed (an Update keeps the owner's focus where a Show would move it):
+ * the state, the volume, a level the owner steps in place, the bitrate
+ * and the time played; Enter on any of them stops and plays again
  */
 
 #define NETRADIO_ROW_WORDS        1
 #define NETRADIO_ITEM_STATE       1
+#define NETRADIO_ITEM_VOLUME      2
+#define NETRADIO_ITEM_BITRATE     3
+#define NETRADIO_ITEM_PLAYED      4
+
+/* The media volume's steps, as Audio's: 0 to 10 */
+
+#define NETRADIO_VOLUME_MAX       10
 
 /* A list's state */
 
@@ -198,6 +208,12 @@ struct netradio_app_s
   uint8_t asking;
   uint32_t focus[NETRADIO_VIEWS + 1];
 
+  /* Playing's item the owner last used (Enter, a step of the volume),
+   * focused when Playing is shown again; 0 for its first
+   */
+
+  uint32_t item;
+
   /* The lists, by view less one; the search's words; a list waiting for
    * the worker (its view; 0 for none)
    */
@@ -205,6 +221,16 @@ struct netradio_app_s
   struct netradio_list_s lists[NETRADIO_VIEWS];
   char words[NETRADIO_SEARCH_MAX + 1];
   uint8_t pending;
+
+  /* The media volume as Playing shows it: the audio topic's, or the
+   * owner's last step; SetMediaVolume in flight (one at a time), and the
+   * volume it asked for: a step meanwhile is asked for once it is
+   * answered
+   */
+
+  uint8_t volume;
+  uint8_t volume_asked;
+  bool volume_busy;
 
   /* What it last asked Audio to play (kept in its file): asked, its
    * PlayStream not answered yet, Stop sent, Stop owed once it is

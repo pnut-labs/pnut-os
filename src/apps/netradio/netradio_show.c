@@ -12,9 +12,10 @@
  * favourites), the header's views over them all; the search's Form;
  * Playing, a Detail (the nearest template: the note's To draw) of what
  * the app last asked Audio to play, how it goes as the audio topic says,
- * its bitrate as decoded and the time played; the sheet that says the
- * favourites are full.  Every station's word goes through netradio_name.c,
- * so that the system UI draws it.
+ * the media volume (a level the owner steps in place), its bitrate as
+ * decoded and the time played; the sheet that says the favourites are
+ * full.  Every station's word goes through netradio_name.c, so that the
+ * system UI draws it.
  */
 
 /****************************************************************************
@@ -375,7 +376,29 @@ static void show_form(FAR struct netradio_app_s *d,
   strlcpy(r->value.text, d->words, sizeof(r->value.text));
 }
 
-/* Playing: the station asked for, how its stream goes */
+/* The media volume, a level the owner steps in place, as Audio tells it
+ * on its topic (none shown before it does)
+ */
+
+static void show_volume(FAR struct netradio_app_s *d,
+                        FAR pnut_ui_detail_t *dt)
+{
+  FAR pnut_ui_item_t *it;
+
+  if (!d->info_known)
+    {
+      return;
+    }
+
+  it = &dt->items[dt->items_count++];
+  it->id = NETRADIO_ITEM_VOLUME;
+  strlcpy(it->label, _("Volume"), sizeof(it->label));
+  it->which_value = PNUT_UI_ITEM_LEVEL_TAG;
+  it->value.level.value = d->volume;
+  it->value.level.max   = NETRADIO_VOLUME_MAX;
+}
+
+/* Playing: the station asked for, how its stream goes, the volume */
 
 static void show_playing(FAR struct netradio_app_s *d,
                          FAR pnut_ui_show_request_t *in)
@@ -391,12 +414,12 @@ static void show_playing(FAR struct netradio_app_s *d,
   uint32_t http;
   uint16_t why;
   int state;
+  int i;
 
   d->shown = 0;
   state = netradio_app_state(d, &why, &http);
   netradio_name_title(st, _("Station"), in->title, sizeof(in->title));
   in->which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
-  in->focus = NETRADIO_ITEM_STATE;
 
   it = show_item(dt, _("Now"), show_state(state));
   it->id = NETRADIO_ITEM_STATE;
@@ -410,19 +433,23 @@ static void show_playing(FAR struct netradio_app_s *d,
         }
     }
 
+  show_volume(d, dt);
+
   if (state == NETRADIO_PLAY_PLAYING || state == NETRADIO_PLAY_BUFFERING)
     {
       if (d->info.stream_kbps > 0)
         {
           show_kbps(d->info.stream_kbps, text, sizeof(text));
-          show_item(dt, _("Bitrate"), text);
+          it = show_item(dt, _("Bitrate"), text);
+          it->id = NETRADIO_ITEM_BITRATE;
         }
 
       played = d->now(d->now_arg) - d->last.asked;
       if (d->last.asked > 0 && played >= 0)
         {
           show_minutes(played, text, sizeof(text));
-          show_item(dt, _("Played"), text);
+          it = show_item(dt, _("Played"), text);
+          it->id = NETRADIO_ITEM_PLAYED;
         }
     }
 
@@ -437,10 +464,18 @@ static void show_playing(FAR struct netradio_app_s *d,
       show_item(dt, _("Wi-Fi"), _("Connect to Wi-Fi to play radio"));
     }
 
-  /* No volume: apps may not set Audio's (Settings lets them read public
-   * settings, never write them), and Settings has no page for it yet;
-   * nothing points the owner where there is nothing
+  /* The focus on the item the owner last used, if it is shown, else on
+   * the state
    */
+
+  in->focus = NETRADIO_ITEM_STATE;
+  for (i = 0; d->item != 0 && i < dt->items_count; i++)
+    {
+      if (dt->items[i].id == d->item)
+        {
+          in->focus = d->item;
+        }
+    }
 
   strlcpy(in->middle, active ? _("Stop") : _("Play"), sizeof(in->middle));
   in->middle_off = !active && (!d->wifi || st->url[0] == '\0');

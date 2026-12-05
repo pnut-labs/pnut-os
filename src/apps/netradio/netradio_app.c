@@ -10,7 +10,8 @@
  * org.pnut.netradio: Audio's remote.  The stream plays in Audio, the media
  * program (the owner's choice, 2026-12-04), so that it goes on whatever
  * app is open: the app asks Audio to PlayStream a station's URL or to Stop
- * it, and follows the audio topic for how it goes.  Leaving the app, or
+ * it, and to SetMediaVolume as the owner steps Playing's level, and
+ * follows the audio topic for how it goes.  Leaving the app, or
  * the system UI stopping it, never stops the stream; started again, the
  * app reads the topic and the station it last asked for, kept in its data
  * folder, and shows what plays.
@@ -153,9 +154,103 @@ static void app_leave(FAR struct netradio_app_s *d)
     }
 }
 
+/* An item's Update refused: the next change is sent as a Show */
+
+static void app_updated(FAR struct pnut_ui_client_s *client, int status,
+                        FAR const pnut_ui_reply_t *out,
+                        FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      memset(&d->sent, 0, sizeof(d->sent));
+    }
+
+  app_done(client, status, out, err, arg);
+}
+
+/* Playing again, nothing changed but values of its items with an id:
+ * those items replaced in place (Update), so that the owner's focus
+ * stays where it is (a Show would move it, the volume's level with it).
+ * False when anything else changed: a Show is due.
+ */
+
+static bool app_send_items(FAR struct netradio_app_s *d)
+{
+  FAR pnut_ui_detail_t *now = &d->show.content.detail;
+  FAR pnut_ui_detail_t *was = &d->sent.content.detail;
+  FAR pnut_ui_update_request_t *up = &d->update;
+  uint32_t changed = 0;
+  int i;
+
+  if (d->show.screen != NETRADIO_SCR_PLAYING ||
+      d->sent.screen != NETRADIO_SCR_PLAYING ||
+      d->show.which_content != PNUT_UI_SHOW_REQUEST_DETAIL_TAG ||
+      d->sent.which_content != PNUT_UI_SHOW_REQUEST_DETAIL_TAG ||
+      now->items_count != was->items_count)
+    {
+      return false;
+    }
+
+  for (i = 0; i < now->items_count; i++)
+    {
+      if (memcmp(&now->items[i].value, &was->items[i].value,
+                 sizeof(now->items[i].value)) != 0)
+        {
+          if (now->items[i].id == 0)
+            {
+              return false;
+            }
+
+          changed |= 1u << i;
+        }
+    }
+
+  /* The rest as sent: the Show sent, with these values and this focus
+   * (an Update leaves the focus where the owner put it), is this one
+   */
+
+  for (i = 0; i < now->items_count; i++)
+    {
+      if ((changed & (1u << i)) != 0)
+        {
+          was->items[i].value = now->items[i].value;
+        }
+    }
+
+  d->sent.focus = d->show.focus;
+  if (memcmp(&d->show, &d->sent, sizeof(d->show)) != 0)
+    {
+      return false;
+    }
+
+  for (i = 0; i < now->items_count; i++)
+    {
+      if ((changed & (1u << i)) == 0)
+        {
+          continue;
+        }
+
+      memset(up, 0, sizeof(*up));
+      up->screen = NETRADIO_SCR_PLAYING;
+      up->which_change = PNUT_UI_UPDATE_REQUEST_ITEM_TAG;
+      up->change.item = now->items[i];
+      if (pnut_ui_update(&d->ui, up, APP_TIMEOUT, app_updated, d) < 0)
+        {
+          pnut_log(&d->module, PNUT_LOG_WARNING, "item not updated");
+          memset(&d->sent, 0, sizeof(d->sent));
+          break;
+        }
+    }
+
+  return true;
+}
+
 /* d->show sent; unless forced (an answer to Shown), not when it is the
  * same as the last one sent, so that the topics' messages that change
- * nothing shown draw nothing
+ * nothing shown draw nothing, and Playing's items alone when only their
+ * values changed
  */
 
 static void app_send(FAR struct netradio_app_s *d, bool force)
@@ -163,6 +258,11 @@ static void app_send(FAR struct netradio_app_s *d, bool force)
   int ret;
 
   if (!force && memcmp(&d->show, &d->sent, sizeof(d->show)) == 0)
+    {
+      return;
+    }
+
+  if (!force && app_send_items(d))
     {
       return;
     }
@@ -627,6 +727,122 @@ static void app_toggle(FAR struct netradio_app_s *d)
 }
 
 /****************************************************************************
+ * The volume
+ ****************************************************************************/
+
+/* The volume Playing shows, if it changed: its item updated */
+
+static void app_volume_show(FAR struct netradio_app_s *d, uint32_t volume)
+{
+  if (volume > NETRADIO_VOLUME_MAX)
+    {
+      volume = NETRADIO_VOLUME_MAX;
+    }
+
+  if (volume != d->volume)
+    {
+      d->volume = volume;
+      app_changed(d);
+    }
+}
+
+static void app_volume_send(FAR struct netradio_app_s *d);
+
+/* SetMediaVolume answered: a step made meanwhile asked for now; else the
+ * volume in effect shown, as Audio answered (refused: as its topic says)
+ */
+
+static void app_volume_set(FAR struct pnut_audio_client_s *client,
+                           int status,
+                           FAR const pnut_audio_volume_reply_t *out,
+                           FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct netradio_app_s *d = arg;
+
+  d->volume_busy = false;
+  if (d->volume != d->volume_asked)
+    {
+      app_volume_send(d);
+      return;
+    }
+
+  if (status == PNUT_STATUS_OK && out != NULL)
+    {
+      app_volume_show(d, out->volume);
+      return;
+    }
+
+  pnut_log(&d->module, PNUT_LOG_WARNING, "volume refused: %d", status);
+  if (d->info_known)
+    {
+      app_volume_show(d, d->info.volume_media);
+    }
+}
+
+/* The volume Playing shows asked of Audio, without waiting (its answer
+ * comes to the loop); one request at a time
+ */
+
+static void app_volume_send(FAR struct netradio_app_s *d)
+{
+  pnut_audio_volume_request_t in;
+  int ret;
+
+  if (d->volume_busy)
+    {
+      return;                     /* Asked for once Audio answers */
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.volume = d->volume;
+  ret = pnut_audio_set_media_volume(&d->audio, &in, APP_TIMEOUT,
+                                    app_volume_set, d);
+  if (ret < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "volume not asked: %d", ret);
+      if (d->info_known)
+        {
+          app_volume_show(d, d->info.volume_media);
+        }
+
+      return;
+    }
+
+  pnut_log(&d->module, PNUT_LOG_DEBUG, "volume %u asked",
+           (unsigned int)in.volume);
+  d->volume_busy  = true;
+  d->volume_asked = d->volume;
+}
+
+/* The owner stepped the volume: the system UI drew it, so it is kept as
+ * Playing shows it (and as the Show sent has it, so that it is not sent
+ * back), then asked of Audio
+ */
+
+static void app_volume_stepped(FAR struct netradio_app_s *d,
+                               uint32_t volume)
+{
+  FAR pnut_ui_detail_t *was = &d->sent.content.detail;
+  int i;
+
+  d->volume = volume < NETRADIO_VOLUME_MAX ? volume : NETRADIO_VOLUME_MAX;
+  if (d->sent.screen == NETRADIO_SCR_PLAYING &&
+      d->sent.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG)
+    {
+      for (i = 0; i < was->items_count; i++)
+        {
+          if (was->items[i].id == NETRADIO_ITEM_VOLUME &&
+              was->items[i].which_value == PNUT_UI_ITEM_LEVEL_TAG)
+            {
+              was->items[i].value.level.value = d->volume;
+            }
+        }
+    }
+
+  app_volume_send(d);
+}
+
+/****************************************************************************
  * Favourites
  ****************************************************************************/
 
@@ -1066,10 +1282,27 @@ static void app_playing_input(FAR struct netradio_app_s *d,
 {
   switch (in->action)
     {
+      /* Enter, or the middle softkey, on any of its items (the volume's
+       * too): the screen's action, Stop or Play
+       */
+
       case PNUT_UI_INPUT_ACTION_ROW_OPENED:
-        if (in->row == NETRADIO_ITEM_STATE)
+        if (in->row != 0)
           {
+            d->item = in->row;
             app_toggle(d);
+          }
+
+        break;
+
+      /* A step of the volume, drawn already: not shown again */
+
+      case PNUT_UI_INPUT_ACTION_VALUE_CHANGED:
+        if (in->row == NETRADIO_ITEM_VOLUME &&
+            in->which_value == PNUT_UI_INPUT_NUMBER_TAG)
+          {
+            d->item = in->row;
+            app_volume_stepped(d, in->value.number);
           }
 
         break;
@@ -1308,17 +1541,21 @@ static void app_audio_state(FAR struct pnut_audio_client_s *client,
 {
 }
 
-/* The audio topic: how the stream goes.  Each message is kept, but
- * Playing and the lists' marks show only the stream, its state, reason,
- * HTTP status and bitrate (and whether the handle asked for was heard
- * of): a message that changes none of them, as Audio's once a second
- * about the stream's buffer, builds nothing again (#193)
+/* The audio topic: how the stream goes, and the media volume.  Each
+ * message is kept, but Playing and the lists' marks show only the
+ * stream, its state, reason, HTTP status and bitrate (and whether the
+ * handle asked for was heard of), and the volume: a message that changes
+ * none of them, as Audio's once a second about the stream's buffer,
+ * builds nothing again (#193).  The volume is taken unless the owner's
+ * step is on its way to Audio, whose answer then says it.
  */
 
 static void app_info(FAR struct pnut_audio_info_reader_s *reader,
                      FAR const pnut_audio_info_t *msg, FAR void *arg)
 {
   FAR struct netradio_app_s *d = arg;
+  uint32_t volume = msg->volume_media < NETRADIO_VOLUME_MAX ?
+                    msg->volume_media : NETRADIO_VOLUME_MAX;
   bool heard = d->heard;
   bool same;
 
@@ -1328,6 +1565,12 @@ static void app_info(FAR struct pnut_audio_info_reader_s *reader,
          msg->stream_reason == d->info.stream_reason &&
          msg->stream_http == d->info.stream_http &&
          msg->stream_kbps == d->info.stream_kbps;
+
+  if (!d->volume_busy && volume != d->volume)
+    {
+      d->volume = volume;
+      same = false;
+    }
 
   d->info = *msg;
   d->info_known = true;
@@ -1465,6 +1708,13 @@ void netradio_app_go(FAR struct netradio_app_s *d, uint8_t screen)
   if (screen == NETRADIO_SCR_SEARCH && d->words[0] == '\0')
     {
       screen = NETRADIO_SCR_FORM;
+    }
+
+  /* Playing from another screen: its focus on the state */
+
+  if (screen == NETRADIO_SCR_PLAYING && d->screen != NETRADIO_SCR_PLAYING)
+    {
+      d->item = 0;
     }
 
   d->screen = screen;

@@ -41,8 +41,9 @@
  ****************************************************************************/
 
 #define FAKE_SHOWS    48
-#define FAKE_UPDATES  16
+#define FAKE_UPDATES  48
 #define FAKE_STREAMS  8
+#define FAKE_VOLUMES  8
 #define CLOSED        "127.0.0.1:1"   /* Nothing listens: refused at once */
 
 /****************************************************************************
@@ -68,9 +69,11 @@ static FAR struct netradio_app_s *g_app;
 static int64_t g_now;
 
 /* The fake system UI: what it says in Welcome, what the app sent (every
- * Show, and the last one it took), the Shows it refused: a List it would
- * not take (the system UI's own rule, applist.c), or the next ones the
- * test asks it to refuse
+ * Show, and the screen as drawn: the last Show it took, with the items
+ * Updates replaced since), the Shows it refused: a List it would not take
+ * (the system UI's own rule, applist.c), or the next ones the test asks it
+ * to refuse; an item's Update it refuses as the system UI does (no item
+ * of that id on the screen drawn)
  */
 
 static struct pnut_ui_server_s g_ui;
@@ -81,7 +84,7 @@ static int g_reason;
 static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_shows[FAKE_SHOWS];
 static int g_nshows;
-static pnut_ui_show_request_t g_show;     /* The last Show taken */
+static pnut_ui_show_request_t g_show;     /* The screen as drawn */
 static int g_refused;
 static int g_refuse_shows;
 static pnut_ui_update_request_t g_updates[FAKE_UPDATES];
@@ -108,6 +111,19 @@ static bool g_has_info0;
 static int g_refuse;                      /* PlayStream's status */
 static bool g_no_audio;                   /* No Audio served at all */
 static int g_link;                        /* The network topic's link */
+
+/* Its media volume, on its topic; the volumes SetMediaVolume asked for;
+ * its answer held until the test gives it, or refused with a status
+ */
+
+static uint32_t g_volume;
+static uint32_t g_volumes[FAKE_VOLUMES];
+static int g_nvolumes;
+static bool g_volume_hold;
+static bool g_volume_held;
+static struct pnut_request_s g_volume_req;
+static int g_volume_refuse;
+static pnut_audio_info_t g_info_now;      /* Its topic's last message */
 
 /* The directory's answers */
 
@@ -203,9 +219,34 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
                       FAR const pnut_ui_update_request_t *in,
                       FAR void *arg)
 {
+  FAR pnut_ui_detail_t *dt = &g_show.content.detail;
+  int i;
+
   assert_true(g_nupdates < FAKE_UPDATES);
   g_updates[g_nupdates++] = *in;
-  ui_ok(req, pnut_ui_update_reply);
+  if (in->which_change != PNUT_UI_UPDATE_REQUEST_ITEM_TAG)
+    {
+      ui_ok(req, pnut_ui_update_reply);
+      return;
+    }
+
+  /* A Detail's item: the one of that id on the screen drawn replaced */
+
+  for (i = 0; g_show.screen == in->screen &&
+              g_show.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+              in->change.item.id != 0 && i < dt->items_count; i++)
+    {
+      if (dt->items[i].id == in->change.item.id)
+        {
+          dt->items[i] = in->change.item;
+          ui_ok(req, pnut_ui_update_reply);
+          return;
+        }
+    }
+
+  g_refused++;
+  pnut_ui_fail(server, req, PNUT_STATUS_INVALID,
+               PNUT_UI_ERROR_CODE_MALFORMED, "no such item");
 }
 
 static void ui_rows(FAR struct pnut_ui_server_s *server,
@@ -249,16 +290,58 @@ static const struct pnut_ui_handlers_s g_ui_handlers =
 static void audio_publish(uint32_t stream, int state, int reason,
                           uint32_t http, uint32_t kbps)
 {
-  pnut_audio_info_t msg;
+  FAR pnut_audio_info_t *msg = &g_info_now;
 
-  memset(&msg, 0, sizeof(msg));
-  msg.uses          = stream != 0 && state != 4 ? 1 : 0;
-  msg.stream        = stream;
-  msg.stream_state  = state;
-  msg.stream_reason = reason;
-  msg.stream_http   = http;
-  msg.stream_kbps   = kbps;
-  assert_int_equal(pnut_audio_info_publish(g_info_pub, &msg), 0);
+  memset(msg, 0, sizeof(*msg));
+  msg->uses          = stream != 0 && state != 4 ? 1 : 0;
+  msg->stream        = stream;
+  msg->stream_state  = state;
+  msg->stream_reason = reason;
+  msg->stream_http   = http;
+  msg->stream_kbps   = kbps;
+  msg->volume_media  = g_volume;
+  assert_int_equal(pnut_audio_info_publish(g_info_pub, msg), 0);
+}
+
+/* SetMediaVolume answered, as Audio does: the volume set, told on the
+ * topic, then answered; or refused
+ */
+
+static void audio_volume_answer(FAR const struct pnut_request_s *req,
+                                uint32_t volume)
+{
+  pnut_audio_volume_reply_t out;
+
+  if (g_volume_refuse != PNUT_STATUS_OK)
+    {
+      pnut_audio_fail(&g_audio, req, g_volume_refuse, 0, "unavailable");
+      return;
+    }
+
+  g_volume = volume < 10 ? volume : 10;
+  g_info_now.volume_media = g_volume;
+  assert_int_equal(pnut_audio_info_publish(g_info_pub, &g_info_now), 0);
+  memset(&out, 0, sizeof(out));
+  out.volume = g_volume;
+  pnut_audio_set_media_volume_reply(&g_audio, req, PNUT_STATUS_OK, &out);
+}
+
+static void audio_set_volume(FAR struct pnut_audio_server_s *server,
+                             FAR const struct pnut_request_s *req,
+                             FAR const pnut_audio_volume_request_t *in,
+                             FAR void *arg)
+{
+  assert_true(g_nvolumes < FAKE_VOLUMES);
+  g_volumes[g_nvolumes++] = in->volume;
+  if (g_volume_hold)
+    {
+      assert_false(g_volume_held);    /* One at a time */
+      g_volume_req  = *req;
+      g_volume_held = true;
+      return;
+    }
+
+  audio_volume_answer(req, in->volume);
 }
 
 static void audio_play_stream(FAR struct pnut_audio_server_s *server,
@@ -300,8 +383,9 @@ static void audio_stop(FAR struct pnut_audio_server_s *server,
 
 static const struct pnut_audio_handlers_s g_audio_handlers =
 {
-  .stop        = audio_stop,
-  .play_stream = audio_play_stream,
+  .stop             = audio_stop,
+  .play_stream      = audio_play_stream,
+  .set_media_volume = audio_set_volume,
 };
 
 static void publish_link(int link)
@@ -350,6 +434,22 @@ static void text(FAR const char *t)
   ev.kind.text.screen = NETRADIO_SCR_FORM;
   ev.kind.text.row = NETRADIO_ROW_WORDS;
   strlcpy(ev.kind.text.text, t, sizeof(ev.kind.text.text));
+  push(&ev);
+}
+
+/* A step of Playing's volume, as the system UI sends it */
+
+static void volume_to(uint32_t v)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = NETRADIO_SCR_PLAYING;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  ev.kind.input.row = NETRADIO_ITEM_VOLUME;
+  ev.kind.input.which_value = PNUT_UI_INPUT_NUMBER_TAG;
+  ev.kind.input.value.number = v;
   push(&ev);
 }
 
@@ -546,6 +646,11 @@ static int setup(void **state)
   g_link = PNUT_NETWORK_INFO_LINK_WIFI;
   g_server = NULL;
   memset(&g_show, 0, sizeof(g_show));
+  g_volume = 6;
+  g_nvolumes = 0;
+  g_volume_hold = g_volume_held = false;
+  g_volume_refuse = PNUT_STATUS_OK;
+  memset(&g_info_now, 0, sizeof(g_info_now));
   return 0;
 }
 
@@ -602,8 +707,8 @@ static int shows_of(uint32_t screen)
 
 /* A Detail's item by its label, or NULL */
 
-static FAR const char *item(FAR const pnut_ui_show_request_t *in,
-                            FAR const char *label)
+static FAR const pnut_ui_item_t *item_of(FAR const pnut_ui_show_request_t
+                                         *in, FAR const char *label)
 {
   int i;
 
@@ -612,11 +717,71 @@ static FAR const char *item(FAR const pnut_ui_show_request_t *in,
     {
       if (strcmp(in->content.detail.items[i].label, label) == 0)
         {
-          return in->content.detail.items[i].value.text;
+          return &in->content.detail.items[i];
         }
     }
 
   return NULL;
+}
+
+/* A text item's text, by its label, or NULL */
+
+static FAR const char *item(FAR const pnut_ui_show_request_t *in,
+                            FAR const char *label)
+{
+  FAR const pnut_ui_item_t *it = item_of(in, label);
+
+  if (it == NULL)
+    {
+      return NULL;
+    }
+
+  assert_int_equal(it->which_value, PNUT_UI_ITEM_TEXT_TAG);
+  return it->value.text;
+}
+
+/* The Volume item's level (of 10, its id Playing's), or -1 for none */
+
+static int volume_of(FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_item_t *it = item_of(in, "Volume");
+
+  if (it == NULL)
+    {
+      return -1;
+    }
+
+  assert_int_equal(it->id, NETRADIO_ITEM_VOLUME);
+  assert_int_equal(it->which_value, PNUT_UI_ITEM_LEVEL_TAG);
+  assert_int_equal(it->value.level.max, 10);
+  return it->value.level.value;
+}
+
+/* How many item Updates of Playing were sent from index from, and the
+ * last one's item of that id (NULL: none)
+ */
+
+static int item_updates(int from, uint32_t id,
+                        FAR const pnut_ui_item_t **last)
+{
+  int n = 0;
+  int i;
+
+  *last = NULL;
+  for (i = from; i < g_nupdates; i++)
+    {
+      if (g_updates[i].which_change == PNUT_UI_UPDATE_REQUEST_ITEM_TAG)
+        {
+          assert_int_equal(g_updates[i].screen, NETRADIO_SCR_PLAYING);
+          n++;
+          if (g_updates[i].change.item.id == id)
+            {
+              *last = &g_updates[i].change.item;
+            }
+        }
+    }
+
+  return n;
 }
 
 static bool has_option(FAR const pnut_ui_show_request_t *in, uint32_t id)
@@ -779,49 +944,47 @@ static void test_app_popular(void **state)
  * Description:
  *   A row opened: Audio asked to PlayStream its URL as media, Playing
  *   shown at once (Connecting...), then as the audio topic says: Playing,
- *   the bitrate as decoded, the time played by the minute, Buffering...;
- *   the list's row marked playing.  Enter stops it (Stop with Audio's
- *   handle): Stopped; Enter again plays it again.  The station asked for
- *   is kept in its file.  Leaving the app never stops the stream.
+ *   the volume, the bitrate as decoded, the time played by the minute,
+ *   Buffering... (the state and the time played changed by their items'
+ *   Updates, no Show); the list's row marked playing.  Enter stops it
+ *   (Stop with Audio's handle): Stopped; Enter again plays it again.  The
+ *   station asked for is kept in its file.  Leaving the app never stops
+ *   the stream.
  ****************************************************************************/
 
-static FAR const pnut_ui_show_request_t *g_seen[8];
+static pnut_ui_show_request_t g_seen[8];   /* Playing as drawn */
+static int g_seen_shows[8];                /* Shows of Playing by then */
+
+static void see(int i)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  g_seen[i] = g_show;
+  g_seen_shows[i] = shows_of(NETRADIO_SCR_PLAYING);
+}
 
 static void see_connecting(void)
 {
-  g_seen[0] = last_of(NETRADIO_SCR_PLAYING);
+  see(0);
 }
 
 static void see_playing(void)
 {
-  static pnut_ui_show_request_t copy;
-
-  copy = *last_of(NETRADIO_SCR_PLAYING);
-  g_seen[1] = &copy;
+  see(1);
 }
 
 static void see_later(void)
 {
-  static pnut_ui_show_request_t copy;
-
-  copy = *last_of(NETRADIO_SCR_PLAYING);
-  g_seen[2] = &copy;
+  see(2);
 }
 
 static void see_buffering(void)
 {
-  static pnut_ui_show_request_t copy;
-
-  copy = *last_of(NETRADIO_SCR_PLAYING);
-  g_seen[3] = &copy;
+  see(3);
 }
 
 static void see_stopped(void)
 {
-  static pnut_ui_show_request_t copy;
-
-  copy = *last_of(NETRADIO_SCR_PLAYING);
-  g_seen[4] = &copy;
+  see(4);
 }
 
 static void topic_ended(void)
@@ -861,8 +1024,10 @@ static void test_app_play(void **state)
     { 4600, NULL },
   };
 
+  FAR const pnut_ui_update_request_t *up = NULL;
   FAR const pnut_ui_show_request_t *in;
   struct netradio_last_s last;
+  int nrows = 0;
   int i;
 
   directory(2);
@@ -876,8 +1041,7 @@ static void test_app_play(void **state)
   assert_string_equal(g_streams[0].url, "http://kiwi.example:8000/jazz");
   assert_int_equal(g_streams[0].use, PNUT_AUDIO_USE_AUDIO_USE_MEDIA);
 
-  in = g_seen[0];
-  assert_non_null(in);
+  in = &g_seen[0];
   assert_string_equal(in->title, "Kiwi Jazz Lounge");
   assert_int_equal(in->focus, NETRADIO_ITEM_STATE);
   assert_int_equal(in->content.detail.items[0].id, NETRADIO_ITEM_STATE);
@@ -886,19 +1050,33 @@ static void test_app_play(void **state)
   assert_true(has_option(in, NETRADIO_OPT_ADD));
   assert_true(has_option(in, NETRADIO_OPT_STOP));
   assert_string_equal(item(in, "Tags"), "jazz, lounge, smooth");
-  assert_null(item(in, "Volume"));       /* No way to set it here yet */
+  assert_int_equal(volume_of(in), -1);   /* Audio's topic not heard yet */
 
-  in = g_seen[1];
+  /* Playing: the volume under Now, as the topic says, then the bitrate
+   * and the time played, items of their own
+   */
+
+  in = &g_seen[1];
   assert_string_equal(item(in, "Now"), "Playing");
+  assert_int_equal(volume_of(in), 6);
+  assert_string_equal(in->content.detail.items[1].label, "Volume");
   assert_string_equal(item(in, "Bitrate"), "128 kbps");
+  assert_int_equal(item_of(in, "Bitrate")->id, NETRADIO_ITEM_BITRATE);
   assert_string_equal(item(in, "Played"), "0 min");
+  assert_int_equal(item_of(in, "Played")->id, NETRADIO_ITEM_PLAYED);
 
-  in = g_seen[3];
+  /* Buffering..., Playing again two minutes on: no Show, their items
+   * updated
+   */
+
+  in = &g_seen[3];
   assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
+  assert_string_equal(item(in, "Played"), "2 min");
 
-  in = g_seen[2];
+  in = &g_seen[2];
   assert_string_equal(item(in, "Now"), "Playing");
   assert_string_equal(item(in, "Played"), "2 min");
+  assert_int_equal(g_seen_shows[2], g_seen_shows[1]);
 
   /* Back on the list, its first row marked playing */
 
@@ -910,16 +1088,24 @@ static void test_app_play(void **state)
   assert_int_equal(in->focus, 1);
 
   /* The stream ended while the list was on top: its row replaced, the
-   * mark off
+   * mark off (the one row's Update)
    */
 
-  assert_int_equal(g_nupdates, 1);
-  assert_int_equal(g_updates[0].screen, NETRADIO_SCR_POPULAR);
-  assert_int_equal(g_updates[0].which_change,
-                   PNUT_UI_UPDATE_REQUEST_ROW_TAG);
-  assert_int_equal(g_updates[0].change.row.id, 1);
-  assert_int_equal(g_updates[0].change.row.which_value, 0);
-  assert_string_equal(g_updates[0].change.row.detail,
+  for (i = 0; i < g_nupdates; i++)
+    {
+      if (g_updates[i].which_change != PNUT_UI_UPDATE_REQUEST_ITEM_TAG)
+        {
+          up = &g_updates[i];
+          nrows++;
+        }
+    }
+
+  assert_int_equal(nrows, 1);
+  assert_int_equal(up->screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(up->which_change, PNUT_UI_UPDATE_REQUEST_ROW_TAG);
+  assert_int_equal(up->change.row.id, 1);
+  assert_int_equal(up->change.row.which_value, 0);
+  assert_string_equal(up->change.row.detail,
                       "jazz, lounge, smooth \xc2\xb7 128 kbps");
 
   /* Enter stopped it, by Audio's handle (the second stream's); Enter
@@ -928,7 +1114,7 @@ static void test_app_play(void **state)
 
   assert_int_equal(g_nstops, 1);
   assert_int_equal(g_stops[0], 8);
-  in = g_seen[4];
+  in = &g_seen[4];
   assert_string_equal(item(in, "Now"), "Stopped");
   assert_string_equal(in->middle, "Play");
   assert_false(has_option(in, NETRADIO_OPT_STOP));
@@ -956,11 +1142,12 @@ static void test_app_play(void **state)
  *   A message of the audio topic that changes nothing Playing shows (here
  *   its uses; on the device, the stream's buffer, told once a second) is
  *   kept, but Playing is not built again: the clock two minutes on, no
- *   Show says so.  One whose state changed shows it, the minutes with it
- *   (#193).
+ *   Show nor Update says so.  One whose state changed shows it, the
+ *   minutes with it (#193), by the two items' Updates.
  ****************************************************************************/
 
 static int g_quiet;
+static int g_quiet_updates;
 
 static void topic_uses(void)
 {
@@ -971,6 +1158,7 @@ static void topic_uses(void)
   msg.stream       = g_given;
   msg.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
   msg.stream_kbps  = 128;
+  msg.volume_media = g_volume;
   assert_int_equal(pnut_audio_info_publish(g_info_pub, &msg), 0);
 }
 
@@ -981,12 +1169,14 @@ static void count_quiet(void)
   assert_string_equal(item(in, "Now"), "Playing");
   assert_string_equal(item(in, "Played"), "0 min");
   g_quiet = shows_of(NETRADIO_SCR_PLAYING);
+  g_quiet_updates = g_nupdates;
 }
 
 static void see_quiet(void)
 {
   assert_int_equal(g_app->info.uses, 3);
   assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_quiet);
+  assert_int_equal(g_nupdates, g_quiet_updates);
 }
 
 static void test_app_quiet(void **state)
@@ -1003,17 +1193,22 @@ static void test_app_quiet(void **state)
     { 2400, NULL },
   };
 
-  FAR const pnut_ui_show_request_t *in;
+  FAR const pnut_ui_item_t *it;
 
   directory(2);
   answer_five(1);
   fake_server_go(g_server);
   run(steps, sizeof(steps) / sizeof(steps[0]));
 
-  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_quiet + 1);
-  in = last_of(NETRADIO_SCR_PLAYING);
-  assert_string_equal(item(in, "Now"), "Buffering\xe2\x80\xa6");
-  assert_string_equal(item(in, "Played"), "2 min");
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_quiet);
+  assert_int_equal(item_updates(g_quiet_updates, NETRADIO_ITEM_STATE, &it),
+                   2);
+  assert_string_equal(it->value.text, "Buffering\xe2\x80\xa6");
+  item_updates(g_quiet_updates, NETRADIO_ITEM_PLAYED, &it);
+  assert_non_null(it);
+  assert_string_equal(it->value.text, "2 min");
+  assert_string_equal(item(&g_show, "Now"), "Buffering\xe2\x80\xa6");
+  assert_string_equal(item(&g_show, "Played"), "2 min");
 }
 
 /****************************************************************************
@@ -2091,7 +2286,8 @@ static void test_app_far_row(void **state)
  *
  * Description:
  *   A Show the system UI refused is not taken for shown: the same screen,
- *   built again, is sent again.
+ *   built again, is sent again.  (Audio's topic is known from the start,
+ *   so that Playing's volume is there in each.)
  ****************************************************************************/
 
 static void refuse_next(void)
@@ -2112,11 +2308,15 @@ static void test_app_show_again(void **state)
   directory(2);
   answer_five(1);
   fake_server_go(g_server);
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.volume_media = 6;
   run(steps, sizeof(steps) / sizeof(steps[0]));
 
   assert_int_equal(g_refused, 1);
   g_refused = 0;
   assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), 2);
+  assert_int_equal(volume_of(&g_show), 6);
   assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
   assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
 }
@@ -2176,6 +2376,253 @@ static void test_app_place(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_volume
+ *
+ * Description:
+ *   Playing's Volume, a level of 10 under Now, as the audio topic says.
+ *   A step (VALUE_CHANGED, as the system UI sends it once drawn) asks
+ *   Audio to SetMediaVolume, and nothing goes back to the system UI: no
+ *   Update, no Show.  The volume set elsewhere (the topic): its item
+ *   updated, no Show.  Now and Played changed: their items updated, no
+ *   Show, so that the focus stays where the owner put it.  Enter on the
+ *   Volume (the middle softkey there) stops the stream and plays it
+ *   again, Playing shown again focused on it.
+ ****************************************************************************/
+
+static int g_mark_shows;
+static int g_mark_updates;
+
+static void mark(void)
+{
+  g_mark_shows   = shows_of(NETRADIO_SCR_PLAYING);
+  g_mark_updates = g_nupdates;
+}
+
+static void see_unsent(void)
+{
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_mark_shows);
+  assert_int_equal(g_nupdates, g_mark_updates);
+}
+
+static void see_volume(void)
+{
+  assert_int_equal(volume_of(&g_show), 4);
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_STATE);
+  mark();
+}
+
+static void step_up(void)
+{
+  volume_to(5);
+}
+
+static void see_stepped(void)
+{
+  assert_int_equal(g_nvolumes, 1);
+  assert_int_equal(g_volumes[0], 5);
+  assert_int_equal(g_volume, 5);
+  assert_int_equal(g_app->volume, 5);
+  see_unsent();
+}
+
+static void set_elsewhere(void)
+{
+  g_volume = 2;
+  topic_playing();
+}
+
+static void see_elsewhere(void)
+{
+  FAR const pnut_ui_item_t *it;
+
+  assert_int_equal(item_updates(g_mark_updates, NETRADIO_ITEM_VOLUME, &it),
+                   1);
+  assert_non_null(it);
+  assert_int_equal(it->which_value, PNUT_UI_ITEM_LEVEL_TAG);
+  assert_int_equal(it->value.level.value, 2);
+  assert_int_equal(it->value.level.max, 10);
+  assert_int_equal(volume_of(&g_show), 2);
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_mark_shows);
+  mark();
+}
+
+static void see_items(void)
+{
+  FAR const pnut_ui_item_t *it;
+
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_mark_shows);
+  assert_int_equal(item_updates(g_mark_updates, NETRADIO_ITEM_STATE, &it),
+                   2);
+  assert_non_null(it);
+  assert_string_equal(it->value.text, "Buffering\xe2\x80\xa6");
+  item_updates(g_mark_updates, NETRADIO_ITEM_PLAYED, &it);
+  assert_non_null(it);
+  assert_string_equal(it->value.text, "2 min");
+  assert_int_equal(volume_of(&g_show), 2);
+  mark();
+}
+
+static void enter_volume(void)
+{
+  input(NETRADIO_SCR_PLAYING, PNUT_UI_INPUT_ACTION_ROW_OPENED,
+        NETRADIO_ITEM_VOLUME, 0);
+}
+
+static void see_stopped_on_volume(void)
+{
+  assert_int_equal(g_nstops, 1);
+  assert_true(shows_of(NETRADIO_SCR_PLAYING) > g_mark_shows);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+  assert_string_equal(g_show.middle, "Play");
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_VOLUME);
+  assert_int_equal(volume_of(&g_show), 2);
+}
+
+static void test_app_volume(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, topic_playing },
+    { 1600, see_volume },
+    { 1700, step_up },
+    { 1900, see_stepped },
+    { 2000, set_elsewhere },
+    { 2200, see_elsewhere },
+    { 2300, minutes_later },
+    { 2400, topic_buffering },
+    { 2600, see_items },
+    { 2700, enter_volume },
+    { 2900, see_stopped_on_volume },
+    { 3000, enter_volume },
+    { 3300, NULL },
+  };
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_volume = 4;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* Enter on it again: played again, Playing still focused on it */
+
+  assert_int_equal(g_nstreams, 2);
+  assert_int_equal(g_nvolumes, 1);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+  assert_int_equal(g_show.focus, NETRADIO_ITEM_VOLUME);
+}
+
+/****************************************************************************
+ * Name: test_app_volume_steps
+ *
+ * Description:
+ *   Steps faster than Audio answers: one SetMediaVolume at a time, the
+ *   last step asked for once the one before is answered (5, then 7: the
+ *   6 between never asked).  Audio's topic and answer for the older step,
+ *   come while the newer one is on its way, do not set the level back:
+ *   nothing goes to the system UI.  Refused (Settings out of reach): the
+ *   level set back to the volume the topic says, by its item's Update.
+ ****************************************************************************/
+
+static void hold_volume(void)
+{
+  g_volume_hold = true;
+  mark();
+}
+
+static void step_5(void)
+{
+  volume_to(5);
+}
+
+static void step_6(void)
+{
+  volume_to(6);
+}
+
+static void step_7(void)
+{
+  volume_to(7);
+}
+
+static void step_9(void)
+{
+  volume_to(9);
+}
+
+static void answer_held(void)
+{
+  assert_true(g_volume_held);
+  g_volume_held = false;
+  audio_volume_answer(&g_volume_req, g_volumes[g_nvolumes - 1]);
+}
+
+static void see_one_held(void)
+{
+  assert_int_equal(g_nvolumes, 1);
+  assert_int_equal(g_volumes[0], 5);
+  see_unsent();
+}
+
+static void see_next_asked(void)
+{
+  assert_int_equal(g_nvolumes, 2);
+  assert_int_equal(g_volumes[1], 7);
+  assert_int_equal(g_volume, 5);              /* The older one's topic */
+  assert_int_equal(g_app->volume, 7);
+  see_unsent();
+}
+
+static void refuse_volume(void)
+{
+  g_volume_hold   = false;
+  g_volume_refuse = PNUT_STATUS_UNAVAILABLE;
+}
+
+static void test_app_volume_steps(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 1200, open_first },
+    { 1400, topic_playing },
+    { 1600, hold_volume },
+    { 1700, step_5 },
+    { 1720, step_6 },
+    { 1740, step_7 },
+    { 1900, see_one_held },
+    { 2000, answer_held },
+    { 2200, see_next_asked },
+    { 2300, answer_held },
+    { 2500, see_unsent },
+    { 2600, refuse_volume },
+    { 2700, step_9 },
+    { 3000, NULL },
+  };
+
+  FAR const pnut_ui_item_t *it;
+
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  g_volume = 4;
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+
+  /* 5, 7, then 9 refused: the level back to 7, as the topic says */
+
+  assert_int_equal(g_nvolumes, 3);
+  assert_int_equal(g_volumes[2], 9);
+  assert_int_equal(g_volume, 7);
+  assert_int_equal(shows_of(NETRADIO_SCR_PLAYING), g_mark_shows);
+  assert_int_equal(item_updates(g_mark_updates, NETRADIO_ITEM_VOLUME, &it),
+                   1);
+  assert_non_null(it);
+  assert_int_equal(it->value.level.value, 7);
+  assert_int_equal(g_app->volume, 7);
+  assert_int_equal(volume_of(&g_show), 7);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2213,6 +2660,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_show_again, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_place, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_volume, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_app_volume_steps, setup,
+                                    teardown),
   };
 
   return cmocka_run_group_tests_name("netradio_app", tests, NULL, NULL);
