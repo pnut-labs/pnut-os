@@ -607,6 +607,7 @@ static void test_readout_submit(void **state)
   assert_string_equal(t->text, "1\xc3\x97" "23");
   assert_int_equal(t->row, 0);
   assert_int_equal(t->screen, CALC);
+  assert_true(t->submitted);
   assert_int_equal(app_texts(&g_app, g_from, true, &t), 0);
 
   teardown(state);
@@ -1376,10 +1377,12 @@ static void test_readout_hold(void **state)
   assert_int_equal(g_tapped, 0);
   assert_int_equal(g_by_ada, 1);          /* Not marked: submitted */
   assert_false(g_ada.held);
+  assert_true(g_ada.submitted);           /* By a tap on its row */
   assert_int_equal(g_ada.row, ROW_ADA);
   assert_string_equal(g_ada.text, "112");
   assert_int_equal(g_by_hold, 1);
   assert_true(g_text.held);
+  assert_true(g_text.submitted);
   assert_int_equal(g_text.row, ROW_CALL);
   assert_string_equal(g_text.text, "112");
   assert_int_equal(g_text.screen, DIAL);

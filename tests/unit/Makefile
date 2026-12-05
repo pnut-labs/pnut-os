@@ -163,7 +163,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_rowact
 SCREEN_TESTS += $(BUILD)/test_ui_views
 SCREEN_TESTS += $(BUILD)/test_ui_reminders
 SCREEN_TESTS += $(BUILD)/test_ui_calc
-SCREEN_TESTS += $(BUILD)/test_ui_grid
+SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 
@@ -267,10 +267,14 @@ $(BUILD)/test_uc8253: test_uc8253.c $(UC8253) $(wildcard fake_nuttx/nuttx/*.h)
 endif
 
 # The HTTP client's and the Radio directory's: a server of the tests'
-# own, on 127.0.0.1
+# own, on 127.0.0.1.  The HTTP client's connect() is the test's (its
+# __wrap_connect()), which takes a public address to that server; so are
+# getaddrinfo() and freeaddrinfo(), for a name with several addresses.
 
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: fake_server.c fake_server.h
 $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
+$(BUILD)/test_http: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
