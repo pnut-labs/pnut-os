@@ -34,17 +34,30 @@
 /* What is kept ahead: the MP3 as it comes, about 4 s of it, at most
  * 64 KB and the decoder's 16 KB (5 s at 128 kbps, 2 s at 320), at least
  * more than those 16 KB (4 s at 32 kbps, 16 s at 8), decoded just in
- * time into half a second of the output's frames (96 KB), which rides
- * out the decoding thread kept from running for a few hundred ms (the
- * scheduler stalled by a flash write elsewhere, a busier thread above
- * it).  It plays once about 2 s are buffered, and again so after it ran
- * dry.
+ * time into a second of the output's frames (mono, 96 KB).  The output
+ * takes a buffer of them at once (MIXER_BUFFER_FRAMES, 170 ms), so the
+ * second rides out the decoding thread kept from running for 0.7 s at
+ * least (the scheduler stalled by a flash write elsewhere, a busier thread
+ * above it).  It plays once about 2 s are buffered, and again so after it
+ * ran dry, with STREAM_PCM_READY of them decoded.  The 2 s and the MP3's
+ * 64 KB are as they were with the output's buffers of 21 ms: its buffers
+ * take 0.7 s of the 2 s as it starts, and hold them, so as much as ever
+ * stands between the network and the speaker.
  */
 
 #define STREAM_IN          65536  /* MP3 bytes, before the decoder's */
 #define STREAM_AHEAD_MS    4000   /* Read until this much waits */
 #define STREAM_START_MS    2000   /* Played once this much waits */
-#define STREAM_PCM         24000  /* Frames of the output's, 0.5 s */
+#define STREAM_PCM         48000  /* Frames of the output's, 1 s */
+
+/* Played (again) only with this much of the output's frames decoded
+ * ahead, 850 ms, unless it is all there is: the output, starting, mixes
+ * its MIXER_BUFFERS (680 ms) at once on a thread above the decoder's, and
+ * the first comes back to be filled again once played, 170 ms later,
+ * whether the decoder ran meanwhile or not: one buffer more.
+ */
+
+#define STREAM_PCM_READY   ((MIXER_BUFFERS + 1) * MIXER_BUFFER_FRAMES)
 
 /* So many bytes without a frame of MP3 found: not MP3 (2 s at 128 kbps) */
 

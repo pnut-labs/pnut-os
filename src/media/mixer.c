@@ -52,18 +52,18 @@ static const uint16_t g_mixer_gain[MIXER_LEVELS] =
  * Private Functions
  ****************************************************************************/
 
-/* A frame of a sound for one of the output's channels: a mono sound's one
- * sample for every channel; a stereo sound's own channel on a stereo
- * output, and on a mono one its two averaged, (L + R) / 2, summed in 32
- * bits so never overflowing
+/* Frame i of samples, a sound's or a stream's, for one of the output's
+ * channels: a mono one's one sample for every channel; a stereo one's own
+ * channel on a stereo output, and on a mono one its two averaged,
+ * (L + R) / 2, summed in 32 bits so never overflowing
  */
 
-static int32_t mixer_frame(FAR const struct mixer_sound_s *s, uint32_t i,
-                           int channel)
+static int32_t mixer_frame(FAR const int16_t *samples, uint8_t channels,
+                           uint32_t i, int channel)
 {
-  FAR const int16_t *f = &s->samples[i * s->channels];
+  FAR const int16_t *f = &samples[i * channels];
 
-  if (s->channels == 1)
+  if (channels == 1)
     {
       return f[0];
     }
@@ -99,8 +99,8 @@ static int32_t mixer_sample(FAR const struct mixer_voice_s *v, int channel)
       j = v->loop ? 0 : i;
     }
 
-  a = mixer_frame(s, i, channel);
-  b = mixer_frame(s, j, channel);
+  a = mixer_frame(s->samples, s->channels, i, channel);
+  b = mixer_frame(s->samples, s->channels, j, channel);
   return a + (((b - a) * frac) >> 15);
 }
 
@@ -293,7 +293,6 @@ uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
   int32_t a;
   int32_t b;
   int c;
-  int ic;
 
   if (frames == 0 || rate == 0 || (channels != 1 && channels != 2))
     {
@@ -304,15 +303,18 @@ uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
 
   if (rate != r->rate)
     {
-      r->rate    = rate;
-      r->step    = ((uint64_t)rate << 32) / MIXER_RATE;
-      r->pos     = (uint64_t)1 << 32;
-      r->last[0] = in[0];
-      r->last[1] = in[channels - 1];
+      r->rate = rate;
+      r->step = ((uint64_t)rate << 32) / MIXER_RATE;
+      r->pos  = (uint64_t)1 << 32;
+      for (c = 0; c < MIXER_CHANNELS; c++)
+        {
+          r->last[c] = (int16_t)mixer_frame(in, channels, 0, c);
+        }
     }
 
   /* Position k is the last block's last frame (0) or this one's k - 1:
-   * each output frame between k and k + 1, while k + 1 is in this block
+   * each output frame between k and k + 1, while k + 1 is in this block;
+   * a stereo block's frames averaged on a mono output, as a sound's are
    */
 
   for (; ; )
@@ -327,9 +329,8 @@ uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
       out  = &s->frames[head * MIXER_CHANNELS];
       for (c = 0; c < MIXER_CHANNELS; c++)
         {
-          ic = channels == 2 ? c : 0;
-          a  = k == 0 ? r->last[c] : in[(k - 1) * channels + ic];
-          b  = in[k * channels + ic];
+          a = k == 0 ? r->last[c] : mixer_frame(in, channels, k - 1, c);
+          b = mixer_frame(in, channels, k, c);
           out[c] = (int16_t)(a + (((b - a) * frac) >> 15));
         }
 
@@ -338,9 +339,11 @@ uint32_t mixer_resample(FAR struct mixer_resampler_s *r,
       n++;
     }
 
-  r->pos    -= (uint64_t)frames << 32;
-  r->last[0] = in[(frames - 1) * channels];
-  r->last[1] = in[(frames - 1) * channels + channels - 1];
+  r->pos -= (uint64_t)frames << 32;
+  for (c = 0; c < MIXER_CHANNELS; c++)
+    {
+      r->last[c] = (int16_t)mixer_frame(in, channels, frames - 1, c);
+    }
 
   __atomic_store_n(&s->head, head, __ATOMIC_RELEASE);
   return n;

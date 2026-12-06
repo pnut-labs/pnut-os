@@ -73,13 +73,6 @@
 
 #define STREAM_READER_STACK 12288
 
-/* Played (again) only with this much of the output's frames decoded
- * ahead, 200 ms, unless it is all there is: the output takes 85 ms at
- * once when it starts
- */
-
-#define STREAM_PCM_READY    (MIXER_RATE / 5)
-
 /* The decoder's tick: it looks again this often while it waits; a burst
  * of decoding stops after STREAM_BURST_MS (STREAM_BURST_LOW_MS while the
  * ring holds less than half its frames), for STREAM_YIELD_MS, so that the
@@ -96,6 +89,14 @@
  */
 
 #define STREAM_FRAME_MOST   (3456 + 2)
+
+/* The decoder decodes only while the ring has room for a frame at its
+ * most: it would never reach the frames a stream plays with
+ */
+
+#if STREAM_PCM_READY + STREAM_FRAME_MOST > STREAM_PCM
+#  error "The decoder would stop short of STREAM_PCM_READY"
+#endif
 
 /* The decoder is topped up only once this much of its input is free: a
  * top-up moves the bytes it holds to the start of its input
@@ -170,7 +171,7 @@ struct stream_s
 
   struct pnut_http_s client;
 
-  /* The mixer's: frames at its rate, stereo */
+  /* The mixer's: the output's frames, at its rate, mono */
 
   struct mixer_stream_s ring;
 };
@@ -487,8 +488,8 @@ static bool stream_step(FAR struct stream_s *s)
       case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING:
       case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING:
 
-        /* About 2 s, or as much as fits, or all there is; 200 ms of it
-         * decoded
+        /* About 2 s, or as much as fits, or all there is; the output's
+         * buffers and one more of it decoded (STREAM_PCM_READY)
          */
 
         ready = (s->buffered_ms >= STREAM_START_MS ||

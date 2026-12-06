@@ -52,7 +52,8 @@
  * (4 x 4092, the size listened to on the device) is within the most the
  * driver takes, its 4 DMA descriptors (CONFIG_I2S_DMADESC_NUM) of 4095
  * bytes: 16380.  RFC 0032 starts with 20 ms periods; this is the first
- * device's.
+ * device's.  Their number and frames are mixer.h's, MIXER_BUFFERS and
+ * MIXER_BUFFER_FRAMES, which a stream's start follows (stream.h).
  *
  * The cost: while the output runs, during a sound or the hold after it, a
  * sound asked for waits behind the buffers queued, 0.5 to 0.7 s, and so do
@@ -64,17 +65,13 @@
  * buffers queued, none of which a stop then cuts short.
  */
 
-#define OUTPUT_BUFFERS   4
-#define OUTPUT_BYTES     (4 * 4092)
+#define OUTPUT_BUFFERS   MIXER_BUFFERS
+#define OUTPUT_BYTES     (MIXER_BUFFER_FRAMES * MIXER_CHANNELS * 2)
 #define OUTPUT_HOLD      (2 * MIXER_RATE)
 #define OUTPUT_VOLUME    730      /* The driver's 0 dB: volume is the
                                    * mixer's */
 #define OUTPUT_STACK     4096     /* As nxplayer's: the start's path */
 #define OUTPUT_DRAIN_MS  2000     /* A stop's buffers back by then */
-
-#if OUTPUT_BYTES % (MIXER_CHANNELS * 2) != 0
-#  error "OUTPUT_BYTES is not a whole number of frames"
-#endif
 
 #if defined(CONFIG_I2S_DMADESC_NUM) && \
     OUTPUT_BYTES > CONFIG_I2S_DMADESC_NUM * 4095

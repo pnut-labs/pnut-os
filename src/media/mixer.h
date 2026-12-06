@@ -29,6 +29,15 @@
 #define MIXER_USES      5         /* pnut_audio_use_t */
 #define MIXER_LEVELS    11        /* A volume: 0 to 10 */
 
+/* The output's buffers (output.c): so many queued, each of so many frames
+ * mixed at once, 16368 bytes of mono, 170 ms.  Starting, the output mixes
+ * them all before it plays; then each again as it comes back, played.  A
+ * stream has more than they take decoded before it plays (stream.h).
+ */
+
+#define MIXER_BUFFERS        4
+#define MIXER_BUFFER_FRAMES  8184
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -66,21 +75,21 @@ struct mixer_hp_s
   float y2[MIXER_CHANNELS];
 };
 
-/* A stream's sound (a stream from the network): a ring of frames at
- * MIXER_RATE, stereo, which a producer (the stream's decoding thread)
- * writes and the mixer reads, neither waiting on the other.  head is the
- * producer's, tail the mixer's, each the other's to read: atomic loads
- * and stores, one frame always empty.  The mixer reads the ring only
- * while run is set: when it holds fewer frames than a fill takes, the
- * mixer plays them, then silence, clears run and counts an underrun (but
- * not once ended is set: the stream played out).  Muted, ducked or not,
- * the ring is read at the output's pace.  Once heard is set, its use
- * plays (mixer_uses()), silent or not.
+/* A stream's sound (a stream from the network): a ring of the output's
+ * frames, at MIXER_RATE in MIXER_CHANNELS (mono), which a producer (the
+ * stream's decoding thread) writes and the mixer reads, neither waiting on
+ * the other.  head is the producer's, tail the mixer's, each the other's
+ * to read: atomic loads and stores, one frame always empty.  The mixer
+ * reads the ring only while run is set: when it holds fewer frames than a
+ * fill takes, the mixer plays them, then silence, clears run and counts an
+ * underrun (but not once ended is set: the stream played out).  Muted,
+ * ducked or not, the ring is read at the output's pace.  Once heard is
+ * set, its use plays (mixer_uses()), silent or not.
  */
 
 struct mixer_stream_s
 {
-  FAR int16_t *frames;            /* size frames, stereo, interleaved */
+  FAR int16_t *frames;            /* size frames of MIXER_CHANNELS */
   uint32_t size;
   uint32_t head;                  /* The next to write */
   uint32_t tail;                  /* The next to read */
@@ -93,8 +102,9 @@ struct mixer_stream_s
 };
 
 /* The producer's resampler: a stream's frames at its rate, mono or
- * stereo, into a ring at MIXER_RATE, stereo, interpolated linearly across
- * the blocks it is given
+ * stereo, into a ring of the output's, a stereo stream's two channels
+ * averaged into the mono output as a sound's are, interpolated linearly
+ * across the blocks it is given
  */
 
 struct mixer_resampler_s
@@ -103,7 +113,8 @@ struct mixer_resampler_s
                                    * frame (0) into this block's (1...) */
   uint64_t step;
   uint32_t rate;                  /* 0: none yet */
-  int16_t last[MIXER_CHANNELS];   /* The last block's last frame */
+  int16_t last[MIXER_CHANNELS];   /* The last block's last frame, as
+                                   * the output's channels */
 };
 
 struct mixer_s
@@ -193,10 +204,10 @@ uint32_t mixer_stream_room(FAR const struct mixer_stream_s *s);
  *
  * Description:
  *   The producer's: a block of a stream's frames, at its rate (8 to
- *   48 kHz), 1 or 2 channels, resampled to MIXER_RATE by linear
- *   interpolation and written to the ring, which has room for
- *   mixer_resample_most() frames.  The first block, or one at another
- *   rate, starts afresh at its first frame.
+ *   48 kHz), 1 or 2 channels (2 averaged into the mono output), resampled
+ *   to MIXER_RATE by linear interpolation and written to the ring, which
+ *   has room for mixer_resample_most() frames.  The first block, or one at
+ *   another rate, starts afresh at its first frame.
  *
  * Returned Value:
  *   The frames written.

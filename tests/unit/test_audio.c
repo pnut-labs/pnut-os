@@ -102,7 +102,7 @@
  * the device's clock tick
  */
 
-#define CLOCK_FRAMES      8184
+#define CLOCK_FRAMES      MIXER_BUFFER_FRAMES
 #define CLOCK_PLAY_NS     (UINT64_C(1000000000) * CLOCK_FRAMES / MIXER_RATE)
 #define CLOCK_TICK_NS     10000000
 
