@@ -295,6 +295,7 @@ static void test_mixer_stereo(void **state)
   assert_int_equal(wav_parse(buf, n, &s), 0);
   assert_int_equal(mixer_add(&m, &s, USE_MEDIA, false, 2), 0);
   assert_int_equal(mixer_fill(&m, out, 5, ended), 1);
+  assert_int_equal(ended[0], 2);
   assert_int_equal(out[0], 499);
   assert_int_equal(out[1], 1499);
   assert_int_equal(out[2], 2499);

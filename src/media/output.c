@@ -13,8 +13,9 @@
  * is.  Each time: reserved, set to 48 kHz mono, the codec's one channel
  * (its reset after a stop takes its volume back to the driver's own), the
  * buffers filled from the mixer and queued, started, the volume set; each
- * buffer that comes back filled again, until two seconds of silence:
- * stopped, the buffers back, released.  Buffers back much faster than
+ * buffer that comes back filled again, until two seconds of silence have
+ * been mixed (about one and a half heard): stopped, the buffers back,
+ * released.  Buffers back much faster than
  * they play stop it too, failed (output_thread()).
  */
 
@@ -53,11 +54,14 @@
  * bytes: 16380.  RFC 0032 starts with 20 ms periods; this is the first
  * device's.
  *
- * The cost: a sound asked for while others play waits behind the buffers
- * queued, up to 4 x 170 ms, and so does a stop or a volume change; a sound
- * from idle starts at once, the buffers filled before the start.  Then the
- * frames of silence before the output stops: counted as they are mixed,
- * so more than the buffers queued, none of which a stop then cuts short.
+ * The cost: while the output runs, during a sound or the hold after it, a
+ * sound asked for waits behind the buffers queued, 0.5 to 0.7 s, and so do
+ * a stop and a volume change; only a sound asked for once the output has
+ * stopped starts at once, the buffers filled before the start.  A sound's
+ * end (its handle in "ended", the uses published) is told as it is mixed,
+ * up to 0.7 s before the speaker goes quiet.  Then the frames of silence
+ * before the output stops: counted as they are mixed, so more than the
+ * buffers queued, none of which a stop then cuts short.
  */
 
 #define OUTPUT_BUFFERS   4
