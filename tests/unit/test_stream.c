@@ -70,8 +70,11 @@
 #define AGENT          "pnut-os/0.1"
 #define TIMEOUT_MS     500         /* The stream's, short for the tests */
 #define WAIT_MS        5000        /* For a state, at most */
-#define CHUNK          1024        /* Frames the test's mixer reads */
 #define STATES         16
+
+/* The test's mixer reads as the output's thread fills a buffer */
+
+#define CHUNK          MIXER_BUFFER_FRAMES
 
 #define CONNECTING     PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING
 #define PLAYING        PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING
@@ -276,9 +279,9 @@ static void st_wait(FAR struct st_s *t, int state)
   fail_msg("state %d, not %d", st.state, state);
 }
 
-/* Read frames from the ring as the output would, a chunk at a time, each
- * once the ring holds it; dry, it may run dry: after waiting 300 ms for a
- * chunk, it reads on without waiting
+/* Read frames from the ring as the output would, a buffer of the
+ * output's at a time (CHUNK), each once the ring holds it; dry, it may run
+ * dry: after waiting 300 ms for a buffer, it reads on without waiting
  */
 
 static void st_play(FAR struct st_s *t, uint32_t frames, bool dry)
@@ -384,10 +387,11 @@ static void st_failed(FAR struct st_s *t, int reason, uint32_t http)
  * Name: test_stream_plays
  *
  * Description:
- *   CONNECTING, then PLAYING once 2 s are buffered, 200 ms of them
- *   decoded, at 128 kbps; the request names the client and asks for no
- *   metadata; a second read with no underrun; cancelled while it plays,
- *   both threads end.
+ *   CONNECTING, then PLAYING once 2 s are buffered, at 128 kbps, the
+ *   output's buffers and one more of them decoded: read at once, as the
+ *   output starting reads them, with no underrun; the request names the
+ *   client and asks for no metadata; a second read with no underrun;
+ *   cancelled while it plays, both threads end.
  *
  ****************************************************************************/
 
@@ -395,8 +399,11 @@ static void test_stream_plays(void **state)
 {
   FAR struct fake_server_s *srv = fake_server_new(1);
   FAR struct st_s *t = st_new();
+  FAR struct mixer_stream_s *r;
   struct stream_status_s st;
+  uint32_t ended[MIXER_VOICES];
   FAR const char *req;
+  int i;
 
   fake_server_reply(srv, 0, OK_HEAD);
   fake_server_body(srv, 0, g_frame, FRAME_BYTES, 10 * FRAMES_1S, 0);
@@ -406,12 +413,28 @@ static void test_stream_plays(void **state)
   st_start(t, "/live");
   st_wait(t, PLAYING);
   st_status(t, &st);
+  r = stream_ring(t->s);
   assert_int_equal(st.reason, R_NONE);
   assert_int_equal(st.kbps, 128);
   assert_true(st.buffered_ms >= STREAM_START_MS);
-  assert_true(mixer_stream_level(stream_ring(t->s)) >= MIXER_RATE / 5);
-  assert_true(stream_ring(t->s)->heard);
+  assert_true(mixer_stream_level(r) >= STREAM_PCM_READY);
+  assert_true(mixer_stream_level(r) >=
+              (MIXER_BUFFERS + 1) * MIXER_BUFFER_FRAMES);
+  assert_true(r->heard);
   assert_int_equal(mixer_uses(&t->m), 1u << PNUT_AUDIO_USE_AUDIO_USE_MEDIA);
+
+  /* The output starting: its buffers filled at once, then the first back
+   * filled again, never waiting for the decoder
+   */
+
+  for (i = 0; i < MIXER_BUFFERS + 1; i++)
+    {
+      mixer_fill(&t->m, t->out, MIXER_BUFFER_FRAMES, ended);
+      assert_true(r->run);
+    }
+
+  st_status(t, &st);
+  assert_int_equal(st.underruns, 0);
 
   req = srv->request[0];
   assert_non_null(strstr(req, "GET /live HTTP/1.1\r\n"));
@@ -426,12 +449,13 @@ static void test_stream_plays(void **state)
   assert_int_equal(st.state, PLAYING);
   assert_int_equal(st.underruns, 0);
 
-  /* No more than a second ahead of the network (4 s wait in all, its
-   * output's half second among them)
+  /* No more ahead of the network than 4 s of MP3, a read past them
+   * (4 KB, 256 ms) and the output's second
    */
 
-  assert_true(st.buffered_ms <= STREAM_AHEAD_MS + 1000);
-  assert_true(mixer_stream_level(stream_ring(t->s)) <= STREAM_PCM);
+  assert_true(st.buffered_ms <=
+              STREAM_AHEAD_MS + 500 + STREAM_PCM * 1000 / MIXER_RATE);
+  assert_true(mixer_stream_level(r) <= STREAM_PCM);
 
   st_end(t);
   st_states(t, 2, CONNECTING, PLAYING);
