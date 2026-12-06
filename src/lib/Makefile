@@ -21,6 +21,20 @@ ifeq ($(CONFIG_NET_TCP)$(CONFIG_LIBC_NETDB),yy)
 CSRCS += http.c
 endif
 
+# An MP3 decoder (pnut/mp3.h): minimp3, which the top-level Makefile
+# fetches (make minimp3) and names (PNUT_MINIMP3); found in the build
+# otherwise, for a make of NuttX alone.  At -O2, not the build's -Os: it
+# runs for every frame.
+
+ifneq ($(CONFIG_PNUT_LIB_MP3),)
+CSRCS += mp3.c
+
+PNUT_MINIMP3 ?= $(firstword $(wildcard $(realpath $(APPDIR)/external)/../build/minimp3-*))
+
+CFLAGS += ${INCDIR_PREFIX}$(PNUT_MINIMP3)
+mp3.c_CFLAGS += -O2
+endif
+
 # The interfaces' generated code (proto/pnut), once for every program that
 # serves or calls them, which needs nanopb; the top-level Makefile
 # generates it into build/gen.  The tests' interfaces, in pnut/test/, are

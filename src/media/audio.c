@@ -9,8 +9,12 @@
 /* Audio (RFC 0032), a module of the media program: it serves pnut.Audio,
  * playing the built-in sounds by name, each with a use, mixed together
  * (mixer.c) and sent to the speaker by the output's thread (output.c).
- * The sounds are read whole at start; the volumes are its settings.  So
- * far no files handed over, no streams, no microphone and no call route.
+ * The sounds are read whole at start; the volumes are its settings, and
+ * a caller may set the media volume, which Audio writes to its setting.
+ * A stream of MP3 from an http:// URL (PlayStream), one at a time, read
+ * and decoded on threads of its own (stream.c), is mixed in as one more
+ * sound; the audio topic says how it goes.  So far no files handed over,
+ * no microphone and no call route.
  */
 
 /****************************************************************************
@@ -29,6 +33,10 @@
 #include <pnut/loop.h>
 #include <pnut/msg.h>
 #include <pnut/topic.h>
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+#  include <strings.h>
+#  include <pnut/http.h>
+#endif
 
 #include "audio.h"
 #include "wav.h"
@@ -49,49 +57,88 @@
  * Name: audio_publish
  *
  * Description:
- *   Say what plays, if it changed (or always, with force).
+ *   Say what plays and the media volume, if either changed (or always,
+ *   with force).
  *
  ****************************************************************************/
 
 static void audio_publish(FAR struct audio_s *audio, bool force)
 {
   pnut_audio_info_t msg;
-  uint32_t uses;
 
+  memset(&msg, 0, sizeof(msg));
   pthread_mutex_lock(&audio->lock);
-  uses = mixer_uses(&audio->mixer);
+  msg.uses = mixer_uses(&audio->mixer);
   pthread_mutex_unlock(&audio->lock);
 
-  if (audio->topic == NULL || (uses == audio->uses && !force))
+  msg.volume_media = audio->media;
+
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  msg.stream = audio->stream_handle;
+  if (msg.stream != 0)
+    {
+      msg.stream_state       = audio->stream_status.state;
+      msg.stream_reason      = audio->stream_status.reason;
+      msg.stream_http        = audio->stream_status.http;
+      msg.stream_kbps        = audio->stream_status.kbps;
+      msg.stream_buffered_ms = audio->stream_status.buffered_ms;
+      msg.stream_underruns   = audio->stream_status.underruns;
+    }
+#endif
+
+  if (audio->topic == NULL ||
+      (memcmp(&msg, &audio->info, sizeof(msg)) == 0 && !force))
     {
       return;
     }
 
-  audio->uses = uses;
-  memset(&msg, 0, sizeof(msg));
-  msg.uses = uses;
+  audio->info = msg;
   pnut_audio_info_publish(audio->topic, &msg);
+}
+
+/* A new handle: from 1 on, never 0 */
+
+static uint32_t audio_handle(FAR struct audio_s *audio)
+{
+  uint32_t handle = ++audio->handle;
+
+  if (handle == 0)
+    {
+      handle = ++audio->handle;
+    }
+
+  return handle;
+}
+
+/****************************************************************************
+ * Name: audio_level
+ *
+ * Description:
+ *   A volume, 0 to 10: above 10 is 10.
+ *
+ ****************************************************************************/
+
+static uint8_t audio_level(uint32_t volume)
+{
+  return volume < MIXER_LEVELS ? (uint8_t)volume : MIXER_LEVELS - 1;
 }
 
 /****************************************************************************
  * Name: audio_volumes
  *
  * Description:
- *   The volume settings into the mixer: ring for every use but media
- *   (RFC 0032); calls' is not the mixer's.
+ *   The volumes into the mixer: the ring setting's for every use but
+ *   media (RFC 0032), the media volume in effect for media; calls' is not
+ *   the mixer's.
  *
  ****************************************************************************/
 
 static void audio_volumes(FAR struct audio_s *audio)
 {
-  FAR const pnut_audio_settings_t *v = &audio->settings.values;
-  uint8_t ring  = v->volume_ring < MIXER_LEVELS ? v->volume_ring :
-                  MIXER_LEVELS - 1;
-  uint8_t media = v->volume_media < MIXER_LEVELS ? v->volume_media :
-                  MIXER_LEVELS - 1;
+  uint8_t ring = audio_level(audio->settings.values.volume_ring);
 
   pthread_mutex_lock(&audio->lock);
-  audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_MEDIA]        = media;
+  audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_MEDIA]        = audio->media;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_INTERFACE]    = ring;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_NOTIFICATION] = ring;
   audio->mixer.volume[PNUT_AUDIO_USE_AUDIO_USE_RING]         = ring;
@@ -99,10 +146,103 @@ static void audio_volumes(FAR struct audio_s *audio)
   pthread_mutex_unlock(&audio->lock);
 }
 
+/****************************************************************************
+ * Name: audio_changed
+ *
+ * Description:
+ *   A volume setting changed, or the values were read: into the mixer and
+ *   the topic.  Nothing is written from here, so a write's own change
+ *   comes back once and stops.  While a caller's media volume is being
+ *   written, the setting's value read back is older than it (the reads
+ *   and the writes share one connection to Settings, answered in turn),
+ *   and is not taken: a read after the write brings the newer.
+ *
+ ****************************************************************************/
+
 static void audio_changed(FAR struct pnut_settings_cache_s *cache,
                           int index, FAR void *arg)
 {
-  audio_volumes(arg);
+  FAR struct audio_s *audio = arg;
+
+  if (!audio->writing &&
+      (index == PNUT_SETTINGS_CACHE_ALL ||
+       index == PNUT_AUDIO_SETTINGS_VOLUME_MEDIA))
+    {
+      audio->media = audio_level(audio->settings.values.volume_media);
+    }
+
+  audio_volumes(audio);
+  audio_publish(audio, false);
+}
+
+/****************************************************************************
+ * Name: audio_write, audio_written
+ *
+ * Description:
+ *   A caller's media volume written to its setting, one write at a time:
+ *   once one is answered, the volume set meanwhile is written next.  If
+ *   Settings does not keep one, the volume goes back to the setting's,
+ *   and any set meanwhile with it.
+ *
+ ****************************************************************************/
+
+static void audio_written(FAR struct pnut_settings_cache_s *cache,
+                          int status, uint32_t code, FAR void *arg);
+
+static int audio_write(FAR struct audio_s *audio)
+{
+  int ret;
+
+  if (!audio->settings_open)
+    {
+      return -ENOTCONN;
+    }
+
+  ret = pnut_audio_settings_set_volume_media(&audio->settings, audio->media,
+                                             audio_written, audio);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  audio->writing = true;
+  audio->written = audio->media;
+  return OK;
+}
+
+static void audio_written(FAR struct pnut_settings_cache_s *cache,
+                          int status, uint32_t code, FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  int ret;
+
+  audio->writing = false;
+  if (status == PNUT_STATUS_OK)
+    {
+      if (audio->media == audio->written)
+        {
+          return;
+        }
+
+      ret = audio_write(audio);
+      if (ret >= 0)
+        {
+          return;
+        }
+
+      pnut_log(&audio->module, PNUT_LOG_WARNING,
+               "Cannot write the media volume: %d", ret);
+    }
+  else
+    {
+      pnut_log(&audio->module, PNUT_LOG_WARNING,
+               "Settings did not keep the media volume: status %d, "
+               "code %" PRIu32, status, code);
+    }
+
+  audio->media = audio_level(audio->settings.values.volume_media);
+  audio_volumes(audio);
+  audio_publish(audio, false);
 }
 
 /****************************************************************************
@@ -195,6 +335,378 @@ static void audio_load(FAR struct audio_s *audio)
   closedir(dir);
 }
 
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+
+/****************************************************************************
+ * Name: audio_stream_notify
+ *
+ * Description:
+ *   A stream's threads: its state changed, or a thread ended.
+ *
+ ****************************************************************************/
+
+static void audio_stream_notify(FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+
+  eventfd_write(audio->eventfd, 1);
+}
+
+/****************************************************************************
+ * Name: audio_stream_reap
+ *
+ * Description:
+ *   Free the streams stopped whose threads have ended, never waiting.
+ *
+ ****************************************************************************/
+
+static void audio_stream_reap(FAR struct audio_s *audio)
+{
+  int i;
+
+  for (i = 0; i < AUDIO_STREAMS; i++)
+    {
+      if (audio->streams[i] != NULL &&
+          audio->streams[i] != audio->stream &&
+          stream_ended(audio->streams[i]))
+        {
+          stream_free(audio->streams[i]);
+          audio->streams[i] = NULL;
+        }
+    }
+}
+
+/****************************************************************************
+ * Name: audio_stream_place
+ *
+ * Description:
+ *   A place for a stream to start, its own until its threads have ended:
+ *   so stopping it, or its failing, never waits for them on the loop (a
+ *   name being looked up, which nothing interrupts, can take as long as
+ *   the DNS client's retries).
+ *
+ * Returned Value:
+ *   The place, or NULL: AUDIO_STREAMS streams' threads still run.
+ *
+ ****************************************************************************/
+
+static FAR struct stream_s **audio_stream_place(FAR struct audio_s *audio)
+{
+  int i;
+
+  audio_stream_reap(audio);
+  for (i = 0; i < AUDIO_STREAMS; i++)
+    {
+      if (audio->streams[i] == NULL)
+        {
+          return &audio->streams[i];
+        }
+    }
+
+  return NULL;
+}
+
+/****************************************************************************
+ * Name: audio_stream_end
+ *
+ * Description:
+ *   The stream going no more: out of the mixer, its threads asked to end,
+ *   freed once they have (audio_stream_reap()), never waited for; the
+ *   topic still says what it last said of it.
+ *
+ ****************************************************************************/
+
+static void audio_stream_end(FAR struct audio_s *audio)
+{
+  FAR struct stream_s *s = audio->stream;
+
+  if (audio->stream_timer != NULL)
+    {
+      pnut_timer_cancel(audio->module.loop, audio->stream_timer);
+      audio->stream_timer = NULL;
+    }
+
+  if (s == NULL)
+    {
+      return;
+    }
+
+  audio->stream = NULL;
+  pthread_mutex_lock(&audio->lock);
+  if (audio->mixer.stream == stream_ring(s))
+    {
+      mixer_detach(&audio->mixer);
+    }
+
+  pthread_mutex_unlock(&audio->lock);
+
+  /* In its place until its threads have ended */
+
+  stream_cancel(s);
+}
+
+/* The stream stopped: the topic says none */
+
+static void audio_stream_stop(FAR struct audio_s *audio)
+{
+  audio_stream_end(audio);
+  audio->stream_handle = 0;
+  memset(&audio->stream_status, 0, sizeof(audio->stream_status));
+}
+
+static FAR const char *audio_stream_why(pnut_audio_stream_reason_t reason)
+{
+  switch (reason)
+    {
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NO_NETWORK:
+        return "no network";
+
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTP:
+        return "HTTP";
+
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NOT_MP3:
+        return "not MP3";
+
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS:
+        return "https";
+
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_ENDED:
+        return "ended";
+
+      case PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NO_SPEAKER:
+        return "no speaker";
+
+      default:
+        return "?";
+    }
+}
+
+/****************************************************************************
+ * Name: audio_stream_check
+ *
+ * Description:
+ *   How the stream goes, for the topic: logged as it changes, the output
+ *   woken once it plays, ended once it failed (or the speaker did:
+ *   failed).
+ *
+ ****************************************************************************/
+
+static void audio_stream_check(FAR struct audio_s *audio, bool failed)
+{
+  FAR struct stream_status_s *was = &audio->stream_status;
+  struct stream_status_s now;
+
+  audio_stream_reap(audio);
+  if (audio->stream == NULL)
+    {
+      return;
+    }
+
+  stream_status(audio->stream, &now);
+  if (failed && now.state !=
+      PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED)
+    {
+      now.state  = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED;
+      now.reason = PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NO_SPEAKER;
+      now.http   = 0;
+    }
+
+  /* To a tenth of a second, so that the topic says less */
+
+  now.buffered_ms = (now.buffered_ms + 50) / 100 * 100;
+
+  if (now.state != was->state)
+    {
+      switch (now.state)
+        {
+          case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING:
+            pnut_log(&audio->module, PNUT_LOG_INFO,
+                     "Stream %" PRIu32 " plays, %" PRIu32 " kbps",
+                     audio->stream_handle, now.kbps);
+            audio->config.ops->wake(audio->config.arg);
+            break;
+
+          case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING:
+            pnut_log(&audio->module, PNUT_LOG_INFO,
+                     "Stream %" PRIu32 " buffers, %" PRIu32
+                     " underruns", audio->stream_handle, now.underruns);
+            break;
+
+          case PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED:
+            pnut_log(&audio->module, PNUT_LOG_INFO,
+                     "Stream %" PRIu32 " failed: %s %" PRIu32,
+                     audio->stream_handle, audio_stream_why(now.reason),
+                     now.http);
+            break;
+
+          default:
+            break;
+        }
+    }
+
+  *was = now;
+  if (now.state == PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED)
+    {
+      audio_stream_end(audio);
+    }
+}
+
+static void audio_stream_tick(FAR struct pnut_loop_s *loop,
+                              FAR struct pnut_timer_s *timer,
+                              FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+
+  audio_stream_check(audio, false);
+  audio_publish(audio, false);
+}
+
+/****************************************************************************
+ * Name: audio_stream_url
+ *
+ * Description:
+ *   Whether a URL is one to try: http://, or https://, which fails at
+ *   once (*https).
+ *
+ ****************************************************************************/
+
+static bool audio_stream_url(FAR const char *url, FAR bool *https)
+{
+  struct pnut_http_url_s parts;
+
+  *https = false;
+  if (url[0] == '\0' || strlen(url) >= STREAM_URL)
+    {
+      return false;
+    }
+
+  if (strncasecmp(url, "https://", 8) == 0)
+    {
+      *https = url[8] != '\0';
+      return *https;
+    }
+
+  return pnut_http_parse_url(url, &parts) == OK && parts.host[0] != '\0';
+}
+
+/****************************************************************************
+ * Name: audio_on_play_stream
+ ****************************************************************************/
+
+static void audio_on_play_stream(FAR struct pnut_audio_server_s *server,
+                                 FAR const struct pnut_request_s *req,
+                                 FAR const pnut_audio_stream_request_t *in,
+                                 FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  struct stream_config_s config;
+  pnut_audio_play_reply_t reply;
+  FAR struct stream_s **place;
+  FAR struct stream_s *s = NULL;
+  uint32_t handle;
+  bool https;
+  int ret;
+
+  if (in->use < PNUT_AUDIO_USE_AUDIO_USE_MEDIA ||
+      in->use > PNUT_AUDIO_USE_AUDIO_USE_ALARM)
+    {
+      pnut_audio_fail(server, req, PNUT_STATUS_INVALID,
+                      PNUT_AUDIO_ERROR_CODE_NONE, "no such use");
+      return;
+    }
+
+  if (!audio_stream_url(in->url, &https))
+    {
+      pnut_audio_fail(server, req, PNUT_STATUS_INVALID,
+                      PNUT_AUDIO_ERROR_CODE_BAD_URL,
+                      "not an http:// URL");
+      return;
+    }
+
+  /* Started before the one going is stopped: if it cannot be, that one
+   * goes on
+   */
+
+  if (!https && audio->speaker)
+    {
+      place = audio_stream_place(audio);
+      if (place == NULL)
+        {
+          pnut_audio_fail(server, req, PNUT_STATUS_BUSY,
+                          PNUT_AUDIO_ERROR_CODE_FULL,
+                          "streams still ending");
+          return;
+        }
+
+      memset(&config, 0, sizeof(config));
+      config.url        = in->url;
+      config.use        = (uint8_t)in->use;
+      config.agent      = AUDIO_AGENT;
+      config.timeout_ms = audio->config.stream_timeout_ms;
+      config.notify     = audio_stream_notify;
+      config.arg        = audio;
+      ret = stream_start(&config, &s);
+      if (ret < 0)
+        {
+          pnut_log(&audio->module, PNUT_LOG_WARNING,
+                   "No stream: %d", ret);
+          pnut_audio_fail(server, req, PNUT_STATUS_BUSY,
+                          PNUT_AUDIO_ERROR_CODE_FULL, "no room for it");
+          return;
+        }
+
+      *place = s;
+    }
+
+  audio_stream_stop(audio);
+  handle = audio_handle(audio);
+  audio->stream_handle = handle;
+  audio->stream_status.state =
+    PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_CONNECTING;
+
+  if (s == NULL)
+    {
+      audio->stream_status.state  =
+        PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED;
+      audio->stream_status.reason = https ?
+        PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS :
+        PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_NO_SPEAKER;
+      pnut_log(&audio->module, PNUT_LOG_INFO, "Stream %" PRIu32
+               " failed: %s", handle,
+               audio_stream_why(audio->stream_status.reason));
+    }
+  else
+    {
+      pthread_mutex_lock(&audio->lock);
+      mixer_attach(&audio->mixer, stream_ring(s));
+      pthread_mutex_unlock(&audio->lock);
+      audio->stream = s;
+
+      ret = pnut_timer_start(audio->module.loop, AUDIO_STREAM_MS,
+                             AUDIO_STREAM_MS, audio_stream_tick, audio,
+                             &audio->stream_timer);
+      if (ret < 0)
+        {
+          audio->stream_timer = NULL;
+          pnut_log(&audio->module, PNUT_LOG_WARNING,
+                   "No timer for the stream: %d", ret);
+        }
+
+      pnut_log(&audio->module, PNUT_LOG_INFO, "Stream %" PRIu32
+               " connects", handle);
+    }
+
+  pnut_log(&audio->module, PNUT_LOG_DEBUG, "Stream %" PRIu32 ": %s",
+           handle, in->url);
+  audio_publish(audio, false);
+
+  memset(&reply, 0, sizeof(reply));
+  reply.handle = handle;
+  pnut_audio_play_stream_reply(server, req, PNUT_STATUS_OK, &reply);
+}
+
+#endif /* CONFIG_PNUT_AUDIO_STREAM */
+
 /****************************************************************************
  * Name: audio_on_play, audio_on_stop
  ****************************************************************************/
@@ -233,13 +745,7 @@ static void audio_on_play(FAR struct pnut_audio_server_s *server,
       return;
     }
 
-  /* Handles go on from 1, never 0 */
-
-  handle = ++audio->handle;
-  if (handle == 0)
-    {
-      handle = ++audio->handle;
-    }
+  handle = audio_handle(audio);
 
   pthread_mutex_lock(&audio->lock);
   ret = mixer_add(&audio->mixer, sound, (uint8_t)in->use, in->loop,
@@ -271,6 +777,20 @@ static void audio_on_stop(FAR struct pnut_audio_server_s *server,
   pnut_audio_reply_t reply;
   int ret;
 
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  if (in->handle != 0 && in->handle == audio->stream_handle)
+    {
+      pnut_log(&audio->module, PNUT_LOG_INFO, "Stream %" PRIu32
+               " stopped", in->handle);
+      audio_stream_stop(audio);
+      audio_publish(audio, false);
+
+      memset(&reply, 0, sizeof(reply));
+      pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &reply);
+      return;
+    }
+#endif
+
   pthread_mutex_lock(&audio->lock);
   ret = mixer_remove(&audio->mixer, in->handle);
   pthread_mutex_unlock(&audio->lock);
@@ -289,10 +809,55 @@ static void audio_on_stop(FAR struct pnut_audio_server_s *server,
   pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &reply);
 }
 
+/****************************************************************************
+ * Name: audio_on_volume
+ *
+ * Description:
+ *   A caller's media volume: in effect at once, and written to the
+ *   setting, or after the write under way.  Refused, nothing changed,
+ *   while Settings cannot be reached.
+ *
+ ****************************************************************************/
+
+static void audio_on_volume(FAR struct pnut_audio_server_s *server,
+                            FAR const struct pnut_request_s *req,
+                            FAR const pnut_audio_volume_request_t *in,
+                            FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  pnut_audio_volume_reply_t reply;
+  uint8_t was = audio->media;
+
+  audio->media = audio_level(in->volume);
+  if (!audio->writing && audio_write(audio) < 0)
+    {
+      audio->media = was;
+      pnut_audio_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                      PNUT_AUDIO_ERROR_CODE_NONE,
+                      "settings cannot be reached");
+      return;
+    }
+
+  audio_volumes(audio);
+  audio_publish(audio, false);
+  pnut_log(&audio->module, PNUT_LOG_DEBUG, "Media volume %d",
+           audio->media);
+
+  memset(&reply, 0, sizeof(reply));
+  reply.volume = audio->media;
+  pnut_audio_set_media_volume_reply(server, req, PNUT_STATUS_OK, &reply);
+}
+
 static const struct pnut_audio_handlers_s g_audio_handlers =
 {
   audio_on_play,
-  audio_on_stop
+  audio_on_stop,
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  audio_on_play_stream,
+#else
+  NULL,
+#endif
+  audio_on_volume
 };
 
 /****************************************************************************
@@ -335,6 +900,10 @@ static void audio_event(FAR struct pnut_loop_s *loop, int fd,
                "Played %" PRIu32 " buffers, %" PRIu32 " us apart",
                played, (uint32_t)((uint64_t)ms * 1000 / (played - 1)));
     }
+
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  audio_stream_check(audio, failed < 0);
+#endif
 
   audio_publish(audio, false);
 }
@@ -492,6 +1061,7 @@ static int audio_module_start(FAR struct pnut_module_s *module,
       audio->settings_open = true;
     }
 
+  audio->media = audio_level(audio->settings.values.volume_media);
   audio_volumes(audio);
   audio_load(audio);
 
@@ -551,6 +1121,22 @@ static void audio_module_stop(FAR struct pnut_module_s *module,
       audio->speaker = false;
     }
 
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  /* The streams' threads, waited for, before their eventfd goes: one
+   * looking a name up ends in its own time
+   */
+
+  audio_stream_stop(audio);
+  for (i = 0; i < AUDIO_STREAMS; i++)
+    {
+      if (audio->streams[i] != NULL)
+        {
+          stream_free(audio->streams[i]);
+          audio->streams[i] = NULL;
+        }
+    }
+#endif
+
   if (audio->board_open)
     {
       pnut_board_disconnect(&audio->board);
@@ -567,6 +1153,7 @@ static void audio_module_stop(FAR struct pnut_module_s *module,
     {
       pnut_audio_settings_close(&audio->settings);
       audio->settings_open = false;
+      audio->writing       = false;
     }
 
   if (audio->topic != NULL)
@@ -657,6 +1244,8 @@ void audio_failed(FAR struct audio_s *audio, int error)
     {
       audio->mixer.voices[i].sound = NULL;
     }
+
+  mixer_detach(&audio->mixer);
 
   audio->failed = error;
   pthread_mutex_unlock(&audio->lock);

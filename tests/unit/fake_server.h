@@ -49,6 +49,19 @@ struct fake_server_s
   char reply[FAKE_CONNS][FAKE_REPLY_MAX];
   size_t len[FAKE_CONNS];
   char request[FAKE_CONNS][1024];
+
+  /* A body of bytes after a connection's reply: a block written so many
+   * times; with a gate, it waits after so many of them until the test
+   * opens the gate or the client goes away, then writes the rest.  A
+   * client gone ends the body.
+   */
+
+  FAR const uint8_t *body[FAKE_CONNS];
+  size_t body_len[FAKE_CONNS];
+  int body_times[FAKE_CONNS];
+  int body_gate[FAKE_CONNS];      /* Blocks before the gate; 0: none */
+  int gate[2];                    /* A pipe: written, the gate opens */
+  int sent[FAKE_CONNS];           /* Blocks written */
 };
 
 /****************************************************************************
@@ -65,6 +78,18 @@ void fake_server_reply(FAR struct fake_server_s *s, int i,
                        FAR const char *fmt, ...) printf_like(3, 4);
 
 void fake_server_go(FAR struct fake_server_s *s);
+
+/* A body for connection i, its block kept by the test: so many times, a
+ * gate after so many (0: none)
+ */
+
+void fake_server_body(FAR struct fake_server_s *s, int i,
+                      FAR const void *block, size_t len, int times,
+                      int gate);
+
+/* Open the gate, once */
+
+void fake_server_open(FAR struct fake_server_s *s);
 
 /* The server, as fake_server_new() last made it */
 

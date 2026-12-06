@@ -20,6 +20,7 @@
 #include <time.h>
 
 #include <pnut/module.h>
+#include <pnut/timer.h>
 
 #include "pnut/audio.pnut.h"
 #include "pnut/audio.settings.h"
@@ -27,6 +28,9 @@
 #include "pnut/board.pnut.h"
 
 #include "mixer.h"
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+#  include "stream.h"
+#endif
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -36,6 +40,17 @@
 #define AUDIO_SOUNDS   8          /* Built-in sounds, at most */
 #define AUDIO_NAME     16         /* A sound's name, with its NUL */
 #define AUDIO_PATH     32
+
+/* A stream's: its requests' User-Agent; how often the topic says how much
+ * it has buffered, at most; the streams whose threads may still run, at
+ * most: the one going and those stopped whose threads are still ending (a
+ * name being looked up, which nothing interrupts), about 230 KB of the
+ * heap each
+ */
+
+#define AUDIO_AGENT        "pnut-os/0.1"
+#define AUDIO_STREAM_MS    1000
+#define AUDIO_STREAMS      3
 
 /* The output's clock: buffers checked as they come back, in windows of
  * so many (see audio_clock_back())
@@ -77,6 +92,8 @@ struct audio_config_s
 
   FAR const char *sounds;         /* The built-in sounds' directory */
   uint32_t highpass;              /* The speaker's high-pass, Hz; 0: none */
+  int stream_timeout_ms;          /* A stream's, to connect and for each
+                                   * byte; 0: STREAM_TIMEOUT_MS */
 };
 
 /* The output's clock: the window's start, and the buffers back since */
@@ -116,7 +133,32 @@ struct audio_s
   uint8_t nsounds;
 
   uint32_t handle;                /* The last given */
-  uint32_t uses;                  /* As last published */
+  pnut_audio_info_t info;         /* As last published */
+
+#ifdef CONFIG_PNUT_AUDIO_STREAM
+  /* The stream: the one going (NULL once it failed or stopped), what the
+   * topic says of it (its handle 0: none), the timer that says how it
+   * goes meanwhile; and every stream whose threads may still run, the one
+   * going among them, each in the place it took to start until its
+   * threads have ended
+   */
+
+  FAR struct stream_s *stream;
+  uint32_t stream_handle;
+  struct stream_status_s stream_status;
+  FAR struct pnut_timer_s *stream_timer;
+  FAR struct stream_s *streams[AUDIO_STREAMS];
+#endif
+
+  /* The media volume in effect (as last published: info).  A caller's
+   * (SetMediaVolume) is written to Settings, one write at a time; while
+   * one is under way the setting's value read back is not taken, being
+   * older than the caller's.
+   */
+
+  uint8_t media;
+  bool writing;
+  uint8_t written;                /* The value under way */
 
   /* The output's thread tells the loop that sounds ended, or that the
    * output failed

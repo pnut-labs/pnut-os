@@ -6,9 +6,10 @@
  *
  ****************************************************************************/
 
-/* The audio command: what plays, a built-in sound played, a sound
- * stopped (RFC 0032).  The volumes are settings: settings set audio
- * volume.ring 5.
+/* The audio command: what plays and the media volume, a built-in sound
+ * played, a stream of MP3 played from an http:// URL, a sound or the
+ * stream stopped, the media volume set as an app sets it (RFC 0032).  The
+ * volumes are settings too: settings set audio volume.ring 5.
  */
 
 /****************************************************************************
@@ -47,7 +48,9 @@ enum audio_op_e
 {
   AUDIO_STATE = 0,
   AUDIO_PLAY,
-  AUDIO_STOP
+  AUDIO_STOP,
+  AUDIO_STREAM,
+  AUDIO_VOLUME
 };
 
 struct audio_cmd_s
@@ -61,6 +64,8 @@ struct audio_cmd_s
   uint8_t op;                     /* enum audio_op_e */
   pnut_audio_play_request_t play;
   pnut_audio_stop_request_t stop;
+  pnut_audio_stream_request_t stream;
+  pnut_audio_volume_request_t volume;
 };
 
 /****************************************************************************
@@ -75,7 +80,23 @@ static FAR const char * const g_audio_uses[] =
 static FAR const char * const g_audio_failures[] =
 {
   "", "no speaker", "no built-in sound of that name",
-  "as many sounds play as can", "no sound of that handle plays"
+  "as many sounds play as can", "no sound of that handle plays",
+  "not an http:// URL (256 bytes at most)"
+};
+
+/* A stream's states and reasons, as AudioStreamState and
+ * AudioStreamReason number them
+ */
+
+static FAR const char * const g_audio_states[] =
+{
+  "none", "connecting", "playing", "buffering", "failed"
+};
+
+static FAR const char * const g_audio_reasons[] =
+{
+  "", "no network", "HTTP", "not MP3", "https, not yet", "ended",
+  "no speaker"
 };
 
 /****************************************************************************
@@ -87,10 +108,16 @@ static void audio_usage(void)
   fprintf(stderr,
           "Usage: audio\n"
           "       audio play <sound> [<use>] [loop]\n"
+          "       audio stream <http://url> [<use>]\n"
           "       audio stop <handle>\n"
+          "       audio volume <0-10>\n"
           "  sounds: ls /usr/share/sounds (click error notification "
           "ring alarm)\n"
-          "  uses: media interface notification ring alarm\n"
+          "  uses: media interface notification ring alarm (a stream: "
+          "media)\n"
+          "  a stream replaces the one playing; audio says how it goes\n"
+          "  volume: the media volume, as an app sets it; prints the "
+          "volume in effect\n"
           "  volumes, 0-10: settings set audio volume.ring|volume.media "
           "<n>\n");
 }
@@ -170,6 +197,24 @@ static void audio_stopped(FAR struct pnut_audio_client_s *client,
   audio_end(cmd, -EIO);
 }
 
+static void audio_volumed(FAR struct pnut_audio_client_s *client,
+                          int status,
+                          FAR const pnut_audio_volume_reply_t *out,
+                          FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct audio_cmd_s *cmd = arg;
+
+  if (status == PNUT_STATUS_OK && out != NULL)
+    {
+      printf("%" PRIu32 "\n", out->volume);
+      audio_end(cmd, OK);
+      return;
+    }
+
+  audio_failure(status, err);
+  audio_end(cmd, -EIO);
+}
+
 /* Connected: the request */
 
 static void audio_state(FAR struct pnut_audio_client_s *client,
@@ -186,6 +231,16 @@ static void audio_state(FAR struct pnut_audio_client_s *client,
   if (cmd->op == AUDIO_PLAY)
     {
       ret = pnut_audio_play(client, &cmd->play, 0, audio_played, cmd);
+    }
+  else if (cmd->op == AUDIO_STREAM)
+    {
+      ret = pnut_audio_play_stream(client, &cmd->stream, 0, audio_played,
+                                   cmd);
+    }
+  else if (cmd->op == AUDIO_VOLUME)
+    {
+      ret = pnut_audio_set_media_volume(client, &cmd->volume, 0,
+                                        audio_volumed, cmd);
     }
   else
     {
@@ -218,6 +273,49 @@ static void audio_info(FAR struct pnut_audio_info_reader_s *reader,
     }
 
   printf("%s\n", any ? "" : "silent");
+  printf("media volume: %" PRIu32 "\n", msg->volume_media);
+
+  /* The stream: its state, why it failed, or how it plays */
+
+  if (msg->stream != 0)
+    {
+      printf("stream %" PRIu32 ": %s", msg->stream,
+             (uint32_t)msg->stream_state <
+             sizeof(g_audio_states) / sizeof(g_audio_states[0]) ?
+             g_audio_states[msg->stream_state] : "?");
+      if (msg->stream_state ==
+          PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED)
+        {
+          printf(" (%s",
+                 (uint32_t)msg->stream_reason <
+                 sizeof(g_audio_reasons) / sizeof(g_audio_reasons[0]) ?
+                 g_audio_reasons[msg->stream_reason] : "?");
+          if (msg->stream_reason ==
+              PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTP)
+            {
+              printf(" %" PRIu32, msg->stream_http);
+            }
+
+          printf(")");
+        }
+
+      if (msg->stream_kbps > 0)
+        {
+          printf(", %" PRIu32 " kbps", msg->stream_kbps);
+        }
+
+      if (msg->stream_state !=
+          PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED)
+        {
+          printf(", %" PRIu32 ".%" PRIu32 " s buffered",
+                 msg->stream_buffered_ms / 1000,
+                 msg->stream_buffered_ms % 1000 / 100);
+        }
+
+      printf(", %" PRIu32 " underrun%s\n", msg->stream_underruns,
+             msg->stream_underruns == 1 ? "" : "s");
+    }
+
   audio_end(cmd, OK);
 }
 
@@ -318,6 +416,7 @@ static int audio_args(FAR struct audio_cmd_s *cmd, int argc,
 {
   FAR char *end;
   unsigned long handle;
+  unsigned long volume;
   int use = -1;
   int i;
 
@@ -356,6 +455,20 @@ static int audio_args(FAR struct audio_cmd_s *cmd, int argc,
       return OK;
     }
 
+  if (strcmp(argv[1], "stream") == 0 && (argc == 3 || argc == 4))
+    {
+      if (strlen(argv[2]) >= sizeof(cmd->stream.url) ||
+          (argc == 4 && (use = audio_find(argv[3])) < 0))
+        {
+          return -EINVAL;
+        }
+
+      strlcpy(cmd->stream.url, argv[2], sizeof(cmd->stream.url));
+      cmd->stream.use = use >= 0 ? use : PNUT_AUDIO_USE_AUDIO_USE_MEDIA;
+      cmd->op         = AUDIO_STREAM;
+      return OK;
+    }
+
   if (strcmp(argv[1], "stop") == 0 && argc == 3)
     {
       handle = strtoul(argv[2], &end, 10);
@@ -366,6 +479,22 @@ static int audio_args(FAR struct audio_cmd_s *cmd, int argc,
 
       cmd->stop.handle = (uint32_t)handle;
       cmd->op          = AUDIO_STOP;
+      return OK;
+    }
+
+  if (strcmp(argv[1], "volume") == 0 && argc == 3)
+    {
+      /* Above 10 too, to see Audio take it as 10 */
+
+      volume = strtoul(argv[2], &end, 10);
+      if (argv[2][0] < '0' || argv[2][0] > '9' || *end != '\0' ||
+          volume > UINT32_MAX)
+        {
+          return -EINVAL;
+        }
+
+      cmd->volume.volume = (uint32_t)volume;
+      cmd->op            = AUDIO_VOLUME;
       return OK;
     }
 

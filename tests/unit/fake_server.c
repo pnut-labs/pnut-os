@@ -61,6 +61,71 @@ static void fake_wait(FAR struct fake_server_s *s)
   poll(&pfd, 1, 10000);
 }
 
+/* Wait for the gate, the stop pipe or the client going away, 10 s at
+ * most: whether to write on
+ */
+
+static bool fake_gate(FAR struct fake_server_s *s, int fd)
+{
+  struct pollfd pfd[3];
+  char c;
+
+  pfd[0].fd = s->gate[0];
+  pfd[0].events = POLLIN;
+  pfd[1].fd = s->stop[0];
+  pfd[1].events = POLLIN;
+  pfd[2].fd = fd;
+  pfd[2].events = POLLIN;
+  for (; ; )
+    {
+      pfd[0].revents = 0;
+      pfd[1].revents = 0;
+      pfd[2].revents = 0;
+      if (poll(pfd, 3, 10000) <= 0 || pfd[1].revents != 0)
+        {
+          return false;
+        }
+
+      if (pfd[0].revents != 0)
+        {
+          return read(s->gate[0], &c, 1) == 1;
+        }
+
+      if (pfd[2].revents != 0 && recv(fd, &c, 1, MSG_DONTWAIT) <= 0)
+        {
+          return false;           /* Gone */
+        }
+    }
+}
+
+/* Write a connection's body */
+
+static void fake_body(FAR struct fake_server_s *s, int i, int fd)
+{
+  size_t at;
+  ssize_t n;
+  int t;
+
+  for (t = 0; t < s->body_times[i]; t++)
+    {
+      if (s->body_gate[i] > 0 && t == s->body_gate[i] && !fake_gate(s, fd))
+        {
+          return;
+        }
+
+      for (at = 0; at < s->body_len[i]; at += n)
+        {
+          n = send(fd, s->body[i] + at, s->body_len[i] - at, MSG_NOSIGNAL);
+          if (n <= 0)
+            {
+              return;
+            }
+        }
+
+      s->sent[i]++;
+    }
+}
+
 static FAR void *fake_main(FAR void *arg)
 {
   FAR struct fake_server_s *s = arg;
@@ -128,6 +193,11 @@ static FAR void *fake_main(FAR void *arg)
             }
         }
 
+      if (!s->silent[i] && s->body[i] != NULL)
+        {
+          fake_body(s, i, fd);
+        }
+
       if (s->stall[i] || s->silent[i])
         {
           fake_wait(s);
@@ -164,6 +234,7 @@ FAR struct fake_server_s *fake_server_new(int conns)
                    0);
   s->port = ntohs(addr.sin_port);
   assert_int_equal(pipe(s->stop), 0);
+  assert_int_equal(pipe(s->gate), 0);
   return s;
 }
 
@@ -183,6 +254,23 @@ void fake_server_go(FAR struct fake_server_s *s)
   assert_int_equal(pthread_create(&s->thread, NULL, fake_main, s), 0);
 }
 
+void fake_server_body(FAR struct fake_server_s *s, int i,
+                      FAR const void *block, size_t len, int times,
+                      int gate)
+{
+  s->body[i]       = block;
+  s->body_len[i]   = len;
+  s->body_times[i] = times;
+  s->body_gate[i]  = gate;
+}
+
+void fake_server_open(FAR struct fake_server_s *s)
+{
+  char c = 0;
+
+  assert_int_equal(write(s->gate[1], &c, 1), 1);
+}
+
 void fake_server_end(FAR struct fake_server_s *s)
 {
   char c = 0;
@@ -192,6 +280,8 @@ void fake_server_end(FAR struct fake_server_s *s)
   close(s->fd);
   close(s->stop[0]);
   close(s->stop[1]);
+  close(s->gate[0]);
+  close(s->gate[1]);
 }
 
 FAR struct fake_server_s *fake_server(void)
