@@ -24,7 +24,7 @@
  ****************************************************************************/
 
 #define MIXER_RATE      48000     /* The output's, every sound resampled */
-#define MIXER_CHANNELS  2         /* Stereo, both the same (BACKLOG: mono) */
+#define MIXER_CHANNELS  1         /* Mono: the codec's one (RFC 0032) */
 #define MIXER_VOICES    4         /* Sounds at once */
 #define MIXER_USES      5         /* pnut_audio_use_t */
 #define MIXER_LEVELS    11        /* A volume: 0 to 10 */
@@ -227,11 +227,12 @@ uint32_t mixer_uses(FAR const struct mixer_s *m);
  * Name: mixer_fill
  *
  * Description:
- *   Mix frames of the output: stereo, 16 bits, interleaved, at MIXER_RATE.
- *   Alarm and ring mute the lower uses while they play, a notification
- *   ducks them by 12 dB; each sound, and the stream, is scaled by its
- *   use's volume.  The sounds that end are freed, and their handles given
- *   in ended (up to MIXER_VOICES).
+ *   Mix frames of the output: MIXER_CHANNELS (mono), 16 bits, interleaved,
+ *   at MIXER_RATE, a stereo sound's two channels averaged into one.  Alarm
+ *   and ring mute the lower uses while they play, a notification ducks
+ *   them by 12 dB; each sound, and the stream, is scaled by its use's
+ *   volume.  The sounds that end are freed, and their handles given in
+ *   ended (up to MIXER_VOICES).
  *
  * Returned Value:
  *   How many ended.

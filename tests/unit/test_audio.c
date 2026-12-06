@@ -102,7 +102,7 @@
  * the device's clock tick
  */
 
-#define CLOCK_FRAMES      1024
+#define CLOCK_FRAMES      8184
 #define CLOCK_PLAY_NS     (UINT64_C(1000000000) * CLOCK_FRAMES / MIXER_RATE)
 #define CLOCK_TICK_NS     10000000
 
@@ -596,7 +596,7 @@ static uint8_t g_frame[FRAME_BYTES] =
  * Name: aud_plays
  *
  * Description:
- *   A notification plays at the ring volume (6: -12 dB), both channels,
+ *   A notification plays at the ring volume (6: -12 dB), every frame,
  *   resampled from 16 kHz; the topic says a notification plays, then that
  *   nothing does once the sound is over.
  *
@@ -605,6 +605,7 @@ static uint8_t g_frame[FRAME_BYTES] =
 static bool aud_plays(FAR struct aud_s *t)
 {
   int16_t expect = SAMPLE * 8231 / 32768;
+  int i;
 
   if (t->waiting)
     {
@@ -634,9 +635,11 @@ static bool aud_plays(FAR struct aud_s *t)
          */
 
         assert_true(aud_fill(t, BEEP_FRAMES * 3));
-        assert_int_equal(t->out[0], expect);
-        assert_int_equal(t->out[1], expect);
-        assert_int_equal(t->out[(BEEP_FRAMES * 3 - 1) * 2], expect);
+        for (i = 0; i < BEEP_FRAMES * 3 * MIXER_CHANNELS; i++)
+          {
+            assert_int_equal(t->out[i], expect);
+          }
+
         assert_false(aud_fill(t, 4));
         assert_int_equal(t->out[3 * MIXER_CHANNELS], 0);
         break;
@@ -657,7 +660,8 @@ static bool aud_plays(FAR struct aud_s *t)
         assert_int_equal(t->handle, 2);
         assert_true(aud_fill(t, BEEP_FRAMES * 3));
         assert_true(aud_fill(t, BEEP_FRAMES * 3));
-        assert_int_equal(t->out[(BEEP_FRAMES * 3 - 1) * 2], expect);
+        assert_int_equal(t->out[(BEEP_FRAMES * 3 - 1) * MIXER_CHANNELS],
+                         expect);
         aud_stop(t, 2);
         break;
 
