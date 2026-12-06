@@ -10,12 +10,13 @@ include $(APPDIR)/Make.defs
 
 # The shell's commands (RFC 0012)
 
-PROGNAME  = settings telephony messages logs wifi haptics alarm notify
+PROGNAME  = settings telephony messages logs wifi haptics audio alarm notify
 PRIORITY  = SCHED_PRIORITY_DEFAULT
 STACKSIZE = $(CONFIG_PNUT_COMMANDS_STACKSIZE)
 MODULE    = $(CONFIG_PNUT_COMMANDS)
 
 MAINSRC   = settings.c telephony.c messages.c logs.c wifi.c haptics.c
+MAINSRC  += audio.c
 MAINSRC  += alarm.c
 MAINSRC  += notify.c
 
