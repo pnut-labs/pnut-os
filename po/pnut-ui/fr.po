@@ -94,6 +94,10 @@ msgid "Music"
 msgstr "Musique"
 
 #: src/ui/apps.c
+msgid "Radio"
+msgstr "Radio"
+
+#: src/ui/apps.c
 msgid "AI chat"
 msgstr "Chat IA"
 

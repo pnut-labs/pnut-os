@@ -1,0 +1,14 @@
+# The Radio app's manifest (RFC 0037), encoded by tools/app-manifest into
+# /etc/apps/org.pnut.netradio.manifest
+
+id = "org.pnut.netradio"
+icon = "netradio"
+name = "Radio"
+templates = [
+  "ui_template_list",
+  "ui_template_detail",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_busy",
+  "ui_template_form",
+]

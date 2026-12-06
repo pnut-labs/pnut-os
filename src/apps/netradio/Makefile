@@ -13,4 +13,21 @@ include $(APPDIR)/Make.defs
 
 CSRCS     = netradio_dir.c netradio_json.c
 
+# The Radio app (RFC 0037): pnut_netradio, the service org.pnut.netradio,
+# on the library above
+
+ifneq ($(CONFIG_PNUT_APP_NETRADIO_UI),)
+PROGNAME  = pnut_netradio
+PRIORITY  = SCHED_PRIORITY_DEFAULT
+STACKSIZE = $(CONFIG_PNUT_APP_NETRADIO_STACKSIZE)
+MODULE    = $(CONFIG_PNUT_APP_NETRADIO_UI)
+
+MAINSRC   = main.c
+CSRCS    += netradio_app.c netradio_show.c netradio_name.c netradio_store.c
+
+GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
+CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)
+CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/netutils/nanopb/nanopb
+endif
+
 include $(APPDIR)/Application.mk

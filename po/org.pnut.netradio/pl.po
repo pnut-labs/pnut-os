@@ -1,0 +1,222 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Search"
+msgstr "Szukaj"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Favourites"
+msgstr "Ulubione"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Popular"
+msgstr "Popularne"
+
+#: src/apps/netradio/netradio_show.c
+msgid "%u kbps"
+msgstr "%u kb/s"
+
+#: src/apps/netradio/netradio_show.c
+msgid "%u min"
+msgstr "%u min"
+
+#: src/apps/netradio/netradio_show.c
+msgid "%lu h %u min"
+msgstr "%lu godz. %u min"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Connecting…"
+msgstr "Łączenie…"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Playing"
+msgstr "Gra"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Buffering…"
+msgstr "Buforowanie…"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Can’t play this station"
+msgstr "Nie można odtworzyć stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Stopped"
+msgstr "Zatrzymane"
+
+#: src/apps/netradio/netradio_show.c
+msgid "The station didn’t answer"
+msgstr "Stacja nie odpowiada"
+
+#: src/apps/netradio/netradio_show.c
+msgid "The station answered %u"
+msgstr "Stacja odpowiedziała %u"
+
+#: src/apps/netradio/netradio_show.c
+msgid "It doesn’t send MP3"
+msgstr "Nie nadaje w MP3"
+
+#: src/apps/netradio/netradio_show.c
+msgid "It needs https: not yet"
+msgstr "Wymaga https: jeszcze nie"
+
+#: src/apps/netradio/netradio_show.c
+msgid "The station ended the stream"
+msgstr "Stacja zakończyła nadawanie"
+
+#: src/apps/netradio/netradio_show.c
+msgid "The speaker isn’t working"
+msgstr "Głośnik nie działa"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Audio isn’t answering"
+msgstr "Audio nie odpowiada"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Audio can’t play streams yet"
+msgstr "Audio nie gra jeszcze stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Audio can’t play its address"
+msgstr "Audio nie zagra tego adresu"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Audio refused it"
+msgstr "Audio odmówiło"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Now playing"
+msgstr "Teraz gra"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Connect to Wi-Fi to play radio"
+msgstr "Połącz z Wi-Fi, by słuchać radia"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Radio plays over Wi-Fi only, never over mobile data."
+msgstr "Radio gra tylko przez Wi-Fi, nigdy przez dane komórkowe."
+
+#: src/apps/netradio/netradio_show.c
+msgid "Searching…"
+msgstr "Wyszukiwanie…"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Finding stations…"
+msgstr "Szukanie stacji…"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Asking radio-browser.info"
+msgstr "Pytanie do radio-browser.info"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Can’t reach the station directory"
+msgstr "Brak połączenia z katalogiem stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "radio-browser.info didn’t answer. Check the connection, then try again."
+msgstr "radio-browser.info nie odpowiada. Sprawdź połączenie i spróbuj ponownie."
+
+#: src/apps/netradio/netradio_show.c
+msgid "Try again"
+msgstr "Ponów"
+
+#: src/apps/netradio/netradio_show.c
+msgid "No favourites yet"
+msgstr "Brak ulubionych"
+
+#: src/apps/netradio/netradio_show.c
+msgid "On a station’s screen: Options, then Add to favourites."
+msgstr "Na ekranie stacji: Opcje, potem Dodaj do ulubionych."
+
+#: src/apps/netradio/netradio_show.c
+msgid "No stations found"
+msgstr "Nie znaleziono stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Only stations that send MP3 without https are found. Try other words."
+msgstr "Znajdowane są tylko stacje MP3 bez https. Spróbuj innych słów."
+
+#: src/apps/netradio/netradio_show.c
+msgid "New search"
+msgstr "Nowe szukanie"
+
+#: src/apps/netradio/netradio_show.c
+msgid "No stations"
+msgstr "Brak stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "The directory listed none just now."
+msgstr "Katalog nie podał teraz żadnej."
+
+#: src/apps/netradio/netradio_show.c
+msgid "Play"
+msgstr "Graj"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Remove from favourites"
+msgstr "Usuń z ulubionych"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Add to favourites"
+msgstr "Dodaj do ulubionych"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Refresh"
+msgstr "Odśwież"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Station name"
+msgstr "Nazwa stacji"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Volume"
+msgstr "Głośność"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Station"
+msgstr "Stacja"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Now"
+msgstr "Teraz"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Why"
+msgstr "Dlaczego"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Bitrate"
+msgstr "Bitrate"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Played"
+msgstr "Słuchane"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Tags"
+msgstr "Tagi"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Stop"
+msgstr "Zatrzymaj"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Favourites are full"
+msgstr "Ulubione są pełne"
+
+#: src/apps/netradio/netradio_show.c
+msgid "They hold 50 stations. Remove one to add another."
+msgstr "Mieszczą 50 stacji. Usuń jedną, by dodać inną."
+
+#: src/apps/netradio/netradio_show.c
+msgid "OK"
+msgstr "OK"
+
+#~ msgid "Set in Settings, not here"
+#~ msgstr "W Ustawieniach, nie tutaj"

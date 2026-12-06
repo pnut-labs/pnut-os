@@ -1,0 +1,5 @@
+<!-- The Radio app's icon, in the canvas's style: a receiver, its aerial,
+     its speaker and its dial -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <rect x="3" y="9" width="18" height="12"/><path d="M7 9l11-6"/><circle cx="9" cy="15" r="2.5"/><path d="M15 13h3M15 17h3"/>
+</svg>
