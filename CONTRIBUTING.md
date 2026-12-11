@@ -40,7 +40,8 @@ working rules for code, the same for people and AI agents, are in
   is under Apache-2.0 too, as section 5 of the licence says. There is no
   CLA, and no sign-off is needed. Keep the copyright lines a file has; a
   new file has the header block the others have, with your own copyright
-  line.
+  line. Files from elsewhere keep their own licences: the system UI's
+  fonts are under theirs (`src/ui/theme/fonts/README.md`).
 - **AI-assisted contributions are welcome,** on these terms:
   - The person who opens the pull request is responsible for every line
     in it: they have read it, understand it, and can answer questions

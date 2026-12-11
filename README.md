@@ -148,5 +148,6 @@ More on the docs site: [Building](https://pnut-labs.github.io/docs/getting-start
 
 ## License
 
-[Apache-2.0](LICENSE), like NuttX. The design documents are CC-BY-4.0,
-in [pnut-labs/design](https://github.com/pnut-labs/design).
+[Apache-2.0](LICENSE), like NuttX. The system UI's fonts keep their own
+licences, named in `src/ui/theme/fonts/README.md`. The design documents
+are CC-BY-4.0, in [pnut-labs/design](https://github.com/pnut-labs/design).

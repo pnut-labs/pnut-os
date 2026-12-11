@@ -21,12 +21,14 @@ New to the code, read in this order:
 2. On the docs site: the Home page, `traps/` and `testing/`.
 3. The pages and the RFC of the part your task touches (the table
    below), and that part's code and tests.
-4. Before you change anything, run `make test` once (about 20 minutes)
-   on the tree as it is, so that a failure afterwards is known to be
-   yours. If it fails
-   already, read "What the tests need" on `testing/` (the space in
-   `/tmp`, the length of the clone's path), and tell the person you work
-   for.
+4. Before you change anything, get the tools of the README's "What you
+   need", the system UI's Python packages among them (`UI_PYTHON`), and
+   the submodules (`git submodule update --init`: `make style` and every
+   target need them). Then run `make test` once (about 20 minutes, and
+   the network the first time) on the tree as it is, so that a failure
+   afterwards is known to be yours. If it fails already, read "What the
+   tests need" on `testing/` (the space in `/tmp`, the length of the
+   clone's path), and tell the person you work for.
 
 Then check the [Ask first](#ask-first) list against your task.
 
@@ -89,8 +91,8 @@ the tools.
 | Command | Does | Needs |
 |---|---|---|
 | `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
-| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | cmocka, libsodium, protoc; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules |
-| One test | after a `make test`: `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop` | the same |
+| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules |
+| One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; `test_ui_langs` and `test_daynames`, `make packs`) | the same |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
 | `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |
 | `make sim run`, `make sim test` | the simulator; its tests inside it | the submodules, the tools every target needs, gcc, zlib's headers |
@@ -164,7 +166,8 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   issues, pull requests and screenshots: no real phone number, IMEI,
   ICCID, PIN, person's name, message text, Wi-Fi network name or
   passphrase, position, key or private URL. An example app's id is under
-  `org.example`.
+  `org.example`. Authorship is apart: a file's copyright line and a
+  commit's author are real (CONTRIBUTING.md, Licence).
 - **Logging** (as `architecture/logging/` states it): no passphrase, PIN
   or key at any level; no phone number, message text or position above
   debug.
@@ -225,7 +228,11 @@ Ask the person you work for before you:
 
 1. Run `make style` and `make test`. After a UI change, `make screens`,
    and look at the images. After a change to libpnut or the system
-   program, `make sim test`. After device code, `make tdeck-max`.
+   program, `make sim test`. `make test` compiles the system UI and the
+   apps on the computer, but not a program's `main.c`, a `Kconfig` or
+   `Makefile`, `pnut.rc` or a target's `fragment.config`: only a build of
+   the target does. After a change to those, `make tdeck-max` where you
+   have its tools; CI builds every target on each pull request.
 2. Commit. The subject names the part, then what changed, as the log
    does: `Unit tests: each source compiled once, not once per test`. The
    body says what and why, and how it was tested. Name the issue it
