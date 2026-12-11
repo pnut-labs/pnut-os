@@ -15,11 +15,11 @@ working rules for code, the same for people and AI agents, are in
   before you write much code. Someone may be on it already, or the design
   may say otherwise.
 - **A change within what an accepted RFC says:** an issue is enough.
-- **A new service, a new or changed interface, a new setting the owner
-  sees,** or a change to what a part does, needs an RFC, or an amendment
-  of one, in [pnut-labs/design](https://github.com/pnut-labs/design):
-  copy its template and open a pull request there. The code follows once
-  it is accepted.
+- **A new service, interface or setting the owner sees** needs an RFC,
+  or an amendment of one, in
+  [pnut-labs/design](https://github.com/pnut-labs/design): copy its
+  template and open a pull request there. The code follows once it is
+  accepted.
 - **A change to NuttX** (the kernel, a driver, the board) goes to the fork,
   [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps), one
@@ -39,26 +39,27 @@ working rules for code, the same for people and AI agents, are in
   Replace them with made-up values before you post.
 - **Licence.** pnut-os is under [Apache-2.0](LICENSE). What you contribute
   is under Apache-2.0 too, as section 5 of the licence says. There is no
-  CLA, and no sign-off is needed. Keep the copyright lines a file has. A
-  new file has the header block the others have: its path, the line
-  `SPDX-License-Identifier: Apache-2.0`, and a copyright line naming the
-  contributor, the person who opens the pull request.
+  CLA. Keep the copyright lines a file has. A new source file (C, a
+  Makefile, a script, a `.proto`) starts with the header the others of
+  its kind have: its path, the line `SPDX-License-Identifier: Apache-2.0`,
+  and a copyright line naming the contributor, the person who opens the
+  pull request.
 - **Files from elsewhere** (a font, a sound, a library) come under a
-  licence compatible with Apache-2.0: MIT, BSD, ISC, Apache-2.0, the SIL
-  Open Font License for fonts, or public domain. GPL or LGPL only with
-  the maintainer's yes; for any other licence, ask in an issue first.
-  They keep their own licence and notices: the system UI's fonts list
-  theirs in `src/ui/theme/fonts/README.md`.
+  licence compatible with Apache-2.0, for example MIT, BSD, ISC,
+  Apache-2.0, zlib, the SIL Open Font License for fonts, or public
+  domain; GPL or LGPL only with the maintainer's yes. Unsure whether a
+  licence is compatible: ask in an issue. They keep their own licence
+  and notices: the system UI's fonts list theirs in
+  `src/ui/theme/fonts/README.md`.
 - **AI-assisted contributions are welcome,** on these terms:
   - The person who opens the pull request is responsible for every line
     in it: they have read it, understand it, and can answer questions
     about it.
-  - Say so with a trailer naming the tool and the model, in the form the
-    NuttX forks use: `Assisted-by: <tool>:<model>`, such as
-    `Assisted-by: Claude:claude-opus-5-5`. It ends each commit made with
-    the tool, and the pull request's description, which becomes the
-    commit message on `master`. Earlier commits in the log predate this
-    rule.
+  - Contributors' commits made with an AI tool end with
+    `Assisted-by: <tool>:<model>`, the form the NuttX forks use (such as
+    `Assisted-by: Claude:claude-opus-5-5`), and so does the pull
+    request's description, which becomes the commit message on `master`.
+    The maintainers' own commits name the tool with `Co-Authored-By:`.
   - Translations a tool wrote are welcome: say in the pull request that
     they are machine-written, so that a native speaker can check them.
   - Run the checks yourself (below), and say in the pull request what
@@ -73,8 +74,9 @@ working rules for code, the same for people and AI agents, are in
    [Testing](https://pnut-labs.github.io/docs/testing/).
 4. Run `make style` and `make test`. A change to what the system UI draws
    also runs `make screens`: look at each image it changed, and commit
-   them. CI builds every target, the device's too: run `make tdeck-max`
-   yourself only if you have its toolchain.
+   them. A change to libpnut or the system program also runs
+   `make sim test`. CI builds every target, the device's too: run
+   `make tdeck-max` yourself only if you have its toolchain.
 5. A new or changed string on screen is translated in every catalogue
    under `po/` (Polish and French today), or `make test` fails. See
    [Languages](https://pnut-labs.github.io/docs/system-ui/languages/).
@@ -96,8 +98,8 @@ working rules for code, the same for people and AI agents, are in
   the issue or RFC it belongs to. The template lists it.
 - **An automated reviewer may comment.** Answer its comments as you would
   a person's: fix, or say why not.
-- **During review,** push new commits. Do not force-push or rebase a
-  branch under review.
+- **During review,** please don't force-push a branch under review; add
+  commits.
 - **Maintainers squash-merge:** the pull request becomes one commit on
   `master`, its title the subject and its description the body. Write
   them as a commit message.

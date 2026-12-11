@@ -21,7 +21,7 @@ each part does and why.
 
 | Program | Services |
 |---|---|
-| `pnut_system` | Board, Service states, Settings, Time and alarms, Power, the log, Notifications |
+| `pnut_system` | Board, Service states, Settings, Time and alarms, Power, the log, Notifications, the firmware's confirmation after an update |
 | `pnut_telephony` | Telephony: the modem, the SIM, calls, SMS, mobile data |
 | `pnut_network` | Network, Wi-Fi |
 | `pnut_data` | Messages, Contacts and the call history, Storage (memory cards) |
@@ -71,7 +71,7 @@ warns when they differ from the commits pnut-os records.
 | `sim` | gcc, zlib's headers |
 | `qemu`, `tdeck-max` | Espressif's toolchain `xtensa-esp-elf` 14.2 (GCC 15 does not build the ESP HAL); esptool; for `make qemu run`, Espressif's QEMU, which has the `esp32s3` machine |
 | `tdeck-max` | the system UI's Python packages (below); CMake (and Ninja, if there) and MCUboot's `imgtool` (`pip install imgtool`); the network while it builds, for minimp3, LVGL, the IMU's firmware and MCUboot's sources, each pinned |
-| `make test`, `make screens` | Python 3.11 or later; protoc and Python's protobuf; cmocka and libsodium; the system UI's Python packages; curl and the network the first time (LVGL, nanopb, minimp3, each pinned and checked). Not the submodules |
+| `make test`, `make screens` | Python 3.11 or later; protoc and Python's protobuf; cmocka and libsodium; the system UI's Python packages; curl and the network the first time (LVGL, nanopb, minimp3, each pinned and checked). Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
 | `make style` | the submodules checked out: `nxstyle` is built from `nuttx` |
 | `tools/device/` | pyserial |
 

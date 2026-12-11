@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 | Path | What |
 |---|---|
 | `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, an MP3 decoder; its headers in `src/lib/include/pnut/` |
-| `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications |
+| `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
 | `src/data/` | `pnut_data`: Messages, Contacts and the call history, Storage |
@@ -91,7 +91,7 @@ the tools.
 | Command | Does | Needs |
 |---|---|---|
 | `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
-| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules |
+| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
 | One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; `test_ui_langs` and `test_daynames`, `make packs`) | the same |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
 | `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |
@@ -125,8 +125,9 @@ How the tests run (`testing/` has the detail):
 
 ## Conventions
 
-- **C11 in NuttX's style,** checked by `make style`. A new C file starts
-  with the header block the others have: its path, the line
+- **C11 in NuttX's style,** checked by `make style`. A new source file
+  (C, a Makefile, a script, a `.proto`) starts with the header the others
+  of its kind have: its path, the line
   `SPDX-License-Identifier: Apache-2.0`, and a copyright line naming the
   contributor, the person who opens the pull request. Comments say why,
   in plain words.
@@ -190,16 +191,15 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   `radio send` transmits, `telephony at` reaches the modem; `contacts`,
   `messages` and `location` print the owner's data. On a phone in use,
   keep to made-up data and to commands that only read.
-- **Design first.** A new service, a new interface or a change to one, a
-  new setting the owner sees, or a change to what a service, an app or
-  the system UI is meant to do, needs an accepted RFC, or an amendment,
-  in pnut-labs/design first. A change within what an accepted RFC says
-  needs an issue only, and a small fix a pull request alone
-  (CONTRIBUTING.md).
+- **Design first.** A new service, interface or setting the owner sees
+  needs an accepted RFC, or an amendment, in pnut-labs/design first. A
+  change within what an accepted RFC says needs an issue only, and a
+  small fix a pull request alone (CONTRIBUTING.md).
 - **Files from elsewhere** come under a licence compatible with
-  Apache-2.0: MIT, BSD, ISC, Apache-2.0, the SIL Open Font License for
-  fonts, or public domain. GPL or LGPL only with the maintainer's yes;
-  any other licence, ask (CONTRIBUTING.md).
+  Apache-2.0, for example MIT, BSD, ISC, Apache-2.0, zlib, the SIL Open
+  Font License for fonts, or public domain; GPL or LGPL only with the
+  maintainer's yes. Unsure whether a licence is compatible: ask in an
+  issue (CONTRIBUTING.md).
 - **NuttX changes go to the forks,**
   [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps): one
@@ -209,32 +209,21 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   ([RFC 0003](https://github.com/pnut-labs/design/blob/master/rfcs/0003-repositories.md#offering-changes-upstream)):
   an agent never offers one; a person may, under NuttX's rules, when
   they have reviewed it, can explain it, and take responsibility for it.
-- **Never** commit `build/`, push to `master`, or force-push a branch under
-  review.
+- **Never** commit `build/` or push to `master`. Please don't force-push
+  a branch under review; add commits.
 
 ## Ask first
 
 Ask the person you work for before you:
 
-- **Start anything larger than a small fix.** CONTRIBUTING.md: open an
-  issue, say what and why, and wait for an answer before writing much
-  code.
-- **Change what a part is meant to do,** add a service or a setting the
-  owner sees, or change an interface. That is an RFC or an amendment in
-  pnut-labs/design, accepted by the maintainer; an agent drafts one and
-  lists the choices in its Open questions, and does not make them (the
-  design repository's AGENTS.md).
-- **Flash a phone, or run anything on one.** Flashing keeps the files on
-  the system partition (`getting-started/flashing/`): settings, logs and
-  messages survive it.
-- **Add a file from elsewhere,** such as a font, a sound or a library:
-  its licence is one of the hard rule's, or the maintainer has said
-  yes.
-- **Open an issue or a pull request in their name.** Both are public,
-  and the person who opens a pull request answers for every line of it
-  (CONTRIBUTING.md).
+- **Flash a phone, or use one.** Flashing keeps the files on the system
+  partition (`getting-started/flashing/`): settings, logs and messages
+  survive it.
 - **Settle a choice the docs and RFCs leave open.** Ask; do not decide
   it in the code.
+- **Open an issue or a pull request in their name.** Publishing for
+  someone is theirs to decide, and the person who opens a pull request
+  answers for every line of it (CONTRIBUTING.md).
 
 ## Finishing a change
 
@@ -249,9 +238,9 @@ Ask the person you work for before you:
 2. Commit. The subject names the part, then what changed, as the log
    does: `Unit tests: each source compiled once, not once per test`. The
    body says what and why, and how it was tested. Name the issue it
-   closes (`#123`). Made with an AI tool: an
-   `Assisted-by: <tool>:<model>` trailer (CONTRIBUTING.md; the log's
-   earlier commits predate the rule).
+   closes (`#123`). Contributors' commits made with an AI tool end with
+   `Assisted-by: <tool>:<model>`; the maintainers' own commits name the
+   tool with `Co-Authored-By:` (CONTRIBUTING.md).
 3. Open the pull request: one topic. Say what changes and why, how it was
    tested (the commands, the target, on a phone or not), which screens
    changed, and the RFC and the docs pull request it goes with. It is

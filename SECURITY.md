@@ -5,11 +5,11 @@
 Report it privately. Never report a vulnerability in a public issue, a
 pull request, a discussion, or anywhere else in public.
 
-- If the repository's **Security** tab has a **Report a vulnerability**
-  button, use it. Only you and the maintainers see a report sent there.
-- If it has none, open an issue that says only that you have a security
-  report and asks for a private way to send it. Put no details in the
-  issue.
+Use **Report a vulnerability** on the repository's **Security** tab
+(<https://github.com/pnut-labs/pnut-os/security/advisories/new>). Only you
+and the maintainers see the report. If the button is ever missing, open
+an issue that says only that you have a security report and asks for a
+private way to send it, with no details in it.
 
 Problems in the NuttX forks, [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx)
 and [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps), as
