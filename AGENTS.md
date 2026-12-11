@@ -13,6 +13,23 @@ system UI draws every screen; native apps describe theirs in its
 templates. Every part is written from an RFC in
 [pnut-labs/design](https://github.com/pnut-labs/design).
 
+## Start here
+
+New to the code, read in this order:
+
+1. This file, whole, then [CONTRIBUTING.md](CONTRIBUTING.md).
+2. On the docs site: the Home page, `traps/` and `testing/`.
+3. The pages and the RFC of the part your task touches (the table
+   below), and that part's code and tests.
+4. Before you change anything, run `make test` once (about 20 minutes)
+   on the tree as it is, so that a failure afterwards is known to be
+   yours. If it fails
+   already, read "What the tests need" on `testing/` (the space in
+   `/tmp`, the length of the clone's path), and tell the person you work
+   for.
+
+Then check the [Ask first](#ask-first) list against your task.
+
 ## What to read
 
 The docs site is <https://pnut-labs.github.io/docs/>; the paths below are
@@ -27,7 +44,7 @@ under it. The whole site, listed for language models:
 | An interface, a topic, a setting | `architecture/generated/`, `architecture/topics-settings/`, `interfaces/` |
 | Logging | `architecture/logging/` |
 | A new program, a large struct | `architecture/memory/` |
-| An app | `apps/` (Writing an app), `system-ui/apps/`, `system-ui/templates/` |
+| An app | `apps/tutorial/` (Your first app), `apps/` (Writing an app), `system-ui/apps/`, `system-ui/templates/` |
 | The system UI | `system-ui/screens/`, `system-ui/input/`, `system-ui/epaper/` |
 | A string shown on screen | `system-ui/languages/` |
 | The shell, the phone | `getting-started/shell/` |
@@ -81,9 +98,28 @@ the tools.
 | `make tdeck-max ram-check` | builds it, then fails if an object of `src/` keeps more than 1024 bytes of statics in internal RAM | the same; `make ram-check` reads the last build's map |
 | `make po`, `make packs` | newly marked strings into every catalogue; the language packs | Python 3 alone |
 
-CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
-`make test` and `make style` on every pull request. It does not run
-`ram-check`.
+How the tests run (`testing/` has the detail):
+
+- **On the computer,** with no phone: each unit test is a program of its
+  own, `build/unit/test_<name>`, run against the real libpnut loop and
+  fake servers. The system UI's tests draw into memory and compare each
+  screen with its image in `tests/screens`.
+- **`make test` takes about 20 minutes,** the tests one at a time;
+  `make screens` about 11. Build and run the one test you work on while
+  you work, and the whole of `make test` before you finish.
+- **It needs about 1 GB free in `/tmp`**
+  ([#208](https://github.com/pnut-labs/pnut-os/issues/208)) and a short
+  path to the clone, 70 characters at most
+  ([#210](https://github.com/pnut-labs/pnut-os/issues/210)). Short of
+  space, the screens check fails on a wrong picture, not with an error;
+  with a long path it fails with `kept, but no test draws it`, or the
+  tests do not compile.
+- **The simulator has no screen:** `sim` builds no system UI and no app.
+  An app is seen through its two tests: its logic, and its screens,
+  whose pictures are kept.
+- **CI** runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim
+  test`, `make test` and `make style` on every pull request and every
+  push to `master`. It does not run `ram-check`.
 
 ## Conventions
 
@@ -120,6 +156,10 @@ CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
 
 ## Hard rules
 
+They come from the docs site (`writing/`, `testing/`, `traps/`,
+`architecture/logging/`, `getting-started/shell/`, the Telephony page),
+the RFCs and CONTRIBUTING.md; this list gathers them.
+
 - **Made-up data only,** in code, tests, comments, docs, commit messages,
   issues, pull requests and screenshots: no real phone number, IMEI,
   ICCID, PIN, person's name, message text, Wi-Fi network name or
@@ -130,16 +170,19 @@ CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
   debug.
 - **No secrets in files:** no keys, tokens, passphrases or PINs in the
   tree, its tests or its history.
-- **On a real phone,** tests and tools never dial, answer or send (SMS,
-  LoRa), and never call an emergency number. Telephony is tested against
-  the fake modem (`tests/unit/test_call.c`, `test_telephony.c`). A test
-  never deletes or changes the owner's data, and never sends a PIN not
-  known to be right: three wrong ones block the SIM.
+- **On a real phone,** tests and scripts never dial, answer or send (an
+  SMS, a LoRa packet), and never call an emergency number. Telephony is
+  tested against the fake modem (`tests/unit/test_call.c`,
+  `test_telephony.c`). A test on a phone uses made-up apps and messages,
+  never the owner's real data, and deletes nothing; it never sends a PIN
+  not known to be right: three wrong ones block the SIM.
 - **The modem's stored settings** are never changed by hand, by tests or
   by tools: no `AT+ICF` (it cut the link until a power cycle), no
   `AT+CNMP` or `AT+CNBP` experiments. Telephony sets what it needs itself.
-- **An agent does not flash or drive a phone** unless the person it works
-  for asks, and then only a phone with made-up data on it.
+- **Some shell commands act for real:** `messages send` sends,
+  `radio send` transmits, `telephony at` reaches the modem; `contacts`,
+  `messages` and `location` print the owner's data. On a phone in use,
+  keep to made-up data and to commands that only read.
 - **Design first.** A new interface, a change to one, or a change to what
   a service, an app or the system UI is meant to do, needs an accepted
   RFC, or an amendment, in pnut-labs/design first. A fix that makes the
@@ -155,6 +198,28 @@ CI runs the builds of `sim`, `qemu` and `tdeck-max`, `make sim test`,
   they have reviewed it, can explain it, and take responsibility for it.
 - **Never** commit `build/`, push to `master`, or force-push a branch under
   review.
+
+## Ask first
+
+Ask the person you work for before you:
+
+- **Start anything larger than a small fix.** CONTRIBUTING.md: open an
+  issue, say what and why, and wait for an answer before writing much
+  code.
+- **Change what a part is meant to do,** or an interface. That is an RFC
+  in pnut-labs/design, accepted by the maintainer; an agent drafts one
+  and lists the choices in its Open questions, and does not make them
+  (the design repository's AGENTS.md).
+- **Flash a phone, or run anything on one.** Flashing keeps the files on
+  the system partition (`getting-started/flashing/`): settings, logs and
+  messages survive it.
+- **Add a file from elsewhere,** such as a font, a sound or a library,
+  under its own licence.
+- **Open an issue or a pull request in their name.** Both are public,
+  and the person who opens a pull request answers for every line of it
+  (CONTRIBUTING.md).
+- **Settle a choice the docs and RFCs leave open.** Ask; do not decide
+  it in the code.
 
 ## Finishing a change
 
