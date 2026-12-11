@@ -25,7 +25,7 @@ each part does and why.
 | `pnut_telephony` | Telephony: the modem, the SIM, calls, SMS, mobile data |
 | `pnut_network` | Network, Wi-Fi |
 | `pnut_data` | Messages, Contacts and the call history, Storage (memory cards) |
-| `pnut_media` | Haptics |
+| `pnut_media` | Haptics; Audio: the built-in sounds, a stream of MP3 over http://, the volumes |
 | `pnut_radios` | Radio (LoRa) |
 | `pnut_sensors` | Location (GNSS), Motion |
 | `pnut_ui` | the system UI, Input |
@@ -36,7 +36,8 @@ screens, which apps describe in its templates.
 
 **Native apps** (RFC 0037), each a program of its own that the system UI
 starts: Messages, Phone (with Contacts), Calendar, Reminders, Notes,
-Clock, Files, Calculator and Twofold, in `src/apps/`.
+Clock, Files, Calculator, Radio (internet radio) and Twofold, in
+`src/apps/`.
 
 **The shell's commands** for developers, in `src/commands/` (RFC 0012).
 
@@ -139,10 +140,10 @@ More on the docs site: [Building](https://pnut-labs.github.io/docs/getting-start
 | `src/commands/` | the shell's commands |
 | `proto/` | the interfaces, one `.proto` file each; their numbers in `proto/interfaces.md` |
 | `etc/` | laid over the board's `/etc`: what NxInit starts, and which services each program runs |
-| `configs/<target>/` | a target: the board's configuration, pnut-os's options, the device's description, its settings' defaults |
+| `configs/<target>/` | a target: the board's configuration, pnut-os's options, the device's description, and its settings' defaults where it has them (`sim`) |
 | `po/` | the translations |
 | `tests/` | the unit tests, the screens' images, the tools' tests |
-| `tools/` | the build's tools; `tools/device/` talks to the phone's serial console |
+| `tools/` | the build's tools: the interfaces' generator, `/etc` and `/usr` staged, the fonts and icons made; `tools/device/` talks to the phone's serial console |
 | `nuttx/`, `apps/` | the submodules |
 
 ## License

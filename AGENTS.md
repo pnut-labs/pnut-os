@@ -39,26 +39,27 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client; its headers in `src/lib/include/pnut/` |
-| `src/system/` | `pnut_system`: Board, Service states, Settings, Time and alarms, Power, the log, Notifications |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, an MP3 decoder; its headers in `src/lib/include/pnut/` |
+| `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
 | `src/data/` | `pnut_data`: Messages, Contacts and the call history, Storage |
-| `src/media/`, `src/radios/`, `src/sensors/` | Haptics; Radio (LoRa); Location and Motion |
+| `src/media/` | `pnut_media`: Haptics; Audio, the speaker: the built-in sounds, a stream of MP3, the volumes |
+| `src/radios/`, `src/sensors/` | `pnut_radios`: Radio (LoRa); `pnut_sensors`: Location and Motion |
 | `src/ui/` | `pnut_ui`: the system UI and Input; screens `scr_*.c`, templates `tpl_*.c`, app hosting `host.c`, fonts and icons in `theme/` |
-| `src/apps/<name>/` | a native app: its program and `manifest.toml`; `common/` is shared; `netradio/` is the Radio app's library, with no app yet |
+| `src/apps/<name>/` | a native app: its program and `manifest.toml`; `common/` is shared; `netradio/` is the Radio app, internet radio (LoRa is `src/radios/`) |
 | `src/boot/` | `pnut_boot`, the boot screen |
 | `src/commands/` | the developer shell's commands |
 | `src/tests/` | builds libpnut's and the system program's tests, from `tests/unit`, as programs for the simulator |
 | `proto/pnut/` | the interfaces, one `.proto` each; their numbers in `proto/interfaces.md` |
 | `etc/init.d/pnut.rc` | what NxInit starts, and when |
 | `etc/pnut/programs` | which services each program runs |
-| `configs/<target>/` | `target.mk`, `fragment.config` (pnut-os's NuttX options), `board.toml`, `defaults.toml` |
+| `configs/<target>/` | `target.mk`, `fragment.config` (pnut-os's NuttX options), `board.toml`; `defaults.toml`, the settings' defaults, where the target has one (`sim`) |
 | `po/` | translations: `po/<domain>/<language>.po`, and `po/languages` |
 | `tests/unit/` | the unit tests (cmocka) and the shared fakes |
 | `tests/screens/` | the system UI's screens as images |
 | `tests/tools/` | the tests of the Python tools |
-| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh`, `app-manifest`, `i18n.py`, `screens.py`, `ram_statics.py` and others |
+| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
 | `tools/device/` | `nsh.py`, `uiscreen.py`: the phone's serial console |
 | `nuttx/`, `apps/` | submodules: the forks of NuttX and nuttx-apps |
 | `build/` | everything the build makes; never committed |
