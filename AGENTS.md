@@ -126,8 +126,10 @@ How the tests run (`testing/` has the detail):
 ## Conventions
 
 - **C11 in NuttX's style,** checked by `make style`. A new C file starts
-  with the header block the others have: its path, the SPDX line, a
-  copyright line. Comments say why, in plain words.
+  with the header block the others have: its path, the line
+  `SPDX-License-Identifier: Apache-2.0`, and a copyright line naming the
+  contributor, the person who opens the pull request. Comments say why,
+  in plain words.
 - **Generated code is never edited.** `build/gen` comes from the `.proto`
   files and `tools/protoc-gen-pnut`; `build/ui` from `src/ui/theme`.
   Change the source.
@@ -143,7 +145,9 @@ How the tests run (`testing/` has the detail):
   pull request shows them.
 - **Strings** shown to the owner are marked (`_()`, `N_()`, `NG_()`,
   `C_()`), written into the catalogues with `make po`, and translated in
-  every one (Polish and French today): `make test` fails otherwise.
+  every one (Polish and French today): `make test` fails otherwise. An
+  agent may write the translations; the pull request then says they are
+  machine-written, so that a native speaker can check them.
 - **Within 200 ms,** an app answers an event that needs a new screen. A
   loop's handler that runs past its budget is logged; slow work (a file
   read or written) goes to a job on a worker thread.
@@ -186,10 +190,16 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   `radio send` transmits, `telephony at` reaches the modem; `contacts`,
   `messages` and `location` print the owner's data. On a phone in use,
   keep to made-up data and to commands that only read.
-- **Design first.** A new interface, a change to one, or a change to what
-  a service, an app or the system UI is meant to do, needs an accepted
-  RFC, or an amendment, in pnut-labs/design first. A fix that makes the
-  code do what its RFC says needs none.
+- **Design first.** A new service, a new interface or a change to one, a
+  new setting the owner sees, or a change to what a service, an app or
+  the system UI is meant to do, needs an accepted RFC, or an amendment,
+  in pnut-labs/design first. A change within what an accepted RFC says
+  needs an issue only, and a small fix a pull request alone
+  (CONTRIBUTING.md).
+- **Files from elsewhere** come under a licence compatible with
+  Apache-2.0: MIT, BSD, ISC, Apache-2.0, the SIL Open Font License for
+  fonts, or public domain. GPL or LGPL only with the maintainer's yes;
+  any other licence, ask (CONTRIBUTING.md).
 - **NuttX changes go to the forks,**
   [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps): one
@@ -209,15 +219,17 @@ Ask the person you work for before you:
 - **Start anything larger than a small fix.** CONTRIBUTING.md: open an
   issue, say what and why, and wait for an answer before writing much
   code.
-- **Change what a part is meant to do,** or an interface. That is an RFC
-  in pnut-labs/design, accepted by the maintainer; an agent drafts one
-  and lists the choices in its Open questions, and does not make them
-  (the design repository's AGENTS.md).
+- **Change what a part is meant to do,** add a service or a setting the
+  owner sees, or change an interface. That is an RFC or an amendment in
+  pnut-labs/design, accepted by the maintainer; an agent drafts one and
+  lists the choices in its Open questions, and does not make them (the
+  design repository's AGENTS.md).
 - **Flash a phone, or run anything on one.** Flashing keeps the files on
   the system partition (`getting-started/flashing/`): settings, logs and
   messages survive it.
-- **Add a file from elsewhere,** such as a font, a sound or a library,
-  under its own licence.
+- **Add a file from elsewhere,** such as a font, a sound or a library:
+  its licence is one of the hard rule's, or the maintainer has said
+  yes.
 - **Open an issue or a pull request in their name.** Both are public,
   and the person who opens a pull request answers for every line of it
   (CONTRIBUTING.md).
@@ -231,13 +243,15 @@ Ask the person you work for before you:
    program, `make sim test`. `make test` compiles the system UI and the
    apps on the computer, but not a program's `main.c`, a `Kconfig` or
    `Makefile`, `pnut.rc` or a target's `fragment.config`: only a build of
-   the target does. After a change to those, `make tdeck-max` where you
-   have its tools; CI builds every target on each pull request.
+   the target does. CI builds every target on each pull request, and its
+   build is enough; run `make tdeck-max` yourself if you have its
+   toolchain.
 2. Commit. The subject names the part, then what changed, as the log
    does: `Unit tests: each source compiled once, not once per test`. The
    body says what and why, and how it was tested. Name the issue it
    closes (`#123`). Made with an AI tool: an
-   `Assisted-by: <tool>:<model>` trailer.
+   `Assisted-by: <tool>:<model>` trailer (CONTRIBUTING.md; the log's
+   earlier commits predate the rule).
 3. Open the pull request: one topic. Say what changes and why, how it was
    tested (the commands, the target, on a phone or not), which screens
    changed, and the RFC and the docs pull request it goes with. It is

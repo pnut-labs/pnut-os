@@ -14,11 +14,12 @@ working rules for code, the same for people and AI agents, are in
   first. Say what you want to change and why, and wait for an answer
   before you write much code. Someone may be on it already, or the design
   may say otherwise.
-- **A change to the design** (a new service or interface, or a change to
-  what a part does) starts as an RFC in
-  [pnut-labs/design](https://github.com/pnut-labs/design): copy its
-  template and open a pull request there. The code follows once the RFC
-  is accepted.
+- **A change within what an accepted RFC says:** an issue is enough.
+- **A new service, a new or changed interface, a new setting the owner
+  sees,** or a change to what a part does, needs an RFC, or an amendment
+  of one, in [pnut-labs/design](https://github.com/pnut-labs/design):
+  copy its template and open a pull request there. The code follows once
+  it is accepted.
 - **A change to NuttX** (the kernel, a driver, the board) goes to the fork,
   [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps), one
@@ -38,18 +39,28 @@ working rules for code, the same for people and AI agents, are in
   Replace them with made-up values before you post.
 - **Licence.** pnut-os is under [Apache-2.0](LICENSE). What you contribute
   is under Apache-2.0 too, as section 5 of the licence says. There is no
-  CLA, and no sign-off is needed. Keep the copyright lines a file has; a
-  new file has the header block the others have, with your own copyright
-  line. Files from elsewhere keep their own licences: the system UI's
-  fonts are under theirs (`src/ui/theme/fonts/README.md`).
+  CLA, and no sign-off is needed. Keep the copyright lines a file has. A
+  new file has the header block the others have: its path, the line
+  `SPDX-License-Identifier: Apache-2.0`, and a copyright line naming the
+  contributor, the person who opens the pull request.
+- **Files from elsewhere** (a font, a sound, a library) come under a
+  licence compatible with Apache-2.0: MIT, BSD, ISC, Apache-2.0, the SIL
+  Open Font License for fonts, or public domain. GPL or LGPL only with
+  the maintainer's yes; for any other licence, ask in an issue first.
+  They keep their own licence and notices: the system UI's fonts list
+  theirs in `src/ui/theme/fonts/README.md`.
 - **AI-assisted contributions are welcome,** on these terms:
   - The person who opens the pull request is responsible for every line
     in it: they have read it, understand it, and can answer questions
     about it.
   - Say so with a trailer naming the tool and the model, in the form the
-    NuttX forks use: `Assisted-by: <tool>:<model>`. It ends each commit
-    made with the tool, and the pull request's description, which
-    becomes the commit message on `master`.
+    NuttX forks use: `Assisted-by: <tool>:<model>`, such as
+    `Assisted-by: Claude:claude-opus-5-5`. It ends each commit made with
+    the tool, and the pull request's description, which becomes the
+    commit message on `master`. Earlier commits in the log predate this
+    rule.
+  - Translations a tool wrote are welcome: say in the pull request that
+    they are machine-written, so that a native speaker can check them.
   - Run the checks yourself (below), and say in the pull request what
     you ran.
 
@@ -62,10 +73,12 @@ working rules for code, the same for people and AI agents, are in
    [Testing](https://pnut-labs.github.io/docs/testing/).
 4. Run `make style` and `make test`. A change to what the system UI draws
    also runs `make screens`: look at each image it changed, and commit
-   them.
+   them. CI builds every target, the device's too: run `make tdeck-max`
+   yourself only if you have its toolchain.
 5. A new or changed string on screen is translated in every catalogue
    under `po/` (Polish and French today), or `make test` fails. See
    [Languages](https://pnut-labs.github.io/docs/system-ui/languages/).
+   Machine-written translations are said to be so in the pull request.
 6. Write the commit message as the log does. The subject names the part,
    then says what changed: `Unit tests: each source compiled once, not
    once per test`. The body says what and why, and how it was tested.
