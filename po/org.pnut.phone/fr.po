@@ -67,9 +67,11 @@ msgstr "Supprimer le contact"
 msgid "Email"
 msgstr "E-mail"
 
+# "Noeud" until the Pnut faces draw the oe ligature (Pnut Pixel, Large and
+# Small lack it; an app's text would show it as bytes)
 #: src/apps/phone/phone_contacts.c
 msgid "LoRa node"
-msgstr "Nœud LoRa"
+msgstr "Noeud LoRa"
 
 #: src/apps/phone/phone_contacts.c
 msgid "Full name"
