@@ -499,14 +499,20 @@ static void test_list_options(void **state)
  * Description:
  *   An app's text that is not valid UTF-8, or holds a control character,
  *   is drawn as describe_text() draws it, its bytes; a Latin word joined
- *   to a Cyrillic one as it is.  The title it gives the screen is drawn as
- *   describe_name() draws a network's name: "HOME" in Cyrillic, its bytes.
+ *   to a Cyrillic one as it is.  The title it gives the screen, from a
+ *   Show and from an Update, is its text too (the owner, 2026-12-12):
+ *   "HOME" in Cyrillic and a narrow no-break space as they are, where a
+ *   network's name would show their bytes, and a control as its bytes.
  ****************************************************************************/
 
-#define ODD_TITLE  "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95"
+#define ODD_TITLE  "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95\xe2\x80\xaf:\x01"
+#define ODD_SHOWN  "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95\xe2\x80\xaf:\\x01"
+#define ODD_NEXT   "\xd0\xa1\xd0\x9c\xd0\xa1\xe2\x80\xaf\x01"
+#define ODD_NEXT_SHOWN "\xd0\xa1\xd0\x9c\xd0\xa1\xe2\x80\xaf\\x01"
 #define ODD_ROW    "USB-\xd0\xba\xd0\xb0\xd0\xb1\xd0\xb5\xd0\xbb\xd1\x8c"
 
 static char g_row_title1[UI_TEXT_MAX];
+static char g_title_shown[64];
 
 static void show_odd(void)
 {
@@ -536,6 +542,18 @@ static void look_row(void)
   strlcpy(g_row_title1,
           lv_label_get_text(block_row_title(st->t.list.rows[1])),
           sizeof(g_row_title1));
+  strlcpy(g_title_shown, g_title, sizeof(g_title_shown));
+}
+
+static void update_odd(void)
+{
+  static pnut_ui_update_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  in.which_change = PNUT_UI_UPDATE_REQUEST_TITLE_TAG;
+  strcpy(in.change.title, ODD_NEXT);
+  app_send_update(&g_app, &in);
 }
 
 static void test_list_text(void **state)
@@ -546,20 +564,30 @@ static void test_list_text(void **state)
     { 60, open_app },
     { 200, show_odd },
     { 400, look_row },
-    { 500, NULL },
+    { 450, update_odd },
+    { 550, look },
+    { 600, NULL },
   };
 
   char want[UI_TEXT_MAX];
 
   write_manifest(FAKE_NOTES, "messages", 5, g_all);
-  run(steps, 5);
+  run(steps, 7);
   describe_text("A\x01" "B\xff", want, sizeof(want));
   assert_string_equal(g_row_title, want);
   assert_string_not_equal(g_row_title, "A\x01" "B\xff");
   assert_string_equal(g_row_title1, ODD_ROW);
+
+  /* The titles as text: not as they came, not as a name */
+
+  describe_text(ODD_TITLE, want, sizeof(want));
+  assert_string_equal(want, ODD_SHOWN);
+  assert_string_equal(g_title_shown, ODD_SHOWN);
   describe_name(ODD_TITLE, want, sizeof(want));
-  assert_string_equal(g_title, want);
-  assert_string_equal(g_title, "\\xd0\\x9d\\xd0\\x9e\\xd0\\x9c\\xd0\\x95");
+  assert_string_not_equal(g_title_shown, want);
+  assert_string_equal(g_title, ODD_NEXT_SHOWN);
+  describe_name(ODD_NEXT, want, sizeof(want));
+  assert_string_not_equal(g_title, want);
 }
 
 /****************************************************************************
