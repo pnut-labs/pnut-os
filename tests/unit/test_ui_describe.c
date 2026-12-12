@@ -313,6 +313,13 @@ static void test_describe_name(void **state)
   describe_name("lily \xd0\xb6", buf, sizeof(buf));
   assert_string_equal(buf, "lily \xd0\xb6");
 
+  /* No room at all: nothing written, not even the NUL */
+
+  buf[0] = 'x';
+  assert_int_equal(describe_name("Home", buf, 0), 0);
+  assert_int_equal(describe_text("Home", buf, 0), 0);
+  assert_int_equal(buf[0], 'x');
+
   /* 32 such bytes still fit */
 
   describe_name("\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"

@@ -328,6 +328,11 @@ static size_t describe_shown(FAR const char *in, FAR char *buf, size_t size,
   int len;
   int i;
 
+  if (size == 0)
+    {
+      return 0;                   /* No room, not even for the NUL */
+    }
+
   while (*p != '\0')
     {
       /* A name's word starts: whether it could pass for another's */
