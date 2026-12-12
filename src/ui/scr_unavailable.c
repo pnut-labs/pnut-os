@@ -32,7 +32,7 @@ static void unavailable_build(FAR struct screen_s *s)
 
   ui_header(s, app->icon, _(app->name));
   label = lv_label_create(s->root);
-  theme_label(label, &g_ui_sans_14);
+  theme_label(label, &g_ui_text);
   lv_label_set_text(label, UI_T_NOT_AVAILABLE);
   lv_obj_align(label, LV_ALIGN_TOP_MID, 0,
                BLOCK_HEADER_H + (320 - BLOCK_HEADER_H - BLOCK_FOOTER_H) / 2

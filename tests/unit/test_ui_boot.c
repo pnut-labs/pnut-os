@@ -13,10 +13,10 @@
  * from it, so a change of a font or of this drawing fails the screens'
  * check until it is looked at and kept (make screens).
  *
- * White; "pnut" in the largest bold font, the Sleep screen's clock's
- * (IBM Plex Mono Bold, 58 px), centred, a little above the middle; under
- * it three bullets in the plain font.  No other text: the boot screen shows
- * before Settings is read, so before the language is known.
+ * White; "pnut" in the largest bold font with letters, big (Pnut Pixel
+ * Bold doubled, 26 px), centred, a little above the middle; under it three
+ * bullets in the text.  No other text: the boot screen shows before
+ * Settings is read, so before the language is known.
  */
 
 /****************************************************************************
@@ -54,8 +54,8 @@
 
 #define BOOT_RAISE  24
 
-/* Three bullets, U+2022, a space between them: 3 by 3 pixels each in the
- * plain font, where middle dots were 1 by 2
+/* Three bullets, U+2022, a space between them, in the text: larger than
+ * middle dots
  */
 
 #define BOOT_DOTS   "\xe2\x80\xa2 \xe2\x80\xa2 \xe2\x80\xa2"
@@ -63,16 +63,6 @@
 #ifndef SCREENS_DIR
 #  define SCREENS_DIR  "screens"
 #endif
-
-/****************************************************************************
- * Public Data
- ****************************************************************************/
-
-/* The word's font: Plex Mono Bold at 58 px with the text's letters, made
- * for this test alone (UI_BOOT_FONTS in the top-level Makefile)
- */
-
-extern const lv_font_t g_ui_mono_bold_58_text;
 
 /****************************************************************************
  * Private Data
@@ -143,12 +133,12 @@ static void test_boot_picture(void **state)
   theme_screen(scr);
 
   word = lv_label_create(scr);
-  theme_label(word, &g_ui_mono_bold_58_text);
+  theme_label(word, &g_ui_big);
   lv_label_set_text(word, "pnut");
   lv_obj_align(word, LV_ALIGN_CENTER, 0, -BOOT_RAISE);
 
   dots = lv_label_create(scr);
-  theme_label(dots, &g_ui_sans_14);
+  theme_label(dots, &g_ui_text);
   lv_label_set_text(dots, BOOT_DOTS);
   lv_obj_align_to(dots, word, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
 

@@ -507,7 +507,7 @@ static void ring_build(FAR struct screen_s *s)
   FAR struct ring_scr_s *st = s->state;
   FAR struct ring_s *r = &s->ui->ring;
 
-  full_build(s, &st->full, &g_ui_mono_bold_58);
+  full_build(s, &st->full, &g_ui_num_l);
   if (r->count > 0)
     {
       ring_draw(s, &r->alarms[r->count - 1]);

@@ -30,6 +30,7 @@
 #include "blocks.h"
 #include "keymap.h"
 #include "text.h"
+#include "theme.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -107,6 +108,14 @@ static FAR struct tpl_grid_s *grid(void)
 static FAR const char *cell_text(int i)
 {
   return lv_label_get_text(lv_obj_get_child(grid()->cells[i], 0));
+}
+
+/* A cell's font as drawn */
+
+static FAR const lv_font_t *cell_font(int i)
+{
+  return lv_obj_get_style_text_font(lv_obj_get_child(grid()->cells[i], 0),
+                                    0);
 }
 
 /* A cell's middle on the screen */
@@ -328,9 +337,11 @@ static void test_grid_shown(void **state)
  * Name: test_grid_sizes
  *
  * Description:
- *   5 by 5: squares of 40 px, 4 apart.  8 by 8 of plain values, some
- *   bold, some inverted, some empty: squares of 25 px, 2 apart, the values
- *   in smaller fonts, one of 4 characters cut at its sides.
+ *   5 by 5: squares of 40 px, 4 apart, a level in big.  8 by 8 of plain
+ *   values, some bold, some inverted, some empty: squares of 25 px, 2
+ *   apart, the values in smaller fonts (plain in the text, bold in the
+ *   text's bold: big's line is too tall), one of 4 characters in Small,
+ *   cut at its sides.
  ****************************************************************************/
 
 static void five_look(void)
@@ -339,7 +350,8 @@ static void five_look(void)
 
   g_seen[0] = g->rows == 5 && g->side == 40 && g->gap == 4 &&
               strcmp(cell_text(24), "") == 0 &&
-              strcmp(cell_text(18), "7") == 0;
+              strcmp(cell_text(18), "7") == 0 &&
+              cell_font(0) == &g_ui_big && cell_font(18) == &g_ui_big;
   save("app-grid-5");
 }
 
@@ -352,6 +364,11 @@ static void eight_look(void)
               strcmp(cell_text(62), "63") == 0 &&
               g->styles[11] == PNUT_UI_GRID_CELL_STYLE_INVERTED &&
               g->styles[1] == PNUT_UI_GRID_CELL_STYLE_PLAIN &&
+              cell_font(1) == &g_ui_text &&
+              g->styles[5] == PNUT_UI_GRID_CELL_STYLE_BOLD &&
+              cell_font(5) == &g_ui_text_bold &&
+              strcmp(cell_text(61), "1234") == 0 &&
+              cell_font(61) == &g_ui_small &&
               shows("64 cells \xc2\xb7 plain, bold, inverted");
   save("app-grid-8");
 }

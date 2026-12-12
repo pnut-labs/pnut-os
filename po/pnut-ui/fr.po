@@ -461,6 +461,30 @@ msgid "Restart in %s"
 msgstr "Redémarrer : %s"
 
 #: src/ui/text.h
+msgid "Font"
+msgstr "Police"
+
+#: src/ui/text.h
+msgid "Restart with %s"
+msgstr "Redémarrer avec %s"
+
+#: src/ui/text.h
+msgid "Could not restart: the font stays"
+msgstr "Redémarrage impossible : la police reste"
+
+#: src/ui/text.h
+msgid "13 px, Small 10, numerals · default"
+msgstr "13 px, Small 10, chiffres · par défaut"
+
+#: src/ui/text.h
+msgid "13 px, large 16"
+msgstr "13 px, grande 16"
+
+#: src/ui/text.h
+msgid "13 px, bold 15"
+msgstr "13 px, gras 15"
+
+#: src/ui/text.h
 msgid "No other language installed"
 msgstr "Aucune autre langue installée"
 

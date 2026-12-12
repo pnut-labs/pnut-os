@@ -230,7 +230,7 @@ static void nset_not_saved(FAR struct screen_s *s)
     }
 
   label = lv_label_create(st->list.box);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_obj_set_style_pad_hor(label, 8, 0);

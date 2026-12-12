@@ -25,6 +25,7 @@
 
 #include "describe.h"
 #include "text.h"
+#include "theme.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -152,38 +153,32 @@ static uint32_t describe_point(FAR const uint8_t *p, int len)
   return cp;
 }
 
-/* Whether a name's character is drawn as it is: one the fonts have
- * (tools/mkfont.py's TEXT), visible (not U+00A0 nor U+00AD), and not the
- * backslash that \xNN starts with.  Anything else (controls, invisible
- * and direction-changing characters, letters the fonts lack and would draw
- * as nothing) could make one network's name look like another's.
+/* Whether a name's character is drawn as it is: one the font pack's text
+ * draws (itself, or the Pnut face it falls back to), visible (not a
+ * control, U+00A0 nor U+00AD), not the translations' low quotes and
+ * narrow no-break space (#88), which in a name would look like commas and
+ * a space, and not the backslash that \xNN starts with.  Anything else
+ * (controls, invisible and direction-changing characters, letters the
+ * font lacks and would draw as nothing) could make one network's name
+ * look like another's.
  */
 
 static bool describe_drawn(uint32_t cp)
 {
-  static const uint16_t more[] =
-  {
-    0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026,
-    0x20ac, 0x2190, 0x2192
-  };
-
-  size_t i;
-
-  if ((cp >= 0x20 && cp < 0x7f && cp != '\\') ||
-      (cp > 0xa0 && cp <= 0x17f && cp != 0xad))
+  switch (cp)
     {
-      return true;
-    }
+      case '\\':
+      case 0xa0:
+      case 0xad:
+      case 0x201a:
+      case 0x201e:
+      case 0x202f:
+        return false;
 
-  for (i = 0; i < sizeof(more) / sizeof(more[0]); i++)
-    {
-      if (cp == more[i])
-        {
-          return true;
-        }
+      default:
+        return cp >= 0x20 && (cp < 0x7f || cp > 0x9f) &&
+               describe_font_draws(&g_ui_text, cp);
     }
-
-  return false;
 }
 
 /****************************************************************************
@@ -393,6 +388,13 @@ size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size)
   int n = snprintf(buf, size, "%02d:%02d", tm->tm_hour, tm->tm_min);
 
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp)
+{
+  lv_font_glyph_dsc_t dsc;
+
+  return lv_font_get_glyph_dsc(font, &dsc, cp, 0);
 }
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size)

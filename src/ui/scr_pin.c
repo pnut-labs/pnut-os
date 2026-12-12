@@ -53,9 +53,9 @@
 #define PIN_LIST_Y    (PIN_RULE_Y + 2)
 #define PIN_PAD       12
 
-/* A dot and a space each, the last without */
+/* A dot (U+25CF, the Numerals') and a space each, the last without */
 
-#define PIN_DOT       "\xe2\x80\xa2"
+#define PIN_DOT       "\xe2\x97\x8f"
 #define PIN_SHOWN     (PIN_MAX * 4)
 
 /****************************************************************************
@@ -349,12 +349,12 @@ static void pin_build(FAR struct screen_s *s)
   ui_header(s, UI_ICON_CELLULAR, UI_T_SIM_PIN_TITLE);
 
   st->head = lv_label_create(s->root);
-  theme_label(st->head, &g_ui_mono_bold_10);
+  theme_caps(st->head);
   lv_label_set_text(st->head, "");
   lv_obj_set_pos(st->head, PIN_PAD, PIN_HEAD_Y);
 
   st->dots = lv_label_create(s->root);
-  theme_label(st->dots, &g_ui_mono_bold_26);
+  theme_label(st->dots, &g_ui_num_s);
   lv_label_set_text(st->dots, "");
   lv_obj_set_pos(st->dots, PIN_PAD, PIN_DOTS_Y);
   block_rule(s->root, 0, PIN_RULE_Y, 240, false);
@@ -373,7 +373,7 @@ static void pin_build(FAR struct screen_s *s)
     }
 
   st->message = lv_label_create(box);
-  theme_label(st->message, &g_ui_sans_14);
+  theme_label(st->message, &g_ui_text);
   lv_label_set_long_mode(st->message, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(st->message, lv_pct(100));
   lv_obj_set_style_pad_hor(st->message, 8, 0);
@@ -381,7 +381,7 @@ static void pin_build(FAR struct screen_s *s)
   lv_label_set_text(st->message, "");
 
   note = lv_label_create(s->root);
-  theme_label(note, &g_ui_sans_11);
+  theme_label(note, &g_ui_text);
   lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(note, 240 - 2 * 10);
   lv_label_set_text(note, UI_T_PIN_NOTE);

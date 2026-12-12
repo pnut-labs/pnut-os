@@ -773,7 +773,7 @@ static void look_row2(void)
   FAR lv_obj_t *title = block_row_title(st->t.list.rows[1]);
 
   strlcpy(g_row_title, lv_label_get_text(title), sizeof(g_row_title));
-  g_options = lv_obj_get_style_text_font(title, 0) == &g_ui_sans_bold_14;
+  g_options = lv_obj_get_style_text_font(title, 0) == &g_ui_text_bold;
 }
 
 static void test_list_updated(void **state)

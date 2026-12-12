@@ -443,9 +443,10 @@ static void app_menu_open(FAR struct screen_s *s, uint32_t focus)
   lv_obj_set_size(m->box, APP_MENU_W, h);
 
   label = lv_label_create(m->box);
-  theme_label(label, &g_ui_mono_bold_10);
+  theme_caps(label);
   lv_label_set_text(label, UI_T_VIEWS_HEAD);
-  lv_obj_set_pos(label, 8, (APP_MENU_HEAD - 14) / 2);
+  lv_obj_set_pos(label, 8, (APP_MENU_HEAD -
+                            lv_font_get_line_height(&g_ui_small)) / 2);
 
   for (i = 0; i < st->views.views_count; i++)
     {
@@ -472,8 +473,8 @@ static void app_menu_open(FAR struct screen_s *s, uint32_t focus)
         }
 
       label = lv_label_create(m->rows[i]);
-      theme_label(label, v->id == st->views.view ? &g_ui_sans_bold_13 :
-                                                   &g_ui_sans_13);
+      theme_label(label, v->id == st->views.view ? &g_ui_text_bold :
+                                                   &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
       lv_obj_set_width(label, APP_MENU_W - 4 - 32 - 40);
       lv_label_set_text(label, app_text(v->label, s->ui->texts[0],
@@ -484,7 +485,7 @@ static void app_menu_open(FAR struct screen_s *s, uint32_t focus)
         {
           snprintf(count, sizeof(count), "%" PRIu32, v->count);
           label = lv_label_create(m->rows[i]);
-          theme_label(label, &g_ui_mono_bold_11);
+          theme_label(label, &g_ui_small);
           lv_label_set_text(label, count);
           lv_obj_align(label, LV_ALIGN_RIGHT_MID, -8, 0);
         }
@@ -866,11 +867,11 @@ static void app_sheet_open(FAR struct screen_s *s,
        */
 
       label = lv_label_create(sh->box);
-      theme_label(label, &g_ui_mono_bold_10);
+      theme_caps(label);
       lv_label_set_text(label, UI_T_CHOICE_HEAD);
 
       label = lv_label_create(sh->box);
-      theme_label(label, &g_ui_sans_bold_16);
+      theme_label(label, &g_ui_text_bold);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_label_set_text(label, app_text(in->title, text, UI_TEXT_LONG));
@@ -902,17 +903,17 @@ static void app_sheet_open(FAR struct screen_s *s,
   else
     {
       label = lv_label_create(sh->box);
-      theme_label(label, &g_ui_mono_bold_10);
+      theme_caps(label);
       lv_label_set_text(label, UI_T_CONFIRM_HEAD);
 
       label = lv_label_create(sh->box);
-      theme_label(label, &g_ui_sans_bold_16);
+      theme_label(label, &g_ui_text_bold);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_label_set_text(label, app_text(c->question, text, UI_TEXT_LONG));
 
       label = lv_label_create(sh->box);
-      theme_label(label, &g_ui_sans_12);
+      theme_label(label, &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_label_set_text(label, app_text(c->detail, text, UI_TEXT_LONG));

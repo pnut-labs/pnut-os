@@ -192,7 +192,7 @@ static FAR lv_obj_t *conv_make(FAR struct screen_s *s,
   *from = b->from[0] != '\0';
   if (*from)
     {
-      conv_label(item, &g_ui_sans_bold_12,
+      conv_label(item, &g_ui_small,
                  app_text(b->from, line, UI_TEXT_MAX));
     }
 
@@ -223,7 +223,7 @@ static FAR lv_obj_t *conv_make(FAR struct screen_s *s,
     }
 
   label = lv_label_create(frame);
-  theme_label(label, &g_ui_sans_13);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_max_width(label, CONV_BUBBLE_W - 2 * CONV_PAD, 0);
   lv_obj_set_width(label, LV_SIZE_CONTENT);
@@ -248,12 +248,12 @@ static FAR lv_obj_t *conv_make(FAR struct screen_s *s,
       status_local(&s->ui->status, status_now(&s->ui->status), &now);
       status_local(&s->ui->status, (time_t)b->at, &at);
       describe_stamp(&now, &at, line, UI_TEXT_MAX);
-      conv_label(meta, &g_ui_mono_bold_10, line);
+      conv_label(meta, &g_ui_small, line);
     }
 
   if (b->meta[0] != '\0')
     {
-      conv_label(meta, &g_ui_mono_bold_10,
+      conv_label(meta, &g_ui_small,
                  app_text(b->meta, line, UI_TEXT_MAX));
     }
 
@@ -525,7 +525,7 @@ static int conv_build(FAR struct screen_s *s,
               conv_label(row, &g_ui_icons_12, app_icon(c->field.via_icon));
             }
 
-          conv_label(row, &g_ui_mono_bold_10,
+          conv_label(row, &g_ui_small,
                      app_text(c->field.via, line, UI_TEXT_MAX));
         }
 
@@ -537,7 +537,7 @@ static int conv_build(FAR struct screen_s *s,
       block_text_set(&t->field, c->field.text);
 
       t->hint = lv_label_create(s->root);
-      theme_label(t->hint, &g_ui_mono_bold_10);
+      theme_label(t->hint, &g_ui_small);
       lv_obj_set_width(t->hint, 240 - 2 * CONV_PAD);
       lv_obj_set_style_text_align(t->hint, LV_TEXT_ALIGN_RIGHT, 0);
       lv_obj_set_pos(t->hint, CONV_PAD,

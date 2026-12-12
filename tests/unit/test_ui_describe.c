@@ -27,6 +27,7 @@
 #include <pnut/msg.h>
 
 #include "describe.h"
+#include "theme.h"
 
 /****************************************************************************
  * Private Functions
@@ -232,12 +233,18 @@ static void test_describe_name(void **state)
   describe_name("a\\xffb", buf, sizeof(buf));
   assert_string_equal(buf, "a\\x5cxffb");
 
-  /* A letter the fonts have, and one they have not (Cyrillic) */
+  /* Letters the font has (Polish, Cyrillic), and ones it has not (Pnut
+   * Pixel's missing "œ"; Greek, built in no font)
+   */
 
   describe_name("\xc5\x81\xc3\xb3" "d\xc5\xba", buf, sizeof(buf));
   assert_string_equal(buf, "\xc5\x81\xc3\xb3" "d\xc5\xba");
   describe_name("lilyg\xd0\xbe", buf, sizeof(buf));
-  assert_string_equal(buf, "lilyg\\xd0\\xbe");
+  assert_string_equal(buf, "lilyg\xd0\xbe");
+  describe_name("c\xc5\x93ur", buf, sizeof(buf));
+  assert_string_equal(buf, "c\\xc5\\x93ur");
+  describe_name("\xce\xb1", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xce\\xb1");
 
   /* 32 such bytes still fit */
 
@@ -245,6 +252,32 @@ static void test_describe_name(void **state)
                 "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
                 "\xff\xff\xff\xff\xff\xff\xff\xff", buf, sizeof(buf));
   assert_int_equal(strlen(buf), 32 * 4);
+}
+
+/* A name as the font pack in use draws it: DINish Condensed has the "œ"
+ * Pnut Pixel lacks, and draws the arrows it lacks from Pnut Pixel (its
+ * fallback); the names' rules stay
+ */
+
+static void test_describe_name_font(void **state)
+{
+  char buf[DESCRIBE_NAME_MAX];
+
+  theme_pack_use(1);
+  describe_name("c\xc5\x93ur", buf, sizeof(buf));
+  assert_string_equal(buf, "c\xc5\x93ur");
+  describe_name("a\xe2\x86\x92" "b", buf, sizeof(buf));
+  assert_string_equal(buf, "a\xe2\x86\x92" "b");
+  describe_name("a\xe2\x80\xaf" "b", buf, sizeof(buf));
+  assert_string_equal(buf, "a\\xe2\\x80\\xafb");
+  describe_name("\xce\xb1", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xce\\xb1");
+
+  theme_pack_use(0);
+  describe_name("c\xc5\x93ur", buf, sizeof(buf));
+  assert_string_equal(buf, "c\\xc5\\x93ur");
+  describe_name("a\xe2\x86\x92" "b", buf, sizeof(buf));
+  assert_string_equal(buf, "a\xe2\x86\x92" "b");
 }
 
 static void test_describe_wifi_failure(void **state)
@@ -335,6 +368,7 @@ int main(void)
     cmocka_unit_test(test_describe_meters),
     cmocka_unit_test(test_describe_time),
     cmocka_unit_test(test_describe_name),
+    cmocka_unit_test(test_describe_name_font),
     cmocka_unit_test(test_describe_wifi_failure),
     cmocka_unit_test(test_describe_sim_state),
     cmocka_unit_test(test_describe_stamp),

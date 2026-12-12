@@ -34,13 +34,16 @@
  * Grouped, a line of digits alone is drawn in threes from its start (PH1's
  * "601 234 5"), drawn so only: echoed and submitted as typed.
  *
- * The history, the typed and large lines and the keys are drawn in the
- * Readout's mono fonts (ASCII, the times, divide and minus signs: a sum
- * as its keys type it); a character they lack is shown as its bytes,
- * \xNN, as an app's names are.  A typed or large line too long for its
- * place shows its end after an ellipsis; a large line too wide steps down
- * to the smaller fonts before it is cut so.  The typed line is never
- * logged, and is wiped when the screen goes.
+ * The history, the typed and large lines and the keys are drawn as the
+ * Calc board draws them: the history in Small, the typed line and the
+ * keys in the text's bold, the large line in big.  PH1's typed line is in
+ * Numerals S, as Proto-Dialer draws a number, while they draw all of it
+ * and it fits; else in big, as Phone-USSD-Dial draws a code (the
+ * Numerals have no * nor #).  A character a line's font lacks is shown as
+ * its bytes, \xNN, as an app's names are.  A typed or large line too long
+ * for its place shows its end after an ellipsis; a large line too wide
+ * steps down to large, then the text, before it is cut so.  The typed
+ * line is never logged, and is wiped when the screen goes.
  */
 
 /****************************************************************************
@@ -135,40 +138,44 @@ static size_t readout_char_len(FAR const char *p)
   return n;
 }
 
-/* Whether the Readout's fonts draw the character of n bytes at p: ASCII
- * but the backslash; the times, divide and minus signs; the ellipsis
+/* Whether font draws the character of n bytes at p: one it has, visible
+ * (not a control, U+00A0 nor U+00AD), not the backslash, and written as
+ * UTF-8 writes it (no longer than it needs, no surrogate)
  */
 
-static bool readout_drawn(FAR const char *p, size_t n)
+static bool readout_drawn(FAR const lv_font_t *font, FAR const char *p,
+                          size_t n)
 {
-  static FAR const char * const more[] =
+  static const uint32_t least[5] =
   {
-    "\xc3\x97", "\xc3\xb7", "\xe2\x88\x92", "\xe2\x80\xa6"
+    0, 0, 0x80, 0x800, 0x10000
   };
 
+  uint32_t cp = (uint8_t)p[0] & (n == 1 ? 0x7f : 0x3f >> (n - 1));
   size_t i;
 
-  if (n == 1)
+  if (n == 1 && (uint8_t)p[0] >= 0x80)
     {
-      return p[0] >= 0x20 && p[0] < 0x7f && p[0] != '\\';
+      return false;
     }
 
-  for (i = 0; i < sizeof(more) / sizeof(more[0]); i++)
+  for (i = 1; i < n; i++)
     {
-      if (strlen(more[i]) == n && memcmp(p, more[i], n) == 0)
-        {
-          return true;
-        }
+      cp = cp << 6 | ((uint8_t)p[i] & 0x3f);
     }
 
-  return false;
+  return cp >= least[n] && cp <= 0x10ffff &&
+         (cp < 0xd800 || cp > 0xdfff) && cp >= 0x20 && cp != '\\' &&
+         (cp < 0x7f || cp > 0x9f) && cp != 0xa0 && cp != 0xad &&
+         describe_font_draws(font, cp);
 }
 
-/* An app's text as the Readout's fonts draw it, into out of size bytes:
- * any other character as its bytes, \xNN each
+/* An app's text as font draws it, into out of size bytes: any other
+ * character as its bytes, \xNN each
  */
 
-static FAR const char *readout_text(FAR const char *in, FAR char *out,
+static FAR const char *readout_text(FAR const lv_font_t *font,
+                                    FAR const char *in, FAR char *out,
                                     size_t size)
 {
   size_t o = 0;
@@ -179,7 +186,7 @@ static FAR const char *readout_text(FAR const char *in, FAR char *out,
     {
       n = readout_char_len(in);
 
-      if (readout_drawn(in, n))
+      if (readout_drawn(font, in, n))
         {
           if (o + n + 1 > size)
             {
@@ -295,37 +302,78 @@ static FAR const char *readout_grouped(FAR struct tpl_readout_s *t,
   return buf;
 }
 
-/* The typed line as it is: its text, its end in view */
+/* Whether the Numerals S draw all of text, and it fits in room */
+
+static bool readout_numerals(FAR const char *text, int32_t room)
+{
+  FAR const char *p;
+  size_t n;
+
+  for (p = text; *p != '\0'; p += n)
+    {
+      n = readout_char_len(p);
+      if (!readout_drawn(&g_ui_num_s, p, n))
+        {
+          return false;
+        }
+    }
+
+  return lv_text_get_width(text, strlen(text), &g_ui_num_s, 0) <= room;
+}
+
+/* The typed line in font, the caret as tall as its capitals */
+
+static void readout_typed_font(FAR struct tpl_readout_s *t,
+                               FAR const lv_font_t *font)
+{
+  lv_obj_set_style_text_font(t->text, font, 0);
+  lv_obj_set_size(t->caret, READOUT_CARET_W,
+                  lv_font_get_line_height(font) - font->base_line);
+}
+
+/* The typed line as it is: its text, its end in view; PH1's in Numerals
+ * S or big
+ */
 
 static void readout_show_typed(FAR struct screen_s *s)
 {
   FAR struct tpl_readout_s *t = readout_of(s);
   char grouped[READOUT_MAX + READOUT_MAX / 3 + 1];
+  FAR const char *text;
   int32_t room;
 
   lv_obj_update_layout(t->line);
   room = lv_obj_get_content_width(t->line) - READOUT_CARET_W -
          lv_obj_get_style_pad_column(t->line, 0);
+  text = readout_grouped(t, grouped, sizeof(grouped));
+  if (t->big)
+    {
+      readout_typed_font(t, readout_numerals(text, room) ? &g_ui_num_s :
+                                                           &g_ui_big);
+    }
+
   readout_fit_text(t->text,
-                   readout_text(readout_grouped(t, grouped,
-                                                sizeof(grouped)),
-                                s->ui->text_long, UI_TEXT_LONG),
+                   readout_text(lv_obj_get_style_text_font(t->text, 0),
+                                text, s->ui->text_long, UI_TEXT_LONG),
                    room, s->ui->texts[3], UI_TEXT_MAX);
 }
 
-/* The large line's text in the largest of its fonts that holds it whole;
- * in the smallest, its end after an ellipsis
+/* The large line's text in the largest of its fonts that holds it whole:
+ * big, large's bold, the text's bold; in the last, its end after an
+ * ellipsis.  The pack's, so listed here; their characters are the Pnut
+ * faces', big's.
  */
 
 static void readout_show_result(FAR struct screen_s *s, FAR const char *in)
 {
-  static FAR const lv_font_t * const fonts[] =
+  FAR const lv_font_t * const fonts[] =
   {
-    &g_ui_mono_bold_30, &g_ui_mono_bold_22, &g_ui_mono_bold_15
+    &g_ui_big, &g_ui_large_bold, &g_ui_text_bold
   };
 
   FAR struct tpl_readout_s *t = readout_of(s);
-  FAR const char *text = readout_text(in, s->ui->text_long, UI_TEXT_LONG);
+  FAR const char *text = readout_text(fonts[0], in, s->ui->text_long,
+                                      UI_TEXT_LONG);
   int32_t room = READOUT_W - 2 * READOUT_PAD;
   size_t i;
 
@@ -571,8 +619,9 @@ static void readout_draw(FAR struct screen_s *s,
           lv_obj_set_style_border_color(col, lv_color_black(), 0);
           theme_inverted(col, r->keys[i].enter);
           block_tappable(col, READOUT_KEY_ID + i);
-          label = readout_label(col, &g_ui_mono_bold_15);
-          lv_label_set_text(label, readout_text(r->keys[i].label, text,
+          label = readout_label(col, &g_ui_text_bold);
+          lv_label_set_text(label, readout_text(&g_ui_text_bold,
+                                                r->keys[i].label, text,
                                                 UI_TEXT_MAX));
           lv_obj_center(label);
         }
@@ -609,15 +658,15 @@ static void readout_draw(FAR struct screen_s *s,
           lv_obj_set_style_pad_hor(obj, READOUT_PAD, 0);
         }
 
-      label = readout_label(obj, &g_ui_mono_bold_11_sums);
+      label = readout_label(obj, &g_ui_small);
       lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
       lv_obj_set_flex_grow(label, 1);
-      lv_obj_set_height(label,
-                        lv_font_get_line_height(&g_ui_mono_bold_11_sums));
-      lv_label_set_text(label, readout_text(r->lines[i].left, text,
-                                            UI_TEXT_MAX));
-      label = readout_label(obj, &g_ui_mono_bold_11_sums);
-      lv_label_set_text(label, readout_text(r->lines[i].right, text,
+      lv_obj_set_height(label, lv_font_get_line_height(&g_ui_small));
+      lv_label_set_text(label, readout_text(&g_ui_small, r->lines[i].left,
+                                            text, UI_TEXT_MAX));
+      label = readout_label(obj, &g_ui_small);
+      lv_label_set_text(label, readout_text(&g_ui_small,
+                                            r->lines[i].right, text,
                                             UI_TEXT_MAX));
       t->lines[i] = obj;
     }
@@ -626,7 +675,7 @@ static void readout_draw(FAR struct screen_s *s,
    * (CA1), or over a rule at the left (PH1)
    */
 
-  typed = t->big ? &g_ui_mono_bold_22 : &g_ui_mono_bold_15;
+  typed = t->big ? &g_ui_num_s : &g_ui_text_bold;
   t->line = readout_box(t->upper, t->big ? READOUT_W : lv_pct(100),
                         t->big ? READOUT_BIG_H :
                         READOUT_RULE_GAP + lv_font_get_line_height(typed),
@@ -651,22 +700,22 @@ static void readout_draw(FAR struct screen_s *s,
   lv_obj_add_flag(rule, LV_OBJ_FLAG_IGNORE_LAYOUT);
   t->text = readout_label(t->line, typed);
   lv_label_set_long_mode(t->text, LV_LABEL_LONG_CLIP);
-  obj = lv_obj_create(t->line);
-  theme_box(obj);
-  lv_obj_set_size(obj, READOUT_CARET_W, t->big ? 22 : 16);
-  lv_obj_set_style_bg_color(obj, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+  t->caret = lv_obj_create(t->line);
+  theme_box(t->caret);
+  readout_typed_font(t, typed);
+  lv_obj_set_style_bg_color(t->caret, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(t->caret, LV_OPA_COVER, 0);
 
   /* The large line, and the small one under it */
 
   t->result = NULL;
   if (!t->big)
     {
-      t->result = readout_label(t->upper, &g_ui_mono_bold_30);
+      t->result = readout_label(t->upper, &g_ui_big);
       lv_label_set_long_mode(t->result, LV_LABEL_LONG_CLIP);
     }
 
-  t->note = readout_label(t->upper, &g_ui_sans_12);
+  t->note = readout_label(t->upper, &g_ui_text);
   lv_label_set_long_mode(t->note, LV_LABEL_LONG_DOT);
   lv_obj_set_width(t->note, lv_pct(100));
   lv_obj_set_style_text_align(t->note, t->big ? LV_TEXT_ALIGN_LEFT :
@@ -714,7 +763,7 @@ static void readout_draw(FAR struct screen_s *s,
 
   /* The hint, at the foot */
 
-  label = readout_label(col, &g_ui_sans_12);
+  label = readout_label(col, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, READOUT_W);
   lv_obj_set_style_pad_hor(label, READOUT_PAD, 0);

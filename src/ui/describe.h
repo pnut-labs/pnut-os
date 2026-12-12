@@ -13,9 +13,12 @@
  * Included Files
  ****************************************************************************/
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
+
+#include <lvgl/lvgl.h>
 
 #include <pnut/compiler.h>
 
@@ -76,13 +79,19 @@ FAR const char *describe_strength(int32_t dbm);
 uint8_t describe_signal_steps(uint32_t bars);
 uint8_t describe_battery_steps(uint32_t level);
 
-/* A name as shown: its characters the fonts draw as they are; any other
- * (not UTF-8, a control, invisible, direction-changing, one the fonts
- * lack, the backslash) as its bytes, \xNN each, so that no name can look
- * like another
+/* A name as shown: its characters the font pack's text draws as they
+ * are; any other (not UTF-8, a control, invisible, direction-changing,
+ * one the font lacks, the backslash) as its bytes, \xNN each, so that no
+ * name can look like another
  */
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
+
+/* Whether font draws the character cp: it, or a font it falls back to,
+ * has its glyph
+ */
+
+bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp);
 
 /* "Tue, 22 Sep"; "14:07" */
 

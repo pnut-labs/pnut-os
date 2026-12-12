@@ -63,37 +63,12 @@
 #define GRID_CHARS      4
 #define GRID_TAP_CELL   0x500
 
-/****************************************************************************
- * Private Data
- ****************************************************************************/
-
-/* A cell's fonts, largest first, GRID_FONTS each: a plain cell's, the
- * text's sans; a bold one's, the digits' and ASCII's mono, the text's sans
- * bold for any other character
+/* A cell's fonts, largest first (grid_font()): a bold one's three, a
+ * plain one's two
  */
 
 #define GRID_FONTS      3
-
-static FAR const lv_font_t * const g_grid_plain[GRID_FONTS] =
-{
-  &g_ui_sans_14,
-  &g_ui_sans_12,
-  &g_ui_sans_11
-};
-
-static FAR const lv_font_t * const g_grid_mono[GRID_FONTS] =
-{
-  &g_ui_mono_bold_22,
-  &g_ui_mono_bold_15,
-  &g_ui_mono_bold_11
-};
-
-static FAR const lv_font_t * const g_grid_sans[GRID_FONTS] =
-{
-  &g_ui_sans_bold_16,
-  &g_ui_sans_bold_13,
-  &g_ui_sans_bold_12
-};
+#define GRID_FONTS_PLAIN 2
 
 /****************************************************************************
  * Private Functions
@@ -127,19 +102,6 @@ static size_t grid_chars(FAR const char *text)
   return n;
 }
 
-static bool grid_ascii(FAR const char *text)
-{
-  for (; *text != '\0'; text++)
-    {
-      if ((uint8_t)*text >= 0x80)
-        {
-          return false;
-        }
-    }
-
-  return true;
-}
-
 /* Whether a grid holds together: 1 to 8 rows and columns, no more cells
  * than they make, each of a style and up to 4 characters
  */
@@ -169,20 +131,42 @@ static int grid_valid(FAR const pnut_ui_grid_t *g)
 
 /* The font a cell's text is drawn in: the largest of its style's whose
  * line and text fit inside the outline, else the smallest (a text wider
- * than that is cut at the cell's sides)
+ * than that is cut at the cell's sides).  A bold one's: big, the text's
+ * bold, Small; a plain one's: the text, Small (big has no regular
+ * weight).  The pack's, so listed here.
  */
 
 static FAR const lv_font_t *grid_font(FAR struct tpl_grid_s *g,
                                       FAR const char *text, uint8_t style)
 {
+  FAR const lv_font_t * const plain[GRID_FONTS_PLAIN] =
+  {
+    &g_ui_text, &g_ui_small
+  };
+
+  FAR const lv_font_t * const bold[GRID_FONTS] =
+  {
+    &g_ui_big, &g_ui_text_bold, &g_ui_small
+  };
+
   FAR const lv_font_t * const *fonts;
   int32_t edge = style >= PNUT_UI_GRID_CELL_STYLE_BOLD ? GRID_THICK :
                                                          GRID_THIN;
+  int n;
   int i;
 
-  fonts = style == PNUT_UI_GRID_CELL_STYLE_PLAIN ? g_grid_plain :
-          grid_ascii(text) ? g_grid_mono : g_grid_sans;
-  for (i = 0; i < GRID_FONTS - 1; i++)
+  if (style == PNUT_UI_GRID_CELL_STYLE_PLAIN)
+    {
+      fonts = plain;
+      n = GRID_FONTS_PLAIN;
+    }
+  else
+    {
+      fonts = bold;
+      n = GRID_FONTS;
+    }
+
+  for (i = 0; i < n - 1; i++)
     {
       if (lv_font_get_line_height(fonts[i]) <= g->side - 2 * edge &&
           lv_text_get_width(text, strlen(text), fonts[i], 0) <=
@@ -282,7 +266,7 @@ static void grid_board(FAR struct screen_s *s, FAR struct tpl_grid_s *g,
                      (i / g->columns) * (g->side + g->gap));
       lv_obj_set_style_border_color(cell, lv_color_black(), 0);
       label = lv_label_create(cell);
-      theme_label(label, &g_ui_mono_bold_22);
+      theme_label(label, &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
       lv_label_set_text(label, "");
       lv_obj_center(label);
@@ -441,13 +425,13 @@ static int grid_build(FAR struct screen_s *s,
   lv_obj_add_event_cb(g->area, grid_touched, LV_EVENT_PRESS_LOST, s);
 
   g->status = lv_label_create(g->area);
-  theme_label(g->status, &g_ui_sans_bold_13);
+  theme_label(g->status, &g_ui_text_bold);
   lv_label_set_long_mode(g->status, LV_LABEL_LONG_DOT);
   lv_obj_set_width(g->status, 240 - 2 * GRID_PAD);
   lv_label_set_text(g->status, "");
   lv_obj_set_pos(g->status, GRID_PAD,
                  (GRID_STATUS_H -
-                  lv_font_get_line_height(&g_ui_sans_bold_13)) / 2);
+                  lv_font_get_line_height(&g_ui_text_bold)) / 2);
   grid_status(s, g, in->content.grid.status);
 
   grid_board(s, g, &in->content.grid);

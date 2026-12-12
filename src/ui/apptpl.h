@@ -236,6 +236,7 @@ struct tpl_readout_s
   FAR lv_obj_t *lines[TPL_READOUT_LINES];
   FAR lv_obj_t *line;             /* The typed line: its text, the caret */
   FAR lv_obj_t *text;
+  FAR lv_obj_t *caret;
   FAR lv_obj_t *result;
   FAR lv_obj_t *note;
   FAR lv_obj_t *box;              /* The rows' */

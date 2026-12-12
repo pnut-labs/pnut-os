@@ -313,56 +313,58 @@ $(MINIMP3)/minimp3.h:
 
 # The system UI's fonts and icons (RFC 0019), made in build/ui from
 # src/ui/theme, never committed.  UI_PYTHON has the packages of
-# tools/requirements.txt.  A font is name:file:size:characters.
+# tools/requirements.txt.  A font is name:file:size:characters, then
+# tools/mkfont.py's options, each its --option: cell=UP/DOWN, the line's
+# cell; fallback=FONT, what draws a character the font lacks, at run
+# time.  A file named with its extension (.bdf) is not a .ttf.
 
 UI_PYTHON ?= $(PYTHON)
 UI_THEME  := $(ROOT)/src/ui/theme
-UI_FONTS  := sans_11:IBMPlexSans-Regular:11:text \
-             sans_12:IBMPlexSans-Regular:12:text \
-             sans_13:IBMPlexSans-Regular:13:text \
-             sans_14:IBMPlexSans-Regular:14:text \
-             sans_bold_12:IBMPlexSans-Bold:12:text \
-             sans_bold_13:IBMPlexSans-Bold:13:text \
-             sans_bold_14:IBMPlexSans-Bold:14:text \
-             sans_bold_16:IBMPlexSans-Bold:16:text \
-             mono_bold_10:IBMPlexMono-Bold:10:text \
-             mono_bold_11:IBMPlexMono-Bold:11:text \
-             mono_bold_12:IBMPlexMono-Bold:12:text \
-             mono_bold_26:IBMPlexMono-Bold:26:digits \
-             mono_bold_36:IBMPlexMono-Bold:36:digits
 
-# A Readout's (#142): CA1's typed line and keys, PH1's typed line, CA1's
-# result; CA1's history, in a font of its own (mono_bold_11 is the text's)
+# The Pnut fonts, the owner's (the canvas's boards are drawn in them):
+# Pnut Pixel, the text, at 13 px, regular and bold; Pnut Large at 16;
+# Pnut Small at 10, the status bar's, labels' and headings'; the Numerals
+# at 19, 32 and 55; big, Pnut Pixel Bold doubled.  Each line is the
+# font's whole cell, which a label clips to: Pnut Pixel's ink, 13 up and
+# 3 down, in 16 (its own ascender, 12, would cut the ring of Å and Ů and
+# the accent of ĺ); Small's accented capitals, 11 up, in 13, its
+# comma-below letters 1 px under it (mkfont.py prints them).
 
-UI_FONTS  += mono_bold_15:IBMPlexMono-Bold:15:sums \
-             mono_bold_22:IBMPlexMono-Bold:22:sums \
-             mono_bold_30:IBMPlexMono-Bold:30:sums \
-             mono_bold_11_sums:IBMPlexMono-Bold:11:sums
+UI_FONTS  := pnut_text:PnutPixel-Regular:13:text:cell=13/3 \
+             pnut_text_bold:PnutPixel-Bold:13:text:cell=13/3 \
+             pnut_large:PnutLarge-Regular:16:text:cell=15/5 \
+             pnut_large_bold:PnutLarge-Bold:16:text:cell=15/5 \
+             pnut_small:PnutSmall:10:text:cell=11/2 \
+             pnut_num_s:PnutNumerals-S:19:numerals:cell=16/3 \
+             pnut_num_m:PnutNumerals-M:32:numerals:cell=28/4 \
+             pnut_num_l:PnutNumerals-L:55:numerals:cell=48/7 \
+             pnut_big:PnutPixel-Bold:26:text:cell=26/6
+
+# The font packs (Settings › Font, theme.c): a pack's text and large are
+# its own, regular and bold; Small, the Numerals and big are Pnut's in
+# every pack.  What a pack's font lacks, the Pnut face of its role draws.
+# DINish Condensed: the text at 13 px, large at 16.  UW ttyp0, drawn by
+# hand: the text at 13 px, bold at 15; its large is Pnut Large.
+
+UI_FONTS  += dinish_text:DINishCondensed-Regular:13:text:fallback=g_ui_pnut_text \
+             dinish_text_bold:DINishCondensed-Bold:13:text:fallback=g_ui_pnut_text_bold \
+             dinish_large:DINishCondensed-Regular:16:text:fallback=g_ui_pnut_large \
+             dinish_large_bold:DINishCondensed-Bold:16:text:fallback=g_ui_pnut_large_bold \
+             ttyp0_text:ttyp0-13.bdf:13:text:fallback=g_ui_pnut_text \
+             ttyp0_text_bold:ttyp0-15b.bdf:15:text:fallback=g_ui_pnut_text_bold
 
 .PHONY: ui-assets
 ui-assets: $(UIGEN)/.stamp
 
-# An alarm ringing's time (Clock-Ringing)
-
-UI_FONTS  += mono_bold_58:IBMPlexMono-Bold:58:digits
-
-# The boot screen's picture (src/boot) is drawn by its test in the system
-# UI's fonts (tests/unit/test_ui_boot.c, tests/screens/boot.png), its
-# word in the largest bold one, the Sleep screen's clock's, whose set is
-# digits.  The word's font, with the text's letters, is made for the
-# tests alone, in build/ui/boot, which the device's build leaves out: the
-# device has the picture, never the font.
-
-UI_BOOT_FONTS := mono_bold_58_text:IBMPlexMono-Bold:58:text
-
 # The list of fonts and of the theme's files, rewritten only when it
 # changes: a font added or resized, an icon removed, makes them again
 
-UI_FILES := $(sort $(wildcard $(UI_THEME)/fonts/*.ttf $(UI_THEME)/icons/*.svg))
+UI_FILES := $(sort $(wildcard $(UI_THEME)/fonts/*.ttf $(UI_THEME)/fonts/*.bdf \
+                               $(UI_THEME)/icons/*.svg))
 
 $(BUILD)/ui-inputs: force
 	@mkdir -p $(BUILD)
-	@printf '%s\n' $(UI_FONTS) $(UI_BOOT_FONTS) $(UI_FILES) > $@.new
+	@printf '%s\n' $(UI_FONTS) $(UI_FILES) > $@.new
 	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
@@ -371,14 +373,12 @@ $(UIGEN)/.stamp: $(UI_FILES) $(BUILD)/ui-inputs tools/mkfont.py \
 	mkdir -p $(UIGEN)
 	@for f in $(UI_FONTS); do \
 	  set -- $$(echo $$f | tr : ' '); \
-	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
-	    g_ui_$$1 $$4 $(UIGEN)/$$1.c > /dev/null || exit 1; \
-	done
-	mkdir -p $(UIGEN)/boot
-	@for f in $(UI_BOOT_FONTS); do \
-	  set -- $$(echo $$f | tr : ' '); \
-	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$2.ttf $$3 \
-	    g_ui_$$1 $$4 $(UIGEN)/boot/$$1.c > /dev/null || exit 1; \
+	  case $$2 in *.*) file=$$2 ;; *) file=$$2.ttf ;; esac; \
+	  name=$$1 size=$$3 chars=$$4 opts=; shift 4; \
+	  for o; do opts="$$opts --$$o"; done; \
+	  $(UI_PYTHON) $(ROOT)/tools/mkfont.py $(UI_THEME)/fonts/$$file \
+	    $$size g_ui_$$name $$chars $(UIGEN)/$$name.c $$opts \
+	    > /dev/null || exit 1; \
 	done
 	$(UI_PYTHON) $(ROOT)/tools/mkicons.py $(UIGEN) $(UI_THEME)/icons/*.svg \
 	  > /dev/null
