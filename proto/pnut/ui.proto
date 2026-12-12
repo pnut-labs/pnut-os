@@ -626,7 +626,7 @@ message UiReadoutKey {
 //
 // The fonts, as the Calc board draws them: the history in Small; a small
 // typed line and the keys in the text's bold; the large line in big, then
-// large, then the text when too wide.  PH1's typed line is in the
+// large's bold, then the text's bold when too wide.  PH1's typed line is in the
 // Numerals S while they draw all of it and it fits, else in big.  A
 // character a line's font lacks is shown as its bytes.
 //

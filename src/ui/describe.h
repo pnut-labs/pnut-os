@@ -83,7 +83,10 @@ uint8_t describe_battery_steps(uint32_t level);
  * use draws, as they are; any other (not UTF-8, a control, invisible,
  * direction-changing, another script, one a font lacks, the backslash),
  * and the Cyrillic letters of a word that also has Latin ones, as its
- * bytes, \xNN each, so that no name can look like another
+ * bytes, \xNN each.  Not every look-alike is caught: a word all in
+ * Cyrillic letters drawn as Latin ones are ("HOME" in Cyrillic) shows as
+ * it is, and a few allowed characters share a glyph in some fonts
+ * (U+00D5 and U+0150 in Pnut Pixel)
  */
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size);

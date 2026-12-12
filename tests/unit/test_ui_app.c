@@ -1757,7 +1757,7 @@ static void img_pack_list(void)
     }
 
   g_pack_rows &=
-    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[0]), 0) ==
+    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[1]), 0) ==
     &g_ui_text_bold &&
     lv_obj_get_style_text_font(block_row_title(st->t.list.rows[2]), 0) ==
     &g_ui_text;

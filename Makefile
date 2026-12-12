@@ -316,7 +316,8 @@ $(MINIMP3)/minimp3.h:
 # tools/requirements.txt.  A font is name:file:size:characters, then
 # tools/mkfont.py's options, each its --option: cell=UP/DOWN, the line's
 # cell; fallback=FONT, what draws a character the font lacks, at run
-# time.  A file named with its extension (.bdf) is not a .ttf.
+# time; unhinted, an outline font drawn without hinting.  A file named
+# with its extension (.bdf) is not a .ttf.
 
 UI_PYTHON ?= $(PYTHON)
 UI_THEME  := $(ROOT)/src/ui/theme

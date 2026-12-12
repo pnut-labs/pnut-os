@@ -25,8 +25,8 @@ How depends on the font:
   the letters would drift apart.  At a small size it can fill a bold
   font's counters (DINish Condensed Bold at 13 px: n, u and m solid):
   --unhinted draws such a font's outlines as they are, without hinting,
-  each advance rounded up to a whole pixel, so that the letters keep
-  apart.
+  each advance rounded up to a whole pixel (rounded to the nearest, many
+  letters ran into the next).
 
 What the e-paper shows is what FreeType drew.
 
@@ -52,8 +52,8 @@ import sys
 
 import freetype
 
-# The text fonts' characters.  src/ui/describe.c (describe_drawn) asks the
-# font in use whether it draws a character of a name.
+# The text fonts' characters.  src/ui/describe.c (describe_drawn) shows a
+# character of a name only if every font a name may be drawn in has it.
 TEXT = [cp for lo, hi in ((0x20, 0x7E), (0xA0, 0x17F))
         for cp in range(lo, hi + 1)]
 TEXT += [0x0401] + list(range(0x0404, 0x0409)) + [0x040E]
@@ -90,8 +90,8 @@ def glyph(face, cp, load, scale=1):
     face.load_char(chr(cp), load)
     g = face.glyph
     bm = g.bitmap
-    # Without hinting an advance is fractional: rounded up, so that the
-    # letters keep apart (a pixel font's is whole already)
+    # Without hinting (a pixel font, or --unhinted) an advance may be
+    # fractional: rounded up, as --unhinted says (a pixel font's is whole)
 
     if load == EXACT:
         adv = (g.advance.x + 63) >> 6
