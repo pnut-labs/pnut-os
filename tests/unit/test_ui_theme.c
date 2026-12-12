@@ -605,6 +605,74 @@ static void check_glyphs(const lv_font_t *font)
   assert_true(n > 0);
 }
 
+/* A letter's counter stays open in every pack's text and large, regular
+ * and bold: the middle row of n, u, m and o has ink, then none, then ink
+ * again (FreeType's auto-hinter fills DINish Condensed Bold's at 13 px)
+ */
+
+static bool open_counter(const lv_font_t *font, uint32_t cp)
+{
+  lv_font_glyph_dsc_t dsc;
+  lv_draw_buf_t *buf;
+  const uint8_t *row;
+  uint32_t stride;
+  int runs = 0;
+  bool ink = false;
+  int x;
+
+  assert_true(own(font, cp));
+  assert_true(lv_font_get_glyph_dsc(font, &dsc, cp, 0));
+  assert_true(dsc.box_w > 0 && dsc.box_h > 0);
+
+  buf = lv_draw_buf_create(dsc.box_w, dsc.box_h, LV_COLOR_FORMAT_A8,
+                           LV_STRIDE_AUTO);
+  assert_non_null(buf);
+  assert_ptr_equal(lv_font_get_glyph_bitmap(&dsc, buf), buf);
+  stride = lv_draw_buf_width_to_stride(dsc.box_w, LV_COLOR_FORMAT_A8);
+  row = (const uint8_t *)buf->data + (dsc.box_h / 2) * stride;
+  for (x = 0; x < dsc.box_w; x++)
+    {
+      if (row[x] != 0 && !ink)
+        {
+          runs++;
+        }
+
+      ink = row[x] != 0;
+    }
+
+  lv_draw_buf_destroy(buf);
+  return runs >= 2;
+}
+
+static void test_theme_counters(void **state)
+{
+  static const char letters[] = "numo";
+  const lv_font_t *fonts[4];
+  size_t i;
+  size_t j;
+  size_t k;
+
+  for (i = 0; i < THEME_PACKS; i++)
+    {
+      fonts[0] = g_theme_packs[i].text;
+      fonts[1] = g_theme_packs[i].text_bold;
+      fonts[2] = g_theme_packs[i].large;
+      fonts[3] = g_theme_packs[i].large_bold;
+      for (j = 0; j < 4; j++)
+        {
+          for (k = 0; letters[k] != '\0'; k++)
+            {
+              if (!open_counter(fonts[j], (uint8_t)letters[k]))
+                {
+                  print_message("%s, font %zu: '%c' filled\n",
+                                g_theme_packs[i].id, j, letters[k]);
+                  fail();
+                }
+            }
+        }
+    }
+}
+
 /* Each Pnut face's line is its cell, and no glyph of it leaves it (but
  * Small's comma-below letters); big is Pnut Pixel Bold doubled
  */
@@ -685,6 +753,7 @@ int main(void)
     cmocka_unit_test(test_theme_numerals),
     cmocka_unit_test(test_theme_icons),
     cmocka_unit_test(test_theme_cells),
+    cmocka_unit_test(test_theme_counters),
     cmocka_unit_test(test_theme_glyphs_decode),
   };
 

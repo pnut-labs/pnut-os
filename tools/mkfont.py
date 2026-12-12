@@ -4,7 +4,7 @@
 """Turn a font into a 1-bit LVGL 9 font, as C (lv_font_fmt_txt).
 
     mkfont.py FONT SIZE NAME text|numerals OUT.c [--cell UP/DOWN]
-              [--fallback FONT]
+              [--fallback FONT] [--unhinted]
 
 The glyphs are drawn by FreeType (freetype-py) for a monochrome target.
 How depends on the font:
@@ -22,7 +22,11 @@ How depends on the font:
 - Any other font is drawn with FreeType's auto-hinter, which fits the
   outlines and the advances to whole pixels: LVGL places glyphs on whole
   pixels, so fractional advances would be rounded one glyph at a time and
-  the letters would drift apart.
+  the letters would drift apart.  At a small size it can fill a bold
+  font's counters (DINish Condensed Bold at 13 px: n, u and m solid):
+  --unhinted draws such a font's outlines as they are, without hinting,
+  each advance rounded up to a whole pixel, so that the letters keep
+  apart.
 
 What the e-paper shows is what FreeType drew.
 
@@ -86,7 +90,13 @@ def glyph(face, cp, load, scale=1):
     face.load_char(chr(cp), load)
     g = face.glyph
     bm = g.bitmap
-    adv = (g.advance.x + 32) >> 6
+    # Without hinting an advance is fractional: rounded up, so that the
+    # letters keep apart (a pixel font's is whole already)
+
+    if load == EXACT:
+        adv = (g.advance.x + 63) >> 6
+    else:
+        adv = (g.advance.x + 32) >> 6
     rows = [[(bm.buffer[y * bm.pitch + x // 8] >> (7 - x % 8)) & 1
              for x in range(bm.width) for _ in range(scale)]
             for y in range(bm.rows) for _ in range(scale)]
@@ -291,12 +301,13 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--cell", type=cell)
     parser.add_argument("--fallback")
+    parser.add_argument("--unhinted", action="store_true")
     args = parser.parse_args()
     path, size, name = args.font, args.size, args.name
 
     face = freetype.Face(path)
     spdx = licence(path)
-    load = HINTED
+    load = EXACT if args.unhinted else HINTED
     scale = 1
     drawn_at = size
 

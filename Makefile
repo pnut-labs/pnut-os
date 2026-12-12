@@ -348,9 +348,11 @@ UI_FONTS  := pnut_text:PnutPixel-Regular:13:text:cell=13/3 \
 # pack's text and bold are on Pnut Pixel's cell, 13 up and 3 down, and
 # DINish's large on 16 up and 4 down, a line of 20 as Pnut Large's: a
 # screen's lines are as high in every pack.  No glyph leaves these cells.
+# DINish's bold at 13 px is drawn without hinting: FreeType's auto-hinter
+# fills its n, u and m at that size.
 
 UI_FONTS  += dinish_text:DINishCondensed-Regular:13:text:cell=13/3:fallback=g_ui_pnut_text \
-             dinish_text_bold:DINishCondensed-Bold:13:text:cell=13/3:fallback=g_ui_pnut_text_bold \
+             dinish_text_bold:DINishCondensed-Bold:13:text:cell=13/3:unhinted:fallback=g_ui_pnut_text_bold \
              dinish_large:DINishCondensed-Regular:16:text:cell=16/4:fallback=g_ui_pnut_large \
              dinish_large_bold:DINishCondensed-Bold:16:text:cell=16/4:fallback=g_ui_pnut_large_bold \
              ttyp0_text:ttyp0-13.bdf:13:text:cell=13/3:fallback=g_ui_pnut_text \
