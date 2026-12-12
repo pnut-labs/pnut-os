@@ -49,6 +49,7 @@ under it. The whole site, listed for language models:
 | An app | `apps/tutorial/` (Your first app), `apps/` (Writing an app), `system-ui/apps/`, `system-ui/templates/` |
 | The system UI | `system-ui/screens/`, `system-ui/input/`, `system-ui/epaper/` |
 | A string shown on screen | `system-ui/languages/` |
+| A font, a font pack | `system-ui/fonts/` (Fonts), `system-ui/theme/`, `src/ui/theme/fonts/README.md` |
 | The shell, the phone | `getting-started/shell/` |
 | The docs themselves | `writing/` |
 | Taking part | `contributing/` |
@@ -199,7 +200,7 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   Apache-2.0, for example MIT, BSD, ISC, Apache-2.0, zlib, the SIL Open
   Font License for fonts, or public domain; GPL or LGPL only with the
   maintainer's yes. Unsure whether a licence is compatible: ask in an
-  issue (CONTRIBUTING.md).
+  issue (CONTRIBUTING.md). For a font, see [Fonts](#fonts).
 - **NuttX changes go to the forks,**
   [pnut-labs/nuttx](https://github.com/pnut-labs/nuttx) or
   [pnut-labs/nuttx-apps](https://github.com/pnut-labs/nuttx-apps): one
@@ -224,6 +225,61 @@ Ask the person you work for before you:
 - **Open an issue or a pull request in their name.** Publishing for
   someone is theirs to decide, and the person who opens a pull request
   answers for every line of it (CONTRIBUTING.md).
+
+## Fonts
+
+The rules for adding a font or a font pack. The steps, whole, are on the
+docs site's Fonts page, `system-ui/fonts/`.
+
+- **Where they are:** the font files in `src/ui/theme/fonts/`, with
+  their licence texts. That folder's `README.md` names every file's
+  source (the project, the release and version, the file inside it) and
+  its licence; a new file gets its entry there.
+- **How they are made:** `tools/mkfont.py` turns each into a 1-bit LVGL
+  font at build time, in `build/ui`, never committed. The fonts and
+  their sizes are listed in the top-level `Makefile`'s `UI_FONTS`; each
+  family's licence in `mkfont.py`'s `LICENCES`, which refuses a font
+  without an entry; the packs the owner can choose, in `src/ui/theme.c`
+  and `src/ui/theme.h`.
+- **Ask first.** A new default changes what every owner sees, and a new
+  pack adds a choice to a setting the owner sees: open an issue first,
+  where the maintainer can say whether it needs an RFC or an amendment
+  (Design first). The default family is chosen with the visual design
+  (RFC 0019, Themes and fonts).
+- **Licence checks, before the file goes in.** Read the licence whole,
+  then check:
+  - that the hard rule on files from elsewhere allows it: a licence
+    compatible with Apache-2.0, the SIL Open Font License for fonts
+    among them; GPL or LGPL only with the maintainer's yes; unsure
+    whether a licence is compatible: ask in an issue;
+  - a SIL Open Font License's **Reserved Font Names**, in the copyright
+    line at its top ("with Reserved Font Name ..."). The build changes
+    every font (a new format, a subset of its characters), so a pack is
+    not shown under a reserved name without its holder's written
+    permission: give the pack another name, and say so in the issue;
+  - a licence that asks a changed font to be **renamed** once a glyph is
+    added or its design changed: nothing is copied into such a font and
+    none of its glyphs is redrawn (what it lacks, the Pnut face of its
+    role draws at run time); ask before doing otherwise;
+  - **attribution:** the copyright notice and the licence text stay with
+    the file, and the `README.md` entry names both;
+  - **any doubt:** ask before adding the file.
+- **Characters:** a font is cut to `mkfont.py`'s text set and holds
+  what it has of it; what a pack's font lacks, the Pnut face of its role
+  draws at run time (`fallback=` in `UI_FONTS`). Never copy a glyph from
+  one font into another. With the fallback, every pack draws what
+  `test_theme_text_glyphs` asks for; a translation's letters are checked
+  by hand (the Fonts page, Coverage).
+- **Checks:** `make test`, whose theme tests check the fonts as LVGL
+  draws them; then `make screens`, since a change to the default font
+  redraws most of the kept screens. Look at every changed picture
+  (letters cut, descenders clipped, a bold "i" read as "I",
+  [#209](https://github.com/pnut-labs/pnut-os/issues/209)), in Polish
+  and French too, and commit them. A pack that is not the default shows
+  in a kept picture only if a test draws it: check that one does. Then
+  `make style`. Every font made goes into the firmware: with the
+  toolchain, `make tdeck-max` and compare the image's size before and
+  after; without it, CI's build.
 
 ## Finishing a change
 
