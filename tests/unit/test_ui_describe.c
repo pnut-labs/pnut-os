@@ -8,7 +8,7 @@
 
 /* What the system UI says of the device's state (describe.c): Wi-Fi's and
  * the mobile network's one-line states, a network's strength in a word,
- * the header's meters and the date.
+ * the header's meters and the date; names and an app's text as shown.
  */
 
 /****************************************************************************
@@ -17,6 +17,7 @@
 
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -253,7 +254,8 @@ static void test_describe_name(void **state)
 
   /* A word (all up to a space) mixing Latin and Cyrillic letters could
    * pass for another name ("lilygo" with a Cyrillic "o", "T-Mobile" with
-   * a Cyrillic "T"): its Cyrillic letters are shown as bytes.  Words in
+   * a Cyrillic "T"): its Cyrillic letters are shown as bytes, look-alikes
+   * or not ("USB-" before a word in Cyrillic).  Words in
    * one script each are shown as they are, side by side too.  The minus
    * sign would look like a hyphen.
    */
@@ -266,18 +268,50 @@ static void test_describe_name(void **state)
   assert_string_equal(buf, "\\xd0\\xa0" "ay pal");
   describe_name("\xd0\xa2-Mobile", buf, sizeof(buf));
   assert_string_equal(buf, "\\xd0\\xa2-Mobile");
+  describe_name("USB-\xd0\xba\xd0\xb0\xd0\xb1\xd0\xb5\xd0\xbb\xd1\x8c", buf,
+                sizeof(buf));
+  assert_string_equal(buf, "USB-\\xd0\\xba\\xd0\\xb0\\xd0\\xb1\\xd0\\xb5"
+                      "\\xd0\\xbb\\xd1\\x8c");
   describe_name("iPhone \xd0\x87\xd0\xb6\xd0\xb0\xd0\xba-5", buf,
                 sizeof(buf));
   assert_string_equal(buf, "iPhone \xd0\x87\xd0\xb6\xd0\xb0\xd0\xba-5");
   describe_name("net\xe2\x88\x92" "5", buf, sizeof(buf));
   assert_string_equal(buf, "net\\xe2\\x88\\x92" "5");
 
+  /* So are those of a word whose Cyrillic letters are all drawn as Latin
+   * letters or digits are: "HOME", "ABC-12", "3" and "O2" in Cyrillic,
+   * beside a Latin word or holding a byte that is not UTF-8 too.  A word
+   * with one Cyrillic letter drawn as no Latin one is shown as it is, by
+   * a word all of look-alikes too; a one-letter word is a word ("u")
+   */
+
+  describe_name("\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\x9d\\xd0\\x9e\\xd0\\x9c\\xd0\\x95");
+  describe_name("\xd0\x90\xd0\x92\xd0\xa1-12", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\x90\\xd0\\x92\\xd0\\xa1-12");
+  describe_name("\xd0\x97", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\x97");
+  describe_name("Cafe \xd0\x9e" "2", buf, sizeof(buf));
+  assert_string_equal(buf, "Cafe \\xd0\\x9e2");
+  describe_name("\xd0\x9d\xd0\x9e\xff\xd0\x9c", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\x9d\\xd0\\x9e\\xff\\xd0\\x9c");
+  describe_name("\xd0\x9a\xd0\xb0\xd1\x84\xd0\xb5", buf, sizeof(buf));
+  assert_string_equal(buf, "\xd0\x9a\xd0\xb0\xd1\x84\xd0\xb5");
+  describe_name("\xd0\xa2\xd0\x95\xd0\xa1\xd0\xa2 "
+                "\xd0\xa1\xd0\xb5\xd1\x82\xd1\x8c", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\xa2\\xd0\\x95\\xd0\\xa1\\xd0\\xa2 "
+                      "\xd0\xa1\xd0\xb5\xd1\x82\xd1\x8c");
+  describe_name("\xd0\x9a\xd0\xb0\xd1\x84\xd0\xb5 \xd1\x83 "
+                "\xd0\xbc\xd0\xbe\xd1\x80\xd1\x8f", buf, sizeof(buf));
+  assert_string_equal(buf, "\xd0\x9a\xd0\xb0\xd1\x84\xd0\xb5 \\xd1\\x83 "
+                      "\xd0\xbc\xd0\xbe\xd1\x80\xd1\x8f");
+
   /* A byte that is not UTF-8 does not end a word; a space does */
 
-  describe_name("lily\xff\xd0\xbe", buf, sizeof(buf));
-  assert_string_equal(buf, "lily\\xff\\xd0\\xbe");
-  describe_name("lily \xd0\xbe", buf, sizeof(buf));
-  assert_string_equal(buf, "lily \xd0\xbe");
+  describe_name("lily\xff\xd0\xb6", buf, sizeof(buf));
+  assert_string_equal(buf, "lily\\xff\\xd0\\xb6");
+  describe_name("lily \xd0\xb6", buf, sizeof(buf));
+  assert_string_equal(buf, "lily \xd0\xb6");
 
   /* 32 such bytes still fit */
 
@@ -314,6 +348,225 @@ static void test_describe_name_font(void **state)
   assert_string_equal(buf, "c\\xc5\\x93ur");
   describe_name("a\xe2\x86\x92" "b", buf, sizeof(buf));
   assert_string_equal(buf, "a\xe2\x86\x92" "b");
+}
+
+/* An app's text: as a name, but no word is escaped for its letters (a
+ * message in Russian with a Latin word joined to a Cyrillic one, a word
+ * of look-alikes), and the translations' marks show (#227): the narrow
+ * no-break space, the low quotes, the minus sign.  What a name escapes
+ * for any other reason, a text escapes too
+ */
+
+static void test_describe_text(void **state)
+{
+  char buf[DESCRIBE_NAME_MAX];
+
+  describe_text("\xd0\x9a\xd1\x83\xd0\xbf\xd0\xb8 USB-\xd0\xba\xd0\xb0"
+                "\xd0\xb1\xd0\xb5\xd0\xbb\xd1\x8c", buf, sizeof(buf));
+  assert_string_equal(buf, "\xd0\x9a\xd1\x83\xd0\xbf\xd0\xb8 USB-"
+                      "\xd0\xba\xd0\xb0\xd0\xb1\xd0\xb5\xd0\xbb\xd1\x8c");
+  describe_text("\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95", buf, sizeof(buf));
+  assert_string_equal(buf, "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95");
+  describe_text("Supprimer Ola\xe2\x80\xaf?", buf, sizeof(buf));
+  assert_string_equal(buf, "Supprimer Ola\xe2\x80\xaf?");
+  describe_text("\xe2\x80\x9eTak\xe2\x80\x9d, \xe2\x80\x9a" "a\xe2\x80\x99",
+                buf, sizeof(buf));
+  assert_string_equal(buf, "\xe2\x80\x9eTak\xe2\x80\x9d, \xe2\x80\x9a"
+                      "a\xe2\x80\x99");
+  describe_text("\xe2\x88\x92" "5", buf, sizeof(buf));
+  assert_string_equal(buf, "\xe2\x88\x92" "5");
+
+  describe_text("Cafe\xff\x01!", buf, sizeof(buf));
+  assert_string_equal(buf, "Cafe\\xff\\x01!");
+  describe_text("a\xe2\x80\xae" "b\xe2\x80\x8b", buf, sizeof(buf));
+  assert_string_equal(buf, "a\\xe2\\x80\\xae" "b\\xe2\\x80\\x8b");
+  describe_text("Home\xc2\xa0", buf, sizeof(buf));
+  assert_string_equal(buf, "Home\\xc2\\xa0");
+  describe_text("a\\xffb", buf, sizeof(buf));
+  assert_string_equal(buf, "a\\x5cxffb");
+  describe_text("c\xc5\x93ur \xce\xb1", buf, sizeof(buf));
+  assert_string_equal(buf, "c\\xc5\\x93ur \\xce\\xb1");
+}
+
+/* A code point as UTF-8 (to U+FFFF) */
+
+static void utf8(uint32_t cp, FAR char *buf)
+{
+  if (cp < 0x80)
+    {
+      buf[0] = (char)cp;
+      buf[1] = '\0';
+    }
+  else if (cp < 0x800)
+    {
+      buf[0] = (char)(0xc0 | cp >> 6);
+      buf[1] = (char)(0x80 | (cp & 0x3f));
+      buf[2] = '\0';
+    }
+  else
+    {
+      buf[0] = (char)(0xe0 | cp >> 12);
+      buf[1] = (char)(0x80 | (cp >> 6 & 0x3f));
+      buf[2] = (char)(0x80 | (cp & 0x3f));
+      buf[3] = '\0';
+    }
+}
+
+/* Whether a name, or a text, of the one character cp shows it as it is */
+
+static bool shown(uint32_t cp, bool text)
+{
+  char in[4];
+  char out[16];
+
+  utf8(cp, in);
+  if (text)
+    {
+      describe_text(in, out, sizeof(out));
+    }
+  else
+    {
+      describe_name(in, out, sizeof(out));
+    }
+
+  return strcmp(in, out) == 0;
+}
+
+/* Whether font (or the font it falls back to) draws a and b alike: the
+ * same advance, box and pixels (1 bpp, mkfont.py's plain bitmaps)
+ */
+
+static bool glyph_same(FAR const lv_font_t *font, uint32_t a, uint32_t b)
+{
+  FAR const lv_font_fmt_txt_glyph_dsc_t *ga;
+  FAR const lv_font_fmt_txt_glyph_dsc_t *gb;
+  FAR const lv_font_fmt_txt_dsc_t *fa;
+  FAR const lv_font_fmt_txt_dsc_t *fb;
+  lv_font_glyph_dsc_t da;
+  lv_font_glyph_dsc_t db;
+
+  if (!lv_font_get_glyph_dsc(font, &da, a, 0) ||
+      !lv_font_get_glyph_dsc(font, &db, b, 0) ||
+      da.adv_w != db.adv_w || da.box_w != db.box_w ||
+      da.box_h != db.box_h || da.ofs_x != db.ofs_x ||
+      da.ofs_y != db.ofs_y || da.box_w == 0 || da.box_h == 0)
+    {
+      return false;
+    }
+
+  fa = da.resolved_font->dsc;
+  fb = db.resolved_font->dsc;
+  assert_int_equal(fa->bpp, 1);
+  assert_int_equal(fb->bpp, 1);
+  assert_int_equal(fa->bitmap_format, LV_FONT_FMT_TXT_PLAIN);
+  assert_int_equal(fb->bitmap_format, LV_FONT_FMT_TXT_PLAIN);
+  ga = &fa->glyph_dsc[da.gid.index];
+  gb = &fb->glyph_dsc[db.gid.index];
+  return memcmp(fa->glyph_bitmap + ga->bitmap_index,
+                fb->glyph_bitmap + gb->bitmap_index,
+                (da.box_w * da.box_h + 7) / 8) == 0;
+}
+
+/* The twins' list (describe.c) against the fonts: in every pack, a
+ * Cyrillic letter that a font a name may be drawn in draws as a Latin
+ * letter or a digit, pixel for pixel, is on it (but DINish Condensed's
+ * small ghe and pe, left as they are); and each on it is so drawn in
+ * Pnut Pixel's pack.  A font redrawn that makes a new twin fails here.
+ */
+
+static void test_describe_twins(void **state)
+{
+  FAR const struct theme_pack_s *pack;
+  FAR const lv_font_t *fonts[6];
+
+  static const uint16_t more[] =
+  {
+    0x401, 0x404, 0x406, 0x407, 0x40e, 0x451, 0x454, 0x456, 0x457, 0x45e,
+    0x490, 0x491
+  };
+
+  uint32_t cy;
+  uint32_t like;
+  uint32_t lat;
+  size_t f;
+  bool dinish;
+  bool pnut;
+  bool twin;
+  int twins;
+  int i;
+  int p;
+
+  for (p = 0; p < THEME_PACKS; p++)
+    {
+      theme_pack_use(p);
+      pack = &g_theme_packs[p];
+      fonts[0] = pack->text;
+      fonts[1] = pack->text_bold;
+      fonts[2] = pack->large;
+      fonts[3] = pack->large_bold;
+      fonts[4] = pack->small;
+      fonts[5] = pack->big;
+      dinish = strcmp(pack->id, "dinish") == 0;
+      pnut = strcmp(pack->id, "pnutpixel") == 0;
+      twins = 0;
+      for (i = 0; i < 0x40 + (int)(sizeof(more) / sizeof(more[0])); i++)
+        {
+          cy = i < 0x40 ? 0x410 + i : more[i - 0x40];
+          if (!shown(cy, true))
+            {
+              continue;           /* Not drawn: its bytes in any name */
+            }
+
+          twin = !shown(cy, false);
+          like = 0;
+          for (lat = 0x21; lat <= 0x17f && like == 0; lat++)
+            {
+              if (!shown(lat, false))
+                {
+                  continue;
+                }
+
+              for (f = 0; f < sizeof(fonts) / sizeof(fonts[0]); f++)
+                {
+                  if (glyph_same(fonts[f], cy, lat))
+                    {
+                      like = lat;
+                      break;
+                    }
+                }
+            }
+
+          twins += like != 0;
+          if (dinish && (cy == 0x433 || cy == 0x43f))
+            {
+              assert_true(like != 0 && !twin);
+              continue;           /* Ghe and pe, as r and n: left so */
+            }
+
+          if (like != 0 && !twin)
+            {
+              print_message("%s: U+%04X is drawn as U+%04X, and is not "
+                            "on describe.c's twins' list\n",
+                            pack->id, (unsigned int)cy,
+                            (unsigned int)like);
+              fail();
+            }
+
+          if (pnut && twin && like == 0)
+            {
+              print_message("U+%04X is on describe.c's twins' list, and "
+                            "Pnut Pixel draws it as no Latin letter\n",
+                            (unsigned int)cy);
+              fail();
+            }
+        }
+
+      /* Each pack's own fonts compared, not one pack's thrice */
+
+      assert_true(twins >= 20);
+    }
+
+  theme_pack_use(0);
 }
 
 static void test_describe_wifi_failure(void **state)
@@ -405,6 +658,8 @@ int main(void)
     cmocka_unit_test(test_describe_time),
     cmocka_unit_test(test_describe_name),
     cmocka_unit_test(test_describe_name_font),
+    cmocka_unit_test(test_describe_text),
+    cmocka_unit_test(test_describe_twins),
     cmocka_unit_test(test_describe_wifi_failure),
     cmocka_unit_test(test_describe_sim_state),
     cmocka_unit_test(test_describe_stamp),

@@ -1423,6 +1423,38 @@ static void test_hung_long_name(void **state)
 }
 
 /****************************************************************************
+ * Name: test_hung_lookalike_name
+ *
+ * Description:
+ *   An app's name in Cyrillic letters drawn as Latin ones are ("HOME") is
+ *   shown as a network's would be, its bytes, in the header and in the
+ *   heading, which does not escape them again.
+ ****************************************************************************/
+
+#define LOOKALIKE  "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95"
+#define ESCAPED    "\\xd0\\x9d\\xd0\\x9e\\xd0\\x9c\\xd0\\x95"
+
+static void test_hung_lookalike_name(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, tile_notes },
+    { 30, connect },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 100, key_back },
+    { 150 + T_HUNG, look_busy },
+    { 200 + T_HUNG, NULL },
+  };
+
+  g_manifest_name = LOOKALIKE;
+  write_manifest(NOTES, "notes", 1, g_list);
+  run(steps, 7);
+  assert_string_equal(g_title, ESCAPED);
+  assert_string_equal(g_busy, ESCAPED " isn\xe2\x80\x99t responding");
+}
+
+/****************************************************************************
  * Name: test_home_clears_owed
  *
  * Description:
@@ -6043,6 +6075,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_hung_close, setup, teardown),
     cmocka_unit_test_setup_teardown(test_hung_wait, setup, teardown),
     cmocka_unit_test_setup_teardown(test_hung_long_name, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_hung_lookalike_name, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_home_clears_owed, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_first_screen_hung, setup,

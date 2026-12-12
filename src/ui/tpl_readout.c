@@ -40,10 +40,10 @@
  * Numerals S, as Proto-Dialer draws a number, while they draw all of it
  * and it fits; else in big, as Phone-USSD-Dial draws a code (the
  * Numerals have no * nor #).  A character a line's font lacks is shown as
- * its bytes, \xNN, as an app's names are.  A typed or large line too long
- * for its place shows its end after an ellipsis; a large line too wide
- * steps down to large, then the text, before it is cut so.  The typed
- * line is never logged, and is wiped when the screen goes.
+ * its bytes, \xNN, as an app's other text is.  A typed or large line
+ * too long for its place shows its end after an ellipsis; a large line
+ * too wide steps down to large, then the text, before it is cut so.  The
+ * typed line is never logged, and is wiped when the screen goes.
  */
 
 /****************************************************************************

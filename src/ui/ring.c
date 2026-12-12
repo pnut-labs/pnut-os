@@ -162,7 +162,7 @@ static void ring_draw(FAR struct screen_s *s,
   if (a->label[0] != '\0')
     {
       strlcat(label, UI_DOT, UI_TEXT_MAX);
-      describe_name(a->label, line, UI_TEXT_MAX);
+      describe_text(a->label, line, UI_TEXT_MAX);
       strlcat(label, line, UI_TEXT_MAX);
     }
 

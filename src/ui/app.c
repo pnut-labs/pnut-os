@@ -849,7 +849,7 @@ static void app_sheet_open(FAR struct screen_s *s,
                                               BLOCK_HEADER_ICON),
                   sizeof(sh->icon));
           block_header_title(s->header,
-                             app_text(in->title, text, UI_TEXT_MAX));
+                             app_name(in->title, text, UI_TEXT_MAX));
           block_header_icon(s->header, sh->kind == APP_SHEET_TIME ?
                                        UI_ICON_CLOCK : UI_ICON_CALENDAR);
           block_header_views(s->header, false);     /* Not the picker's */
@@ -1096,7 +1096,7 @@ static void app_build_from(FAR struct screen_s *s,
   app_options(s, in);
 
   ui_header(s, app != NULL ? app_icon(app->manifest.icon) : NULL,
-            app_text(in->title, title, UI_TEXT_MAX));
+            app_name(in->title, title, UI_TEXT_MAX));
   if (in->has_views)
     {
       app_views_set(s, &in->views);
@@ -1482,6 +1482,12 @@ void app_primary_off(FAR struct screen_s *s, bool off)
 
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size)
 {
+  describe_text(in, out, size);
+  return out;
+}
+
+FAR const char *app_name(FAR const char *in, FAR char *out, size_t size)
+{
   describe_name(in, out, size);
   return out;
 }
@@ -1664,7 +1670,7 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
     {
       case PNUT_UI_UPDATE_REQUEST_TITLE_TAG:
         block_header_title(s->header,
-                           app_text(in->change.title, ui->texts[0],
+                           app_name(in->change.title, ui->texts[0],
                                     UI_TEXT_MAX));
         break;
 
