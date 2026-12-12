@@ -613,10 +613,10 @@ bool app_primary_on(FAR struct screen_s *s);
 
 void app_primary_off(FAR struct screen_s *s, bool off);
 
-/* An app's words as shown, into out, which is returned: its text as
- * describe_text() shows it; its name, or the title it gives a screen's
- * header, as describe_name() shows a network's (a word in Cyrillic drawn
- * as Latin is, its bytes)
+/* An app's words as shown, into out, which is returned: its text, the
+ * titles it gives its screens among them, as describe_text() shows it;
+ * its own name as describe_name() shows a network's (a word in Cyrillic
+ * drawn as Latin is, its bytes)
  */
 
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
