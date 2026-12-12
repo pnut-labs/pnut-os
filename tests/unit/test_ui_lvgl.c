@@ -83,7 +83,7 @@ static void test_lvgl_draws_one_bit(void **state)
   lv_obj_set_style_bg_opa(lv_screen_active(), LV_OPA_COVER, 0);
   label = lv_label_create(lv_screen_active());
   lv_obj_set_style_text_color(label, lv_color_black(), 0);
-  lv_obj_set_style_text_font(label, &g_ui_sans_14, 0);
+  lv_obj_set_style_text_font(label, &g_ui_text, 0);
   lv_label_set_text(label, "pnut");
 
   memset(g_frame, 0xff, sizeof(g_frame));

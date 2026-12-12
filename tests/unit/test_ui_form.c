@@ -1481,34 +1481,34 @@ static void offset_whole(void)
   show_offset();
 }
 
-/* Mono bold 26 advances 16 px a character: beside the unit "m" the box
- * holds ten
+/* Big (Pnut Pixel Bold doubled) advances 14 px a digit: beside the unit
+ * "m" the box holds eleven, 161 px
  */
 
 static void offset_end(void)
 {
   g_seen[3] = number_shows("-9223372036854775808",
-                           "-" ELLIPSIS "54775808");
+                           "-" ELLIPSIS "854775808");
   save("app-number-long");
   key(KEYMAP_BACKSPACE, true);
   key('7', false);                        /* Typed: still in sight */
   g_seen[4] = number_shows("-9223372036854775807",
-                           "-" ELLIPSIS "54775807");
+                           "-" ELLIPSIS "854775807");
 
   /* Typed past the box's end and back: cut only while it does not fit */
 
-  number_type("1234567890");
-  g_seen[5] = number_shows("1234567890", "1234567890");
-  key('1', false);
+  number_type("12345678901");
+  g_seen[5] = number_shows("12345678901", "12345678901");
+  key('2', false);
   g_seen[5] = g_seen[5] &&
-              number_shows("12345678901", ELLIPSIS "345678901");
+              number_shows("123456789012", ELLIPSIS "3456789012");
   key(KEYMAP_BACKSPACE, true);
-  g_seen[5] = g_seen[5] && number_shows("1234567890", "1234567890");
-  number_type("-123456789");
-  g_seen[6] = number_shows("-123456789", "-123456789");
-  key('0', false);
+  g_seen[5] = g_seen[5] && number_shows("12345678901", "12345678901");
+  number_type("-1234567890");
+  g_seen[6] = number_shows("-1234567890", "-1234567890");
+  key('1', false);
   g_seen[6] = g_seen[6] &&
-              number_shows("-1234567890", "-" ELLIPSIS "34567890");
+              number_shows("-12345678901", "-" ELLIPSIS "345678901");
   key(KEYMAP_F3, true);
 }
 
@@ -1520,7 +1520,7 @@ static void offset_ms(void)
 
 static void offset_ms_look(void)
 {
-  g_seen[7] = number_shows("1733140800000", ELLIPSIS "140800000");
+  g_seen[7] = number_shows("1733140800000", ELLIPSIS "3140800000");
   key(KEYMAP_F3, true);
 }
 
@@ -1552,7 +1552,7 @@ static void test_number_long(void **state)
   assert_true(g_seen[2]);                 /* 10000 */
   assert_true(g_seen[3]);                 /* Twenty characters, cut */
   assert_true(g_seen[4]);                 /* A digit typed, cut */
-  assert_true(g_seen[5]);                 /* Ten digits and eleven */
+  assert_true(g_seen[5]);                 /* Eleven digits and twelve */
   assert_true(g_seen[6]);                 /* The same, with a minus */
   assert_true(g_seen[7]);                 /* Thirteen digits, cut */
   assert_int_equal(app_inputs(&g_app, g_from,

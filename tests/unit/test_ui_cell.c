@@ -543,7 +543,7 @@ static void operator_shown(void)
     }
 
   assert_int_equal(lv_obj_get_height(label),
-                   lv_font_get_line_height(&g_ui_sans_14));
+                   lv_font_get_line_height(&g_ui_text));
 }
 
 static void test_cell_operator(void **state)

@@ -77,6 +77,7 @@ static bool g_home;
 static bool g_note;               /* The small line shown */
 static bool g_cut;                /* The typed line shows its end only */
 static FAR const lv_font_t *g_font;
+static FAR const lv_font_t *g_typed_font;
 static bool g_seen[8];
 
 /* What the next Show gives */
@@ -326,6 +327,7 @@ static void look(void)
   g_cut    = strncmp(g_shown, "\xe2\x80\xa6", 3) == 0;
   g_font   = t->result != NULL ?
              lv_obj_get_style_text_font(t->result, 0) : NULL;
+  g_typed_font = lv_obj_get_style_text_font(t->text, 0);
   g_lines  = 0;
   for (i = 0; i < TPL_READOUT_LINES && t->lines[i] != NULL; i++)
     {
@@ -391,6 +393,7 @@ static int setup(void **state)
   g_note = false;
   g_cut = false;
   g_font = NULL;
+  g_typed_font = NULL;
   g_live = false;
   g_off = false;
   g_max = 0;
@@ -457,7 +460,7 @@ static void test_readout_calc(void **state)
   assert_true(g_line);
   assert_int_equal(g_focus, -1);          /* No rows */
   assert_int_equal(g_lines, 2);
-  assert_ptr_equal(g_font, &g_ui_mono_bold_30);
+  assert_ptr_equal(g_font, &g_ui_big);
 }
 
 /****************************************************************************
@@ -822,9 +825,9 @@ static void test_readout_error(void **state)
  *
  * Description:
  *   A sum as long as the line holds (64 characters) shows its end, the
- *   caret in view; one more key is refused.  A result too wide for the
- *   30 px font steps down to 22 px.  Six lines of history over the keys:
- *   the newest that fit.
+ *   caret in view; one more key is refused.  The result in big, which
+ *   holds it whole (test_readout_fit steps it down).  Six lines of history
+ *   over the keys: the newest that fit.
  ****************************************************************************/
 
 static void long_look(void)
@@ -860,9 +863,71 @@ static void test_readout_long(void **state)
   assert_true(strlen(g_shown) > 3 && strlen(g_shown) < 64);
   assert_string_equal(g_shown + 3,
                       g_typed + strlen(g_typed) - (strlen(g_shown) - 3));
-  assert_ptr_equal(g_font, &g_ui_mono_bold_22);
+  assert_ptr_equal(g_font, &g_ui_big);
   assert_true(g_lines > 0 && g_lines < 6);
   assert_true(g_newest);
+}
+
+/****************************************************************************
+ * Name: test_readout_fit
+ *
+ * Description:
+ *   The large line in the largest of its fonts that holds it whole, as
+ *   the Calc board draws it: big (26 px), else large's bold (16), else
+ *   the text's bold (13), in which one too wide still shows its end after
+ *   an ellipsis (the result's 32 bytes of 9s: 222 px, the room 220).
+ ****************************************************************************/
+
+static FAR const char *g_result;
+static char g_result_shown[UI_TEXT_MAX];
+
+static void show_result(void)
+{
+  calc_show(2, g_result, "", "");
+}
+
+static void result_look(void)
+{
+  look();
+  strlcpy(g_result_shown, lv_label_get_text(readout()->result),
+          sizeof(g_result_shown));
+}
+
+static void test_readout_fit(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_result },
+    { 400, result_look },
+    { 450, NULL },
+  };
+
+  static const char wide[] = "= 999999999999999999999999999999";
+
+  strcpy(g_given, "47,80 \xc3\xb7 3");
+  g_result = "= 15,9333333333";
+  run(steps, 5);
+  assert_ptr_equal(g_font, &g_ui_big);
+  assert_string_equal(g_result_shown, g_result);
+
+  g_result = "= 15,933333333333";
+  run(steps, 5);
+  assert_ptr_equal(g_font, &g_ui_large_bold);
+  assert_string_equal(g_result_shown, g_result);
+
+  g_result = "= 1 234 567 890 123 456 789,93";
+  run(steps, 5);
+  assert_ptr_equal(g_font, &g_ui_text_bold);
+  assert_string_equal(g_result_shown, g_result);
+
+  g_result = wide;
+  run(steps, 5);
+  assert_ptr_equal(g_font, &g_ui_text_bold);
+  assert_memory_equal(g_result_shown, "\xe2\x80\xa6", 3);
+  assert_string_equal(g_result_shown + strlen(g_result_shown) - 9,
+                      wide + strlen(wide) - 9);
 }
 
 /****************************************************************************
@@ -961,6 +1026,98 @@ static void test_readout_dial(void **state)
   assert_string_equal(t->text, "+1000555#*+");
   assert_int_equal(g_app.events[g_from].which_kind,
                    PNUT_UI_EVENT_TEXT_TAG);
+}
+
+/****************************************************************************
+ * Name: test_readout_dial_font
+ *
+ * Description:
+ *   PH1's typed line as the boards draw it: a number in Numerals S
+ *   (Proto-Dialer), the caret as tall as its digits; one too long for
+ *   them in big, its end after an ellipsis; a code with a * or # in big
+ *   (Phone-USSD-Dial), which the Numerals lack.
+ ****************************************************************************/
+
+static int32_t caret_h(void)
+{
+  FAR struct tpl_readout_s *t = readout();
+
+  lv_obj_update_layout(t->line);
+  return lv_obj_get_height(t->caret);
+}
+
+static void dial_font_number(void)
+{
+  look();
+  g_seen[0] = g_typed_font == &g_ui_num_s && !g_cut &&
+              strcmp(g_shown, "+1000555") == 0 &&
+              caret_h() == lv_font_get_line_height(&g_ui_num_s) -
+                           g_ui_num_s.base_line;
+  type("wwwwwwww");
+}
+
+static void dial_font_longer(void)
+{
+  look();
+  g_seen[1] = g_typed_font == &g_ui_num_s && !g_cut &&
+              strcmp(g_shown, "+100055511111111") == 0;
+  type("wwwwwwww");
+}
+
+static void dial_font_long(void)
+{
+  look();
+  g_seen[2] = g_typed_font == &g_ui_big && g_cut &&
+              caret_h() == lv_font_get_line_height(&g_ui_big) -
+                           g_ui_big.base_line;
+  save("app-readout-dial-long");
+}
+
+static void dial_font_code(void)
+{
+  type("a");                      /* * */
+}
+
+static void dial_font_code_look(void)
+{
+  look();
+  g_seen[3] = g_typed_font == &g_ui_big &&
+              strcmp(g_shown, "+1000555*") == 0;
+}
+
+static void test_readout_dial_font(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial },
+    { 400, dial_font_number },
+    { 500, dial_font_longer },
+    { 600, dial_font_long },
+    { 700, NULL },
+  };
+
+  static const struct step_s code[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_dial },
+    { 400, dial_font_code },
+    { 500, dial_font_code_look },
+    { 600, NULL },
+  };
+
+  g_manifest_name = "Phone";
+  write_manifest(FAKE_NOTES, "phone", 2, g_all);
+  run(steps, 7);
+  assert_true(g_seen[0]);                 /* A number: Numerals S */
+  assert_true(g_seen[1]);                 /* Longer, still fits */
+  assert_true(g_seen[2]);                 /* Too long: big, cut */
+  assert_string_equal(g_typed, "+1000555" "1111111111111111");
+
+  run(code, 6);
+  assert_true(g_seen[3]);                 /* A code: big */
 }
 
 /****************************************************************************
@@ -2016,8 +2173,11 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_readout_error, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_long, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_readout_fit, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_max, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_dial, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_readout_dial_font, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_readout_dial_full, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_readout_grouped, setup,

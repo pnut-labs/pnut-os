@@ -25,6 +25,7 @@
 
 #include "describe.h"
 #include "text.h"
+#include "theme.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -152,16 +153,42 @@ static uint32_t describe_point(FAR const uint8_t *p, int len)
   return cp;
 }
 
-/* Whether a name's character is drawn as it is: one the fonts have
- * (tools/mkfont.py's TEXT), visible (not U+00A0 nor U+00AD), and not the
- * backslash that \xNN starts with.  Anything else (controls, invisible
- * and direction-changing characters, letters the fonts lack and would draw
- * as nothing) could make one network's name look like another's.
+/* The Cyrillic of Russian, Ukrainian and Belarusian: U+0410-U+044F, and
+ * Yo, Ukrainian Ie, I and Yi, Short U and Ghe with upturn, capital and
+ * small
  */
 
-static bool describe_drawn(uint32_t cp)
+static bool describe_cyrillic(uint32_t cp)
 {
-  static const uint16_t more[] =
+  return (cp >= 0x410 && cp <= 0x44f) || cp == 0x401 || cp == 0x451 ||
+         cp == 0x404 || cp == 0x454 || cp == 0x406 || cp == 0x456 ||
+         cp == 0x407 || cp == 0x457 || cp == 0x40e || cp == 0x45e ||
+         cp == 0x490 || cp == 0x491;
+}
+
+/* A Latin letter: A-Z, a-z, and the letters of Latin-1 and Latin
+ * Extended-A
+ */
+
+static bool describe_latin(uint32_t cp)
+{
+  return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+         (cp >= 0xc0 && cp <= 0x17f && cp != 0xd7 && cp != 0xf7);
+}
+
+/* The characters a name may show, whatever the fonts have: printable
+ * ASCII but the backslash that \xNN starts with; Latin-1 and Latin
+ * Extended-A but the invisible U+00A0 and U+00AD; the Cyrillic above; and
+ * a few marks.  Everything else is left out: controls, invisible and
+ * direction-changing characters, other scripts, and marks that in a name
+ * look like others (the minus sign like a hyphen, the translations' low
+ * quotes like commas, their narrow no-break space like a space, #88).
+ * An app's text may show those four as well (#227).
+ */
+
+static bool describe_allowed(uint32_t cp, bool text)
+{
+  static const uint16_t marks[] =
   {
     0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026,
     0x20ac, 0x2190, 0x2192
@@ -170,20 +197,188 @@ static bool describe_drawn(uint32_t cp)
   size_t i;
 
   if ((cp >= 0x20 && cp < 0x7f && cp != '\\') ||
-      (cp > 0xa0 && cp <= 0x17f && cp != 0xad))
+      (cp > 0xa0 && cp <= 0x17f && cp != 0xad) || describe_cyrillic(cp))
     {
       return true;
     }
 
-  for (i = 0; i < sizeof(more) / sizeof(more[0]); i++)
+  if (text && (cp == 0x201a || cp == 0x201e || cp == 0x202f ||
+               cp == 0x2212))
     {
-      if (cp == more[i])
+      return true;
+    }
+
+  for (i = 0; i < sizeof(marks) / sizeof(marks[0]); i++)
+    {
+      if (cp == marks[i])
         {
           return true;
         }
     }
 
   return false;
+}
+
+/* Whether a character is drawn as it is: an allowed one that every font
+ * a name or a text may be drawn in has (the pack's text, bold and large,
+ * Small for a sender or the status bar, big), itself or through its
+ * fallback.  One a font lacks would draw as nothing there, and one name
+ * could look like another's.
+ */
+
+static bool describe_drawn(uint32_t cp, bool text)
+{
+  return describe_allowed(cp, text) &&
+         describe_font_draws(&g_ui_text, cp) &&
+         describe_font_draws(&g_ui_text_bold, cp) &&
+         describe_font_draws(&g_ui_large, cp) &&
+         describe_font_draws(&g_ui_large_bold, cp) &&
+         describe_font_draws(&g_ui_small, cp) &&
+         describe_font_draws(&g_ui_big, cp);
+}
+
+/* The Cyrillic letters drawn as a Latin letter or a digit is, pixel for
+ * pixel, in a Pnut face: most in all of them, Ze only in Pnut Large and
+ * its bold, Em not in the bolds of the text and big, i not in Pnut Large
+ * Bold.  One list for every pack, so that a name reads the same in each.
+ * The capitals A, Ve, Ie, Ze, Ka, Em, En, O, Er, Es, Te and Ha
+ * look like A B E 3 K M H O P C T X, and Io, I and Yi like E-diaeresis,
+ * I and I-diaeresis; the small a, ie, o, er, es, u and ha like
+ * a e o p c y x, and io, i and yi like e-diaeresis, i and i-diaeresis.
+ * DINish Condensed draws two more so, its small ghe and pe (r and n):
+ * left as they are, as its other look-alikes are.
+ * tests/unit/test_ui_describe.c checks the fonts against this list.
+ */
+
+static bool describe_twin(uint32_t cp)
+{
+  static const uint16_t twins[] =
+  {
+    0x401, 0x406, 0x407, 0x410, 0x412, 0x415, 0x417, 0x41a, 0x41c, 0x41d,
+    0x41e, 0x420, 0x421, 0x422, 0x425, 0x430, 0x435, 0x43e, 0x440, 0x441,
+    0x443, 0x445, 0x451, 0x456, 0x457
+  };
+
+  size_t i;
+
+  for (i = 0; i < sizeof(twins) / sizeof(twins[0]); i++)
+    {
+      if (cp == twins[i])
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/* What parts a name's words: a space, a tab, a line's end */
+
+static bool describe_space(uint8_t c)
+{
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* Whether the word starting at p (all up to the next space: "T-Mobile"
+ * is one) could pass for another name: one mixing Latin and Cyrillic
+ * letters, as "lilygo" with a Cyrillic "o" would; or one whose Cyrillic
+ * letters are all drawn as Latin ones are ("HOME" or "O2" in Cyrillic).
+ * Such a word's Cyrillic letters are shown as their bytes.
+ */
+
+static bool describe_lookalike(FAR const uint8_t *p)
+{
+  bool latin = false;
+  bool cyrillic = false;
+  bool other = false;
+  uint32_t cp;
+  int len;
+
+  for (; *p != '\0' && !describe_space(*p); p += len)
+    {
+      len = describe_utf8(p);
+      if (len == 0)
+        {
+          len = 1;                /* Not UTF-8: a byte, still the word's */
+          continue;
+        }
+
+      cp = describe_point(p, len);
+      latin = latin || describe_latin(cp);
+      if (describe_cyrillic(cp))
+        {
+          cyrillic = true;
+          other = other || !describe_twin(cp);
+        }
+    }
+
+  return cyrillic && (latin || !other);
+}
+
+/* A name or a text as shown (describe_name(), describe_text()) */
+
+static size_t describe_shown(FAR const char *in, FAR char *buf, size_t size,
+                             bool text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)in;
+  bool word = false;
+  bool lookalike = false;
+  uint32_t cp;
+  size_t o = 0;
+  int len;
+  int i;
+
+  if (size == 0)
+    {
+      return 0;                   /* No room, not even for the NUL */
+    }
+
+  while (*p != '\0')
+    {
+      /* A name's word starts: whether it could pass for another's */
+
+      if (describe_space(*p))
+        {
+          word = false;
+        }
+      else if (!word)
+        {
+          word = true;
+          lookalike = !text && describe_lookalike(p);
+        }
+
+      len = describe_utf8(p);
+      cp = len > 0 ? describe_point(p, len) : 0;
+      if (len > 0 && describe_drawn(cp, text) &&
+          !(word && lookalike && describe_cyrillic(cp)))
+        {
+          if (o + len + 1 > size)
+            {
+              break;
+            }
+
+          memcpy(buf + o, p, len);
+          o += len;
+          p += len;
+          continue;
+        }
+
+      /* Not to be drawn as it is: its bytes, each as \xNN */
+
+      len = len > 0 ? len : 1;
+      if (o + 4 * len + 1 > size)
+        {
+          break;
+        }
+
+      for (i = 0; i < len; i++)
+        {
+          o += snprintf(buf + o, size - o, "\\x%02x", *p++);
+        }
+    }
+
+  buf[o] = '\0';
+  return o;
 }
 
 /****************************************************************************
@@ -395,45 +590,21 @@ size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size)
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
+bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp)
+{
+  lv_font_glyph_dsc_t dsc;
+
+  return lv_font_get_glyph_dsc(font, &dsc, cp, 0);
+}
+
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size)
 {
-  FAR const uint8_t *p = (FAR const uint8_t *)name;
-  size_t o = 0;
-  int len;
-  int i;
+  return describe_shown(name, buf, size, false);
+}
 
-  while (*p != '\0')
-    {
-      len = describe_utf8(p);
-      if (len > 0 && describe_drawn(describe_point(p, len)))
-        {
-          if (o + len + 1 > size)
-            {
-              break;
-            }
-
-          memcpy(buf + o, p, len);
-          o += len;
-          p += len;
-          continue;
-        }
-
-      /* Not to be drawn as it is: its bytes, each as \xNN */
-
-      len = len > 0 ? len : 1;
-      if (o + 4 * len + 1 > size)
-        {
-          break;
-        }
-
-      for (i = 0; i < len; i++)
-        {
-          o += snprintf(buf + o, size - o, "\\x%02x", *p++);
-        }
-    }
-
-  buf[o] = '\0';
-  return o;
+size_t describe_text(FAR const char *text, FAR char *buf, size_t size)
+{
+  return describe_shown(text, buf, size, true);
 }
 
 FAR const char *describe_wifi_failure(int status, uint32_t code)

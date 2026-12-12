@@ -26,6 +26,7 @@
 
 #include "apptpl.h"
 #include "blocks.h"
+#include "describe.h"
 #include "keymap.h"
 #include "text.h"
 #include "theme.h"
@@ -63,37 +64,16 @@
 #define GRID_CHARS      4
 #define GRID_TAP_CELL   0x500
 
-/****************************************************************************
- * Private Data
- ****************************************************************************/
-
-/* A cell's fonts, largest first, GRID_FONTS each: a plain cell's, the
- * text's sans; a bold one's, the digits' and ASCII's mono, the text's sans
- * bold for any other character
+/* A cell's fonts, largest first (grid_font()): a bold one's four, a
+ * plain one's two; the most characters the Numerals and large take, as
+ * Game-2048 draws its tiles (2 to 64 in the Numerals, 128 and 512 in
+ * large, 1024 in the text)
  */
 
-#define GRID_FONTS      3
-
-static FAR const lv_font_t * const g_grid_plain[GRID_FONTS] =
-{
-  &g_ui_sans_14,
-  &g_ui_sans_12,
-  &g_ui_sans_11
-};
-
-static FAR const lv_font_t * const g_grid_mono[GRID_FONTS] =
-{
-  &g_ui_mono_bold_22,
-  &g_ui_mono_bold_15,
-  &g_ui_mono_bold_11
-};
-
-static FAR const lv_font_t * const g_grid_sans[GRID_FONTS] =
-{
-  &g_ui_sans_bold_16,
-  &g_ui_sans_bold_13,
-  &g_ui_sans_bold_12
-};
+#define GRID_FONTS      4
+#define GRID_FONTS_PLAIN 2
+#define GRID_NUM_CHARS  2
+#define GRID_LARGE_CHARS 3
 
 /****************************************************************************
  * Private Functions
@@ -127,19 +107,6 @@ static size_t grid_chars(FAR const char *text)
   return n;
 }
 
-static bool grid_ascii(FAR const char *text)
-{
-  for (; *text != '\0'; text++)
-    {
-      if ((uint8_t)*text >= 0x80)
-        {
-          return false;
-        }
-    }
-
-  return true;
-}
-
 /* Whether a grid holds together: 1 to 8 rows and columns, no more cells
  * than they make, each of a style and up to 4 characters
  */
@@ -167,23 +134,87 @@ static int grid_valid(FAR const pnut_ui_grid_t *g)
   return 0;
 }
 
+/* Whether the Numerals draw every character of text, as app_text() gave
+ * it (UTF-8)
+ */
+
+static bool grid_numerals(FAR const char *text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)text;
+  uint32_t cp;
+  int n;
+
+  while (*p != '\0')
+    {
+      if ((*p & 0xc0) == 0x80)
+        {
+          return false;           /* Not a character's first byte */
+        }
+
+      n  = *p < 0x80 ? 0 : *p < 0xe0 ? 1 : *p < 0xf0 ? 2 : 3;
+      cp = *p & (n == 0 ? 0x7f : 0x3f >> n);
+      for (p++; n > 0 && (*p & 0xc0) == 0x80; n--, p++)
+        {
+          cp = cp << 6 | (*p & 0x3f);
+        }
+
+      if (n > 0 || !describe_font_draws(&g_ui_num_s, cp))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
 /* The font a cell's text is drawn in: the largest of its style's whose
  * line and text fit inside the outline, else the smallest (a text wider
- * than that is cut at the cell's sides)
+ * than that is cut at the cell's sides).  A bold one's, as Game-2048's
+ * tiles: the Numerals S (every character theirs, 2 at most), large's bold
+ * (3 at most), the text's bold, Small; a plain one's: the text, Small.
+ * The pack's, so listed here.
  */
 
 static FAR const lv_font_t *grid_font(FAR struct tpl_grid_s *g,
                                       FAR const char *text, uint8_t style)
 {
+  FAR const lv_font_t * const plain[GRID_FONTS_PLAIN] =
+  {
+    &g_ui_text, &g_ui_small
+  };
+
+  FAR const lv_font_t * const bold[GRID_FONTS] =
+  {
+    &g_ui_num_s, &g_ui_large_bold, &g_ui_text_bold, &g_ui_small
+  };
+
   FAR const lv_font_t * const *fonts;
   int32_t edge = style >= PNUT_UI_GRID_CELL_STYLE_BOLD ? GRID_THICK :
                                                          GRID_THIN;
+  size_t chars = grid_chars(text);
+  int n;
   int i;
 
-  fonts = style == PNUT_UI_GRID_CELL_STYLE_PLAIN ? g_grid_plain :
-          grid_ascii(text) ? g_grid_mono : g_grid_sans;
-  for (i = 0; i < GRID_FONTS - 1; i++)
+  if (style == PNUT_UI_GRID_CELL_STYLE_PLAIN)
     {
+      fonts = plain;
+      n = GRID_FONTS_PLAIN;
+    }
+  else
+    {
+      fonts = bold;
+      n = GRID_FONTS;
+    }
+
+  for (i = 0; i < n - 1; i++)
+    {
+      if ((fonts[i] == &g_ui_num_s &&
+           (chars > GRID_NUM_CHARS || !grid_numerals(text))) ||
+          (fonts[i] == &g_ui_large_bold && chars > GRID_LARGE_CHARS))
+        {
+          continue;
+        }
+
       if (lv_font_get_line_height(fonts[i]) <= g->side - 2 * edge &&
           lv_text_get_width(text, strlen(text), fonts[i], 0) <=
           g->side - 2 * (edge + GRID_INNER))
@@ -282,7 +313,7 @@ static void grid_board(FAR struct screen_s *s, FAR struct tpl_grid_s *g,
                      (i / g->columns) * (g->side + g->gap));
       lv_obj_set_style_border_color(cell, lv_color_black(), 0);
       label = lv_label_create(cell);
-      theme_label(label, &g_ui_mono_bold_22);
+      theme_label(label, &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
       lv_label_set_text(label, "");
       lv_obj_center(label);
@@ -441,13 +472,13 @@ static int grid_build(FAR struct screen_s *s,
   lv_obj_add_event_cb(g->area, grid_touched, LV_EVENT_PRESS_LOST, s);
 
   g->status = lv_label_create(g->area);
-  theme_label(g->status, &g_ui_sans_bold_13);
+  theme_label(g->status, &g_ui_text_bold);
   lv_label_set_long_mode(g->status, LV_LABEL_LONG_DOT);
   lv_obj_set_width(g->status, 240 - 2 * GRID_PAD);
   lv_label_set_text(g->status, "");
   lv_obj_set_pos(g->status, GRID_PAD,
                  (GRID_STATUS_H -
-                  lv_font_get_line_height(&g_ui_sans_bold_13)) / 2);
+                  lv_font_get_line_height(&g_ui_text_bold)) / 2);
   grid_status(s, g, in->content.grid.status);
 
   grid_board(s, g, &in->content.grid);

@@ -42,6 +42,7 @@
 #include "blocks.h"
 #include "input.h"
 #include "keymap.h"
+#include "theme.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -86,6 +87,12 @@ static FAR struct pnut_publisher_s *g_tel;
 static FAR struct pnut_publisher_s *g_wifi;
 static FAR struct pnut_publisher_s *g_time;
 static FAR struct pnut_publisher_s *g_battery;
+
+/* The font pack the UI starts in, its id in the font's file (NULL: no
+ * file, Pnut Pixel)
+ */
+
+static FAR const char *g_pack;
 
 /****************************************************************************
  * Private Functions
@@ -167,6 +174,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   struct ui_config_s uconfig;
   FAR struct pnut_loop_s *loop;
   char dir[] = "/tmp/pnut-screens-XXXXXX";
+  char font[64];
   char cmd[64];
   int i;
 
@@ -195,6 +203,13 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.screen = &screen;
   uconfig.input  = &g_input;
   uconfig.now    = fixed_now;
+  if (g_pack != NULL)
+    {
+      snprintf(font, sizeof(font), "%s/font", dir);
+      assert_int_equal(theme_pack_save(font, g_pack), 0);
+      uconfig.font = font;
+    }
+
   ui_init(&g_ui, &uconfig);
 
   assert_int_equal(pnut_module_add(loop, &g_ui.module), 0);
@@ -542,6 +557,68 @@ static void test_screens_images(void **state)
   run(steps, 8);
 }
 
+/* test_screens_packs: Home, Menu and Settings with the UI started in
+ * DINish Condensed, then ttyp0, as test_screens_images draws them in
+ * Pnut Pixel
+ */
+
+static void pack_save(FAR const char *what)
+{
+  char name[32];
+
+  assert_string_equal(g_theme_pack->id, g_pack);
+  snprintf(name, sizeof(name), "%s-%s", g_pack, what);
+  save(name);
+}
+
+static void pack_home(void)
+{
+  assert_string_equal(top(), "home");
+  pack_save("home");
+  key(KEYMAP_F2, true);
+}
+
+static void pack_menu(void)
+{
+  assert_string_equal(top(), "menu");
+  pack_save("menu-1");
+  ui_push(&g_ui, &g_scr_settings, NULL);
+}
+
+static void pack_settings(void)
+{
+  assert_string_equal(top(), "settings");
+  pack_save("settings");
+}
+
+static void test_screens_packs(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 900, pack_home },
+    { 1700, pack_menu },
+    { 2500, pack_settings },
+    { 2600, NULL },
+  };
+
+  static FAR const char * const packs[2] =
+  {
+    "dinish", "ttyp0"
+  };
+
+  int i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_pack = packs[i];
+      run(steps, 5);
+    }
+
+  g_pack = NULL;
+  theme_pack_use(0);
+}
+
 /* test_screens_state: Home by its keys; the header as the state changes
  * while another screen is on top; the clock's minute
  */
@@ -732,6 +809,7 @@ int main(void)
     cmocka_unit_test(test_screens_state),
     cmocka_unit_test(test_screens_options),
     cmocka_unit_test(test_screens_images),
+    cmocka_unit_test(test_screens_packs),
   };
 
   return cmocka_run_group_tests_name("ui_screens", tests, NULL, NULL);

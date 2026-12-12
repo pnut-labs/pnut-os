@@ -117,7 +117,7 @@ static void menu_page(FAR struct screen_s *s)
   snprintf(text, sizeof(text), UI_T_FOLDER_APPS(m->folder->count),
            m->folder->count);
   label = lv_label_create(m->foot);
-  theme_label(label, &g_ui_mono_bold_10);
+  theme_label(label, &g_ui_small);
   lv_label_set_text(label, text);
   lv_obj_center(label);
 }

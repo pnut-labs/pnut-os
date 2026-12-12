@@ -150,11 +150,11 @@ void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
                           (long long)c->value);
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_mono_bold_10);
+  theme_caps(label);
   lv_label_set_text(label, UI_T_NUMBER_HEAD);
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_bold_16);
+  theme_label(label, &g_ui_text_bold);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_label_set_text(label, app_text(in->title, text, UI_TEXT_LONG));
@@ -176,7 +176,7 @@ void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
   lv_obj_set_style_border_color(frame, lv_color_black(), 0);
   lv_obj_set_style_pad_hor(frame, NUMBER_PAD, 0);
   n->field.label = lv_label_create(frame);
-  theme_label(n->field.label, &g_ui_mono_bold_26);
+  theme_label(n->field.label, &g_ui_big);
   lv_label_set_long_mode(n->field.label, LV_LABEL_LONG_CLIP);
   lv_obj_set_style_text_align(n->field.label, LV_TEXT_ALIGN_RIGHT, 0);
   lv_obj_set_width(n->field.label, lv_pct(100));
@@ -184,7 +184,7 @@ void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
   block_field_show(&n->field);
 
   label = lv_label_create(row);
-  theme_label(label, &g_ui_mono_bold_12);
+  theme_label(label, &g_ui_text_bold);
   lv_label_set_text(label, app_text(c->unit, s->ui->texts[0],
                                     UI_TEXT_MAX));
   number_fit(n);
@@ -208,7 +208,7 @@ void tpl_number_parts(FAR struct screen_s *s, FAR struct tpl_number_s *n,
     }
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_label_set_text(label, text);

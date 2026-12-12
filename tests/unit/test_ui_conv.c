@@ -1273,6 +1273,58 @@ static void test_conv_invalid(void **state)
 }
 
 /****************************************************************************
+ * Name: test_conv_packs
+ *
+ * Description:
+ *   The thread with the UI started in DINish Condensed, then ttyp0: the
+ *   bubbles in the pack's text, at the sides as in Pnut Pixel.
+ ****************************************************************************/
+
+static bool g_pack_used;          /* The pack in use as the thread drew */
+
+static void img_pack(void)
+{
+  char name[32];
+
+  g_pack_used = strcmp(g_theme_pack->id, g_pack) == 0;
+  snprintf(name, sizeof(name), "%s-conversation", g_pack);
+  save(name);
+}
+
+static void test_conv_packs(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, look },
+    { 310, img_pack },
+    { 400, NULL },
+  };
+
+  static FAR const char * const packs[2] =
+  {
+    "dinish", "ttyp0"
+  };
+
+  int i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_pack = packs[i];
+      g_pack_used = false;
+      run(steps, 6);
+      assert_true(g_pack_used);
+      assert_int_equal(g_count, 4);
+      assert_int_equal(g_frame_x[0], 8);
+      assert_int_equal(g_frame_x2[1], 240 - 8 - 1);
+    }
+
+  theme_pack_use(0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -1301,6 +1353,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_conv_draft_given, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_conv_invalid, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_packs, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_conv", tests, NULL, NULL);

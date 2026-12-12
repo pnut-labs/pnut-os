@@ -9,6 +9,7 @@
 /* Settings › Language (RFC 0037, #88): English and the pack in the slot;
  * another chosen, the owner confirms, the choice is written and Power
  * restarts the device; refused or unanswered, the choice is put back.
+ * Settings › Font, the font packs, the same way.
  */
 
 /****************************************************************************
@@ -42,6 +43,7 @@
 #include "input.h"
 #include "keymap.h"
 #include "text.h"
+#include "theme.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -77,6 +79,9 @@ static struct ui_s g_ui;
 static struct input_s g_input;
 static FAR struct pnut_loop_s *g_loop;
 static char g_locale[64];
+static char g_font[64];
+static FAR const char *g_pack;    /* What the font's file names at the
+                                   * start; NULL: no file */
 
 static struct pnut_power_server_s g_server;
 static bool g_serving;
@@ -184,10 +189,16 @@ static void run(FAR const struct step_s *steps, int nsteps,
 
   assert_non_null(mkdtemp(dir));
   snprintf(g_locale, sizeof(g_locale), "%s/locale", dir);
+  snprintf(g_font, sizeof(g_font), "%s/ui/font", dir);
   assert_int_equal(mkdir(g_locale, 0755), 0);
   if (lang != NULL)
     {
       pack(lang, name);
+    }
+
+  if (g_pack != NULL)
+    {
+      assert_int_equal(theme_pack_save(g_font, g_pack), 0);
     }
 
   pnut_loop_defaults(&lconfig);
@@ -221,6 +232,7 @@ static void run(FAR const struct step_s *steps, int nsteps,
   uconfig.input  = &g_input;
   uconfig.now    = fixed_now;
   uconfig.locale = g_locale;
+  uconfig.font   = g_font;
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(g_loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(g_loop, &g_input.module), 0);
@@ -706,6 +718,290 @@ static void test_lang_many(void **state)
   run(steps, 4, NULL, NULL);
 }
 
+/* Settings › Font: the sixth row */
+
+static void open_font(void)
+{
+  int i;
+
+  assert_string_equal(top(), "settings");
+  assert_true(shows(UI_T_FONT));
+  assert_true(shows(g_theme_pack->name)); /* The pack in use */
+  for (i = 0; i < 5; i++)
+    {
+      key('s', false);
+    }
+
+  key('e', false);
+  assert_string_equal(top(), "font");
+}
+
+/* The pack the choice's file names */
+
+static FAR const char *font_chosen(void)
+{
+  return g_theme_packs[theme_pack_load(g_font)].id;
+}
+
+/* test_font_restart: the three packs as Proto-Settings-Font draws them,
+ * each row 54 px: its name in the text, as every row's, bold for Pnut
+ * Pixel, in use; what it draws in Small; the sample in the pack's own
+ * text; no "Add a font" row.  DINish Condensed chosen and confirmed:
+ * written, then Power's Restart
+ */
+
+static void font_row(int i, FAR const char *about)
+{
+  FAR const struct theme_pack_s *pack = &g_theme_packs[i];
+  FAR lv_obj_t *name = label_in(ui_top(&g_ui)->root, pack->name);
+  FAR lv_obj_t *col;
+  FAR lv_obj_t *row;
+  FAR lv_obj_t *line;
+
+  assert_non_null(name);
+  col = lv_obj_get_parent(name);
+  row = lv_obj_get_parent(col);
+  lv_obj_update_layout(row);
+  assert_int_equal(lv_obj_get_height(row), 54);
+  assert_int_equal(lv_obj_get_child_count(col), 3);
+  assert_ptr_equal(lv_obj_get_style_text_font(name, 0),
+                   pack == g_theme_pack ? &g_ui_text_bold : &g_ui_text);
+  line = lv_obj_get_child(col, 1);
+  assert_string_equal(lv_label_get_text(line), about);
+  assert_ptr_equal(lv_obj_get_style_text_font(line, 0), &g_ui_small);
+  line = lv_obj_get_child(col, 2);
+  assert_string_equal(lv_label_get_text(line),
+                      "Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 \xc2\xb7 "
+                      "\xd0\x87\xd0\xb6\xd0\xb0\xd0\xba \xc2\xb7 14:07");
+  assert_ptr_equal(lv_obj_get_style_text_font(line, 0), pack->text);
+}
+
+static void font_rows(void)
+{
+  assert_int_equal(THEME_PACKS, 3);
+  font_row(0, "13 px, Small 10, numerals \xc2\xb7 default");
+  font_row(1, "13 px, large 16");
+  font_row(2, "13 px, bold 15");
+  assert_false(shows("Add a font"));
+}
+
+static void font_list(void)
+{
+  FAR lv_obj_t *dinish = label_in(ui_top(&g_ui)->root, "DINish Condensed");
+
+  font_rows();
+
+  assert_true(marked("Pnut Pixel"));
+  assert_false(marked("DINish Condensed"));
+  assert_false(marked("ttyp0"));
+  assert_true(shows(UI_T_SELECT));
+  assert_non_null(dinish);
+  save("settings-font");
+
+  key('e', false);                /* Pnut Pixel, in use: nothing */
+  assert_false(ui_options_open(&g_ui));
+
+  /* Focused, and left again: the text all along */
+
+  key('s', false);
+  assert_ptr_equal(lv_obj_get_style_text_font(dinish, 0), &g_ui_text);
+  key('w', false);
+  assert_ptr_equal(lv_obj_get_style_text_font(dinish, 0), &g_ui_text);
+  key('s', false);
+  key('e', false);
+  assert_true(offers("Restart with DINish Condensed"));
+  assert_true(offers(UI_T_CANCEL));
+  save("settings-font-confirm");
+  assert_false(access(g_font, F_OK) == 0);
+  key('e', false);
+}
+
+static void font_asked(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_string_equal(font_chosen(), "dinish");
+  assert_int_equal(g_restarts, 1);
+  assert_true(shows(UI_T_RESTARTING));
+  assert_ptr_equal(g_theme_pack, &g_theme_packs[0]);  /* Until the start */
+}
+
+static void test_font_restart(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, open_settings },
+    { 400, open_font },
+    { 800, font_list },
+    { 1200, font_asked },
+    { 1300, NULL },
+  };
+
+  g_answer = POWER_OK;
+  run(steps, 5, NULL, NULL);
+}
+
+/* test_font_refused: Power refuses, or is not there: the pack in use
+ * written back, the owner told; Cancel writes nothing
+ */
+
+static void font_refused_choose(void)
+{
+  key('s', false);
+  key('s', false);
+  key('e', false);
+  assert_true(offers("Restart with ttyp0"));
+  key('e', false);
+}
+
+static void font_refused_back(void)
+{
+  assert_string_equal(top(), "font");
+  assert_string_equal(font_chosen(), "pnutpixel");
+  assert_true(access(g_font, F_OK) == 0);
+  assert_true(shows(UI_T_FONT_FAILED));
+  assert_false(shows(UI_T_RESTARTING));
+}
+
+static void test_font_refused(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, open_settings },
+    { 400, open_font },
+    { 800, font_refused_choose },
+    { 1200, font_refused_back },
+    { 1300, NULL },
+  };
+
+  g_answer = POWER_REFUSED;
+  run(steps, 5, NULL, NULL);
+  assert_int_equal(g_restarts, 1);
+
+  g_answer = POWER_NONE;
+  run(steps, 5, NULL, NULL);
+}
+
+static void font_cancel_choose(void)
+{
+  key('s', false);
+  key('e', false);
+  key('s', false);                /* Cancel */
+  key('e', false);
+}
+
+static void font_cancel_nothing(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_false(access(g_font, F_OK) == 0);
+  assert_int_equal(g_restarts, 0);
+}
+
+/* test_font_last: the last pack, ttyp0, is reached with S and offered */
+
+static void font_last(void)
+{
+  int i;
+
+  for (i = 1; i < THEME_PACKS; i++)
+    {
+      key('s', false);
+    }
+
+  assert_int_equal(ui_top(&g_ui)->focus, THEME_PACKS);
+  key('e', false);
+  assert_true(offers("Restart with ttyp0"));
+}
+
+static void test_font_last(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, open_settings },
+    { 400, open_font },
+    { 800, font_last },
+    { 900, NULL },
+  };
+
+  g_answer = POWER_OK;
+  run(steps, 4, NULL, NULL);
+}
+
+static void test_font_cancel(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, open_settings },
+    { 400, open_font },
+    { 800, font_cancel_choose },
+    { 1000, font_cancel_nothing },
+    { 1100, NULL },
+  };
+
+  g_answer = POWER_OK;
+  run(steps, 5, NULL, NULL);
+}
+
+/* test_font_started: the font's file names DINish Condensed as the UI
+ * starts, then ttyp0: that pack in use from the start, a row's title in
+ * its text; Settings › Font's rows still 54 px, its own row marked and
+ * bold
+ */
+
+static int g_pack_at;             /* The pack's index in g_theme_packs */
+
+static void started_settings(void)
+{
+  FAR lv_obj_t *row;
+
+  assert_ptr_equal(g_theme_pack, &g_theme_packs[g_pack_at]);
+  assert_string_equal(g_theme_pack->id, g_pack);
+  assert_ptr_equal(&g_ui_text, g_theme_packs[g_pack_at].text);
+  row = label_in(ui_top(&g_ui)->root, UI_T_LANGUAGE);
+  assert_non_null(row);
+  assert_ptr_equal(lv_obj_get_style_text_font(row, 0),
+                   g_theme_packs[g_pack_at].text);
+  open_font();
+}
+
+static void started_font(void)
+{
+  char name[32];
+  int i;
+
+  font_rows();
+  for (i = 0; i < THEME_PACKS; i++)
+    {
+      assert_true(marked(g_theme_packs[i].name) == (i == g_pack_at));
+    }
+
+  snprintf(name, sizeof(name), "%s-font", g_pack);
+  save(name);
+}
+
+static void test_font_started(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, open_settings },
+    { 400, started_settings },
+    { 800, started_font },
+    { 900, NULL },
+  };
+
+  g_answer = POWER_OK;
+  g_pack = "dinish";
+  g_pack_at = 1;
+  run(steps, 4, NULL, NULL);
+  assert_int_equal(g_restarts, 0);
+
+  g_pack = "ttyp0";
+  g_pack_at = 2;
+  run(steps, 4, NULL, NULL);
+
+  g_pack = NULL;
+  theme_pack_use(0);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -720,6 +1016,11 @@ int main(void)
     cmocka_unit_test(test_lang_empty),
     cmocka_unit_test(test_lang_two),
     cmocka_unit_test(test_lang_many),
+    cmocka_unit_test(test_font_restart),
+    cmocka_unit_test(test_font_refused),
+    cmocka_unit_test(test_font_cancel),
+    cmocka_unit_test(test_font_last),
+    cmocka_unit_test(test_font_started),
   };
 
   return cmocka_run_group_tests_name("ui_lang", tests, NULL, NULL);

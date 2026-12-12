@@ -236,6 +236,7 @@ struct tpl_readout_s
   FAR lv_obj_t *lines[TPL_READOUT_LINES];
   FAR lv_obj_t *line;             /* The typed line: its text, the caret */
   FAR lv_obj_t *text;
+  FAR lv_obj_t *caret;
   FAR lv_obj_t *result;
   FAR lv_obj_t *note;
   FAR lv_obj_t *box;              /* The rows' */
@@ -611,7 +612,15 @@ bool app_primary_on(FAR struct screen_s *s);
  */
 
 void app_primary_off(FAR struct screen_s *s, bool off);
+
+/* An app's words as shown, into out, which is returned: its text as
+ * describe_text() shows it; its name, or the title it gives a screen's
+ * header, as describe_name() shows a network's (a word in Cyrillic drawn
+ * as Latin is, its bytes)
+ */
+
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
+FAR const char *app_name(FAR const char *in, FAR char *out, size_t size);
 FAR const char *app_icon(FAR const char *name);
 
 /* A Busy's parts made in a column (its screen's, or its sheet's), and set

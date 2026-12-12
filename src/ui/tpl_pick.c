@@ -77,7 +77,7 @@ static FAR lv_obj_t *time_box(FAR struct tpl_time_s *t, FAR lv_obj_t *row,
   lv_obj_set_style_border_color(t->boxes[i], lv_color_black(), 0);
   lv_obj_set_style_bg_color(t->boxes[i], lv_color_black(), 0);
   t->labels[i] = lv_label_create(t->boxes[i]);
-  theme_label(t->labels[i], &g_ui_mono_bold_36);
+  theme_label(t->labels[i], &g_ui_num_m);
   lv_obj_center(t->labels[i]);
   return t->boxes[i];
 }
@@ -116,12 +116,12 @@ void tpl_time_parts(FAR struct screen_s *s, FAR struct tpl_time_s *t,
   lv_obj_set_style_pad_column(row, 8, 0);
   time_box(t, row, 0);
   label = lv_label_create(row);
-  theme_label(label, &g_ui_mono_bold_26);
+  theme_label(label, &g_ui_big);
   lv_label_set_text(label, ":");
   time_box(t, row, 1);
 
   label = lv_label_create(area);
-  theme_label(label, &g_ui_mono_bold_10);
+  theme_label(label, &g_ui_small);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_text(label, UI_T_TIME_HINT);
 
@@ -315,20 +315,21 @@ static void date_cell(FAR lv_obj_t *parent, uint16_t id, int32_t w,
                       bool mark)
 {
   FAR lv_obj_t *cell = date_box(parent, w, h, LV_FLEX_FLOW_COLUMN);
+  FAR const lv_font_t *font = cursor ? &g_ui_text_bold : &g_ui_text;
   FAR lv_obj_t *label;
   FAR lv_obj_t *under;
 
   lv_obj_set_style_pad_row(cell, 1, 0);
   theme_inverted(cell, cursor);
   label = lv_label_create(cell);
-  theme_label(label, &g_ui_mono_bold_12);
+  theme_label(label, font);
   lv_label_set_text(label, text);
   if (mark)
     {
       under = lv_obj_create(cell);
       theme_box(under);
-      lv_obj_set_size(under, lv_text_get_width(text, strlen(text),
-                                               &g_ui_mono_bold_12, 0), 2);
+      lv_obj_set_size(under, lv_text_get_width(text, strlen(text), font,
+                                               0), 2);
       lv_obj_set_style_bg_color(under, cursor ? lv_color_white() :
                                 lv_color_black(), 0);
       lv_obj_set_style_bg_opa(under, LV_OPA_COVER, 0);
@@ -355,7 +356,7 @@ static void date_bar(FAR struct tpl_date_s *d, FAR const char *name)
   part = date_box(bar, 240 - 80, DATE_BAR_H, LV_FLEX_FLOW_ROW);
   theme_inverted(part, d->head);
   label = lv_label_create(part);
-  theme_label(label, &g_ui_sans_bold_14);
+  theme_label(label, &g_ui_text_bold);
   lv_label_set_text(label, name);
   block_tappable(part, DATE_NAME);
 
@@ -381,7 +382,7 @@ static void date_line(FAR struct tpl_date_s *d, FAR const char *text)
   lv_obj_set_flex_grow(spacer, 1);
 
   label = lv_label_create(d->area);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, 240 - 20);
   lv_obj_set_style_pad_bottom(label, 8, 0);
@@ -410,7 +411,7 @@ static void date_draw_days(FAR struct screen_s *s, FAR struct tpl_date_s *d)
     {
       label = lv_label_create(date_box(row, DATE_CELL_W, DATE_DAYS_H,
                                        LV_FLEX_FLOW_ROW));
-      theme_label(label, &g_ui_mono_bold_10);
+      theme_label(label, &g_ui_small);
       lv_label_set_text(label, describe_initial(i));
     }
 

@@ -175,10 +175,10 @@ static void test_blocks_same_text(void **state)
   lv_deinit();
 }
 
-/* A tile's name fits its tile, focused or not, in the largest font it
- * fits in (#88: "Wiadomości", "Przypomnienia" in Polish); a short one
- * keeps the regular and the bold 12; one too long even in 11 is cut on
- * one line (LVGL's ellipsis)
+/* A tile's name fits its tile, focused or not, in the text if it fits
+ * (#88: "Przypomnienia" in Polish, 72 px in Pnut Pixel, too wide in its
+ * bold), else in Small; a short one keeps the text and its bold; one too
+ * long even in Small is cut on one line (LVGL's ellipsis)
  */
 
 static FAR const lv_font_t *name_font(FAR lv_obj_t *tile)
@@ -193,33 +193,48 @@ static int32_t width_in(FAR const char *text, FAR lv_obj_t *tile)
 
 static void test_blocks_tile_fits(void **state)
 {
-  static const char pl_messages[] = "Wiadomo\xc5\x9b" "ci";
   static const char pl_reminders[] = "Przypomnienia";
+  static const char pl_sync[] = "Synchronizacja";
+  static const char longer[] = "Przypomnienia i listy";
 
   lv_obj_t *scr = start();
   lv_obj_t *tile;
 
   tile = block_tile(scr, 1, UI_ICON_PHONE, "Phone");
-  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
+  assert_ptr_equal(name_font(tile), &g_ui_text);
   block_focus(tile, true);
-  assert_ptr_equal(name_font(tile), &g_ui_sans_bold_12);
+  assert_ptr_equal(name_font(tile), &g_ui_text_bold);
 
-  tile = block_tile(scr, 2, UI_ICON_PHONE, pl_messages);
-  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
+  tile = block_tile(scr, 2, UI_ICON_PHONE, pl_reminders);
+  assert_ptr_equal(name_font(tile), &g_ui_text);
+  assert_true(width_in(pl_reminders, tile) <= BLOCK_TILE_TEXT_W);
   block_focus(tile, true);
-  assert_ptr_equal(name_font(tile), &g_ui_sans_12);
-  assert_true(width_in(pl_messages, tile) <= BLOCK_TILE_TEXT_W);
+  assert_ptr_equal(name_font(tile), &g_ui_text);
+  assert_true(lv_text_get_width(pl_reminders, strlen(pl_reminders),
+                                &g_ui_text_bold, 0) > BLOCK_TILE_TEXT_W);
 
-  tile = block_tile(scr, 3, UI_ICON_PHONE, pl_reminders);
+  tile = block_tile(scr, 3, UI_ICON_PHONE, pl_sync);
   lv_obj_set_size(tile, BLOCK_TILE_W, 50);
-  assert_ptr_equal(name_font(tile), &g_ui_sans_11);
+  assert_ptr_equal(name_font(tile), &g_ui_small);
+  assert_true(lv_text_get_width(pl_sync, strlen(pl_sync), &g_ui_text, 0) >
+              BLOCK_TILE_TEXT_W);
+  assert_true(width_in(pl_sync, tile) <= BLOCK_TILE_TEXT_W);
   block_focus(tile, true);
   block_focus(tile, false);
   block_focus(tile, true);
-  assert_ptr_equal(name_font(tile), &g_ui_sans_11);
+  assert_ptr_equal(name_font(tile), &g_ui_small);
   lv_obj_update_layout(scr);
   assert_int_equal(lv_obj_get_height(lv_obj_get_child(tile, 1)),
-                   lv_font_get_line_height(&g_ui_sans_11));
+                   lv_font_get_line_height(&g_ui_small));
+
+  /* Too long even in Small: cut, on one line */
+
+  tile = block_tile(scr, 4, UI_ICON_PHONE, longer);
+  assert_ptr_equal(name_font(tile), &g_ui_small);
+  assert_true(width_in(longer, tile) > BLOCK_TILE_TEXT_W);
+  lv_obj_update_layout(scr);
+  assert_int_equal(lv_obj_get_height(lv_obj_get_child(tile, 1)),
+                   lv_font_get_line_height(&g_ui_small));
 }
 
 /* A taller row's rule at its foot (Cat-Choice's 52 px rows), not across
@@ -524,7 +539,7 @@ static void test_blocks_rows(void **state)
   lv_obj_update_layout(row);
   title = block_row_title(row);
   assert_int_equal(lv_obj_get_height(title),
-                   lv_font_get_line_height(&g_ui_sans_14));
+                   lv_font_get_line_height(&g_ui_text));
   assert_true(lv_obj_get_width(title) < 240);
 
   row = block_switch_row(scr, 2, "Wi-Fi", true);
@@ -542,7 +557,7 @@ static void test_blocks_rows(void **state)
 
 /* An app's row (Cat-Rows): initials or an icon as its lead, the title
  * bold while unread whatever the focus, the value at the right in the
- * meta's small mono, the trailer
+ * meta's Small, the trailer
  */
 
 static void test_blocks_app_row(void **state)
@@ -561,12 +576,11 @@ static void test_blocks_app_row(void **state)
   trailer = lv_obj_get_child(row, 3);
 
   assert_string_equal(lv_label_get_text(lead), "OL");
-  assert_ptr_equal(lv_obj_get_style_text_font(lead, 0), &g_ui_mono_bold_11);
+  assert_ptr_equal(lv_obj_get_style_text_font(lead, 0), &g_ui_small);
   assert_ptr_equal(lv_obj_get_style_text_font(block_row_title(row), 0),
-                   &g_ui_sans_bold_14);
+                   &g_ui_text_bold);
   assert_string_equal(lv_label_get_text(value), "13:52");
-  assert_ptr_equal(lv_obj_get_style_text_font(value, 0),
-                   &g_ui_mono_bold_10);
+  assert_ptr_equal(lv_obj_get_style_text_font(value, 0), &g_ui_small);
   assert_true(lv_obj_has_flag(trailer, LV_OBJ_FLAG_HIDDEN));
 
   /* Unread stays bold as the focus comes and goes; read is bold only
@@ -576,19 +590,19 @@ static void test_blocks_app_row(void **state)
   block_focus(row, true);
   block_focus(row, false);
   assert_ptr_equal(lv_obj_get_style_text_font(block_row_title(row), 0),
-                   &g_ui_sans_bold_14);
+                   &g_ui_text_bold);
 
   block_app_row_set(row, UI_ICON_NOTES, false, "Shopping", NULL, "", false,
                     BLOCK_TRAILER_CHEVRON);
   assert_ptr_equal(lv_obj_get_style_text_font(lead, 0), &g_ui_icons_18);
   assert_ptr_equal(lv_obj_get_style_text_font(block_row_title(row), 0),
-                   &g_ui_sans_14);
+                   &g_ui_text);
   block_focus(row, true);
   assert_ptr_equal(lv_obj_get_style_text_font(block_row_title(row), 0),
-                   &g_ui_sans_bold_14);
+                   &g_ui_text_bold);
   block_focus(row, false);
   assert_ptr_equal(lv_obj_get_style_text_font(block_row_title(row), 0),
-                   &g_ui_sans_14);
+                   &g_ui_text);
   assert_false(lv_obj_has_flag(trailer, LV_OBJ_FLAG_HIDDEN));
   assert_string_equal(lv_label_get_text(trailer), UI_ICON_CHEVRON_RIGHT);
   assert_true(lv_obj_has_flag(lv_obj_get_child(lv_obj_get_child(row, 1), 1),

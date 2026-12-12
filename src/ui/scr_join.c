@@ -177,7 +177,7 @@ static void join_build(FAR struct screen_s *s)
                               UI_T_SHOW_PASSWORD, false);
 
   st->message = lv_label_create(st->list.box);
-  theme_label(st->message, &g_ui_sans_12);
+  theme_label(st->message, &g_ui_text);
   lv_label_set_long_mode(st->message, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(st->message, lv_pct(100));
   lv_obj_set_style_pad_hor(st->message, 8, 0);

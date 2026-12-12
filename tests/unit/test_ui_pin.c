@@ -61,9 +61,9 @@
 #  define SCREENS_DIR  "screens"
 #endif
 
-/* The bullet the code is shown with, and a code of four */
+/* The dot the code is shown with (U+25CF), and a code of four */
 
-#define DOT       "\xe2\x80\xa2"
+#define DOT       "\xe2\x97\x8f"
 #define DOTS4     DOT " " DOT " " DOT " " DOT
 
 /****************************************************************************

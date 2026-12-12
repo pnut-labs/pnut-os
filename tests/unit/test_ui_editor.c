@@ -1166,7 +1166,7 @@ static void test_editor_read_only(void **state)
   assert_true(sscanf(g_page1, "1/%d", &n) == 1 && n > 2);
   assert_string_equal(g_page2 + 1, g_page1 + 1);  /* "2/n" */
   assert_int_equal(g_page2[0], '2');
-  assert_int_equal(g_scroll2 % lv_font_get_line_height(&g_ui_sans_13), 0);
+  assert_int_equal(g_scroll2 % lv_font_get_line_height(&g_ui_text), 0);
   assert_string_equal(g_page, g_page1);   /* Back on the first */
   assert_int_equal(g_scroll, 0);
   assert_int_equal(app_inputs(&g_app, g_from,

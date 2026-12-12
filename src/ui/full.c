@@ -197,7 +197,7 @@ void full_build(FAR struct screen_s *s, FAR struct full_s *f,
   lv_label_set_text(f->icons, "");
   lv_obj_align(f->icons, LV_ALIGN_LEFT_MID, 12, 0);
   f->clock = lv_label_create(bar);
-  theme_label(f->clock, &g_ui_mono_bold_11);
+  theme_label(f->clock, &g_ui_small);
   lv_label_set_text(f->clock, "");
   lv_obj_align(f->clock, LV_ALIGN_RIGHT_MID, -12, 0);
 
@@ -216,11 +216,11 @@ void full_build(FAR struct screen_s *s, FAR struct full_s *f,
                         LV_FLEX_ALIGN_START);
   block_tappable(col, FULL_TAP);
 
-  f->label = full_text(col, &g_ui_mono_bold_10, false);
+  f->label = full_text(col, &g_ui_small, false);
+  lv_obj_set_style_text_letter_space(f->label, THEME_CAPS_SPACE, 0);
   f->big   = full_text(col, font, false);
-  f->line  = full_text(col, &g_ui_sans_14, false);
-  f->note  = full_text(col, &g_ui_sans_12, true);
-  lv_obj_set_style_text_line_space(f->note, 3, 0);
+  f->line  = full_text(col, &g_ui_text, false);
+  f->note  = full_text(col, &g_ui_text, true);
   full_status(f);
 }
 
@@ -262,7 +262,7 @@ void full_keys(FAR struct full_s *f, FAR const char *left,
   lv_obj_set_style_min_width(box, 32, 0);
   lv_obj_center(box);
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_bold_12);
+  theme_label(label, &g_ui_text_bold);
   lv_label_set_text(label, middle);
   lv_obj_center(label);
 }

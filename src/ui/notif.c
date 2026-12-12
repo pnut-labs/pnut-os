@@ -560,11 +560,11 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
   if (n->ui->config.apps != NULL &&
       manifest_load(n->ui->config.apps, q->app, &m) == 0)
     {
-      app_text(m.name, name, sizeof(name));
+      app_name(m.name, name, sizeof(name));
     }
   else
     {
-      app_text(q->app, name, sizeof(name));
+      app_name(q->app, name, sizeof(name));
     }
 
   about[0] = '\0';
@@ -805,5 +805,5 @@ FAR const char *notif_icon(FAR struct notif_s *n, FAR const char *app)
 void notif_app_name(FAR struct notif_s *n, FAR const char *app,
                     FAR char *buf, size_t size)
 {
-  app_text(notif_app(n, app)->name, buf, size);
+  app_name(notif_app(n, app)->name, buf, size);
 }

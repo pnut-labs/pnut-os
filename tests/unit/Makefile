@@ -251,14 +251,6 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
-# The boot screen's picture (src/boot): its word's font, made for this
-# test alone (build/ui/boot, UI_BOOT_FONTS in the top-level Makefile)
-
-UI_BOOT_SRCS := $(wildcard $(UIGEN)/boot/*.c)
-
-$(BUILD)/test_ui_boot: $(UI_BOOT_SRCS)
-$(BUILD)/test_ui_boot: TEST_SRCS := $(UI_BOOT_SRCS)
-
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
 # for the rest, after the computer's.  Only where the nuttx submodule is

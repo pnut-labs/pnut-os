@@ -7,8 +7,9 @@
  ****************************************************************************/
 
 /* Settings (Proto-Settings): what works so far, Wi-Fi and Cellular, each
- * with its one-line state from the topics, and Language with the one in
- * use.
+ * with its one-line state from the topics, Language with the one in use,
+ * Notifications, Focus modes, and Font with the pack in use (the canvas
+ * has it in Display, not built yet).
  */
 
 /****************************************************************************
@@ -21,6 +22,7 @@
 #include "keymap.h"
 #include "list.h"
 #include "text.h"
+#include "theme.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -32,6 +34,7 @@
 #define SETTINGS_LANG  3
 #define SETTINGS_NOTIF 4
 #define SETTINGS_FOCUS 5
+#define SETTINGS_FONT  6
 
 /****************************************************************************
  * Private Types
@@ -45,6 +48,7 @@ struct settings_scr_s
   FAR lv_obj_t *lang;
   FAR lv_obj_t *notif;
   FAR lv_obj_t *focus;
+  FAR lv_obj_t *font;
 };
 
 /****************************************************************************
@@ -110,6 +114,10 @@ static void settings_open(FAR struct screen_s *s)
     {
       ui_push(s->ui, &g_scr_focus, NULL);
     }
+  else if (st->list.focus == st->font)
+    {
+      ui_push(s->ui, &g_scr_font, NULL);
+    }
 }
 
 static void settings_build(FAR struct screen_s *s)
@@ -130,11 +138,14 @@ static void settings_build(FAR struct screen_s *s)
                         UI_T_NOTIFICATIONS, NULL);
   st->focus = block_row(st->list.box, SETTINGS_FOCUS, NULL,
                         UI_T_FOCUS_MODES, UI_T_UNKNOWN);
+  st->font = block_row(st->list.box, SETTINGS_FONT, NULL, UI_T_FONT,
+                       g_theme_pack->name);
   block_row_chevron(st->wifi);
   block_row_chevron(st->cell);
   block_row_chevron(st->lang);
   block_row_chevron(st->notif);
   block_row_chevron(st->focus);
+  block_row_chevron(st->font);
   block_softkeys(s->root, "", UI_T_OPEN, UI_T_BACK);
   settings_status(s, STATUS_WIFI | STATUS_TEL | UI_NOTIFS);
   list_move(&st->list, 1);

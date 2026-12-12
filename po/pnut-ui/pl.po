@@ -463,6 +463,30 @@ msgid "Restart in %s"
 msgstr "Uruchom ponownie: %s"
 
 #: src/ui/text.h
+msgid "Font"
+msgstr "Czcionka"
+
+#: src/ui/text.h
+msgid "Restart with %s"
+msgstr "Uruchom ponownie: %s"
+
+#: src/ui/text.h
+msgid "Could not restart: the font stays"
+msgstr "Nie udało się uruchomić ponownie: czcionka bez zmian"
+
+#: src/ui/text.h
+msgid "13 px, Small 10, numerals · default"
+msgstr "13 px, Small 10, cyfry · domyślna"
+
+#: src/ui/text.h
+msgid "13 px, large 16"
+msgstr "13 px, duża 16"
+
+#: src/ui/text.h
+msgid "13 px, bold 15"
+msgstr "13 px, pogrubiona 15"
+
+#: src/ui/text.h
 msgid "No other language installed"
 msgstr "Brak innych zainstalowanych języków"
 

@@ -144,13 +144,13 @@ static void month_cell(FAR struct tpl_month_s *m, int day)
   ink = day == m->date.day ? lv_color_white() : lv_color_black();
 
   snprintf(num, sizeof(num), "%d", day);
-  part = month_label(cell, &g_ui_mono_bold_11, num);
+  part = month_label(cell, &g_ui_small, num);
   lv_obj_align(part, LV_ALIGN_TOP_MID, 0, -1);
 
   if (month_today(m, day))
     {
       part = month_box(cell, lv_text_get_width(num, strlen(num),
-                                               &g_ui_mono_bold_11, 0), 2);
+                                               &g_ui_small, 0), 2);
       lv_obj_set_style_bg_color(part, ink, 0);
       lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
       lv_obj_align(part, LV_ALIGN_TOP_MID, 0, MONTH_LINE_Y);
@@ -295,7 +295,8 @@ static int32_t month_event(FAR struct screen_s *s, FAR struct tpl_month_s *m,
   lv_obj_set_style_pad_row(col, 2, 0);
   if (ev->all_day)
     {
-      label = month_label(col, &g_ui_mono_bold_10, UI_T_ALL_DAY);
+      label = month_label(col, &g_ui_small, UI_T_ALL_DAY);
+      theme_caps(label);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, MONTH_TIME_W);
     }
@@ -304,13 +305,13 @@ static int32_t month_event(FAR struct screen_s *s, FAR struct tpl_month_s *m,
       snprintf(time, sizeof(time), "%02u:%02u",
                (unsigned int)(ev->start / 60),
                (unsigned int)(ev->start % 60));
-      month_label(col, &g_ui_mono_bold_10, time);
+      month_label(col, &g_ui_small, time);
       if (ev->has_end)
         {
           snprintf(time, sizeof(time), "%02u:%02u",
                    (unsigned int)(ev->end / 60),
                    (unsigned int)(ev->end % 60));
-          month_label(col, &g_ui_mono_bold_10, time);
+          month_label(col, &g_ui_small, time);
         }
     }
 
@@ -318,13 +319,13 @@ static int32_t month_event(FAR struct screen_s *s, FAR struct tpl_month_s *m,
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 2, 0);
-  label = month_label(col, ev->all_day ? &g_ui_sans_bold_13 : &g_ui_sans_14,
+  label = month_label(col, ev->all_day ? &g_ui_text_bold : &g_ui_text,
                       app_text(ev->title, text, UI_TEXT_MAX));
   lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
   lv_obj_set_width(label, lv_pct(100));
   if (!ev->all_day && ev->detail[0] != '\0')
     {
-      label = month_label(col, &g_ui_sans_12,
+      label = month_label(col, &g_ui_text,
                           app_text(ev->detail, text, UI_TEXT_MAX));
       lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
       lv_obj_set_width(label, lv_pct(100));
@@ -332,7 +333,7 @@ static int32_t month_event(FAR struct screen_s *s, FAR struct tpl_month_s *m,
 
   if (ev->value[0] != '\0')
     {
-      month_label(row, &g_ui_mono_bold_10,
+      month_label(row, &g_ui_small,
                   app_text(ev->value, text, UI_TEXT_MAX));
     }
 
@@ -552,7 +553,7 @@ static int month_build(FAR struct screen_s *s,
   for (i = 0; i < 7; i++)
     {
       label = month_label(month_box(row, MONTH_CELL_W, MONTH_DAYS_H),
-                          &g_ui_mono_bold_10, describe_initial(i));
+                          &g_ui_small, describe_initial(i));
       lv_obj_center(label);
     }
 
@@ -568,9 +569,10 @@ static int month_build(FAR struct screen_s *s,
   /* The day focused, a count at its right; its events */
 
   m->heading = month_box(area, 240, MONTH_HEAD_H);
-  label = month_label(m->heading, &g_ui_mono_bold_10, "");
+  label = month_label(m->heading, &g_ui_small, "");
+  theme_caps(label);
   lv_obj_align(label, LV_ALIGN_LEFT_MID, MONTH_PAD, 0);
-  m->count = month_label(m->heading, &g_ui_mono_bold_10, "");
+  m->count = month_label(m->heading, &g_ui_small, "");
   lv_obj_align(m->count, LV_ALIGN_RIGHT_MID, -MONTH_PAD, 0);
 
   m->events = month_box(area, 240, LV_SIZE_CONTENT);

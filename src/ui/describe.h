@@ -13,9 +13,12 @@
  * Included Files
  ****************************************************************************/
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
+
+#include <lvgl/lvgl.h>
 
 #include <pnut/compiler.h>
 
@@ -76,13 +79,34 @@ FAR const char *describe_strength(int32_t dbm);
 uint8_t describe_signal_steps(uint32_t bars);
 uint8_t describe_battery_steps(uint32_t level);
 
-/* A name as shown: its characters the fonts draw as they are; any other
- * (not UTF-8, a control, invisible, direction-changing, one the fonts
- * lack, the backslash) as its bytes, \xNN each, so that no name can look
- * like another
+/* A name as shown (a network's, a device's, an app's, a screen's title):
+ * its allowed characters that every font of the pack in use draws, as
+ * they are; any other (not UTF-8, a control, invisible, direction-
+ * changing, another script, one a font lacks, the backslash) as its
+ * bytes, \xNN each.  So are the Cyrillic letters of a word that could
+ * pass for another: one that also has Latin letters, or one whose
+ * Cyrillic letters are all drawn as Latin letters or digits are ("HOME"
+ * in Cyrillic).  Not every look-alike is caught: a Cyrillic letter only
+ * like a Latin one shows as it is, as do DINish Condensed's few twins,
+ * and a few allowed characters share a glyph in some fonts (U+00D5 and
+ * U+0150 in Pnut Pixel)
  */
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
+
+/* An app's text as shown (a message, a notification, a row, the app's
+ * words): as a name, but with no rule for words ("USB-" before a word in
+ * Cyrillic shows as it is), and four marks more, the narrow no-break
+ * space, the low quotes and the minus sign
+ */
+
+size_t describe_text(FAR const char *text, FAR char *buf, size_t size);
+
+/* Whether font draws the character cp: it, or a font it falls back to,
+ * has its glyph
+ */
+
+bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp);
 
 /* "Tue, 22 Sep"; "14:07" */
 

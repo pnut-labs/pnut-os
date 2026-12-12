@@ -74,6 +74,12 @@
 #define BLOCK_TEXTROW_FLAG LV_OBJ_FLAG_USER_4   /* A Form's text row */
 #define BLOCK_BOX_PAD    6
 
+/* A row with a sample under its detail: 54 px high, or as its lines need
+ * (Proto-Settings-Font)
+ */
+
+#define BLOCK_SAMPLE_H   54
+
 /* A level's steps (Cat-Busy's bar): 10 px high, 2 px apart, outlined, the
  * filled ones solid; its number in Settings' values' font, as wide as two
  * digits, so that the bar keeps its width
@@ -223,7 +229,7 @@ static void block_header_place(FAR struct block_header_s *h)
                      16 + BLOCK_GAP : 0);
   lv_obj_align(h->title, LV_ALIGN_TOP_LEFT, x,
                y + (BLOCK_ROW2_H - lv_font_get_line_height(
-                                      &g_ui_sans_bold_16)) / 2);
+                                      &g_ui_text_bold)) / 2);
 
   if (h->views != NULL && !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
     {
@@ -341,6 +347,28 @@ static FAR lv_obj_t *block_line(FAR lv_obj_t *parent,
   return label;
 }
 
+/* A row's title: in the text, its line the bold's too, which the focus
+ * and an unread mark put it in (every pack's text and bold share a line)
+ */
+
+static FAR lv_obj_t *block_title(FAR lv_obj_t *parent,
+                                 FAR const char *text)
+{
+  return block_line(parent, &g_ui_text, text);
+}
+
+/* A heading's line in capitals (block_caps), as the canvas's labels:
+ * Small, its letters apart
+ */
+
+static FAR lv_obj_t *block_caps_line(FAR lv_obj_t *parent)
+{
+  FAR lv_obj_t *label = block_line(parent, &g_ui_small, "");
+
+  theme_caps(label);
+  return label;
+}
+
 static void block_row_tapped(FAR lv_obj_t *row, uint16_t id)
 {
   lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
@@ -417,18 +445,19 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   lv_obj_add_flag(h->wifi, LV_OBJ_FLAG_HIDDEN);
   h->notes = block_label(row, &g_ui_icons_11, "");
   lv_obj_align(h->notes, LV_ALIGN_LEFT_MID, 0, 0);
-  h->level = block_label(row, &g_ui_mono_bold_10, UI_T_UNKNOWN);
+  h->level = block_label(row, &g_ui_small, UI_T_UNKNOWN);
   lv_obj_align(h->level, LV_ALIGN_RIGHT_MID, 0, 0);
-  h->time = block_label(row, &g_ui_mono_bold_10, UI_T_UNKNOWN);
+  h->time = block_label(row, &g_ui_small, UI_T_UNKNOWN);
   lv_obj_align_to(h->time, h->level, LV_ALIGN_OUT_LEFT_MID, -8, 0);
 
   /* The title row: an icon and the title; the page at the right */
 
   h->icon  = block_label(header, &g_ui_icons_16, icon != NULL ? icon : "");
-  h->title = block_label(header, &g_ui_sans_bold_16, title);
-  h->page  = block_label(header, &g_ui_mono_bold_10, "");
+  h->title = block_label(header, &g_ui_text_bold, title);
+  h->page  = block_label(header, &g_ui_small, "");
   lv_obj_align(h->page, LV_ALIGN_TOP_RIGHT, -BLOCK_MID_X,
-               BLOCK_TOP + BLOCK_ROW1_H + (BLOCK_ROW2_H - 14) / 2);
+               BLOCK_TOP + BLOCK_ROW1_H +
+               (BLOCK_ROW2_H - lv_font_get_line_height(&g_ui_small)) / 2);
 
   /* The views' mark and tap, hidden until the screen has views: under
    * the banner
@@ -456,15 +485,15 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   lv_obj_set_flex_align(h->banner, LV_FLEX_ALIGN_START,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   h->b_icon   = block_label(h->banner, &g_ui_icons_14, "");
-  h->b_sender = block_label(h->banner, &g_ui_sans_bold_13, "");
+  h->b_sender = block_label(h->banner, &g_ui_text_bold, "");
   lv_label_set_long_mode(h->b_sender, LV_LABEL_LONG_DOT);
   lv_obj_set_height(h->b_sender,
-                    lv_font_get_line_height(&g_ui_sans_bold_13));
+                    lv_font_get_line_height(&g_ui_text_bold));
   h->b_lock = block_label(h->banner, &g_ui_icons_11, UI_ICON_LOCK);
-  h->b_text = block_label(h->banner, &g_ui_sans_13, "");
+  h->b_text = block_label(h->banner, &g_ui_text, "");
   lv_label_set_long_mode(h->b_text, LV_LABEL_LONG_DOT);
   lv_obj_set_flex_grow(h->b_text, 1);
-  lv_obj_set_height(h->b_text, lv_font_get_line_height(&g_ui_sans_13));
+  lv_obj_set_height(h->b_text, lv_font_get_line_height(&g_ui_text));
   lv_obj_add_flag(h->banner, LV_OBJ_FLAG_HIDDEN);
   return header;
 }
@@ -527,7 +556,7 @@ void block_header_notes(FAR lv_obj_t *header,
    * label sized by its content would shrink to the dots)
    */
 
-  lv_text_get_size(&size, sender, &g_ui_sans_bold_13, 0, 0, LV_COORD_MAX,
+  lv_text_get_size(&size, sender, &g_ui_text_bold, 0, 0, LV_COORD_MAX,
                    LV_TEXT_FLAG_NONE);
   lv_obj_set_width(h->b_sender, size.x < 96 ? size.x : 96);
   block_set_text(h->b_text, view->text);
@@ -746,7 +775,7 @@ FAR lv_obj_t *block_softkeys(FAR lv_obj_t *scr, FAR const char *left,
                           UI_KEY(UI_ACT_SOFT_LEFT + i));
       if (i != 1)
         {
-          label = block_label(cell, &g_ui_sans_bold_13, texts[i]);
+          label = block_label(cell, &g_ui_text_bold, texts[i]);
           lv_obj_align(label, i == 0 ? LV_ALIGN_LEFT_MID :
                        LV_ALIGN_RIGHT_MID,
                        i == 0 ? BLOCK_KEY_PAD : -BLOCK_KEY_PAD, 0);
@@ -764,7 +793,7 @@ FAR lv_obj_t *block_softkeys(FAR lv_obj_t *scr, FAR const char *left,
       lv_obj_set_style_min_width(box, 32, 0);
       lv_obj_center(box);
       label = block_label(box, (uint8_t)texts[i][0] == 0xee ?
-                          &g_ui_icons_14 : &g_ui_sans_bold_12, texts[i]);
+                          &g_ui_icons_14 : &g_ui_text_bold, texts[i]);
       lv_obj_center(label);
     }
 
@@ -835,23 +864,23 @@ FAR lv_obj_t *block_pages(FAR lv_obj_t *scr, uint16_t page,
     }
 
   snprintf(text, sizeof(text), "%u/%u", page + 1, npages);
-  label = block_label(mid, &g_ui_mono_bold_10, text);
+  label = block_label(mid, &g_ui_small, text);
   lv_obj_set_style_margin_left(label, 4, 0);
   return row;
 }
 
-/* A tile's name in the largest font it fits in, bold when focused if it
- * fits so: a translation may be longer than the English (#88:
+/* A tile's name in the text if it fits, bold when focused if it fits so,
+ * else in Small: a translation may be longer than the English (#88:
  * "Przypomnienia").  Both fonts are chosen once, from the text as given
  * (LVGL's ellipsis rewrites a label's text), and kept in the label's user
  * data: the focused one's index, then the other's.  One too long even in
  * the smallest is cut with an ellipsis, on one line.
  */
 
-static FAR const lv_font_t * const g_block_tile_fonts[3] =
+static FAR const lv_font_t *block_tile_font(uintptr_t i)
 {
-  &g_ui_sans_bold_12, &g_ui_sans_12, &g_ui_sans_11
-};
+  return i == 0 ? &g_ui_text_bold : i == 1 ? &g_ui_text : &g_ui_small;
+}
 
 static uintptr_t block_tile_fit(FAR const char *text, int first)
 {
@@ -859,7 +888,7 @@ static uintptr_t block_tile_fit(FAR const char *text, int first)
 
   for (i = first; i < 2; i++)
     {
-      if (lv_text_get_width(text, strlen(text), g_block_tile_fonts[i],
+      if (lv_text_get_width(text, strlen(text), block_tile_font(i),
                             0) <= BLOCK_TILE_TEXT_W)
         {
           break;
@@ -874,7 +903,7 @@ static void block_tile_name(FAR lv_obj_t *name, bool focused)
   uintptr_t fits = (uintptr_t)lv_obj_get_user_data(name);
   FAR const lv_font_t *font;
 
-  font = g_block_tile_fonts[focused ? fits >> 4 : fits & 15];
+  font = block_tile_font(focused ? fits >> 4 : fits & 15);
   lv_obj_set_style_text_font(name, font, 0);
   lv_obj_set_height(name, lv_font_get_line_height(font));
 }
@@ -892,7 +921,7 @@ FAR lv_obj_t *block_tile(FAR lv_obj_t *parent, uint16_t id,
                         LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(tile, 4, 0);
   block_label(tile, &g_ui_icons_20, icon);
-  label = block_label(tile, &g_ui_sans_12, name);
+  label = block_label(tile, &g_ui_text, name);
   lv_obj_set_user_data(label, (FAR void *)(block_tile_fit(name, 0) << 4 |
                                            block_tile_fit(name, 1)));
   lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
@@ -942,14 +971,14 @@ FAR lv_obj_t *block_row(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 2, 0);
-  block_line(col, &g_ui_sans_14, title);
-  line = block_line(col, &g_ui_sans_12, detail != NULL ? detail : "");
+  block_title(col, title);
+  line = block_line(col, &g_ui_text, detail != NULL ? detail : "");
   if (detail == NULL)
     {
       lv_obj_add_flag(line, LV_OBJ_FLAG_HIDDEN);
     }
 
-  block_label(row, &g_ui_mono_bold_12, "");
+  block_label(row, &g_ui_text_bold, "");
   block_row_rule(row);
   block_row_tapped(row, id);
   return row;
@@ -989,6 +1018,44 @@ void block_row_chevron(FAR lv_obj_t *row)
   block_set_text(value, UI_ICON_CHEVRON_RIGHT);
 }
 
+void block_row_fonts(FAR lv_obj_t *row, FAR const lv_font_t *title,
+                     FAR const lv_font_t *detail)
+{
+  FAR lv_obj_t *col = lv_obj_get_child(row, 1);
+  FAR lv_obj_t *line;
+  int i;
+
+  /* Focused, it is inverted only: its texts keep their fonts */
+
+  lv_obj_remove_flag(row, BLOCK_ROW_FLAG);
+  lv_obj_add_flag(row, BLOCK_ITEM_FLAG);
+
+  for (i = 0; i < 2; i++)
+    {
+      line = lv_obj_get_child(col, i);
+      lv_obj_set_style_text_font(line, i == 0 ? title : detail, 0);
+      lv_obj_set_height(line, lv_font_get_line_height(i == 0 ? title :
+                                                                detail));
+    }
+}
+
+void block_row_sample(FAR lv_obj_t *row, FAR const lv_font_t *font,
+                      FAR const char *text)
+{
+  FAR lv_obj_t *col = lv_obj_get_child(row, 1);
+  int32_t h = 0;
+  uint32_t i;
+
+  block_line(col, font, text);
+  for (i = 0; i < lv_obj_get_child_count(col); i++)
+    {
+      h += lv_obj_get_style_height(lv_obj_get_child(col, i), 0) +
+           (i > 0 ? lv_obj_get_style_pad_row(col, 0) : 0);
+    }
+
+  block_row_height(row, h > BLOCK_SAMPLE_H ? h : BLOCK_SAMPLE_H);
+}
+
 FAR lv_obj_t *block_row_title(FAR lv_obj_t *row)
 {
   return lv_obj_get_child(lv_obj_get_child(row, 1), 0);
@@ -1012,7 +1079,7 @@ FAR lv_obj_t *block_app_row(FAR lv_obj_t *parent, uint16_t id)
    * 2, the value; 3, the trailer
    */
 
-  lead = block_label(row, &g_ui_mono_bold_11, "");
+  lead = block_label(row, &g_ui_small, "");
   lv_label_set_long_mode(lead, LV_LABEL_LONG_CLIP);
   lv_obj_set_width(lead, BLOCK_LEAD_W);
   lv_obj_set_style_text_align(lead, LV_TEXT_ALIGN_CENTER, 0);
@@ -1030,10 +1097,10 @@ FAR lv_obj_t *block_app_row(FAR lv_obj_t *parent, uint16_t id)
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 2, 0);
-  block_line(col, &g_ui_sans_14, "");
-  lv_obj_add_flag(block_line(col, &g_ui_sans_12, ""), LV_OBJ_FLAG_HIDDEN);
+  block_title(col, "");
+  lv_obj_add_flag(block_line(col, &g_ui_text, ""), LV_OBJ_FLAG_HIDDEN);
 
-  block_label(row, &g_ui_mono_bold_10, "");
+  block_label(row, &g_ui_small, "");
   trailer = block_label(row, &g_ui_icons_14, "");
   lv_obj_add_flag(trailer, LV_OBJ_FLAG_HIDDEN);
   block_row_rule(row);
@@ -1051,7 +1118,7 @@ void block_app_row_set(FAR lv_obj_t *row, FAR const char *lead,
   bool focused = lv_obj_get_style_bg_opa(row, 0) == LV_OPA_COVER;
 
   lv_obj_set_style_text_font(lv_obj_get_child(row, 0), initials ?
-                             &g_ui_mono_bold_11 : &g_ui_icons_18, 0);
+                             &g_ui_small : &g_ui_icons_18, 0);
   block_part(lv_obj_get_child(row, 0), lead);
   block_set_text(lv_obj_get_child(col, 0), title != NULL ? title : "");
   block_part(lv_obj_get_child(col, 1), detail);
@@ -1067,7 +1134,7 @@ void block_app_row_set(FAR lv_obj_t *row, FAR const char *lead,
     }
 
   lv_obj_set_style_text_font(block_row_title(row), focused || unread ?
-                             &g_ui_sans_bold_14 : &g_ui_sans_14, 0);
+                             &g_ui_text_bold : &g_ui_text, 0);
 
   switch (trailer)
     {
@@ -1078,7 +1145,7 @@ void block_app_row_set(FAR lv_obj_t *row, FAR const char *lead,
 
       case BLOCK_TRAILER_ON:
       case BLOCK_TRAILER_OFF:
-        lv_obj_set_style_text_font(mark, &g_ui_mono_bold_12, 0);
+        lv_obj_set_style_text_font(mark, &g_ui_text_bold, 0);
         block_part(mark, trailer == BLOCK_TRAILER_ON ? UI_T_ON : UI_T_OFF);
         break;
 
@@ -1131,7 +1198,7 @@ FAR lv_obj_t *block_heading(FAR lv_obj_t *parent, FAR const char *text)
 {
   FAR lv_obj_t *heading = block_row_frame(parent, 0, BLOCK_HEADING_H);
 
-  block_line(heading, &g_ui_mono_bold_10, "");
+  block_caps_line(heading);
   block_heading_set(heading, text);
   block_row_rule(heading);
   return heading;
@@ -1152,8 +1219,8 @@ FAR lv_obj_t *block_info(FAR lv_obj_t *parent, FAR const char *label,
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 3, 0);
-  block_caps(block_line(col, &g_ui_mono_bold_10, ""), label);
-  block_line(col, &g_ui_sans_14, value);
+  block_caps(block_caps_line(col), label);
+  block_line(col, &g_ui_text, value);
   block_row_rule(row);
   return row;
 }
@@ -1170,8 +1237,8 @@ FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 3, 0);
-  block_caps(block_line(col, &g_ui_mono_bold_10, ""), label);
-  block_line(col, &g_ui_sans_14, value);
+  block_caps(block_caps_line(col), label);
+  block_line(col, &g_ui_text, value);
   if (icon != NULL)
     {
       block_label(row, &g_ui_icons_16, icon);
@@ -1266,10 +1333,10 @@ FAR lv_obj_t *block_level(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_flex_grow(col, 1);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(col, 3, 0);
-  block_line(col, &g_ui_mono_bold_10, "");
+  block_caps_line(col);
 
   line = block_box(col, 0, 0, lv_pct(100),
-                   lv_font_get_line_height(&g_ui_sans_14));
+                   lv_font_get_line_height(&g_ui_text));
   lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
@@ -1279,10 +1346,9 @@ FAR lv_obj_t *block_level(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_flex_grow(bar, 1);
   lv_obj_add_event_cb(bar, block_level_draw, LV_EVENT_DRAW_MAIN, NULL);
 
-  number = block_label(line, &g_ui_mono_bold_12, "");
+  number = block_label(line, &g_ui_text_bold, "");
   lv_obj_set_width(number,
-                   2 * lv_font_get_glyph_width(&g_ui_mono_bold_12, '0',
-                                               '0'));
+                   2 * lv_font_get_glyph_width(&g_ui_text_bold, '0', '0'));
   lv_obj_set_style_text_align(number, LV_TEXT_ALIGN_RIGHT, 0);
 
   block_row_rule(row);
@@ -1339,7 +1405,7 @@ static FAR lv_obj_t *block_field_row(FAR lv_obj_t *parent, uint16_t id,
   FAR lv_obj_t *label;
 
   lv_obj_add_flag(row, flag);
-  block_label(row, &g_ui_sans_14, title);
+  block_label(row, &g_ui_text, title);
   box = lv_obj_create(row);
   theme_box(box);
   lv_obj_set_flex_grow(box, 1);
@@ -1349,7 +1415,7 @@ static FAR lv_obj_t *block_field_row(FAR lv_obj_t *parent, uint16_t id,
   lv_obj_set_style_pad_hor(box, BLOCK_BOX_PAD, 0);
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
   lv_obj_set_width(label, lv_pct(100));
   lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
@@ -1576,7 +1642,7 @@ FAR lv_obj_t *block_text(FAR lv_obj_t *parent, FAR struct block_text_s *t,
   lv_obj_set_style_pad_hor(t->box, BLOCK_BOX_PAD, 0);
 
   t->label = lv_label_create(t->box);
-  theme_label(t->label, &g_ui_sans_13);
+  theme_label(t->label, &g_ui_text);
   lv_label_set_long_mode(t->label, LV_LABEL_LONG_CLIP);
   lv_obj_set_width(t->label, lv_pct(100));
   lv_obj_align(t->label, LV_ALIGN_LEFT_MID, 0, 0);
@@ -1751,7 +1817,7 @@ void block_focus(FAR lv_obj_t *item, bool focused)
       lv_obj_set_style_text_font(block_row_title(item),
                                  focused ||
                                  lv_obj_has_state(item, LV_STATE_USER_1) ?
-                                 &g_ui_sans_bold_14 : &g_ui_sans_14, 0);
+                                 &g_ui_text_bold : &g_ui_text, 0);
       return;
     }
 

@@ -158,13 +158,13 @@ static void run(FAR const char *text, FAR const struct step_s *steps,
   lv_obj_set_style_bg_color(lv_screen_active(), lv_color_white(), 0);
   lv_obj_set_style_bg_opa(lv_screen_active(), LV_OPA_COVER, 0);
   g_label = lv_label_create(lv_screen_active());
-  lv_obj_set_style_text_font(g_label, &g_ui_sans_14, 0);
+  lv_obj_set_style_text_font(g_label, &g_ui_text, 0);
   lv_obj_set_style_text_color(g_label, lv_color_black(), 0);
   lv_obj_set_pos(g_label, 10, 100);
   lv_label_set_text(g_label, text);
 
   g_upper = lv_label_create(lv_screen_active());
-  lv_obj_set_style_text_font(g_upper, &g_ui_sans_14, 0);
+  lv_obj_set_style_text_font(g_upper, &g_ui_text, 0);
   lv_obj_set_style_text_color(g_upper, lv_color_black(), 0);
   lv_obj_set_pos(g_upper, 100, 20);
   lv_label_set_text(g_upper, "x");

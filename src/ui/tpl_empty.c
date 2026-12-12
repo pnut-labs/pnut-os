@@ -66,13 +66,13 @@ static int tpl_empty_build(FAR struct screen_s *s,
     }
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_bold_16);
+  theme_label(label, &g_ui_text_bold);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_label_set_text(label, app_text(e->heading, text, UI_TEXT_LONG));
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_label_set_text(label, app_text(e->text, text, UI_TEXT_LONG));

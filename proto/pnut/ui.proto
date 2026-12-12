@@ -597,9 +597,8 @@ message UiConversation {
 }
 
 // A line of a Readout's history (CA1): a sum at the left, its result at
-// the right; drawn as the typed line is, in the Readout's mono font
-// (ASCII, the times, divide and minus signs, the ellipsis), any other
-// character as its bytes
+// the right; drawn in Small, as the Calc board draws the history, any
+// character Small lacks as its bytes
 message UiReadoutLine {
   string left = 1 [(nanopb).max_size = 97];
   string right = 2 [(nanopb).max_size = 33];
@@ -616,14 +615,20 @@ message UiReadoutKey {
 }
 
 // A Readout (RFC 0037; the canvas's CA1, the calculator, and PH1, the
-// dialler): large monospaced lines over the app's rows and touch keys.
-// From the top: the history, oldest first, as many of the newest as fit;
-// the typed line; the large line, with a small line under it (why the
-// line gives no result: "Can't divide by 0"); the rows; the hint; the
-// touch keys, four a row.  With a large line (result set, even empty),
-// the typed line is small and at the right above it (CA1); without, the
-// typed line is the large one, at the top, at the left, and the rows
-// follow it (PH1).  tag: a few words at the header's right ("PL · 1,5").
+// dialler): large lines over the app's rows and touch keys.  From the
+// top: the history, oldest first, as many of the newest as fit; the typed
+// line; the large line, with a small line under it (why the line gives no
+// result: "Can't divide by 0"); the rows; the hint; the touch keys, four
+// a row.  With a large line (result set, even empty), the typed line is
+// small and at the right above it (CA1); without, the typed line is the
+// large one, at the top, at the left, and the rows follow it (PH1).  tag:
+// a few words at the header's right ("PL · 1,5").
+//
+// The fonts, as the Calc board draws them: the history in Small; a small
+// typed line and the keys in the text's bold; the large line in big, then
+// large's bold, then the text's bold when too wide.  PH1's typed line is in the
+// Numerals S while they draw all of it and it fits, else in big.  A
+// character a line's font lacks is shown as its bytes.
 //
 // The typed line is the system UI's, from the Show's typed on (Update's
 // typed replaces it): letter keys type what is printed on

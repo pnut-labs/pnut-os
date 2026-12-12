@@ -230,7 +230,7 @@ static void nset_not_saved(FAR struct screen_s *s)
     }
 
   label = lv_label_create(st->list.box);
-  theme_label(label, &g_ui_sans_12);
+  theme_label(label, &g_ui_text);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(label, lv_pct(100));
   lv_obj_set_style_pad_hor(label, 8, 0);
@@ -257,7 +257,7 @@ static void nset_fill_apps(FAR struct screen_s *s)
     {
       a = &st->apps[i];
       m = nset_manifest(s, a->app);
-      app_text(m != NULL ? m->name : a->app, name, sizeof(name));
+      app_name(m != NULL ? m->name : a->app, name, sizeof(name));
       channels[0] = '\0';
       for (j = 0; j < a->channels_count; j++)
         {
@@ -653,7 +653,7 @@ static void nset_build(FAR struct screen_s *s)
       m = nset_manifest(s, st->arg.app);
       if (s->cls == &g_scr_notif_app)
         {
-          app_text(m != NULL ? m->name : st->arg.app, title, sizeof(title));
+          app_name(m != NULL ? m->name : st->arg.app, title, sizeof(title));
         }
       else
         {

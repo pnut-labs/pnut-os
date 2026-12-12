@@ -32,6 +32,10 @@
  ****************************************************************************/
 
 #define HOME_CLOCK_H     48
+
+/* The clock before the time is known: what the Numerals draw */
+
+#define HOME_NO_TIME     "--:--"
 #define HOME_SHORTCUTS   6
 #define HOME_CELL_W      40
 #define HOME_CELL_H      36
@@ -62,7 +66,7 @@ static void home_time(FAR struct screen_s *s)
   if (!s->ui->status.has_time)
     {
       block_header_title(s->header, UI_T_UNKNOWN);
-      block_set_text(h->clock, UI_T_UNKNOWN);
+      block_set_text(h->clock, HOME_NO_TIME);
       return;
     }
 
@@ -87,11 +91,10 @@ static void home_build(FAR struct screen_s *s)
   ui_header(s, NULL, UI_T_UNKNOWN);
 
   h->clock = lv_label_create(s->root);
-  theme_label(h->clock, &g_ui_mono_bold_36);
-  lv_obj_set_style_text_letter_space(h->clock, -2, 0);
-  lv_label_set_text(h->clock, UI_T_UNKNOWN);
+  theme_label(h->clock, &g_ui_num_m);
+  lv_label_set_text(h->clock, HOME_NO_TIME);
   lv_obj_set_pos(h->clock, 10, BLOCK_HEADER_H +
-                 (HOME_CLOCK_H - g_ui_mono_bold_36.line_height) / 2);
+                 (HOME_CLOCK_H - g_ui_num_m.line_height) / 2);
 
   block_rule(s->root, 0, y, 240, true);
   for (i = 0; i < HOME_SHORTCUTS; i++)

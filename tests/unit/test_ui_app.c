@@ -498,8 +498,15 @@ static void test_list_options(void **state)
  *
  * Description:
  *   An app's text that is not valid UTF-8, or holds a control character,
- *   is drawn as describe_name() draws a network's name.
+ *   is drawn as describe_text() draws it, its bytes; a Latin word joined
+ *   to a Cyrillic one as it is.  The title it gives the screen is drawn as
+ *   describe_name() draws a network's name: "HOME" in Cyrillic, its bytes.
  ****************************************************************************/
+
+#define ODD_TITLE  "\xd0\x9d\xd0\x9e\xd0\x9c\xd0\x95"
+#define ODD_ROW    "USB-\xd0\xba\xd0\xb0\xd0\xb1\xd0\xb5\xd0\xbb\xd1\x8c"
+
+static char g_row_title1[UI_TEXT_MAX];
 
 static void show_odd(void)
 {
@@ -507,12 +514,14 @@ static void show_odd(void)
 
   memset(&in, 0, sizeof(in));
   in.screen = INBOX;
-  strcpy(in.title, "Odd");
+  strcpy(in.title, ODD_TITLE);
   in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
-  in.content.list.count = 1;
-  in.content.list.rows_count = 1;
+  in.content.list.count = 2;
+  in.content.list.rows_count = 2;
   in.content.list.rows[0].id = 1;
   strcpy(in.content.list.rows[0].title, "A\x01" "B\xff");
+  in.content.list.rows[1].id = 2;
+  strcpy(in.content.list.rows[1].title, ODD_ROW);
   app_send_show(&g_app, &in);
 }
 
@@ -520,9 +529,13 @@ static void look_row(void)
 {
   FAR struct app_scr_s *st = ui_top(&g_ui)->state;
 
+  look();
   strlcpy(g_row_title,
           lv_label_get_text(block_row_title(st->t.list.rows[0])),
           sizeof(g_row_title));
+  strlcpy(g_row_title1,
+          lv_label_get_text(block_row_title(st->t.list.rows[1])),
+          sizeof(g_row_title1));
 }
 
 static void test_list_text(void **state)
@@ -540,9 +553,13 @@ static void test_list_text(void **state)
 
   write_manifest(FAKE_NOTES, "messages", 5, g_all);
   run(steps, 5);
-  describe_name("A\x01" "B\xff", want, sizeof(want));
+  describe_text("A\x01" "B\xff", want, sizeof(want));
   assert_string_equal(g_row_title, want);
   assert_string_not_equal(g_row_title, "A\x01" "B\xff");
+  assert_string_equal(g_row_title1, ODD_ROW);
+  describe_name(ODD_TITLE, want, sizeof(want));
+  assert_string_equal(g_title, want);
+  assert_string_equal(g_title, "\\xd0\\x9d\\xd0\\x9e\\xd0\\x9c\\xd0\\x95");
 }
 
 /****************************************************************************
@@ -773,7 +790,7 @@ static void look_row2(void)
   FAR lv_obj_t *title = block_row_title(st->t.list.rows[1]);
 
   strlcpy(g_row_title, lv_label_get_text(title), sizeof(g_row_title));
-  g_options = lv_obj_get_style_text_font(title, 0) == &g_ui_sans_bold_14;
+  g_options = lv_obj_get_style_text_font(title, 0) == &g_ui_text_bold;
 }
 
 static void test_list_updated(void **state)
@@ -1733,6 +1750,69 @@ static void test_sheet_gone(void **state)
 }
 
 /****************************************************************************
+ * Name: test_list_packs
+ *
+ * Description:
+ *   The List with the UI started in DINish Condensed, then ttyp0: rows of
+ *   40 px as in Pnut Pixel, a read row's title in the pack's text, an
+ *   unread one's in its bold.
+ ****************************************************************************/
+
+static bool g_pack_rows;          /* The rows as the pack draws them */
+
+static void img_pack_list(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  char name[32];
+  int i;
+
+  g_pack_rows = strcmp(g_theme_pack->id, g_pack) == 0;
+  for (i = 0; i < APPLIST_PER_PAGE; i++)
+    {
+      lv_obj_update_layout(st->t.list.rows[i]);
+      g_pack_rows &= lv_obj_get_height(st->t.list.rows[i]) == 40;
+    }
+
+  g_pack_rows &=
+    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[1]), 0) ==
+    &g_ui_text_bold &&
+    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[2]), 0) ==
+    &g_ui_text;
+  snprintf(name, sizeof(name), "%s-list", g_pack);
+  save(name);
+}
+
+static void test_list_packs(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_inbox },
+    { 400, img_pack_list },
+    { 500, NULL },
+  };
+
+  static FAR const char * const packs[2] =
+  {
+    "dinish", "ttyp0"
+  };
+
+  int i;
+
+  write_manifest(FAKE_NOTES, "messages", 5, g_all);
+  for (i = 0; i < 2; i++)
+    {
+      g_pack = packs[i];
+      g_pack_rows = false;
+      run(steps, 5);
+      assert_true(g_pack_rows);
+    }
+
+  theme_pack_use(0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -1779,6 +1859,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_sheet_rules, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_sheet_gone, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_list_packs, fake_setup,
                                     fake_teardown),
   };
 
