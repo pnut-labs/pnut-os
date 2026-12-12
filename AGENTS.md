@@ -252,7 +252,7 @@ docs site's Fonts page, `system-ui/fonts/`.
     compatible with Apache-2.0, the SIL Open Font License for fonts
     among them; GPL or LGPL only with the maintainer's yes; unsure
     whether a licence is compatible: ask in an issue;
-  - an SIL Open Font License's **Reserved Font Names**, in the copyright
+  - a SIL Open Font License's **Reserved Font Names**, in the copyright
     line at its top ("with Reserved Font Name ..."). The build changes
     every font (a new format, a subset of its characters), so a pack is
     not shown under a reserved name without its holder's written
