@@ -26,6 +26,7 @@
 
 #include "apptpl.h"
 #include "blocks.h"
+#include "describe.h"
 #include "keymap.h"
 #include "text.h"
 #include "theme.h"
@@ -63,12 +64,16 @@
 #define GRID_CHARS      4
 #define GRID_TAP_CELL   0x500
 
-/* A cell's fonts, largest first (grid_font()): a bold one's three, a
- * plain one's two
+/* A cell's fonts, largest first (grid_font()): a bold one's four, a
+ * plain one's two; the most characters the Numerals and large take, as
+ * Game-2048 draws its tiles (2 to 64 in the Numerals, 128 and 512 in
+ * large, 1024 in the text)
  */
 
-#define GRID_FONTS      3
+#define GRID_FONTS      4
 #define GRID_FONTS_PLAIN 2
+#define GRID_NUM_CHARS  2
+#define GRID_LARGE_CHARS 3
 
 /****************************************************************************
  * Private Functions
@@ -129,11 +134,45 @@ static int grid_valid(FAR const pnut_ui_grid_t *g)
   return 0;
 }
 
+/* Whether the Numerals draw every character of text, as app_text() gave
+ * it (UTF-8)
+ */
+
+static bool grid_numerals(FAR const char *text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)text;
+  uint32_t cp;
+  int n;
+
+  while (*p != '\0')
+    {
+      if ((*p & 0xc0) == 0x80)
+        {
+          return false;           /* Not a character's first byte */
+        }
+
+      n  = *p < 0x80 ? 0 : *p < 0xe0 ? 1 : *p < 0xf0 ? 2 : 3;
+      cp = *p & (n == 0 ? 0x7f : 0x3f >> n);
+      for (p++; n > 0 && (*p & 0xc0) == 0x80; n--, p++)
+        {
+          cp = cp << 6 | (*p & 0x3f);
+        }
+
+      if (n > 0 || !describe_font_draws(&g_ui_num_s, cp))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
 /* The font a cell's text is drawn in: the largest of its style's whose
  * line and text fit inside the outline, else the smallest (a text wider
- * than that is cut at the cell's sides).  A bold one's: big, the text's
- * bold, Small; a plain one's: the text, Small (big has no regular
- * weight).  The pack's, so listed here.
+ * than that is cut at the cell's sides).  A bold one's, as Game-2048's
+ * tiles: the Numerals S (every character theirs, 2 at most), large's bold
+ * (3 at most), the text's bold, Small; a plain one's: the text, Small.
+ * The pack's, so listed here.
  */
 
 static FAR const lv_font_t *grid_font(FAR struct tpl_grid_s *g,
@@ -146,12 +185,13 @@ static FAR const lv_font_t *grid_font(FAR struct tpl_grid_s *g,
 
   FAR const lv_font_t * const bold[GRID_FONTS] =
   {
-    &g_ui_big, &g_ui_text_bold, &g_ui_small
+    &g_ui_num_s, &g_ui_large_bold, &g_ui_text_bold, &g_ui_small
   };
 
   FAR const lv_font_t * const *fonts;
   int32_t edge = style >= PNUT_UI_GRID_CELL_STYLE_BOLD ? GRID_THICK :
                                                          GRID_THIN;
+  size_t chars = grid_chars(text);
   int n;
   int i;
 
@@ -168,6 +208,13 @@ static FAR const lv_font_t *grid_font(FAR struct tpl_grid_s *g,
 
   for (i = 0; i < n - 1; i++)
     {
+      if ((fonts[i] == &g_ui_num_s &&
+           (chars > GRID_NUM_CHARS || !grid_numerals(text))) ||
+          (fonts[i] == &g_ui_large_bold && chars > GRID_LARGE_CHARS))
+        {
+          continue;
+        }
+
       if (lv_font_get_line_height(fonts[i]) <= g->side - 2 * edge &&
           lv_text_get_width(text, strlen(text), fonts[i], 0) <=
           g->side - 2 * (edge + GRID_INNER))

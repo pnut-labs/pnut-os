@@ -344,14 +344,17 @@ UI_FONTS  := pnut_text:PnutPixel-Regular:13:text:cell=13/3 \
 # its own, regular and bold; Small, the Numerals and big are Pnut's in
 # every pack.  What a pack's font lacks, the Pnut face of its role draws.
 # DINish Condensed: the text at 13 px, large at 16.  UW ttyp0, drawn by
-# hand: the text at 13 px, bold at 15; its large is Pnut Large.
+# hand: the text at 13 px, bold at 15; its large is Pnut Large.  A
+# pack's text and bold are on Pnut Pixel's cell, 13 up and 3 down, and
+# DINish's large on 16 up and 4 down, a line of 20 as Pnut Large's: a
+# screen's lines are as high in every pack.  No glyph leaves these cells.
 
-UI_FONTS  += dinish_text:DINishCondensed-Regular:13:text:fallback=g_ui_pnut_text \
-             dinish_text_bold:DINishCondensed-Bold:13:text:fallback=g_ui_pnut_text_bold \
-             dinish_large:DINishCondensed-Regular:16:text:fallback=g_ui_pnut_large \
-             dinish_large_bold:DINishCondensed-Bold:16:text:fallback=g_ui_pnut_large_bold \
-             ttyp0_text:ttyp0-13.bdf:13:text:fallback=g_ui_pnut_text \
-             ttyp0_text_bold:ttyp0-15b.bdf:15:text:fallback=g_ui_pnut_text_bold
+UI_FONTS  += dinish_text:DINishCondensed-Regular:13:text:cell=13/3:fallback=g_ui_pnut_text \
+             dinish_text_bold:DINishCondensed-Bold:13:text:cell=13/3:fallback=g_ui_pnut_text_bold \
+             dinish_large:DINishCondensed-Regular:16:text:cell=16/4:fallback=g_ui_pnut_large \
+             dinish_large_bold:DINishCondensed-Bold:16:text:cell=16/4:fallback=g_ui_pnut_large_bold \
+             ttyp0_text:ttyp0-13.bdf:13:text:cell=13/3:fallback=g_ui_pnut_text \
+             ttyp0_text_bold:ttyp0-15b.bdf:15:text:cell=13/3:fallback=g_ui_pnut_text_bold
 
 .PHONY: ui-assets
 ui-assets: $(UIGEN)/.stamp

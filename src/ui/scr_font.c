@@ -7,10 +7,10 @@
  ****************************************************************************/
 
 /* Settings › Font (Proto-Settings-Font): the font packs, Pnut Pixel
- * first, each row its name in the pack's own text (bold for the one in
- * use, which is marked), what it draws in Small, and a line of sample in
- * its own text.  Another chosen, the owner confirms ("Restart with
- * ttyp0"), the choice is written and Power restarts the device, as a
+ * first, each row its name in the text, as every row's (bold for the one
+ * in use, which is marked), what it draws in Small, and a line of sample
+ * in the pack's own text.  Another chosen, the owner confirms ("Restart
+ * with ttyp0"), the choice is written and Power restarts the device, as a
  * language is (scr_language.c): the pack is read once, at the start, so a
  * screen's fonts never change under it.  Refused, or not answered, the
  * pack in use is written back and the owner told.
@@ -205,8 +205,8 @@ static void font_build(FAR struct screen_s *s)
                        pack == g_theme_pack ? UI_ICON_RADIO_ON :
                                               UI_ICON_RADIO,
                        pack->name, _(pack->about));
-      block_row_fonts(row, pack == g_theme_pack ? pack->text_bold :
-                                                  pack->text, &g_ui_small);
+      block_row_fonts(row, pack == g_theme_pack ? &g_ui_text_bold :
+                                                  &g_ui_text, &g_ui_small);
       block_row_sample(row, pack->text, FONT_SAMPLE);
     }
 

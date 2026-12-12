@@ -48,14 +48,16 @@ struct theme_pack_s
   FAR const char *name;           /* "DINish Condensed": never translated */
   FAR const char *about;          /* Settings › Font's line on it, N_() */
 
-  /* The text, 13 px (Pnut Pixel's line 16): a title, bold; a row's title
-   * and detail; a softkey, bold
+  /* The text, 13 px, on a line of 16 in every pack (Pnut Pixel's): a
+   * title, bold; a row's title and detail; a softkey, bold
    */
 
   FAR const lv_font_t *text;
   FAR const lv_font_t *text_bold;
 
-  /* 16 px (Pnut Large's line 20): a result shrunk to fit */
+  /* 16 px, on a line of 20 in every pack (Pnut Large's): a result
+   * shrunk to fit, a grid's cell
+   */
 
   FAR const lv_font_t *large;
   FAR const lv_font_t *large_bold;

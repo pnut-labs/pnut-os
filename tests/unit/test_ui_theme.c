@@ -241,11 +241,18 @@ static void test_theme_packs(void **state)
   assert_ptr_equal(p->large, &g_ui_pnut_large);
   assert_ptr_equal(p->large_bold, &g_ui_pnut_large_bold);
 
-  /* Small, the Numerals and big: Pnut's in every pack */
+  /* Small, the Numerals and big: Pnut's in every pack.  One line in
+   * every pack: the text and its bold on Pnut Pixel's, 16; large and its
+   * bold on Pnut Large's, 20.
+   */
 
   for (i = 0; i < THEME_PACKS; i++)
     {
       p = &g_theme_packs[i];
+      assert_int_equal(lv_font_get_line_height(p->text), 16);
+      assert_int_equal(lv_font_get_line_height(p->text_bold), 16);
+      assert_int_equal(lv_font_get_line_height(p->large), 20);
+      assert_int_equal(lv_font_get_line_height(p->large_bold), 20);
       assert_ptr_equal(p->small, &g_ui_pnut_small);
       assert_ptr_equal(p->num_s, &g_ui_pnut_num_s);
       assert_ptr_equal(p->num_m, &g_ui_pnut_num_m);

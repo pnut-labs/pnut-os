@@ -18,7 +18,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <sys/param.h>
 
 #include "blocks.h"
 #include "describe.h"
@@ -348,20 +347,14 @@ static FAR lv_obj_t *block_line(FAR lv_obj_t *parent,
   return label;
 }
 
-/* A row's title: in the text, as high as the taller of it and its bold,
- * which the focus and an unread mark put it in (a font pack's bold may be
- * taller, ttyp0's by 2 px)
+/* A row's title: in the text, its line the bold's too, which the focus
+ * and an unread mark put it in (every pack's text and bold share a line)
  */
 
 static FAR lv_obj_t *block_title(FAR lv_obj_t *parent,
                                  FAR const char *text)
 {
-  FAR lv_obj_t *label = block_line(parent, &g_ui_text, text);
-
-  lv_obj_set_height(label,
-                    MAX(lv_font_get_line_height(&g_ui_text),
-                        lv_font_get_line_height(&g_ui_text_bold)));
-  return label;
+  return block_line(parent, &g_ui_text, text);
 }
 
 /* A heading's line in capitals (block_caps), as the canvas's labels:

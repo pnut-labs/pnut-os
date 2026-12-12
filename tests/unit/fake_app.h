@@ -50,6 +50,7 @@
 
 #include "host.h"
 #include "input.h"
+#include "theme.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -266,6 +267,13 @@ static FAR const char *g_notifications;
  */
 
 static FAR const char *g_alarms;
+
+/* The font pack the UI starts in, its id written to the font's file, as
+ * Settings › Font writes it (NULL: no file, Pnut Pixel)
+ */
+
+static FAR const char *g_pack;
+static char g_pack_file[96];
 
 /****************************************************************************
  * Inline Functions
@@ -1113,6 +1121,13 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.times    = g_times;
   uconfig.notifications = g_notifications;
   uconfig.alarms   = g_alarms;
+  if (g_pack != NULL)
+    {
+      snprintf(g_pack_file, sizeof(g_pack_file), "%s/font", g_dir);
+      assert_int_equal(theme_pack_save(g_pack_file, g_pack), 0);
+      uconfig.font = g_pack_file;
+    }
+
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(g_loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(g_loop, &g_input.module), 0);
@@ -1164,6 +1179,7 @@ static int fake_setup(void **state)
   g_after = NULL;
   g_notifications = NULL;
   g_alarms = NULL;
+  g_pack = NULL;
   return 0;
 }
 

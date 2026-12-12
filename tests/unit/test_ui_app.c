@@ -1733,6 +1733,69 @@ static void test_sheet_gone(void **state)
 }
 
 /****************************************************************************
+ * Name: test_list_packs
+ *
+ * Description:
+ *   The List with the UI started in DINish Condensed, then ttyp0: rows of
+ *   40 px as in Pnut Pixel, a read row's title in the pack's text, an
+ *   unread one's in its bold.
+ ****************************************************************************/
+
+static bool g_pack_rows;          /* The rows as the pack draws them */
+
+static void img_pack_list(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  char name[32];
+  int i;
+
+  g_pack_rows = strcmp(g_theme_pack->id, g_pack) == 0;
+  for (i = 0; i < APPLIST_PER_PAGE; i++)
+    {
+      lv_obj_update_layout(st->t.list.rows[i]);
+      g_pack_rows &= lv_obj_get_height(st->t.list.rows[i]) == 40;
+    }
+
+  g_pack_rows &=
+    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[0]), 0) ==
+    &g_ui_text_bold &&
+    lv_obj_get_style_text_font(block_row_title(st->t.list.rows[2]), 0) ==
+    &g_ui_text;
+  snprintf(name, sizeof(name), "%s-list", g_pack);
+  save(name);
+}
+
+static void test_list_packs(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_inbox },
+    { 400, img_pack_list },
+    { 500, NULL },
+  };
+
+  static FAR const char * const packs[2] =
+  {
+    "dinish", "ttyp0"
+  };
+
+  int i;
+
+  write_manifest(FAKE_NOTES, "messages", 5, g_all);
+  for (i = 0; i < 2; i++)
+    {
+      g_pack = packs[i];
+      g_pack_rows = false;
+      run(steps, 5);
+      assert_true(g_pack_rows);
+    }
+
+  theme_pack_use(0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -1779,6 +1842,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_sheet_rules, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_sheet_gone, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_list_packs, fake_setup,
                                     fake_teardown),
   };
 

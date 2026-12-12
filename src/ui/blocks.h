@@ -215,8 +215,8 @@ void block_row_set_value(FAR lv_obj_t *row, FAR const char *value);
 void block_row_chevron(FAR lv_obj_t *row);  /* The value: an arrow */
 
 /* The title's and the detail's fonts, in place of the text (Settings ›
- * Font draws each pack in its own); focused, the row is inverted only,
- * its texts keeping these
+ * Font: the title bold for the pack in use, the detail in Small);
+ * focused, the row is inverted only, its texts keeping these
  */
 
 void block_row_fonts(FAR lv_obj_t *row, FAR const lv_font_t *title,
