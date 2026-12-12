@@ -169,6 +169,40 @@ static void test_theme_text_glyphs(void **state)
  * Settings › Font's order; each role's font
  */
 
+/* The Pnut faces a name may be drawn in, and big, have one character set:
+ * describe_name() asks each of them, and the Readout's result ladder
+ * checks against big alone
+ */
+
+static void test_theme_pnut_one_set(void **state)
+{
+  static const lv_font_t *const faces[] =
+  {
+    &g_ui_pnut_text_bold, &g_ui_pnut_large, &g_ui_pnut_large_bold,
+    &g_ui_pnut_small, &g_ui_pnut_big
+  };
+
+  uint32_t cp;
+  size_t i;
+  int n = 0;
+
+  for (cp = 0x20; cp < 0x3000; cp++)
+    {
+      bool in = own(&g_ui_pnut_text, cp);
+
+      n += in;
+      for (i = 0; i < sizeof(faces) / sizeof(faces[0]); i++)
+        {
+          if (own(faces[i], cp) != in)
+            {
+              fail_msg("U+%04X: face %zu differs from the text", cp, i);
+            }
+        }
+    }
+
+  assert_true(n > 300);
+}
+
 static void test_theme_packs(void **state)
 {
   const struct theme_pack_s *p;
@@ -636,6 +670,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test(test_theme_text_glyphs),
+    cmocka_unit_test(test_theme_pnut_one_set),
     cmocka_unit_test(test_theme_packs),
     cmocka_unit_test(test_theme_fallback),
     cmocka_unit_test(test_theme_marks),

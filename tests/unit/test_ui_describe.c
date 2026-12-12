@@ -234,17 +234,50 @@ static void test_describe_name(void **state)
   assert_string_equal(buf, "a\\x5cxffb");
 
   /* Letters the font has (Polish, Cyrillic), and ones it has not (Pnut
-   * Pixel's missing "œ"; Greek, built in no font)
+   * Pixel's missing "œ", and "¤", allowed but in no Pnut face; Greek and
+   * Kazakh's Ғ, allowed in no name)
    */
 
   describe_name("\xc5\x81\xc3\xb3" "d\xc5\xba", buf, sizeof(buf));
   assert_string_equal(buf, "\xc5\x81\xc3\xb3" "d\xc5\xba");
-  describe_name("lilyg\xd0\xbe", buf, sizeof(buf));
-  assert_string_equal(buf, "lilyg\xd0\xbe");
+  describe_name("\xd0\x87\xd0\xb6\xd0\xb0\xd0\xba", buf, sizeof(buf));
+  assert_string_equal(buf, "\xd0\x87\xd0\xb6\xd0\xb0\xd0\xba");
   describe_name("c\xc5\x93ur", buf, sizeof(buf));
   assert_string_equal(buf, "c\\xc5\\x93ur");
+  describe_name("5\xc2\xa4", buf, sizeof(buf));
+  assert_string_equal(buf, "5\\xc2\\xa4");
   describe_name("\xce\xb1", buf, sizeof(buf));
   assert_string_equal(buf, "\\xce\\xb1");
+  describe_name("\xd2\x92", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd2\\x92");
+
+  /* A word (all up to a space) mixing Latin and Cyrillic letters could
+   * pass for another name ("lilygo" with a Cyrillic "o", "T-Mobile" with
+   * a Cyrillic "T"): its Cyrillic letters are shown as bytes.  Words in
+   * one script each are shown as they are, side by side too.  The minus
+   * sign would look like a hyphen.
+   */
+
+  describe_name("lilyg\xd0\xbe", buf, sizeof(buf));
+  assert_string_equal(buf, "lilyg\\xd0\\xbe");
+  describe_name("l1lyg\xd0\xbe", buf, sizeof(buf));
+  assert_string_equal(buf, "l1lyg\\xd0\\xbe");
+  describe_name("\xd0\xa0" "ay pal", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\xa0" "ay pal");
+  describe_name("\xd0\xa2-Mobile", buf, sizeof(buf));
+  assert_string_equal(buf, "\\xd0\\xa2-Mobile");
+  describe_name("iPhone \xd0\x87\xd0\xb6\xd0\xb0\xd0\xba-5", buf,
+                sizeof(buf));
+  assert_string_equal(buf, "iPhone \xd0\x87\xd0\xb6\xd0\xb0\xd0\xba-5");
+  describe_name("net\xe2\x88\x92" "5", buf, sizeof(buf));
+  assert_string_equal(buf, "net\\xe2\\x88\\x92" "5");
+
+  /* A byte that is not UTF-8 does not end a word; a space does */
+
+  describe_name("lily\xff\xd0\xbe", buf, sizeof(buf));
+  assert_string_equal(buf, "lily\\xff\\xd0\\xbe");
+  describe_name("lily \xd0\xbe", buf, sizeof(buf));
+  assert_string_equal(buf, "lily \xd0\xbe");
 
   /* 32 such bytes still fit */
 
@@ -254,9 +287,10 @@ static void test_describe_name(void **state)
   assert_int_equal(strlen(buf), 32 * 4);
 }
 
-/* A name as the font pack in use draws it: DINish Condensed has the "œ"
- * Pnut Pixel lacks, and draws the arrows it lacks from Pnut Pixel (its
- * fallback); the names' rules stay
+/* A name as the font pack in use draws it: DINish Condensed draws the
+ * arrows it lacks from Pnut Pixel (its fallback).  It has the "œ" Pnut
+ * Pixel lacks, but a name may also be drawn in Small, which is Pnut in
+ * every pack and lacks it too; the names' rules stay
  */
 
 static void test_describe_name_font(void **state)
@@ -265,7 +299,9 @@ static void test_describe_name_font(void **state)
 
   theme_pack_use(1);
   describe_name("c\xc5\x93ur", buf, sizeof(buf));
-  assert_string_equal(buf, "c\xc5\x93ur");
+  assert_string_equal(buf, "c\\xc5\\x93ur");
+  describe_name("lilyg\xd0\xbe", buf, sizeof(buf));
+  assert_string_equal(buf, "lilyg\\xd0\\xbe");
   describe_name("a\xe2\x86\x92" "b", buf, sizeof(buf));
   assert_string_equal(buf, "a\xe2\x86\x92" "b");
   describe_name("a\xe2\x80\xaf" "b", buf, sizeof(buf));

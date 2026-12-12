@@ -153,32 +153,118 @@ static uint32_t describe_point(FAR const uint8_t *p, int len)
   return cp;
 }
 
-/* Whether a name's character is drawn as it is: one the font pack's text
- * draws (itself, or the Pnut face it falls back to), visible (not a
- * control, U+00A0 nor U+00AD), not the translations' low quotes and
- * narrow no-break space (#88), which in a name would look like commas and
- * a space, and not the backslash that \xNN starts with.  Anything else
- * (controls, invisible and direction-changing characters, letters the
- * font lacks and would draw as nothing) could make one network's name
- * look like another's.
+/* The Cyrillic of Russian, Ukrainian and Belarusian: U+0410-U+044F, and
+ * Yo, Ukrainian Ie, I and Yi, Short U and Ghe with upturn, capital and
+ * small
+ */
+
+static bool describe_cyrillic(uint32_t cp)
+{
+  return (cp >= 0x410 && cp <= 0x44f) || cp == 0x401 || cp == 0x451 ||
+         cp == 0x404 || cp == 0x454 || cp == 0x406 || cp == 0x456 ||
+         cp == 0x407 || cp == 0x457 || cp == 0x40e || cp == 0x45e ||
+         cp == 0x490 || cp == 0x491;
+}
+
+/* A Latin letter: A-Z, a-z, and the letters of Latin-1 and Latin
+ * Extended-A
+ */
+
+static bool describe_latin(uint32_t cp)
+{
+  return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+         (cp >= 0xc0 && cp <= 0x17f && cp != 0xd7 && cp != 0xf7);
+}
+
+/* The characters a name may show, whatever the fonts have: printable
+ * ASCII but the backslash that \xNN starts with; Latin-1 and Latin
+ * Extended-A but the invisible U+00A0 and U+00AD; the Cyrillic above; and
+ * a few marks.  Everything else is left out: controls, invisible and
+ * direction-changing characters, other scripts, and marks that in a name
+ * look like others (the minus sign like a hyphen, the translations' low
+ * quotes like commas, their narrow no-break space like a space, #88).
+ */
+
+static bool describe_allowed(uint32_t cp)
+{
+  static const uint16_t marks[] =
+  {
+    0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026,
+    0x20ac, 0x2190, 0x2192
+  };
+
+  size_t i;
+
+  if ((cp >= 0x20 && cp < 0x7f && cp != '\\') ||
+      (cp > 0xa0 && cp <= 0x17f && cp != 0xad) || describe_cyrillic(cp))
+    {
+      return true;
+    }
+
+  for (i = 0; i < sizeof(marks) / sizeof(marks[0]); i++)
+    {
+      if (cp == marks[i])
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/* Whether a name's character is drawn as it is: an allowed one that every
+ * font a name may be drawn in has (the pack's text, bold and large, Small
+ * for a sender or the status bar, big), itself or through its fallback.
+ * One a font lacks would draw as nothing there, and one name could look
+ * like another's.
  */
 
 static bool describe_drawn(uint32_t cp)
 {
-  switch (cp)
-    {
-      case '\\':
-      case 0xa0:
-      case 0xad:
-      case 0x201a:
-      case 0x201e:
-      case 0x202f:
-        return false;
+  return describe_allowed(cp) &&
+         describe_font_draws(&g_ui_text, cp) &&
+         describe_font_draws(&g_ui_text_bold, cp) &&
+         describe_font_draws(&g_ui_large, cp) &&
+         describe_font_draws(&g_ui_large_bold, cp) &&
+         describe_font_draws(&g_ui_small, cp) &&
+         describe_font_draws(&g_ui_big, cp);
+}
 
-      default:
-        return cp >= 0x20 && (cp < 0x7f || cp > 0x9f) &&
-               describe_font_draws(&g_ui_text, cp);
+/* What parts a name's words: a space, a tab, a line's end */
+
+static bool describe_space(uint8_t c)
+{
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* Whether the word starting at p (all up to the next space: "T-Mobile"
+ * is one) mixes Latin and Cyrillic letters, as "lilygo" with a Cyrillic
+ * "o" would to pass for another name.  Such a word's Cyrillic letters are
+ * shown as their bytes.
+ */
+
+static bool describe_mixed(FAR const uint8_t *p)
+{
+  bool latin = false;
+  bool cyrillic = false;
+  uint32_t cp;
+  int len;
+
+  for (; *p != '\0' && !describe_space(*p); p += len)
+    {
+      len = describe_utf8(p);
+      if (len == 0)
+        {
+          len = 1;                /* Not UTF-8: a byte, still the word's */
+          continue;
+        }
+
+      cp = describe_point(p, len);
+      latin = latin || describe_latin(cp);
+      cyrillic = cyrillic || describe_cyrillic(cp);
     }
+
+  return latin && cyrillic;
 }
 
 /****************************************************************************
@@ -400,14 +486,31 @@ bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp)
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size)
 {
   FAR const uint8_t *p = (FAR const uint8_t *)name;
+  bool word = false;
+  bool mixed = false;
+  uint32_t cp;
   size_t o = 0;
   int len;
   int i;
 
   while (*p != '\0')
     {
+      /* A word starts: whether it mixes Latin and Cyrillic */
+
+      if (describe_space(*p))
+        {
+          word = false;
+        }
+      else if (!word)
+        {
+          word = true;
+          mixed = describe_mixed(p);
+        }
+
       len = describe_utf8(p);
-      if (len > 0 && describe_drawn(describe_point(p, len)))
+      cp = len > 0 ? describe_point(p, len) : 0;
+      if (len > 0 && describe_drawn(cp) &&
+          !(word && mixed && describe_cyrillic(cp)))
         {
           if (o + len + 1 > size)
             {

@@ -79,10 +79,11 @@ FAR const char *describe_strength(int32_t dbm);
 uint8_t describe_signal_steps(uint32_t bars);
 uint8_t describe_battery_steps(uint32_t level);
 
-/* A name as shown: its characters the font pack's text draws as they
- * are; any other (not UTF-8, a control, invisible, direction-changing,
- * one the font lacks, the backslash) as its bytes, \xNN each, so that no
- * name can look like another
+/* A name as shown: its allowed characters that every font of the pack in
+ * use draws, as they are; any other (not UTF-8, a control, invisible,
+ * direction-changing, another script, one a font lacks, the backslash),
+ * and the Cyrillic letters of a word that also has Latin ones, as its
+ * bytes, \xNN each, so that no name can look like another
  */
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
