@@ -324,8 +324,8 @@ static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
     {
       theme_inverted(o->rows[i], i == focus);
       label = lv_obj_get_child(o->rows[i], 0);
-      lv_obj_set_style_text_font(label, i == focus ? &g_ui_sans_bold_13 :
-                                                     &g_ui_sans_13, 0);
+      lv_obj_set_style_text_font(label, i == focus ? &g_ui_text_bold :
+                                                     &g_ui_text, 0);
     }
 }
 
@@ -977,6 +977,7 @@ static int ui_start(FAR struct pnut_module_s *module,
       return ret;
     }
 
+  theme_pack_use(theme_pack_load(ui->config.font));
   theme_init();
   ret = status_start(&ui->status, loop, ui->config.now, ui_status_changed,
                      ui);
@@ -1507,9 +1508,10 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
   if (title == NULL)
     {
       head = lv_label_create(o->box);
-      theme_label(head, &g_ui_mono_bold_10);
+      theme_caps(head);
       lv_label_set_text(head, UI_T_OPTIONS_HEAD);
-      lv_obj_set_pos(head, 6, (UI_OPTIONS_HEAD - 14) / 2);
+      lv_obj_set_pos(head, 6, (UI_OPTIONS_HEAD -
+                               lv_font_get_line_height(&g_ui_small)) / 2);
     }
   else
     {
@@ -1526,15 +1528,15 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
       lv_obj_set_style_pad_ver(head, 8, 0);
       lv_obj_set_style_pad_row(head, 3, 0);
       label = lv_label_create(head);
-      theme_label(label, &g_ui_mono_bold_10);
+      theme_caps(label);
       lv_label_set_text(label, heading);
       label = lv_label_create(head);
-      theme_label(label, &g_ui_sans_bold_14);
+      theme_label(label, &g_ui_text_bold);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_label_set_text(label, title);
       label = lv_label_create(head);
-      theme_label(label, &g_ui_sans_12);
+      theme_label(label, &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_label_set_text(label, text);
@@ -1556,7 +1558,7 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
       lv_obj_set_pos(o->rows[i], 0, top + i * UI_OPTIONS_ROW);
       lv_obj_set_size(o->rows[i], UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
       label = lv_label_create(o->rows[i]);
-      theme_label(label, &g_ui_sans_13);
+      theme_label(label, &g_ui_text);
       lv_label_set_text(label, items[i]);
       lv_obj_align(label, LV_ALIGN_LEFT_MID, 6, 0);
 
@@ -1567,7 +1569,7 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
                     o->letters[i] - 'a' + 'A' : o->letters[i];
           caps[1] = '\0';
           label = lv_label_create(o->rows[i]);
-          theme_label(label, &g_ui_mono_bold_12);
+          theme_label(label, &g_ui_small);
           lv_label_set_text(label, caps);
           lv_obj_align(label, LV_ALIGN_RIGHT_MID, -8, 0);
         }

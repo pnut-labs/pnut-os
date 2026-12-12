@@ -198,7 +198,7 @@ static void notif_scr_row(FAR struct screen_s *s,
 
       lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(row, 1),
                                                    1),
-                                 &g_ui_sans_12_marks, 0);
+                                 &g_ui_text_marks, 0);
     }
 }
 
@@ -255,7 +255,7 @@ static void notif_scr_fill(FAR struct screen_s *s)
   if (st->failed[0] != '\0' || st->nread == 0)
     {
       label = lv_label_create(st->list.box);
-      theme_label(label, &g_ui_sans_12);
+      theme_label(label, &g_ui_text);
       lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(label, lv_pct(100));
       lv_obj_set_style_pad_hor(label, 8, 0);

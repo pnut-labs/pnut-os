@@ -177,6 +177,12 @@ struct ui_config_s
 
   FAR const char *locale;
 
+  /* The font pack's choice, a file read once at the start (theme.h); NULL:
+   * Pnut Pixel 13, and Settings › Font cannot change it
+   */
+
+  FAR const char *font;
+
   /* Notifications' service (RFC 0020), or NULL: none shown; arrivals
    * gathered for so long (0: NOTIF_GATHER_MS)
    */
@@ -348,6 +354,7 @@ extern const struct screen_class_s g_scr_wifi;
 extern const struct screen_class_s g_scr_join;
 extern const struct screen_class_s g_scr_cell;
 extern const struct screen_class_s g_scr_language; /* scr_language.c */
+extern const struct screen_class_s g_scr_font;     /* scr_font.c */
 extern const struct screen_class_s g_scr_pin;
 extern const struct screen_class_s g_scr_app;     /* An app's (app.c) */
 extern const struct screen_class_s g_scr_opening; /* scr_opening.c */

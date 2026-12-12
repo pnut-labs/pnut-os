@@ -176,6 +176,17 @@
 #define UI_T_CHANGE           _("Change")
 #define UI_T_ENGLISH          "English"
 #define UI_T_LANG_RESTART     _("Restart in %s")
+#define UI_T_FONT             _("Font")
+#define UI_T_FONT_RESTART     _("Restart with %s")
+#define UI_T_FONT_FAILED      _("Could not restart: the font stays")
+
+/* Settings › Font: what each font pack draws in its own font (theme.c's
+ * packs; Small, the Numerals' and big are the Pnut fonts' names)
+ */
+
+#define UI_T_FONT_ABOUT_PNUT   N_("13 px, Small 10, numerals \xc2\xb7 default")
+#define UI_T_FONT_ABOUT_DINISH N_("13 px, large 16")
+#define UI_T_FONT_ABOUT_TTYP0  N_("13 px, bold 15")
 #define UI_T_LANG_NONE        _("No other language installed")
 #define UI_T_RESTARTING       _("Restarting\xe2\x80\xa6")
 #define UI_T_RESTART_FAILED   _("Could not restart: the language stays")

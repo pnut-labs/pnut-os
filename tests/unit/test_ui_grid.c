@@ -30,6 +30,7 @@
 #include "blocks.h"
 #include "keymap.h"
 #include "text.h"
+#include "theme.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -57,6 +58,7 @@ static bool g_seen[12];
 static int g_from;
 static uint32_t g_size = 4;       /* The Show's rows and columns */
 static bool g_plain;              /* The Show's cells plain, 4 characters */
+static bool g_tiles;              /* The Show's cells Game-2048's tiles */
 static bool g_off;                /* The Show's primary action off */
 static int g_bads;
 static int g_at;                  /* g_updates, g_fulls at a step */
@@ -107,6 +109,14 @@ static FAR struct tpl_grid_s *grid(void)
 static FAR const char *cell_text(int i)
 {
   return lv_label_get_text(lv_obj_get_child(grid()->cells[i], 0));
+}
+
+/* A cell's font as drawn */
+
+static FAR const lv_font_t *cell_font(int i)
+{
+  return lv_obj_get_style_text_font(lv_obj_get_child(grid()->cells[i], 0),
+                                    0);
 }
 
 /* A cell's middle on the screen */
@@ -209,6 +219,36 @@ static void table(FAR pnut_ui_grid_t *g)
   strcpy(g->status, "64 cells \xc2\xb7 plain, bold, inverted");
 }
 
+/* Game-2048's board: its tiles' numbers, 2 to 1024, those of 3 and 4
+ * digits inverted, as it draws them
+ */
+
+static FAR const char * const g_numbers[16] =
+{
+  "2", "8", "32", "4",
+  "", "16", "128", "8",
+  "", "4", "512", "64",
+  "2", "", "1024", "2"
+};
+
+static void tiles(FAR pnut_ui_grid_t *g)
+{
+  int i;
+
+  memset(g, 0, sizeof(*g));
+  g->rows    = 4;
+  g->columns = 4;
+  for (i = 0; i < 16; i++)
+    {
+      cell(g, i, g_numbers[i],
+           g_numbers[i][0] == '\0' ? PNUT_UI_GRID_CELL_STYLE_EMPTY :
+           strlen(g_numbers[i]) > 2 ? PNUT_UI_GRID_CELL_STYLE_INVERTED :
+                                      PNUT_UI_GRID_CELL_STYLE_BOLD);
+    }
+
+  strcpy(g->status, "5 304 \xc2\xb7 best 9 880");
+}
+
 static void show_grid(void)
 {
   static pnut_ui_show_request_t in;
@@ -229,6 +269,10 @@ static void show_grid(void)
   if (g_plain)
     {
       table(&in.content.grid);
+    }
+  else if (g_tiles)
+    {
+      tiles(&in.content.grid);
     }
   else
     {
@@ -328,9 +372,11 @@ static void test_grid_shown(void **state)
  * Name: test_grid_sizes
  *
  * Description:
- *   5 by 5: squares of 40 px, 4 apart.  8 by 8 of plain values, some
- *   bold, some inverted, some empty: squares of 25 px, 2 apart, the values
- *   in smaller fonts, one of 4 characters cut at its sides.
+ *   5 by 5: squares of 40 px, 4 apart, levels in the Numerals S.  8 by 8
+ *   of plain values, some bold, some inverted, some empty: squares of
+ *   25 px, 2 apart, the plain ones in the text, a bold digit still in the
+ *   Numerals S, two in large's bold (the Numerals too wide), one of 4
+ *   characters in Small, cut at its sides.
  ****************************************************************************/
 
 static void five_look(void)
@@ -339,7 +385,10 @@ static void five_look(void)
 
   g_seen[0] = g->rows == 5 && g->side == 40 && g->gap == 4 &&
               strcmp(cell_text(24), "") == 0 &&
-              strcmp(cell_text(18), "7") == 0;
+              strcmp(cell_text(18), "7") == 0 &&
+              strcmp(cell_text(13), "12") == 0 &&
+              cell_font(0) == &g_ui_num_s && cell_font(18) == &g_ui_num_s &&
+              cell_font(13) == &g_ui_num_s;
   save("app-grid-5");
 }
 
@@ -351,7 +400,14 @@ static void eight_look(void)
               g->gap == 2 && strcmp(cell_text(1), "2") == 0 &&
               strcmp(cell_text(62), "63") == 0 &&
               g->styles[11] == PNUT_UI_GRID_CELL_STYLE_INVERTED &&
+              strcmp(cell_text(11), "12") == 0 &&
+              cell_font(11) == &g_ui_large_bold &&
               g->styles[1] == PNUT_UI_GRID_CELL_STYLE_PLAIN &&
+              cell_font(1) == &g_ui_text &&
+              g->styles[5] == PNUT_UI_GRID_CELL_STYLE_BOLD &&
+              cell_font(5) == &g_ui_num_s &&
+              strcmp(cell_text(61), "1234") == 0 &&
+              cell_font(61) == &g_ui_small &&
               shows("64 cells \xc2\xb7 plain, bold, inverted");
   save("app-grid-8");
 }
@@ -381,6 +437,61 @@ static void test_grid_sizes(void **state)
   run(five, 5);
   g_plain = true;
   run(eight, 5);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
+ * Name: test_grid_tiles
+ *
+ * Description:
+ *   Game-2048's board on 4 by 4, as Twofold's, squares of 52 px: the
+ *   numbers in the fonts it draws them in, the Numerals S up to 64, 128
+ *   and 512 in large's bold, 1024 in the text's bold.  Fit alone would
+ *   not choose so: 128 fits the Numerals S (36 px of 46) and 1024 large
+ *   (32 px), so the Numerals take 2 characters at most and large 3.
+ ****************************************************************************/
+
+static void tiles_look(void)
+{
+  FAR struct tpl_grid_s *g = grid();
+  FAR const lv_font_t *want;
+  int i;
+
+  g_seen[0] = g->rows == 4 && g->side == 52 &&
+              lv_text_get_width("128", 3, &g_ui_num_s, 0) == 36 &&
+              lv_text_get_width("1024", 4, &g_ui_num_s, 0) == 48 &&
+              lv_text_get_width("1024", 4, &g_ui_large_bold, 0) == 32 &&
+              lv_text_get_width("1024", 4, &g_ui_text_bold, 0) == 28;
+  g_seen[1] = true;
+  for (i = 0; i < 16; i++)
+    {
+      want = strlen(g_numbers[i]) == 4 ? &g_ui_text_bold :
+             strlen(g_numbers[i]) == 3 ? &g_ui_large_bold : &g_ui_num_s;
+      if (strcmp(cell_text(i), g_numbers[i]) != 0 ||
+          (g_numbers[i][0] != '\0' && cell_font(i) != want))
+        {
+          g_seen[1] = false;
+        }
+    }
+
+  save("app-grid-2048");
+}
+
+static void test_grid_tiles(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_grid },
+    { 350, tiles_look },
+    { 450, NULL },
+  };
+
+  write_manifest(FAKE_NOTES, "calendar", 1, g_templates);
+  g_tiles = true;
+  run(steps, 5);
   assert_true(g_seen[0]);
   assert_true(g_seen[1]);
 }
@@ -892,6 +1003,7 @@ static int setup(void **state)
   memset(g_seen, 0, sizeof(g_seen));
   g_size = 4;
   g_plain = false;
+  g_tiles = false;
   g_off = false;
   g_bads = 0;
   g_from = 0;
@@ -908,6 +1020,7 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_grid_shown, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_sizes, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_grid_tiles, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_moves, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_touch, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_keys, setup, fake_teardown),

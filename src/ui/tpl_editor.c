@@ -51,9 +51,9 @@
  ****************************************************************************/
 
 /* Cat-Editor: the box 6 px under the header and 8 px in from the sides,
- * its 2 px frame, the text 6 px and 8 px inside it in 14 px Plex Sans; the
- * line under it 24 px, 8 px in.  Note-Read: no frame, the text 8 px down
- * and 10 px in, 13 px; its line 26 px under a hairline, 10 px in.
+ * its 2 px frame, the text 6 px and 8 px inside it, in the text; the line
+ * under it 24 px, 8 px in.  Note-Read: no frame, the text 8 px down and
+ * 10 px in, in the text; its line 26 px under a hairline, 10 px in.
  */
 
 #define EDITOR_TOP       6
@@ -282,7 +282,7 @@ static FAR lv_obj_t *editor_line(FAR struct screen_s *s, int32_t x,
   lv_obj_set_size(box, 240 - 2 * x, h);
 
   label = lv_label_create(box);
-  theme_label(label, &g_ui_mono_bold_10);
+  theme_label(label, &g_ui_small);
   lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
   lv_obj_set_width(label, lv_pct(100));
   lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
@@ -544,7 +544,7 @@ static void editor_make(FAR struct screen_s *s,
   FAR lv_obj_t *ta;
   int32_t h = EDITOR_CONTENT - EDITOR_TOP - EDITOR_LINE_H;
   int32_t w = 240 - 2 * EDITOR_SIDE;
-  int32_t lh = lv_font_get_line_height(&g_ui_sans_14);
+  int32_t lh = lv_font_get_line_height(&g_ui_text);
   int32_t inner = h - 2 * EDITOR_FRAME - 2 * EDITOR_PAD_V;
 
   frame = lv_obj_create(s->root);
@@ -564,7 +564,7 @@ static void editor_make(FAR struct screen_s *s,
   lv_obj_set_style_border_width(ta, 0, 0);
   lv_obj_set_style_pad_all(ta, 0, 0);
   lv_obj_set_style_pad_hor(ta, 1, 0);
-  lv_obj_set_style_text_font(ta, &g_ui_sans_14, 0);
+  lv_obj_set_style_text_font(ta, &g_ui_text, 0);
   lv_obj_set_style_text_color(ta, lv_color_black(), 0);
   lv_obj_set_scrollbar_mode(ta, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_scroll_dir(ta, LV_DIR_VER);
@@ -583,7 +583,7 @@ static void editor_make(FAR struct screen_s *s,
   lv_obj_set_style_pad_left(ta, -1, LV_PART_CURSOR);
   lv_obj_set_style_anim_duration(ta, 0, LV_PART_CURSOR);
 
-  lv_obj_set_style_text_font(ta, &g_ui_sans_14,
+  lv_obj_set_style_text_font(ta, &g_ui_text,
                              LV_PART_TEXTAREA_PLACEHOLDER);
   lv_obj_set_style_text_color(ta, lv_color_black(),
                               LV_PART_TEXTAREA_PLACEHOLDER);
@@ -607,7 +607,7 @@ static void editor_make(FAR struct screen_s *s,
 static void reader_make(FAR struct screen_s *s)
 {
   FAR struct tpl_editor_s *t = editor_of(s);
-  int32_t lh = lv_font_get_line_height(&g_ui_sans_13);
+  int32_t lh = lv_font_get_line_height(&g_ui_text);
   int32_t line = t->app_line[0] != '\0' ? READER_LINE_H : 0;
   int32_t y = BLOCK_HEADER_H + EDITOR_CONTENT - READER_LINE_H;
 
@@ -621,7 +621,7 @@ static void reader_make(FAR struct screen_s *s)
   lv_obj_set_scrollbar_mode(t->area, LV_SCROLLBAR_MODE_OFF);
 
   t->text = lv_label_create(t->area);
-  theme_label(t->text, &g_ui_sans_13);
+  theme_label(t->text, &g_ui_text);
   lv_label_set_long_mode(t->text, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(t->text, lv_pct(100));
   lv_label_set_text(t->text, "");

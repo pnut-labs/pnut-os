@@ -95,7 +95,7 @@ void tpl_busy_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
   lv_obj_set_style_pad_row(parent, TPL_BUSY_GAP, 0);
 
   t->heading = lv_label_create(parent);
-  theme_label(t->heading, &g_ui_sans_bold_16);
+  theme_label(t->heading, &g_ui_text_bold);
   lv_label_set_long_mode(t->heading, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(t->heading, lv_pct(100));
 
@@ -117,7 +117,7 @@ void tpl_busy_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
     }
 
   t->text = lv_label_create(parent);
-  theme_label(t->text, &g_ui_sans_12);
+  theme_label(t->text, &g_ui_text);
   lv_label_set_long_mode(t->text, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(t->text, lv_pct(100));
 

@@ -86,7 +86,7 @@ static int choice_build(FAR struct screen_s *s,
       /* Under the items, at the foot of the screen (Cat-Choice) */
 
       note = lv_label_create(s->root);
-      theme_label(note, &g_ui_sans_12);
+      theme_label(note, &g_ui_text);
       lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(note, 240 - 20);
       lv_label_set_text(note, app_text(in->content.choice.note,

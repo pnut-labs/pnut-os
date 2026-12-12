@@ -10,7 +10,9 @@
 # pnut-os's /usr (RFC 0010): the firmware's read-only files, a ROMFS image
 # the system program mounts at start.  So far share/sounds, the built-in
 # sounds (RFC 0032), synthesized by gen-sounds for a target whose
-# description has a speaker; share/ alone for the others.
+# description has a speaker, and share/licenses/fonts, the licences of
+# the system UI's fonts (src/ui/theme/fonts, each a .txt) for a target
+# with the system UI; share/ alone for the others.
 #
 #   tools/stage-usr.sh <root> <out> <target> <python>
 #
@@ -32,6 +34,7 @@ if [ $# -ne 4 ]; then
 fi
 
 board="$root/configs/$target/board.toml"
+fragment="$root/configs/$target/fragment.config"
 tree="$out/tree"
 
 rm -rf "$tree"
@@ -39,6 +42,11 @@ mkdir -p "$tree/share"
 
 if [ -f "$board" ] && grep -q '^kind = "speaker"' "$board"; then
   "$python" "$root/tools/gen-sounds" "$tree/share/sounds"
+fi
+
+if [ -f "$fragment" ] && grep -q '^CONFIG_PNUT_UI=y' "$fragment"; then
+  mkdir -p "$tree/share/licenses/fonts"
+  cp "$root"/src/ui/theme/fonts/*.txt "$tree/share/licenses/fonts/"
 fi
 
 genromfs -f "$out/usr.img" -d "$tree" -V "pnut-usr"

@@ -214,13 +214,28 @@ void block_row_set(FAR lv_obj_t *row, FAR const char *title,
 void block_row_set_value(FAR lv_obj_t *row, FAR const char *value);
 void block_row_chevron(FAR lv_obj_t *row);  /* The value: an arrow */
 
+/* The title's and the detail's fonts, in place of the text (Settings ›
+ * Font: the title bold for the pack in use, the detail in Small);
+ * focused, the row is inverted only, its texts keeping these
+ */
+
+void block_row_fonts(FAR lv_obj_t *row, FAR const lv_font_t *title,
+                     FAR const lv_font_t *detail);
+
+/* A line under the detail in its own font, the row made as high as its
+ * lines need (Settings › Font's sample, Proto-Settings-Font)
+ */
+
+void block_row_sample(FAR lv_obj_t *row, FAR const lv_font_t *font,
+                      FAR const char *text);
+
 FAR lv_obj_t *block_row_title(FAR lv_obj_t *row);
 FAR const char *block_row_value(FAR lv_obj_t *row);
 
 /* A row of an app's list (Cat-Rows), 40 px: its lead, an icon's glyph
- * (18 px) or up to two initials (11 px mono, no frame); the title, bold
- * while unread or focused; the detail under it; the value at the right in
- * the meta's 10 px mono (a time, a count); a trailer.  A part without text
+ * (18 px) or up to two initials (Small, no frame); the title, bold while
+ * unread or focused; the detail under it; the value at the right in the
+ * meta's Small (a time, a count); a trailer.  A part without text
  * takes no room.  Child 0 is the lead, 2 the value, 3 the trailer.
  */
 

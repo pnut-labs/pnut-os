@@ -57,13 +57,16 @@ struct failed_s
  * Private Functions
  ****************************************************************************/
 
-/* The Busy's parts in the content's box: a heading and a line of the
- * UI's own, the heading whole (a name and its sentence may pass an app's
- * Busy heading's limit)
+/* The Busy's parts in the content's box: a heading, the UI's sentence
+ * about an app's name as shown (app_name()), and a line of the UI's own.
+ * The heading is made whole in the long text, where a name as shown and
+ * its sentence fit (they may pass an app's Busy heading's limit), and is
+ * not shown as an app's text again, which would escape the name's \xNN.
  */
 
 static void opening_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
-                          FAR const char *heading, FAR const char *text)
+                          FAR const char *sentence, FAR const char *name,
+                          FAR const char *text)
 {
   pnut_ui_busy_t busy;
   FAR lv_obj_t *box;
@@ -79,28 +82,26 @@ static void opening_parts(FAR struct screen_s *s, FAR struct tpl_busy_s *t,
   lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
                         LV_FLEX_ALIGN_START);
   tpl_busy_parts(s, t, box, &busy);
-  block_set_text(t->heading, app_text(heading, s->ui->text_long,
-                                      UI_TEXT_LONG));
+  snprintf(s->ui->text_long, UI_TEXT_LONG, sentence, name);
+  block_set_text(t->heading, s->ui->text_long);
 }
 
 static void opening_build(FAR struct screen_s *s)
 {
   FAR struct opening_s *o = s->state;
   FAR struct host_app_s *app = (FAR struct host_app_s *)s->arg;
-  FAR char *heading = s->ui->texts[0];
-  FAR const char *name;
+  FAR char *name = s->ui->texts[0];
 
   /* A developer's program without a manifest has its id for a name */
 
-  name = app->manifest.name[0] != '\0' ? app->manifest.name : app->id;
+  app_name(app->manifest.name[0] != '\0' ? app->manifest.name : app->id,
+           name, UI_TEXT_MAX);
   o->app = app;
   ui_header(s, app_icon(app->manifest.icon), name);
-
-  snprintf(heading, UI_TEXT_MAX,
-           app->wait == HOST_WAIT_HUNG ? UI_T_HUNG :
-           app->wait == HOST_WAIT_WAITING ? UI_T_WAITING : UI_T_OPENING,
-           name);
-  opening_parts(s, &o->busy, heading,
+  opening_parts(s, &o->busy,
+                app->wait == HOST_WAIT_HUNG ? UI_T_HUNG :
+                app->wait == HOST_WAIT_WAITING ? UI_T_WAITING :
+                                                 UI_T_OPENING, name,
                 app->wait == HOST_WAIT_HUNG ? UI_T_HUNG_TEXT : "");
   if (app->wait == HOST_WAIT_HUNG)
     {
@@ -149,11 +150,9 @@ static bool opening_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 static void stopped_build(FAR struct screen_s *s)
 {
   FAR const struct ui_app_s *a = s->arg;
-  FAR char *heading = s->ui->texts[0];
 
   ui_header(s, a->icon, _(a->name));
-  snprintf(heading, UI_TEXT_MAX, UI_T_STOPPED, _(a->name));
-  opening_parts(s, s->state, heading, UI_T_TRY_AGAIN_Q);
+  opening_parts(s, s->state, UI_T_STOPPED, _(a->name), UI_T_TRY_AGAIN_Q);
   block_softkeys(s->root, UI_T_TRY_AGAIN, "", UI_T_CANCEL);
 }
 
@@ -193,11 +192,13 @@ static void failed_tapped(FAR lv_event_t *e)
 static void failed_build(FAR struct screen_s *s)
 {
   FAR const struct failed_s *f = s->arg;
-  FAR char *heading = s->ui->texts[0];
+  FAR char *name = s->ui->texts[0];
 
-  ui_header(s, f->icon, _(f->name));
-  snprintf(heading, UI_TEXT_MAX, UI_T_OPEN_FAILED, _(f->name));
-  opening_parts(s, s->state, heading, "");
+  /* Menu's tile's name, or a manifest's: shown as an app's name is */
+
+  app_name(_(f->name), name, UI_TEXT_MAX);
+  ui_header(s, f->icon, name);
+  opening_parts(s, s->state, UI_T_OPEN_FAILED, name, "");
   block_softkeys(s->root, "", "", UI_T_CLOSE);
   lv_obj_add_flag(s->root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(s->root, failed_tapped, LV_EVENT_CLICKED, s);

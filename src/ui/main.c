@@ -42,6 +42,10 @@
  */
 
 #define UI_APPS      "/etc/apps"
+
+/* The font pack chosen in Settings › Font (RFC 0010: the program's own) */
+
+#define UI_FONT      "/var/lib/ui/font"
 #define UI_SERVICES  "services"
 
 /* Time's alarms (the system program's), whose topic rings the ringing
@@ -142,6 +146,7 @@ int main(int argc, FAR char *argv[])
   uconfig.open_screen = fb_open;
   uconfig.open_input  = input_dev_open;
   uconfig.apps        = UI_APPS;
+  uconfig.font        = UI_FONT;
   uconfig.notifications = "notifications";
   uconfig.alarms      = UI_ALARMS;
   uconfig.services    = UI_SERVICES;
