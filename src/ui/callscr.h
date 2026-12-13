@@ -19,7 +19,9 @@
 #include <pnut/compiler.h>
 #include <pnut/timer.h>
 
+#include "pnut/audio.pnut.h"
 #include "pnut/contacts.pnut.h"
+#include "pnut/haptics.pnut.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/telephony.topics.h"
 
@@ -35,6 +37,13 @@
 
 #define CALLSCR_TIMEOUT_MS  5000
 #define CALLSCR_NAME_MS     300
+
+/* The ring played again so often (never looped: a ring cannot outlive the
+ * system UI); Call ended shown so long
+ */
+
+#define CALLSCR_RING_MS     2500
+#define CALLSCR_ENDED_MS    5000
 
 /* The keypad's tones kept for the call, the last so many (shown, never
  * written anywhere nor logged: often a bank's or a voicemail's PIN)
@@ -56,11 +65,13 @@ struct screen_class_s;
  * until it ends.  The other end's number is CallInfo's, asked at each
  * new call and again when the topic says it is known; the name is
  * Contacts' Match on it.  Answer, HangUp, Mute, Hold and the keypad's
- * tones (SendTones) go to Telephony;
+ * tones (SendTones) go to Telephony; the ring to Audio and Haptics;
  * the call volume is Audio's setting volume.call, read and written
  * through Settings.  The topic
  * keeps 4 events and a new reader gets the last one, however old: a call
- * under way is shown, one that ended before is not.
+ * under way is shown, one that ended before is not.  Once a call shown
+ * ends, Call ended shows for CALLSCR_ENDED_MS (none for one missed or
+ * declined).
  */
 
 struct callscr_s
@@ -74,6 +85,10 @@ struct callscr_s
   struct pnut_contacts_client_s contacts;
   bool contacts_open;
   bool contacts_up;
+  struct pnut_audio_client_s audio;
+  bool audio_open;
+  struct pnut_haptics_client_s haptics;
+  bool haptics_open;
 
   /* The topic's last event; the last call seen under way (0: none), whose
    * end may be shown
@@ -81,6 +96,25 @@ struct callscr_s
 
   pnut_telephony_call_t call;
   uint32_t live;
+
+  /* The call whose Call ended is shown, and the one whose screen is over
+   * (Call ended closed); its closing, after CALLSCR_ENDED_MS
+   */
+
+  uint32_t ended;
+  uint32_t over;
+  FAR struct pnut_timer_s *close;
+
+  /* The ring: on while a call rings here, Do not disturb off; played
+   * again every CALLSCR_RING_MS; the last sound's handle (0: none), a
+   * Play out, the vibration on (or owed until Haptics is reached)
+   */
+
+  bool ringing;
+  FAR struct pnut_timer_s *ring;
+  uint32_t sound;
+  bool playing;
+  bool buzz_owed;
 
   /* The other end, of the call live: its number as CallInfo gave it (never
    * logged above debug), its name as Match gave it (empty: none); a

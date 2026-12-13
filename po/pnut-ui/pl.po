@@ -992,6 +992,26 @@ msgid "letter keys send digits"
 msgstr "litery wysyłają cyfry"
 
 #: src/ui/text.h
+msgid "Call ended · cellular"
+msgstr "Zakończone · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Busy · cellular"
+msgstr "Zajęte · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "No answer · cellular"
+msgstr "Nie odebrano · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Call failed · cellular"
+msgstr "Nieudane · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "%s – %s"
+msgstr "%s – %s"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "CAŁY DZIEŃ"
 

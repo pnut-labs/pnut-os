@@ -990,6 +990,26 @@ msgid "letter keys send digits"
 msgstr "une lettre, un chiffre"
 
 #: src/ui/text.h
+msgid "Call ended · cellular"
+msgstr "Appel terminé · réseau mobile"
+
+#: src/ui/text.h
+msgid "Busy · cellular"
+msgstr "Occupé · réseau mobile"
+
+#: src/ui/text.h
+msgid "No answer · cellular"
+msgstr "Sans réponse · réseau mobile"
+
+#: src/ui/text.h
+msgid "Call failed · cellular"
+msgstr "Échec · réseau mobile"
+
+#: src/ui/text.h
+msgid "%s – %s"
+msgstr "%s – %s"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "JOUR ENTIER"
 

@@ -13,11 +13,15 @@
  * Q ends one under way, each asked of the fake; the tiles Mute and Hold
  * flipped through the fake and shown as its topic says, the call volume
  * stepped through a real Settings, Audio's settings registered as Audio
- * would; the screen changed in place as the call moves on and gone once it
- * ends; a call that ends while its name is awaited never shown, nor one
- * that ended before the UI started.  Nothing dials: the Telephony is the
- * test's own fake, and the numbers and names are made up.  The pictures go
- * to SCREENS_DIR.
+ * would; the keypad's tones sent through the fake, one a key; the screen
+ * changed in place as the call moves on, Call ended once it ends, closed
+ * by a key (none in its first 500 ms) or after 5 s; the ring played
+ * through a fake Audio and a fake Haptics, again every 2.5 s, none under a
+ * fake Notifications' Do not disturb; an alarm of a fake Time snoozed by a
+ * call, and one that rings during a call beneath it; a call that ends
+ * while its name is awaited never shown, nor one that ended before the UI
+ * started.  Nothing dials: the Telephony is the test's own fake, and the
+ * numbers and names are made up.  The pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -32,8 +36,14 @@
 
 #include "fake_app.h"
 
+#include "pnut/alarms.pnut.h"
+#include "pnut/alarms.topics.h"
+#include "pnut/audio.pnut.h"
 #include "pnut/audio.settings.h"
 #include "pnut/contacts.pnut.h"
+#include "pnut/haptics.pnut.h"
+#include "pnut/notifications.pnut.h"
+#include "pnut/notifications.topics.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/telephony.topics.h"
 
@@ -123,6 +133,40 @@ static const struct settings_limits_s g_limits =
 static struct settings_s g_settings;
 static struct pnut_module_s g_owner;
 static struct pnut_audio_settings_s g_audio;
+
+/* The fake Audio and Haptics: the sounds played, the last's handle and
+ * what it was; the sounds stopped, the last's handle; the effects, the
+ * last; the stops, the last's use
+ */
+
+static struct pnut_audio_server_s g_au_server;
+static int g_plays;
+static uint32_t g_handle;
+static char g_play_name[17];
+static int g_play_use;
+static bool g_play_loop;
+static int g_au_stops;
+static uint32_t g_au_stopped;
+static struct pnut_haptics_server_s g_hp_server;
+static int g_effects;
+static int g_hp_effect;
+static int g_hp_use;
+static int g_hp_stops;
+static int g_hp_stop_use;
+
+/* The fake Notifications' topic: Do not disturb */
+
+static struct pnut_notifications_server_s g_nf_server;
+static FAR struct pnut_publisher_s *g_nf_info;
+static uint32_t g_nf_version;
+
+/* The fake Time: one alarm, ringing or not; its Snoozes */
+
+static struct pnut_alarms_server_s g_tm_server;
+static FAR struct pnut_publisher_s *g_tm_topic;
+static pnut_alarm_t g_alarm;
+static uint32_t g_tm_seq;
+static int g_snoozes;
 
 /* What a step saw, for the test to check after the run */
 
@@ -367,6 +411,237 @@ static void calls_after(void)
   pnut_topic_unadvertise(g_call_topic);
 }
 
+/* Audio's Play and Stop, Haptics' Effect and Stop */
+
+static void au_play(FAR struct pnut_audio_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_audio_play_request_t *in, FAR void *arg)
+{
+  pnut_audio_play_reply_t out;
+
+  g_plays++;
+  strcpy(g_play_name, in->name);
+  g_play_use  = in->use;
+  g_play_loop = in->loop;
+  memset(&out, 0, sizeof(out));
+  out.handle = ++g_handle;
+  pnut_audio_play_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void au_stop(FAR struct pnut_audio_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_audio_stop_request_t *in, FAR void *arg)
+{
+  pnut_audio_reply_t out;
+
+  g_au_stops++;
+  g_au_stopped = in->handle;
+  memset(&out, 0, sizeof(out));
+  pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_audio_handlers_s g_au_handlers =
+{
+  .play = au_play,
+  .stop = au_stop,
+};
+
+static void hp_effect(FAR struct pnut_haptics_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_haptics_effect_request_t *in,
+                      FAR void *arg)
+{
+  pnut_haptics_reply_t out;
+
+  g_effects++;
+  g_hp_effect = in->effect;
+  g_hp_use    = in->use;
+  memset(&out, 0, sizeof(out));
+  pnut_haptics_effect_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void hp_stop(FAR struct pnut_haptics_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_haptics_stop_request_t *in,
+                    FAR void *arg)
+{
+  pnut_haptics_reply_t out;
+
+  g_hp_stops++;
+  g_hp_stop_use = in->use;
+  memset(&out, 0, sizeof(out));
+  pnut_haptics_stop_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_haptics_handlers_s g_hp_handlers =
+{
+  .effect = hp_effect,
+  .stop   = hp_stop,
+};
+
+/* Notifications: its topic, with Do not disturb or not; nothing posted */
+
+static void nf_publish(bool dnd)
+{
+  pnut_notifications_info_t info;
+
+  memset(&info, 0, sizeof(info));
+  info.version = ++g_nf_version;
+  info.dnd     = dnd;
+  assert_int_equal(pnut_notifications_info_publish(g_nf_info, &info), 0);
+}
+
+static void nf_list(FAR struct pnut_notifications_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_notifications_page_request_t *in,
+                    FAR void *arg)
+{
+  pnut_notifications_page_t out;
+
+  memset(&out, 0, sizeof(out));
+  pnut_notifications_list_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void nf_questions(FAR struct pnut_notifications_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_notifications_questions_request_t
+                         *in, FAR void *arg)
+{
+  pnut_notifications_questions_t out;
+
+  memset(&out, 0, sizeof(out));
+  pnut_notifications_questions_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void nf_typing(FAR struct pnut_notifications_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_notifications_typing_request_t *in,
+                      FAR void *arg)
+{
+  pnut_notifications_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  pnut_notifications_typing_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_notifications_handlers_s g_nf_handlers =
+{
+  .list      = nf_list,
+  .questions = nf_questions,
+  .typing    = nf_typing,
+};
+
+/* Time: the alarm's events, its List and Snooze as Time answers them */
+
+static void tm_tell(int what)
+{
+  pnut_alarm_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.what = what;
+  strcpy(ev.app, g_alarm.app);
+  ev.id    = g_alarm.id;
+  ev.kind  = g_alarm.kind;
+  strcpy(ev.label, g_alarm.label);
+  ev.due   = g_alarm.due;
+  ev.seq   = ++g_tm_seq;
+  assert_int_equal(pnut_alarm_event_publish(g_tm_topic, &ev), 0);
+}
+
+static void alarm_rings(void)
+{
+  memset(&g_alarm, 0, sizeof(g_alarm));
+  strcpy(g_alarm.app, "org.pnut.clock");
+  g_alarm.id      = 1;
+  strcpy(g_alarm.label, "Work");
+  g_alarm.on      = true;
+  g_alarm.kind    = PNUT_ALARM_KIND_RING;
+  g_alarm.snooze  = 10;
+  g_alarm.ringing = true;
+  g_alarm.rang    = g_now;
+  g_alarm.due     = g_now;
+  tm_tell(PNUT_ALARM_EVENT_WHAT_DUE);
+}
+
+static void tm_list(FAR struct pnut_alarms_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_alarms_list_request_t *in,
+                    FAR void *arg)
+{
+  pnut_alarms_page_t out;
+
+  memset(&out, 0, sizeof(out));
+  if (g_alarm.id != 0)
+    {
+      out.alarms[out.alarms_count++] = g_alarm;
+    }
+
+  pnut_alarms_list_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void tm_snooze(FAR struct pnut_alarms_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_alarms_snooze_request_t *in,
+                      FAR void *arg)
+{
+  pnut_alarms_reply_t out;
+
+  g_snoozes++;
+  g_alarm.ringing = false;
+  g_alarm.snoozed++;
+  memset(&out, 0, sizeof(out));
+  pnut_alarms_snooze_reply(server, req, PNUT_STATUS_OK, &out);
+  tm_tell(PNUT_ALARM_EVENT_WHAT_SNOOZED);
+}
+
+static const struct pnut_alarms_handlers_s g_tm_handlers =
+{
+  .list   = tm_list,
+  .snooze = tm_snooze,
+};
+
+/* The ring's fakes, beside the calls': Audio, Haptics, Notifications */
+
+static void ring_before(FAR struct pnut_loop_s *loop)
+{
+  calls_before(loop);
+  assert_int_equal(pnut_audio_serve(loop, "audio", 4, &g_au_handlers, NULL,
+                                    &g_au_server), 0);
+  assert_int_equal(pnut_haptics_serve(loop, "haptics", 4, &g_hp_handlers,
+                                      NULL, &g_hp_server), 0);
+  assert_int_equal(pnut_notifications_info_advertise(loop, &g_nf_info), 0);
+  nf_publish(false);
+  assert_int_equal(pnut_notifications_serve(loop, "notifications", 4,
+                                            &g_nf_handlers, NULL,
+                                            &g_nf_server), 0);
+}
+
+static void ring_after(void)
+{
+  pnut_notifications_close(&g_nf_server);
+  pnut_topic_unadvertise(g_nf_info);
+  pnut_haptics_close(&g_hp_server);
+  pnut_audio_close(&g_au_server);
+  calls_after();
+}
+
+/* Time, beside the calls' */
+
+static void time_before(FAR struct pnut_loop_s *loop)
+{
+  calls_before(loop);
+  assert_int_equal(pnut_alarm_event_advertise(loop, &g_tm_topic), 0);
+  assert_int_equal(pnut_alarms_serve(loop, "alarms", 4, &g_tm_handlers,
+                                     NULL, &g_tm_server), 0);
+}
+
+static void time_after(void)
+{
+  pnut_alarms_close(&g_tm_server);
+  pnut_topic_unadvertise(g_tm_topic);
+  calls_after();
+}
+
 /* Settings, and Audio's settings registered, beside the fakes */
 
 static void owner_changed(FAR struct pnut_settings_cache_s *cache,
@@ -493,7 +768,7 @@ static void rings(void)
  *   under it, Answer and Decline (the left softkey blank).  The number
  *   was CallInfo's, the name Match's on it.  E does not answer; Enter
  *   does, once, and the same screen becomes PH6: "Call", "IN A CALL ·
- *   CELLULAR", "Started 14:04 · 2 min"; Q ends it, and Home is back.
+ *   CELLULAR", "Started 14:04 · 2 min"; Q ends it: Call ended.
  ****************************************************************************/
 
 static void incoming_look(void)
@@ -539,7 +814,8 @@ static void incoming_active_look(void)
 static void incoming_gone(void)
 {
   g_seen[5] = g_hangups == 1 && g_asked_id == 1 &&
-              strcmp(top(), "home") == 0;
+              strcmp(top(), "call") == 0 &&
+              shows("CALL ENDED \xc2\xb7 CELLULAR");
 }
 
 static void test_call_incoming(void **state)
@@ -663,7 +939,7 @@ static void test_call_decline(void **state)
  *   A call dialled here (PH17): "Call", "CALLING · CELLULAR", the name,
  *   the number, "Calling…", End; the other end rings (PH18): "RINGING ·
  *   CELLULAR", "Ringing…"; answered (PH6): the minutes.  One screen all
- *   along, changed in place; the other end hangs up and it goes.
+ *   along, changed in place; the other end hangs up: Call ended.
  ****************************************************************************/
 
 static void outgoing_dial(void)
@@ -702,7 +978,8 @@ static void outgoing_active(void)
 
 static void outgoing_gone(void)
 {
-  g_seen[3] = strcmp(top(), "home") == 0 && g_hangups == 0;
+  g_seen[3] = strcmp(top(), "call") == 0 &&
+              shows("CALL ENDED \xc2\xb7 CELLULAR") && g_hangups == 0;
 }
 
 static void test_call_outgoing(void **state)
@@ -1154,6 +1431,331 @@ static void test_call_tiles(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_ended
+ *
+ * Description:
+ *   A call answered 4 min 30 s ago ends at the other end: Call ended
+ *   (PH19), "CALL ENDED · CELLULAR", the name, the number, "14:02 – 14:07
+ *   · 4 min", Close; no tiles, no End.  A key at once (the glass not yet
+ *   showing it) does nothing; then any key closes it.  A call dialled
+ *   that finds the other end busy: "BUSY · CELLULAR", when it was
+ *   dialled; gone by itself after 5 s.  No answer, failed while its name
+ *   was awaited, and lost unanswered say so; lost once answered, "Call
+ *   ended".
+ ****************************************************************************/
+
+static void ended_call(void)
+{
+  call_new(1, true, true);
+  call_answered(270000);
+}
+
+static void ended_remote(void)
+{
+  ready();                                /* Its first arming over */
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void ended_at_once(void)
+{
+  key('x', false);                        /* New again: nothing */
+}
+
+static void ended_look(void)
+{
+  g_seen[0] = strcmp(top(), "call") == 0 &&
+              shows("CALL ENDED \xc2\xb7 CELLULAR") && shows(NAME) &&
+              shows(NUMBER_SHOWN) &&
+              shows("14:02 \xe2\x80\x93 14:07 \xc2\xb7 4 min") &&
+              shows(UI_T_CLOSE) && !shows(UI_T_END) && !shows(UI_T_MUTE);
+  save("call-ended");
+  ready();
+  key('x', false);
+}
+
+static void ended_closed(void)
+{
+  g_seen[1] = strcmp(top(), "home") == 0 && g_hangups == 0;
+  call_new(2, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+}
+
+static void ended_busy(void)
+{
+  call_end(PNUT_TELEPHONY_CALL_REASON_BUSY);
+}
+
+static void ended_busy_look(void)
+{
+  g_seen[2] = strcmp(top(), "call") == 0 &&
+              shows("BUSY \xc2\xb7 CELLULAR") && shows("14:07") &&
+              shows(UI_T_CLOSE);
+  save("call-ended-busy");
+}
+
+static void ended_busy_gone(void)
+{
+  g_seen[3] = strcmp(top(), "home") == 0;
+  call_new(3, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+}
+
+static void ended_no_answer(void)
+{
+  call_end(PNUT_TELEPHONY_CALL_REASON_NO_ANSWER);
+}
+
+static void ended_no_answer_look(void)
+{
+  g_seen[4] = shows("NO ANSWER \xc2\xb7 CELLULAR");
+  g_match_hold = true;
+  call_new(4, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+  call_end(PNUT_TELEPHONY_CALL_REASON_FAILED);
+}
+
+static void ended_failed(void)
+{
+  g_seen[5] = strcmp(top(), "call") == 0 &&
+              shows("CALL FAILED \xc2\xb7 CELLULAR");
+  call_new(5, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+  call_end(PNUT_TELEPHONY_CALL_REASON_LOST);
+}
+
+static void ended_lost(void)
+{
+  g_seen[6] = shows("CALL FAILED \xc2\xb7 CELLULAR");
+  call_new(6, false, true);
+  call_answered(1000);
+  call_end(PNUT_TELEPHONY_CALL_REASON_LOST);
+}
+
+static void ended_lost_answered(void)
+{
+  g_seen[7] = shows("CALL ENDED \xc2\xb7 CELLULAR");
+}
+
+static void test_call_ended(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, ended_call },
+    { 700, ended_remote },
+    { 750, ended_at_once },
+    { 800, ended_look },
+    { 900, ended_closed },
+    { 1500, ended_busy },
+    { 1700, ended_busy_look },
+    { 7000, ended_busy_gone },
+    { 7600, ended_no_answer },
+    { 7800, ended_no_answer_look },
+    { 8000, ended_failed },
+    { 8200, ended_lost },
+    { 8400, ended_lost_answered },
+    { 8500, NULL },
+  };
+
+  int i;
+
+  run(steps, 14);
+  for (i = 0; i < 8; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_call_ring
+ *
+ * Description:
+ *   A call ringing here rings: Audio's "ring" of the use RING, not looped,
+ *   at once and again 2.5 s later; Haptics' ring effect once.  Answered,
+ *   the last sound stopped by its handle, the vibration by its use.  A
+ *   call declined and one missed stop it too.  Under Do not disturb, a
+ *   call rings silently: no sound, no vibration.
+ ****************************************************************************/
+
+static void ring_rings(void)
+{
+  g_hp_stops = 0;                         /* The UI's at its start */
+  rings();
+}
+
+static void ring_first(void)
+{
+  g_seen[0] = g_plays == 1 && strcmp(g_play_name, "ring") == 0 &&
+              g_play_use == PNUT_AUDIO_USE_AUDIO_USE_RING && !g_play_loop &&
+              g_effects == 1 &&
+              g_hp_effect == PNUT_HAPTICS_EFFECT_NAME_HAPTICS_EFFECT_RING &&
+              g_hp_use == PNUT_HAPTICS_USE_HAPTICS_USE_RING &&
+              g_au_stops == 0 && g_hp_stops == 0;
+}
+
+static void ring_again(void)
+{
+  g_seen[1] = g_plays == 2 && g_effects == 1;
+  ready();
+  enter();
+}
+
+static void ring_answered(void)
+{
+  g_seen[2] = g_answers == 1 && g_au_stops == 1 && g_au_stopped == 2 &&
+              g_hp_stops == 1 &&
+              g_hp_stop_use == PNUT_HAPTICS_USE_HAPTICS_USE_RING;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+  call_new(2, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void ring_decline(void)
+{
+  g_seen[3] = g_plays == 3 && g_effects == 2;
+  ready();
+  key('q', false);
+}
+
+static void ring_declined(void)
+{
+  g_seen[4] = g_au_stops == 2 && g_au_stopped == 3 && g_hp_stops == 2;
+  call_new(3, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void ring_miss(void)
+{
+  call_end(PNUT_TELEPHONY_CALL_REASON_MISSED);
+}
+
+static void ring_missed(void)
+{
+  g_seen[5] = g_plays == 4 && g_au_stops == 3 && g_au_stopped == 4 &&
+              g_hp_stops == 3 && strcmp(top(), "home") == 0;
+  nf_publish(true);
+}
+
+static void ring_dnd(void)
+{
+  call_new(4, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void ring_silent(void)
+{
+  g_seen[6] = strcmp(top(), "call") == 0 && g_plays == 4 &&
+              g_effects == 3;
+}
+
+static void test_call_ring(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, ring_rings },
+    { 500, ring_first },
+    { 3000, ring_again },
+    { 3200, ring_answered },
+    { 3800, ring_decline },
+    { 4000, ring_declined },
+    { 4400, ring_miss },
+    { 4600, ring_missed },
+    { 4800, ring_dnd },
+    { 5600, ring_silent },
+    { 5700, NULL },
+  };
+
+  int i;
+
+  g_before = ring_before;
+  g_after  = ring_after;
+  g_notifications = "notifications";
+  run(steps, 11);
+  for (i = 0; i < 7; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_call_snooze
+ *
+ * Description:
+ *   An alarm rings; a call comes: the alarm snoozed (once, as a key on its
+ *   screen would), the call's screen on top.  An alarm that rings during
+ *   a call goes beneath the call's screen, which stays on top; once the
+ *   call ended and Call ended closed, the alarm's screen is there.
+ ****************************************************************************/
+
+static void snooze_alarm(void)
+{
+  alarm_rings();
+}
+
+static void snooze_call(void)
+{
+  g_seen[0] = strcmp(top(), "ring") == 0;
+  rings();
+}
+
+static void snooze_look(void)
+{
+  g_seen[1] = g_snoozes == 1 && strcmp(top(), "call") == 0 &&
+              g_ui.ring.count == 0;
+  ready();
+  enter();
+}
+
+static void snooze_again(void)
+{
+  alarm_rings();
+}
+
+static void snooze_beneath(void)
+{
+  g_seen[2] = strcmp(top(), "call") == 0 && g_ui.depth >= 3 &&
+              strcmp(g_ui.stack[g_ui.depth - 2]->cls->name, "ring") == 0 &&
+              g_snoozes == 1;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void snooze_close(void)
+{
+  ready();
+  key('x', false);
+}
+
+static void snooze_ring(void)
+{
+  g_seen[3] = strcmp(top(), "ring") == 0 && g_snoozes == 1;
+}
+
+static void test_call_snooze(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, snooze_alarm },
+    { 500, snooze_call },
+    { 1000, snooze_look },
+    { 1200, snooze_again },
+    { 1600, snooze_beneath },
+    { 1800, snooze_close },
+    { 2000, snooze_ring },
+    { 2100, NULL },
+  };
+
+  int i;
+
+  g_before = time_before;
+  g_after  = time_after;
+  g_alarms = "alarms";
+  run(steps, 8);
+  for (i = 0; i < 4; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_call_keypad
  *
  * Description:
@@ -1269,13 +1871,80 @@ static void test_call_keypad(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_tel_gone
+ *
+ * Description:
+ *   Telephony goes with a call under way (no topic says so): Call ended,
+ *   never left up, and gone after its 5 s.  Telephony back, started again,
+ *   its first call is id 1 again: shown as a new call, its number asked
+ *   again, though call 1 was the one whose Call ended closed.
+ ****************************************************************************/
+
+static void gone_call(void)
+{
+  call_new(1, true, true);
+  call_answered(60000);
+}
+
+static void gone_tel(void)
+{
+  g_seen[0] = strcmp(top(), "call") == 0 && g_infos == 1;
+  pnut_telephony_close(&g_tel_server);
+}
+
+static void gone_look(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 &&
+              shows("CALL ENDED \xc2\xb7 CELLULAR");
+  assert_int_equal(pnut_telephony_serve(g_loop, "telephony", 4,
+                                        &g_tel_handlers, NULL,
+                                        &g_tel_server), 0);
+}
+
+static void gone_closed(void)
+{
+  g_seen[2] = strcmp(top(), "home") == 0;
+  call_new(1, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void gone_again(void)
+{
+  g_seen[3] = strcmp(top(), "call") == 0 &&
+              strcmp(title(), UI_T_CALL_INCOMING) == 0 && g_infos == 2 &&
+              shows(NAME);
+}
+
+static void test_call_tel_gone(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, gone_call },
+    { 700, gone_tel },
+    { 900, gone_look },
+    { 6200, gone_closed },
+    { 7500, gone_again },
+    { 7600, NULL },
+  };
+
+  int i;
+
+  run(steps, 6);
+  for (i = 0; i < 4; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_call_rearm
  *
  * Description:
  *   A new call while the screen shows another (here one under way that
  *   Telephony replaced): the screen new again, so Enter at once (meant
  *   for the last call) answers nothing; after its arming (the glass and
- *   UI_ARMED_MS), Enter answers the new call.
+ *   UI_ARMED_MS), Enter answers the new call.  The same with the last call's
+ *   Call ended still up.
  ****************************************************************************/
 
 static void rearm_first(void)
@@ -1300,6 +1969,26 @@ static void rearm_dropped(void)
 static void rearm_answered(void)
 {
   g_seen[1] = g_answers == 1 && g_asked_id == 2;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void rearm_after_end(void)
+{
+  g_seen[2] = shows("CALL ENDED \xc2\xb7 CELLULAR");
+  ready();
+  call_new(3, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void rearm_dropped_again(void)
+{
+  g_seen[3] = g_answers == 1 && strcmp(top(), "call") == 0 &&
+              strcmp(title(), UI_T_CALL_INCOMING) == 0;
+}
+
+static void rearm_answered_again(void)
+{
+  g_seen[4] = g_answers == 2 && g_asked_id == 3;
 }
 
 static void test_call_rearm(void **state)
@@ -1312,13 +2001,18 @@ static void test_call_rearm(void **state)
     { 900, rearm_dropped },
     { 3300, enter },
     { 3400, rearm_answered },
-    { 3500, NULL },
+    { 3600, rearm_after_end },
+    { 3650, enter },
+    { 3800, rearm_dropped_again },
+    { 6200, enter },
+    { 6300, rearm_answered_again },
+    { 6400, NULL },
   };
 
   int i;
 
-  run(steps, 7);
-  for (i = 0; i < 2; i++)
+  run(steps, 12);
+  for (i = 0; i < 5; i++)
     {
       assert_true(g_seen[i]);
     }
@@ -1340,6 +2034,22 @@ static int setup(void **state)
   g_holds   = 0;
   g_tone_sends = 0;
   g_tones_sent[0] = '\0';
+  g_plays   = 0;
+  g_handle  = 0;
+  g_play_name[0] = '\0';
+  g_play_use  = -1;
+  g_play_loop = true;
+  g_au_stops  = 0;
+  g_au_stopped = 0;
+  g_effects   = 0;
+  g_hp_effect = -1;
+  g_hp_use    = -1;
+  g_hp_stops  = 0;
+  g_hp_stop_use = -1;
+  g_nf_version = 0;
+  memset(&g_alarm, 0, sizeof(g_alarm));
+  g_tm_seq    = 0;
+  g_snoozes   = 0;
   g_asked_id = 0;
   g_info_hold = false;
   g_info_holding = false;
@@ -1377,6 +2087,12 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_tiles, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_rearm, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_keypad, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_ended, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_ring, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_snooze, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_tel_gone, setup,
                                     fake_teardown),
   };
 

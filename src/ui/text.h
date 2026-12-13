@@ -338,7 +338,9 @@
  * answered, then how long); the softkeys; the tiles (PH6), their names,
  * a value not there yet (Hold before the call is answered), the volume in
  * fives; the keypad over a call (PH21): its softkey, the line by the
- * number, the heading over the tones and how they are typed
+ * number, the heading over the tones and how they are typed; Call ended
+ * (PH19): how it ended, or why it never connected, and when ("14:05 –
+ * 14:09")
  */
 
 #define UI_T_CALL_INCOMING    _("Incoming call")
@@ -366,6 +368,11 @@
 #define UI_T_IN_A_CALL        _("in a call")
 #define UI_T_TONES_SENT       _("Tones sent")
 #define UI_T_TONES_HOW        _("letter keys send digits")
+#define UI_T_CALL_ENDED       _("Call ended \xc2\xb7 cellular")
+#define UI_T_CALL_BUSY        _("Busy \xc2\xb7 cellular")
+#define UI_T_CALL_NO_ANSWER   _("No answer \xc2\xb7 cellular")
+#define UI_T_CALL_FAILED      _("Call failed \xc2\xb7 cellular")
+#define UI_T_CALL_SPAN        _("%s \xe2\x80\x93 %s")
 
 /* A Month's events (Cal-Month): one of the whole day, in the time's
  * column (36 px: six letters a line, two lines), in capitals as drawn

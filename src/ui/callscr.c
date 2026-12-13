@@ -22,12 +22,18 @@
  * right softkey ends the call.  The tones sent show until the call ends,
  * and are never logged nor kept.  The screen keeps one layout and is
  * changed in place as the call moves on (Calling, Ringing, In a call),
- * never built again.  The other end's number is CallInfo's, asked at each
- * new call and again once the topic says Telephony has it; its name is
- * Contacts' Match on that number; the first draw of a call waits up to 0.3
- * s for the name.  An answer that comes for another call, or after the call
- * ended, changes nothing.  Numbers and names are never logged above debug
- * (RFC 0026).
+ * never built again.  A call ringing here rings (the design note's 8.3):
+ * Audio's "ring" played at once and again every 2.5 s, never looped, and
+ * Haptics' ring effect, until it stops ringing, unless Do not disturb is
+ * on; an alarm ringing then is snoozed, as a key on its screen would.  Once
+ * a call shown ends, Call ended (PH19) says how it ended, who, when and
+ * how long, for 5 s or until a key, taking none in its first 500 ms on the
+ * glass (UI_ARMED_MS); a call missed or declined shows nothing more.  The
+ * other end's number is CallInfo's, asked at each new call and again once
+ * the topic says Telephony has it; its name is Contacts' Match on that
+ * number; the first draw of a call waits up to 0.3 s for the name.  An
+ * answer that comes for another call, or after the call ended, changes
+ * nothing.  Numbers and names are never logged above debug (RFC 0026).
  */
 
 /****************************************************************************
@@ -59,9 +65,14 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* Contacts' service, in the data program: the name of a number */
+/* Contacts' service, in the data program: the name of a number; Audio's
+ * and Haptics', in the media program: the ring; the ring's sound
+ */
 
 #define CALLSCR_CONTACTS  "contacts"
+#define CALLSCR_AUDIO     "audio"
+#define CALLSCR_HAPTICS   "haptics"
+#define CALLSCR_SOUND     "ring"
 
 /* PH6's measures: the column's sides and top, its foot, the gap between
  * its lines; T15's gap, its column in the middle
@@ -592,6 +603,87 @@ static void callscr_draw_pad(FAR struct callscr_s *cs,
   block_set_text(st->right_label, UI_T_END);
 }
 
+/* PH19's line: answered, "14:05 – 14:09 · 4 min" (by the wall clock,
+ * from the monotonic times the topic gives); never answered, when it rang
+ * or was dialled, "14:05"
+ */
+
+static void callscr_span(FAR struct callscr_s *cs, FAR char *out,
+                         size_t size)
+{
+  FAR const pnut_telephony_call_t *c = &cs->call;
+  uint64_t length;
+  time_t from;
+  char a[16];
+  char b[16];
+  char len[32];
+
+  if (c->answered == 0)
+    {
+      callscr_clock(cs->ui, (time_t)c->began, out, size);
+      return;
+    }
+
+  length = c->ended > c->answered ? c->ended - c->answered : 0;
+  from   = callscr_answered_at(cs);
+  callscr_clock(cs->ui, from, a, sizeof(a));
+  callscr_clock(cs->ui, from + (time_t)((length + 500) / 1000), b,
+                sizeof(b));
+  callscr_length(length, len, sizeof(len));
+  snprintf(out, size, UI_T_CALL_SPAN, a, b);
+  strlcat(out, UI_DOT, size);
+  strlcat(out, len, size);
+}
+
+/* PH19, Call ended: how it ended (or why it never connected), who, when
+ * and how long; no tiles; Close.  The rows (Call again, Message) are
+ * later.
+ */
+
+static void callscr_draw_ended(FAR struct callscr_s *cs,
+                               FAR struct screen_s *s)
+{
+  FAR struct callscr_scr_s *st = s->state;
+  FAR char *text = s->ui->texts[0];
+  FAR char *caps = s->ui->texts[1];
+  FAR const char *label;
+  bool answered = cs->call.answered != 0;
+
+  switch (cs->call.reason)
+    {
+      case PNUT_TELEPHONY_CALL_REASON_BUSY:
+        label = UI_T_CALL_BUSY;
+        break;
+
+      case PNUT_TELEPHONY_CALL_REASON_NO_ANSWER:
+        label = UI_T_CALL_NO_ANSWER;
+        break;
+
+      case PNUT_TELEPHONY_CALL_REASON_FAILED:
+        label = UI_T_CALL_FAILED;
+        break;
+
+      case PNUT_TELEPHONY_CALL_REASON_LOST:
+        label = answered ? UI_T_CALL_ENDED : UI_T_CALL_FAILED;
+        break;
+
+      default:
+        label = UI_T_CALL_ENDED;
+        break;
+    }
+
+  full_caps(caps, UI_TEXT_MAX, label);
+  block_set_text(st->label, caps);
+  callscr_span(cs, text, UI_TEXT_MAX);
+  lv_obj_set_style_text_font(st->status, &g_ui_text_bold, 0);
+  block_set_text(st->status, text);
+  lv_obj_remove_flag(st->status, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(st->tiles, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(st->middle, LV_OBJ_FLAG_HIDDEN);
+  block_set_text(st->right_label, UI_T_CLOSE);
+  callscr_tick(cs, false);
+}
+
 /* The keypad opened over the call, or hidden: its keys typed (a letter as
  * it is, never repeated) while it is open
  */
@@ -698,6 +790,12 @@ static void callscr_draw(FAR struct callscr_s *cs, FAR struct screen_s *s)
         }
 
       lv_obj_add_flag(st->number, LV_OBJ_FLAG_HIDDEN);
+    }
+
+  if (state == PNUT_TELEPHONY_CALL_STATE_ENDED)
+    {
+      callscr_draw_ended(cs, s);
+      return;
     }
 
   /* The state's line: none ringing here; "Calling…" and "Ringing…" bold;
@@ -1004,6 +1102,208 @@ static void callscr_volume(FAR struct callscr_s *cs, int step)
   cs->volume = (int8_t)v;
 }
 
+/* Do not disturb, as Notifications' topic says (the header's moon) */
+
+static bool callscr_dnd(FAR struct ui_s *ui)
+{
+  return ui->notif_open && ui->notif.has_info && ui->notif.info.dnd;
+}
+
+static void callscr_audio_done(FAR struct pnut_audio_client_s *client,
+                               int status, FAR const pnut_audio_reply_t *out,
+                               FAR const pnut_error_t *err, FAR void *arg)
+{
+}
+
+/* The ring's sound stopped by its handle, if one plays */
+
+static void callscr_hush(FAR struct callscr_s *cs, uint32_t sound)
+{
+  pnut_audio_stop_request_t in;
+
+  if (sound == 0)
+    {
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.handle = sound;
+  if (pnut_audio_stop(&cs->audio, &in, CALLSCR_TIMEOUT_MS,
+                      callscr_audio_done, cs) < 0)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Ring not stopped");
+    }
+}
+
+/* Play's answer: the sound's handle, to stop it by; stopped at once if
+ * the call stopped ringing meanwhile
+ */
+
+static void callscr_played(FAR struct pnut_audio_client_s *client,
+                           int status,
+                           FAR const pnut_audio_play_reply_t *out,
+                           FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct callscr_s *cs = arg;
+
+  cs->playing = false;
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "No ring: %d (%" PRIu32
+               ")", status, err != NULL ? err->code : 0);
+      return;
+    }
+
+  if (!cs->ringing)
+    {
+      callscr_hush(cs, out->handle);
+      return;
+    }
+
+  cs->sound = out->handle;
+}
+
+/* The ring's sound, once: "ring" of the use RING, never looped */
+
+static void callscr_play(FAR struct callscr_s *cs)
+{
+  pnut_audio_play_request_t in;
+
+  if (cs->playing)
+    {
+      return;                     /* Audio has not answered the last */
+    }
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.name, CALLSCR_SOUND, sizeof(in.name));
+  in.use  = PNUT_AUDIO_USE_AUDIO_USE_RING;
+  in.loop = false;
+  if (pnut_audio_play(&cs->audio, &in, CALLSCR_TIMEOUT_MS, callscr_played,
+                      cs) < 0)
+    {
+      return;                     /* Audio not reached: the next time */
+    }
+
+  cs->playing = true;
+}
+
+static void callscr_haptics_done(FAR struct pnut_haptics_client_s *client,
+                                 int status,
+                                 FAR const pnut_haptics_reply_t *out,
+                                 FAR const pnut_error_t *err, FAR void *arg)
+{
+}
+
+/* The ring's vibration on (Haptics' ring effect, until stopped) or off
+ * (its use stopped); on owed until Haptics is reached
+ */
+
+static void callscr_buzz(FAR struct callscr_s *cs, bool on)
+{
+  pnut_haptics_effect_request_t effect;
+  pnut_haptics_stop_request_t stop;
+  int ret;
+
+  cs->buzz_owed = false;
+  if (on)
+    {
+      memset(&effect, 0, sizeof(effect));
+      effect.effect = PNUT_HAPTICS_EFFECT_NAME_HAPTICS_EFFECT_RING;
+      effect.use    = PNUT_HAPTICS_USE_HAPTICS_USE_RING;
+      ret = pnut_haptics_effect(&cs->haptics, &effect, CALLSCR_TIMEOUT_MS,
+                                callscr_haptics_done, cs);
+      cs->buzz_owed = ret < 0;
+      return;
+    }
+
+  memset(&stop, 0, sizeof(stop));
+  stop.use = PNUT_HAPTICS_USE_HAPTICS_USE_RING;
+  pnut_haptics_stop(&cs->haptics, &stop, CALLSCR_TIMEOUT_MS,
+                    callscr_haptics_done, cs);
+}
+
+static void callscr_ring_on(FAR struct callscr_s *cs, bool on);
+
+/* Every CALLSCR_RING_MS while it rings: the sound again, unless Do not
+ * disturb came on meanwhile
+ */
+
+static void callscr_ring_tick(FAR struct pnut_loop_s *loop,
+                              FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct callscr_s *cs = arg;
+
+  if (callscr_dnd(cs->ui))
+    {
+      callscr_ring_on(cs, false);
+      return;
+    }
+
+  callscr_play(cs);
+}
+
+static void callscr_ring_on(FAR struct callscr_s *cs, bool on)
+{
+  FAR struct pnut_loop_s *loop = cs->ui->module.loop;
+
+  if (cs->ringing == on)
+    {
+      return;
+    }
+
+  cs->ringing = on;
+  if (on)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_DEBUG, "Call %" PRIu32
+               ": ringing", cs->call.id);
+      callscr_play(cs);
+      if (pnut_timer_start(loop, CALLSCR_RING_MS, CALLSCR_RING_MS,
+                           callscr_ring_tick, cs, &cs->ring) < 0)
+        {
+          cs->ring = NULL;        /* Rung once only */
+        }
+
+      callscr_buzz(cs, true);
+      return;
+    }
+
+  if (cs->ring != NULL)
+    {
+      pnut_timer_cancel(loop, cs->ring);
+      cs->ring = NULL;
+    }
+
+  callscr_hush(cs, cs->sound);    /* One out stops as it is answered */
+  cs->sound = 0;
+  callscr_buzz(cs, false);
+}
+
+/* The ring as the call stands: on while the call seen rings here, Do not
+ * disturb off
+ */
+
+static void callscr_ring(FAR struct callscr_s *cs)
+{
+  callscr_ring_on(cs, cs->call.id != 0 && cs->call.id == cs->live &&
+                  cs->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING &&
+                  !callscr_dnd(cs->ui));
+}
+
+/* Haptics reached: the ring's vibration if owed; else a stop, should a
+ * system UI before this one have left it on
+ */
+
+static void callscr_haptics_state(FAR struct pnut_haptics_client_s *client,
+                                  bool connected, FAR void *arg)
+{
+  FAR struct callscr_s *cs = arg;
+
+  if (connected)
+    {
+      callscr_buzz(cs, cs->ringing);
+    }
+}
+
 /* Nothing more owed for the name of the call shown: its first draw waits
  * no longer
  */
@@ -1195,6 +1495,24 @@ static void callscr_tel_state(FAR struct pnut_telephony_client_s *client,
     {
       cs->ask_owed = cs->ask_owed || cs->asking;
       cs->asking   = false;
+
+      /* Telephony gone with a call under way: the call is lost with it
+       * (no topic will say so), shown as Call ended, never left up
+       */
+
+      if (cs->call.id != 0 && cs->call.id == cs->live &&
+          callscr_live(cs->call.state))
+        {
+          pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
+                   ": Telephony gone", cs->call.id);
+          cs->call.state  = PNUT_TELEPHONY_CALL_STATE_ENDED;
+          cs->call.reason = PNUT_TELEPHONY_CALL_REASON_LOST;
+          cs->call.ended  = callscr_ms();
+          explicit_bzero(cs->tones, sizeof(cs->tones));
+          callscr_ring(cs);
+          callscr_check(cs);
+        }
+
       return;
     }
 
@@ -1223,6 +1541,29 @@ static void callscr_contacts_state(FAR struct pnut_contacts_client_s *client,
     }
 }
 
+/* Whether the topic's call is another than the one seen under way:
+ * another id, or the same id under way again after Telephony started
+ * again (its ids start from 1 each time): after it ended, or ringing
+ * here or dialled after it had moved on
+ */
+
+static bool callscr_new(FAR const struct callscr_s *cs,
+                        FAR const pnut_telephony_call_t *msg)
+{
+  int was = cs->call.state;
+
+  if (msg->id != cs->live || cs->call.id != msg->id)
+    {
+      return true;
+    }
+
+  return was == PNUT_TELEPHONY_CALL_STATE_ENDED ||
+         (msg->state == PNUT_TELEPHONY_CALL_STATE_INCOMING &&
+          was != PNUT_TELEPHONY_CALL_STATE_INCOMING) ||
+         (msg->state == PNUT_TELEPHONY_CALL_STATE_DIALING &&
+          was != PNUT_TELEPHONY_CALL_STATE_DIALING);
+}
+
 /* The topic: a call came, moved on or ended.  A call first seen under way
  * is the one shown: its number asked, its first draw waiting for the
  * name; once Telephony has the number (number_known), asked again.
@@ -1235,14 +1576,18 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
   FAR struct callscr_s *cs = arg;
   FAR struct screen_s *s;
   bool known = msg->id == cs->call.id && cs->call.number_known;
+  bool fresh = msg->id != 0 && callscr_live(msg->state) &&
+               callscr_new(cs, msg);
   int ret;
 
   pnut_log(&cs->ui->module, PNUT_LOG_DEBUG, "Call %" PRIu32 ": %d, %d",
            msg->id, (int)msg->state, (int)msg->reason);
   cs->call = *msg;
-  if (msg->id != 0 && msg->id != cs->live && callscr_live(msg->state))
+  if (fresh)
     {
       cs->live   = msg->id;
+      cs->over   = 0;
+      cs->ended  = 0;
       cs->focus  = CALLSCR_MUTE;  /* PH6: Mute focused from the first */
       cs->keypad = false;
       explicit_bzero(cs->tones, sizeof(cs->tones));
@@ -1253,6 +1598,22 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
         {
           pnut_timer_cancel(cs->ui->module.loop, cs->wait);
           cs->wait = NULL;
+        }
+
+      if (cs->close != NULL)
+        {
+          pnut_timer_cancel(cs->ui->module.loop, cs->close);
+          cs->close = NULL;       /* The last call's Call ended */
+        }
+
+      /* An alarm ringing is snoozed, as a key on its screen would; the
+       * call's screen shows and rings (the design note's 8.6)
+       */
+
+      if (msg->state == PNUT_TELEPHONY_CALL_STATE_INCOMING &&
+          cs->ui->ring_open)
+        {
+          ring_snooze(&cs->ui->ring);
         }
 
       /* The screen still up (the last call's): new again, as the ringing
@@ -1287,6 +1648,7 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
       explicit_bzero(cs->tones, sizeof(cs->tones));
     }
 
+  callscr_ring(cs);
   callscr_settle(cs);
   callscr_check(cs);
 }
@@ -1299,12 +1661,37 @@ static void callscr_close(FAR struct callscr_s *cs, FAR struct screen_s *s)
 
   cs->keypad = false;             /* Its typing goes with the screen */
   callscr_tick(cs, false);
+  if (cs->close != NULL)
+    {
+      pnut_timer_cancel(ui->module.loop, cs->close);
+      cs->close = NULL;
+    }
+
   if (s != NULL)
     {
       display_switch(&ui->display);
       ui_remove(ui, s);
       ui_place(ui);
     }
+}
+
+/* Call ended's time is up, or a key closed it: the screen is over for
+ * that call
+ */
+
+static void callscr_over(FAR struct callscr_s *cs)
+{
+  cs->over = cs->call.id;
+  callscr_check(cs);
+}
+
+static void callscr_closed(FAR struct pnut_loop_s *loop,
+                           FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct callscr_s *cs = arg;
+
+  cs->close = NULL;
+  callscr_over(cs);
 }
 
 /****************************************************************************
@@ -1579,6 +1966,16 @@ static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   int state = cs->call.state;
   uint32_t tone;
 
+  /* Call ended: any key closes it, once it took no key in its first
+   * 500 ms on the glass (the UI's arming)
+   */
+
+  if (state == PNUT_TELEPHONY_CALL_STATE_ENDED && cs->ended == cs->call.id)
+    {
+      callscr_over(cs);
+      return true;
+    }
+
   if (!callscr_live(state))
     {
       return true;
@@ -1713,6 +2110,15 @@ static void callscr_tap(FAR struct screen_s *s, uint16_t id)
   callscr_draw(cs, s);
 }
 
+/* The device's state changed: Do not disturb, maybe; the ring as it now
+ * stands
+ */
+
+static void callscr_status(FAR struct screen_s *s, uint8_t what)
+{
+  callscr_ring(&s->ui->calls);
+}
+
 static void callscr_leave(FAR struct screen_s *s)
 {
   callscr_tick(&s->ui->calls, false);
@@ -1728,7 +2134,7 @@ const struct screen_class_s g_scr_call =
   callscr_build,
   callscr_key,
   callscr_tap,
-  NULL,
+  callscr_status,
   callscr_leave,
   sizeof(struct callscr_scr_s),
   true
@@ -1762,6 +2168,24 @@ int callscr_start(FAR struct callscr_s *cs, FAR struct ui_s *ui,
     }
 
   cs->contacts_open = true;
+  ret = pnut_audio_connect(ui->module.loop, CALLSCR_AUDIO, NULL, NULL,
+                           &cs->audio);
+  if (ret < 0)
+    {
+      callscr_stop(cs);
+      return ret;
+    }
+
+  cs->audio_open = true;
+  ret = pnut_haptics_connect(ui->module.loop, CALLSCR_HAPTICS,
+                             callscr_haptics_state, cs, &cs->haptics);
+  if (ret < 0)
+    {
+      callscr_stop(cs);
+      return ret;
+    }
+
+  cs->haptics_open = true;
   ret = pnut_telephony_call_subscribe(ui->module.loop, callscr_event, cs,
                                       &cs->reader);
   if (ret < 0)
@@ -1809,6 +2233,23 @@ void callscr_stop(FAR struct callscr_s *cs)
       cs->reading = false;
     }
 
+  if (cs->ringing)
+    {
+      callscr_ring_on(cs, false); /* Stopped, as the UI stops */
+    }
+
+  if (cs->haptics_open)
+    {
+      pnut_haptics_disconnect(&cs->haptics);
+      cs->haptics_open = false;
+    }
+
+  if (cs->audio_open)
+    {
+      pnut_audio_disconnect(&cs->audio);
+      cs->audio_open = false;
+    }
+
   if (cs->contacts_open)
     {
       pnut_contacts_disconnect(&cs->contacts);
@@ -1825,6 +2266,12 @@ void callscr_stop(FAR struct callscr_s *cs)
     {
       pnut_timer_cancel(loop, cs->wait);
       cs->wait = NULL;
+    }
+
+  if (cs->close != NULL)
+    {
+      pnut_timer_cancel(loop, cs->close);
+      cs->close = NULL;
     }
 
   callscr_tick(cs, false);
@@ -1860,21 +2307,49 @@ void callscr_check(FAR struct callscr_s *cs)
 {
   FAR struct ui_s *ui = cs->ui;
   FAR struct screen_s *s = callscr_screen(ui);
+  int state = cs->call.state;
+  bool ended = state == PNUT_TELEPHONY_CALL_STATE_ENDED;
 
-  /* No call, one that ended before this screen saw it under way, or one
-   * that ended: no screen
+  /* No call, one that ended before this screen saw it under way, one
+   * missed or declined, one whose Call ended was closed: no screen
    */
 
   if (cs->call.id == 0 || cs->call.id != cs->live ||
-      !callscr_live(cs->call.state))
+      cs->call.id == cs->over || (!ended && !callscr_live(state)) ||
+      (ended && (cs->call.reason == PNUT_TELEPHONY_CALL_REASON_MISSED ||
+                 cs->call.reason == PNUT_TELEPHONY_CALL_REASON_DECLINED)))
     {
       callscr_close(cs, s);
       return;
     }
 
+  /* Call ended, the first time: new again (no key in its first 500 ms on
+   * the glass), closing after CALLSCR_ENDED_MS
+   */
+
+  if (ended && cs->ended != cs->call.id)
+    {
+      cs->ended = cs->call.id;
+      if (cs->close != NULL)
+        {
+          pnut_timer_cancel(ui->module.loop, cs->close);
+        }
+
+      if (pnut_timer_start(ui->module.loop, CALLSCR_ENDED_MS, 0,
+                           callscr_closed, cs, &cs->close) < 0)
+        {
+          cs->close = NULL;       /* Until a key closes it */
+        }
+
+      if (s != NULL)
+        {
+          ui_arm(s);
+        }
+    }
+
   if (s == NULL)
     {
-      if (ui->depth == 0 || cs->waiting)
+      if (ui->depth == 0 || (cs->waiting && !ended))
         {
           return;                 /* Once Home is there; the name came */
         }

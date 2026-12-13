@@ -125,4 +125,10 @@ void ring_stop(FAR struct ring_s *r);
 
 void ring_check(FAR struct ring_s *r);
 
+/* A call came while an alarm rings (callscr.c): the one shown answered as
+ * any key on its screen would answer it, a snooze (a timer's: stopped)
+ */
+
+void ring_snooze(FAR struct ring_s *r);
+
 #endif /* __PNUT_OS_UI_RING_H */

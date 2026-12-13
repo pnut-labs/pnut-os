@@ -680,3 +680,13 @@ void ring_check(FAR struct ring_s *r)
   ring_draw(s, a);
   ui_place(ui);
 }
+
+void ring_snooze(FAR struct ring_s *r)
+{
+  FAR struct screen_s *s = ring_screen(r->ui);
+
+  if (s != NULL && r->count > 0)
+    {
+      ring_answer(r, s, RING_ANY);
+    }
+}
