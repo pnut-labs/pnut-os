@@ -12,8 +12,9 @@
  * commands on the AT channel, reports the network's time, and stops
  * answering after AT+CPOF.  The program powers it up, announces its state
  * and the time, and powers it down in order as it is asked to stop.  SMS
- * (step 2), calls (step 3) and mobile data (step 4) on the same modem.
- * Numbers are made up.
+ * (step 2), calls (step 3) and mobile data (step 4) on the same modem; a
+ * call's audio with Settings, a fake Audio, and a file of the test's as
+ * the device that keeps the chip awake.  Numbers are made up.
  */
 
 /****************************************************************************
@@ -45,11 +46,13 @@
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
+#include "pnut/audio.settings.h"
 #include "pnut/services.pnut.h"
 
 #include "board.h"
 #include "messages.h"
 #include "pnut_internal.h"
+#include "settings.h"
 #include "store.h"
 #include "telephony.h"
 
@@ -233,6 +236,22 @@ struct tel_test_s
   char vts[16];                   /* Tones sent */
   bool muted;
   int unmutes;
+
+  /* A call's audio: Settings, where the test registers Audio's settings
+   * and changes the call volume; a fake Audio, up only once the modem is,
+   * that takes Route; the awake device, a file of the test's
+   */
+
+  bool call_audio;
+  struct settings_s settings;
+  char sdir[96];
+  struct pnut_audio_settings_s asettings;
+  bool asettings_open;
+  struct pnut_audio_server_s audio;
+  bool audio_serving;
+  int routes;                     /* Route requests taken */
+  bool routed;                    /* The last one's */
+  char awake[96];
 
   /* What the program announced */
 
@@ -1791,6 +1810,154 @@ static void tel_test_data_call_tick(FAR struct tel_test_s *t,
   t->cstep++;
 }
 
+/* The fake Audio: Route taken, as Audio does */
+
+static void tel_test_route(FAR struct pnut_audio_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_audio_route_request_t *in,
+                           FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+  pnut_audio_reply_t out;
+
+  t->routes++;
+  t->routed = in->modem;
+  memset(&out, 0, sizeof(out));
+  pnut_audio_route_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_audio_handlers_s g_tel_test_audio =
+{
+  .route = tel_test_route,
+};
+
+/* A call's audio, a step at a time as the calls' run: the speaker asked
+ * of Audio once it is up, the modem's gain from the call volume at the
+ * dial and as it changes mid-call, not once the call is over; the chip
+ * held awake from the dial and from the ring until the call ends, by the
+ * caller or as it is lost
+ */
+
+static void tel_test_audio_tick(FAR struct tel_test_s *t,
+                                FAR struct pnut_loop_s *loop)
+{
+  pnut_airplane_mode_t air;
+
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:                     /* Set up: the voice device, no gain */
+        if (!t->was_on || t->calls_seen == 0 ||
+            !pnut_settings_cache_ready(&t->asettings.cache))
+          {
+            return;
+          }
+
+        assert_non_null(strstr(t->commands, "AT+CSDVC=1;"));
+        assert_null(strstr(t->commands, "AT+COUTGAIN"));
+        assert_int_equal(t->tel.awake, -1);
+        assert_int_equal(t->tel.volume, 6);
+        assert_int_equal(pnut_audio_serve(loop, "audio", 0,
+                                          &g_tel_test_audio, t, &t->audio),
+                         0);
+        t->audio_serving = true;
+        t->who = "org.pnut.phone";
+        tel_test_dial(t, "+15550100");
+        break;
+
+      case 1:                     /* Dialled: gain 4 of volume 6, awake */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ALERTING)
+          {
+            return;
+          }
+
+        assert_non_null(strstr(t->commands, "AT+COUTGAIN=4;"));
+        assert_true(t->tel.awake >= 0);
+        break;
+
+      case 2:                     /* The speaker, once Audio is up */
+        if (!t->routed)
+          {
+            return;
+          }
+
+        assert_int_equal(t->routes, 1);
+        assert_int_equal(pnut_audio_settings_set_volume_call(&t->asettings,
+                                                             10, NULL, NULL),
+                         0);
+        break;
+
+      case 3:                     /* Mid-call: gain 7 of volume 10 */
+        if (strstr(t->commands, "AT+COUTGAIN=7;") == NULL)
+          {
+            return;
+          }
+
+        tel_test_hang_up(t, 0);
+        break;
+
+      case 4:                     /* Ended: given back, asleep again */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED || t->routed)
+          {
+            return;
+          }
+
+        assert_int_equal(t->routes, 2);
+        assert_int_equal(t->tel.awake, -1);
+        assert_int_equal(pnut_audio_settings_set_volume_call(&t->asettings,
+                                                             2, NULL, NULL),
+                         0);
+        break;
+
+      case 5:                     /* No call: the volume read, no gain */
+        if (t->tel.volume != 2)
+          {
+            return;
+          }
+
+        assert_null(strstr(t->commands, "AT+COUTGAIN=1;"));
+        tel_test_ring(t, "5550199", true);
+        break;
+
+      case 6:                     /* Ringing: awake, the speaker not yet */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_INCOMING)
+          {
+            return;
+          }
+
+        assert_true(t->tel.awake >= 0);
+        assert_false(t->routed);
+        memset(&air, 0, sizeof(air));
+        air.on = true;
+        assert_int_equal(pnut_airplane_mode_publish(t->airplanes, &air), 0);
+        break;
+
+      case 7:                     /* Lost: asleep again */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_LOST);
+        assert_int_equal(t->tel.awake, -1);
+        assert_int_equal(t->routes, 2);
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
 static void tel_test_tick(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -1832,6 +1999,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->calls && t->emergency)
     {
       tel_test_emergency_tick(t, loop);
+      return;
+    }
+
+  if (t->calls && t->call_audio)
+    {
+      tel_test_audio_tick(t, loop);
       return;
     }
 
@@ -1996,6 +2169,13 @@ static int tel_test_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (t->call_audio)
+    {
+      assert_int_equal(pnut_audio_settings_open(module, NULL, NULL,
+                                                &t->asettings), 0);
+      t->asettings_open = true;
+    }
+
   pnut_module_ready(module);
   return 0;
 }
@@ -2035,6 +2215,18 @@ static void tel_test_stop_module(FAR struct pnut_module_s *module,
     {
       pnut_topic_unadvertise(t->links);
       t->links = NULL;
+    }
+
+  if (t->asettings_open)
+    {
+      pnut_audio_settings_close(&t->asettings);
+      t->asettings_open = false;
+    }
+
+  if (t->audio_serving)
+    {
+      pnut_audio_close(&t->audio);
+      t->audio_serving = false;
     }
 }
 
@@ -2143,6 +2335,13 @@ static void tel_test_free(FAR struct tel_test_s *t)
       rmdir(path);
     }
 
+  if (t->call_audio)
+    {
+      snprintf(path, sizeof(path), "rm -rf %s", t->sdir);
+      assert_int_equal(system(path), 0);
+      unlink(t->awake);
+    }
+
   unlink(t->path);
   assert_int_equal(rmdir(t->dir), 0);
   free(t);
@@ -2166,13 +2365,44 @@ static int tel_test_run(FAR struct tel_test_s *t)
    * calls and data at once shows the program's are enough.
    */
 
-  config.fds    = CONFIG_PNUT_LIB_FDS + 4;
-  config.timers = CONFIG_PNUT_LIB_TIMERS + 4;
+  config.fds    = CONFIG_PNUT_LIB_FDS + 7;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 6;
+
+  /* Settings and a fake Audio share it too, for a call's audio */
+
+  if (t->call_audio)
+    {
+      config.fds    += 8;
+      config.timers += 4;
+    }
+
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
   bconfig.path = t->path;
   board_init(&t->board, &bconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->board.module), 0);
+
+  if (t->call_audio)
+    {
+      struct settings_config_s sconfig;
+      FILE *f;
+
+      snprintf(t->sdir, sizeof(t->sdir), "%s/s", t->dir);
+      assert_int_equal(mkdir(t->sdir, 0700), 0);
+      snprintf(t->awake, sizeof(t->awake), "%s/awake", t->dir);
+      f = fopen(t->awake, "w");
+      assert_non_null(f);
+      fclose(f);
+
+      memset(&sconfig, 0, sizeof(sconfig));
+      sconfig.dir              = t->sdir;
+      sconfig.limits.owners    = 4;
+      sconfig.limits.per_owner = 16;
+      sconfig.limits.secrets   = 2;
+      sconfig.delay            = 20;
+      settings_init(&t->settings, &sconfig);
+      assert_int_equal(pnut_module_add(t->loop, &t->settings.module), 0);
+    }
 
   memset(&tconfig, 0, sizeof(tconfig));
   tconfig.board     = BOARD_SERVICE;
@@ -2189,6 +2419,12 @@ static int tel_test_run(FAR struct tel_test_s *t)
   if (t->calls)
     {
       tconfig.services = "services";
+    }
+
+  if (t->call_audio)
+    {
+      tconfig.audio = "audio";
+      tconfig.awake = t->awake;
     }
 
   if (t->data)
@@ -2242,6 +2478,11 @@ static int tel_test_run(FAR struct tel_test_s *t)
       messages_deinit(&t->messages);
     }
 
+  if (t->call_audio)
+    {
+      settings_deinit(&t->settings);
+    }
+
   if (t->uart >= 0)
     {
       close(t->uart);
@@ -2273,6 +2514,7 @@ static void test_telephony_life(void **state)
   assert_non_null(strstr(t->commands, "AT+CMUX=0,0,5,127;"));
   assert_non_null(strstr(t->commands, "AT+CEMODE=2;"));
   assert_non_null(strstr(t->commands, "AT+CTZU=1;"));
+  assert_non_null(strstr(t->commands, "AT+CSDVC=1;"));
 
   /* The bands were the description's; the mode was automatic: LTE only */
 
@@ -3152,6 +3394,31 @@ static void test_telephony_calls(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_call_audio
+ *
+ * Description:
+ *   A call's audio: the voice device given at setup; dialled, the modem's
+ *   gain from the call volume, the speaker asked of Audio once it is up,
+ *   the chip held awake; the volume changed mid-call, the gain follows,
+ *   and not once the call is over; the speaker given back and the chip
+ *   let sleep at the end, and at the end of a ringing call lost to
+ *   airplane mode.
+ *
+ ****************************************************************************/
+
+static void test_telephony_call_audio(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls      = true;
+  t->call_audio = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 8);
+  assert_int_equal(t->tel.awake, -1);
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Name: test_telephony_emergency
  *
  * Description:
@@ -3249,6 +3516,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_call),
     cmocka_unit_test(test_telephony_data_clip),
     cmocka_unit_test(test_telephony_calls),
+    cmocka_unit_test(test_telephony_call_audio),
     cmocka_unit_test(test_telephony_emergency),
   };
 

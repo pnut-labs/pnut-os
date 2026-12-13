@@ -37,6 +37,7 @@
 #define TELEPHONY_BOARD     "board"
 #define TELEPHONY_SERVICES  "services"
 #define TELEPHONY_MESSAGES  "messages"
+#define TELEPHONY_AUDIO     "audio"
 
 /****************************************************************************
  * Private Functions
@@ -132,13 +133,15 @@ int main(int argc, FAR char *argv[])
   config.budget = 20;
 
   /* Calls bring two more callers, each a connection the loop watches (the
-   * Phone app, and Contacts for CallInfo), and a timer of their own; with
-   * the clients, the sms transport and mobile data, the library's 16 of
-   * each are too close
+   * Phone app, and Contacts for CallInfo), and a timer of their own; a
+   * call's audio three descriptors more (Audio's client, and Settings'
+   * client and topic for the call volume) and two timers; with the
+   * clients, the sms transport and mobile data, the library's 16 of each
+   * are too close
    */
 
-  config.fds    = CONFIG_PNUT_LIB_FDS + 4;
-  config.timers = CONFIG_PNUT_LIB_TIMERS + 4;
+  config.fds    = CONFIG_PNUT_LIB_FDS + 7;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 6;
 
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
@@ -152,6 +155,12 @@ int main(int argc, FAR char *argv[])
   tconfig.board     = TELEPHONY_BOARD;
   tconfig.services  = TELEPHONY_SERVICES;
   tconfig.messages  = TELEPHONY_MESSAGES;
+  tconfig.audio     = TELEPHONY_AUDIO;
+  if (CONFIG_PNUT_TELEPHONY_AWAKE[0] != '\0')
+    {
+      tconfig.awake = CONFIG_PNUT_TELEPHONY_AWAKE;
+    }
+
   tconfig.open_uart = telephony_open_uart;
   tconfig.open_line = telephony_open_line;
   tconfig.set_line  = telephony_set_line;

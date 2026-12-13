@@ -43,6 +43,16 @@ config PNUT_TELEPHONY_DATA_WIFI
 		a quick way back should Wi-Fi go; once Wi-Fi no longer carries
 		the traffic, mobile data dials again.  0: no standby.
 
+config PNUT_TELEPHONY_AWAKE
+	string "The device that keeps the chip awake during a call"
+	default ""
+	---help---
+		Each open of it holds the chip out of light sleep until it
+		is closed (the T-Deck Max's /dev/awake).  Telephony holds it
+		from a call's ring or dial to its end: the modem's UART stops
+		in light sleep, and a call's audio reserves no codec.  Empty:
+		none.
+
 config PNUT_TELEPHONY_FINISH
 	int "Time to power the modem down when asked to stop, in ms"
 	default 9500

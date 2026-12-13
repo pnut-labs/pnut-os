@@ -22,10 +22,13 @@
 #include <pnut/service.h>
 #include <pnut/timer.h>
 
+#include "pnut/audio.pnut.h"
 #include "pnut/board.pnut.h"
 #include "pnut/board.topics.h"
 #include "pnut/network.topics.h"
 #include "pnut/services.pnut.h"
+#include "pnut/settings.pnut.h"
+#include "pnut/settings.topics.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/telephony.settings.h"
 #include "pnut/telephony.topics.h"
@@ -68,6 +71,16 @@ struct telephony_config_s
   FAR const char *services;       /* Service states': who calls */
   FAR const char *messages;       /* Messages': the sms transport, or
                                    * NULL for none */
+  FAR const char *audio;          /* Audio's: a call's speaker (Route),
+                                   * the call volume read from its setting
+                                   * through Settings; NULL for none */
+
+  /* The board's device that keeps the chip out of light sleep while it
+   * is open (/dev/awake), held during a call: the modem's UART stops in
+   * light sleep, and a call's audio reserves no codec.  NULL for none.
+   */
+
+  FAR const char *awake;
 
   /* The device, opened by the program: the UART, raw and not blocking,
    * at the modem's speed, as a descriptor or a negated errno value; a
@@ -222,6 +235,31 @@ struct telephony_s
 
   struct call_s call;
   FAR struct pnut_publisher_s *calls;
+
+  /* A call's audio: Audio's Route as the call wants the speaker (route),
+   * asked again when Audio comes, or comes back; the call volume, Audio's
+   * setting volume.call (0 to 10), read through Settings and its topic,
+   * given to the modem; the chip held awake during a call (awake, a
+   * descriptor while held, else -1); the modem's voice device as last
+   * given (AT+CSDVC)
+   */
+
+  struct pnut_audio_client_s audio;
+  bool audio_open;
+  bool audio_up;                  /* Connected */
+  bool route;                     /* What the call wants */
+  bool route_told;                /* What Audio took last */
+  bool route_asked;               /* What the request out asks */
+  bool routing;                   /* A request out */
+  struct pnut_settings_client_s volumes;
+  bool volumes_open;
+  struct pnut_settings_change_reader_s volume_changes;
+  bool volume_changes_open;
+  bool volume_reading;
+  bool volume_again;
+  uint8_t volume;
+  int awake;
+  uint8_t device;
 
   /* Mobile data (RFC 0030, step 4) */
 
