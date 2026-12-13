@@ -76,6 +76,8 @@
 #define MUTE_X        (9 + 35)
 #define HOLD_X        (9 + 2 * 76 + 35)
 #define TILES_Y       (BLOCK_HEADER_H + 113 + 27)
+#define TILES_TOP     (BLOCK_HEADER_H + 113)
+#define TILES_BOTTOM  (TILES_TOP + 54 - 1)
 
 /* The tiles, as callscr.c numbers them */
 
@@ -172,6 +174,7 @@ static int g_snoozes;
 
 static bool g_seen[12];
 static uint32_t g_serial;
+static int g_at;                  /* g_updates at a step */
 
 /****************************************************************************
  * Private Functions
@@ -1160,6 +1163,51 @@ static void test_call_waits(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_match_late
+ *
+ * Description:
+ *   Match's answer for a call that rang and stopped comes once the next
+ *   call rings, its number withheld: that call stays "Private number",
+ *   never the last caller's name.
+ ****************************************************************************/
+
+static void match_late_missed(void)
+{
+  g_seen[0] = g_match_holding;
+  call_end(PNUT_TELEPHONY_CALL_REASON_MISSED);
+  call_new(2, true, false);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void match_late_answer(void)
+{
+  g_match_holding = false;
+  ct_match_now(&g_match_req);
+}
+
+static void match_late_look(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 && shows(UI_T_CALL_PRIVATE) &&
+              !shows(NAME);
+}
+
+static void test_call_match_late(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, waits_rings },
+    { 200, match_late_missed },
+    { 300, match_late_answer },
+    { 900, match_late_look },
+    { 1000, NULL },
+  };
+
+  run(steps, 5);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_call_info_late
  *
  * Description:
@@ -1940,10 +1988,11 @@ static void test_call_tel_gone(void **state)
  * Name: test_call_rearm
  *
  * Description:
- *   A new call while the screen shows another (here one under way that
- *   Telephony replaced): the screen new again, so Enter at once (meant
- *   for the last call) answers nothing; after its arming (the glass and
- *   UI_ARMED_MS), Enter answers the new call.  The same with the last call's
+ *   A new call while the screen shows another (here one under way, its
+ *   keypad open, that Telephony replaced): the screen new again, the
+ *   keypad closed with its typing, so Enter at once (meant for the last
+ *   call) answers nothing; after its arming (the glass and UI_ARMED_MS),
+ *   Enter answers the new call.  The same with the last call's
  *   Call ended still up.
  ****************************************************************************/
 
@@ -1951,6 +2000,12 @@ static void rearm_first(void)
 {
   call_new(1, false, true);
   call_answered(30000);
+}
+
+static void rearm_keypad(void)
+{
+  ready();
+  enter();
 }
 
 static void rearm_new(void)
@@ -1963,6 +2018,7 @@ static void rearm_new(void)
 static void rearm_dropped(void)
 {
   g_seen[0] = g_answers == 0 && strcmp(top(), "call") == 0 &&
+              !g_ui.calls.keypad && !shows(UI_T_TONES_HOW) &&
               strcmp(title(), UI_T_CALL_INCOMING) == 0;
 }
 
@@ -1996,6 +2052,7 @@ static void test_call_rearm(void **state)
   static const struct step_s steps[] =
   {
     { 100, rearm_first },
+    { 600, rearm_keypad },
     { 700, rearm_new },
     { 750, enter },
     { 900, rearm_dropped },
@@ -2011,11 +2068,65 @@ static void test_call_rearm(void **state)
 
   int i;
 
-  run(steps, 12);
+  run(steps, 13);
   for (i = 0; i < 5; i++)
     {
       assert_true(g_seen[i]);
     }
+}
+
+/****************************************************************************
+ * Name: test_call_quiet
+ *
+ * Description:
+ *   Only what changes reaches the glass: a key that changes nothing (A on
+ *   Mute, the first tile) and the topic telling the call again as it is
+ *   send no update; Mute flipped sends one within the tiles' row.
+ ****************************************************************************/
+
+static void quiet_call(void)
+{
+  call_new(1, false, true);
+  call_answered(30000);
+}
+
+static void quiet_still(void)
+{
+  ready();
+  g_at = g_updates;
+  key('a', false);
+  tell(PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+}
+
+static void quiet_none(void)
+{
+  g_seen[0] = g_updates == g_at && g_ui.calls.focus == TILE_MUTE;
+  updates_mark();
+  g_at = g_updates;
+  key('e', false);
+}
+
+static void quiet_flip(void)
+{
+  g_seen[1] = g_updates > g_at && g_upd_top >= TILES_TOP &&
+              g_upd_bottom <= TILES_BOTTOM &&
+              strcmp(value(TILE_MUTE), UI_T_ON) == 0;
+}
+
+static void test_call_quiet(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, quiet_call },
+    { 2500, quiet_still },
+    { 2900, quiet_none },
+    { 3300, quiet_flip },
+    { 3400, NULL },
+  };
+
+  run(steps, 5);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
 }
 
 static int setup(void **state)
@@ -2059,6 +2170,7 @@ static int setup(void **state)
   g_match_holding = false;
   memset(g_seen, 0, sizeof(g_seen));
   g_serial = 0;
+  g_at     = 0;
   return 0;
 }
 
@@ -2081,11 +2193,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_waits, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_info_late, setup,
                                     fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_match_late, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_restart, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_minute, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_tiles, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_rearm, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_quiet, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_keypad, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_ended, setup, fake_teardown),

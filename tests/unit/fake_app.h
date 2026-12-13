@@ -285,17 +285,29 @@ static char g_pack_file[96];
  * Inline Functions
  ****************************************************************************/
 
-/* Updates sent to the screen, and the full ones among them */
+/* Updates sent to the screen, and the full ones among them; the rows
+ * they covered since updates_mark() (g_upd_top > g_upd_bottom: none)
+ */
 
 static int g_updates;
 static int g_fulls;
+static int16_t g_upd_top = FAKE_HEIGHT;
+static int16_t g_upd_bottom = -1;
 
 static int fake_update(FAR void *arg, int16_t x, int16_t y, int16_t w,
                        int16_t h, bool full)
 {
   g_updates++;
   g_fulls += full ? 1 : 0;
+  g_upd_top    = y < g_upd_top ? y : g_upd_top;
+  g_upd_bottom = y + h - 1 > g_upd_bottom ? y + h - 1 : g_upd_bottom;
   return 0;
+}
+
+static void updates_mark(void)
+{
+  g_upd_top    = FAKE_HEIGHT;
+  g_upd_bottom = -1;
 }
 
 static const struct display_ops_s g_fake_ops =

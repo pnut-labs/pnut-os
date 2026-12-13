@@ -1056,17 +1056,23 @@ static void callscr_volume_changed(FAR void *arg, int index)
     }
 }
 
+/* Settings' answer to a change: taken, the value asked stays shown (the
+ * watch reads the setting again after, which says the same); refused,
+ * the setting's value as it stands, once no other change is out
+ */
+
 static void callscr_volume_set(FAR void *arg, int status, uint32_t code)
 {
   FAR struct callscr_s *cs = arg;
 
-  if (status != PNUT_STATUS_OK)
+  cs->volume_out--;
+  if (status == PNUT_STATUS_OK)
     {
-      pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
-               "Call volume not set: %d (%" PRIu32 ")", status, code);
+      return;
     }
 
-  cs->volume_out--;
+  pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
+           "Call volume not set: %d (%" PRIu32 ")", status, code);
   callscr_volume_known(cs);
   if (callscr_screen(cs->ui) != NULL)
     {
@@ -1345,9 +1351,10 @@ static void callscr_matched(FAR struct pnut_contacts_client_s *client,
   FAR struct callscr_s *cs = arg;
 
   cs->matching = false;
-  if (strcmp(cs->matched, cs->number) != 0)
+  if (cs->matched_call != cs->calls ||
+      strcmp(cs->matched, cs->number) != 0)
     {
-      cs->match_owed = true;      /* Another number since */
+      cs->match_owed = true;      /* Another call or number since */
     }
   else if (!callscr_wanted(cs))
     {
@@ -1396,6 +1403,7 @@ static void callscr_match(FAR struct callscr_s *cs)
   memset(&in, 0, sizeof(in));
   strlcpy(in.number, cs->number, sizeof(in.number));
   strlcpy(cs->matched, cs->number, sizeof(cs->matched));
+  cs->matched_call = cs->calls;
   ret = pnut_contacts_match(&cs->contacts, &in, CALLSCR_TIMEOUT_MS,
                             callscr_matched, cs);
   if (ret < 0)
@@ -1585,11 +1593,11 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
   cs->call = *msg;
   if (fresh)
     {
+      cs->calls++;
       cs->live   = msg->id;
       cs->over   = 0;
       cs->ended  = 0;
       cs->focus  = CALLSCR_MUTE;  /* PH6: Mute focused from the first */
-      cs->keypad = false;
       explicit_bzero(cs->tones, sizeof(cs->tones));
       explicit_bzero(cs->number, sizeof(cs->number));
       explicit_bzero(cs->name, sizeof(cs->name));
@@ -1624,8 +1632,11 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
       s = callscr_screen(cs->ui);
       if (s != NULL)
         {
+          callscr_keypad(cs, s, false);   /* Its typing off with it */
           ui_arm(s);
         }
+
+      cs->keypad = false;
 
       cs->waiting = true;
       ret = pnut_timer_start(cs->ui->module.loop, CALLSCR_NAME_MS, 0,

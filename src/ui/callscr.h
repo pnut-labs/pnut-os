@@ -97,6 +97,13 @@ struct callscr_s
   pnut_telephony_call_t call;
   uint32_t live;
 
+  /* The calls seen under way, counted here (Telephony's ids start from 1
+   * again when it restarts): an answer about another call than the one
+   * it was asked for is dropped
+   */
+
+  uint32_t calls;
+
   /* The call whose Call ended is shown, and the one whose screen is over
    * (Call ended closed); its closing, after CALLSCR_ENDED_MS
    */
@@ -129,6 +136,7 @@ struct callscr_s
   bool matching;
   bool match_owed;
   char matched[33];
+  uint32_t matched_call;
 
   /* The first draw of a call waits for its name, CALLSCR_NAME_MS at most;
    * the minute's tick of a call answered
