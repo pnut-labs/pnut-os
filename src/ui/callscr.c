@@ -236,14 +236,17 @@ static bool callscr_live(int state)
          state <= PNUT_TELEPHONY_CALL_STATE_ACTIVE;
 }
 
-/* Whether the owner's own hand pressed the key that acts: an answer, a
- * tone, Mute or Hold flipped.  Every key is, for now; Decline and End
- * never ask.
+/* Whether the owner's own hand pressed the key that acts (ui_by_hand():
+ * a key of a real keyboard, a tap; not one of the developer shell's
+ * virtual keyboard, RFC 0027): an answer, the keypad opened, a tone, Mute
+ * or Hold flipped.  A shell's key may only end or decline a call: Decline
+ * and End never ask, nor do the volume, the focus, Hide and Close, which
+ * reach no one.
  */
 
 static bool callscr_by_hand(FAR struct callscr_s *cs)
 {
-  return true;
+  return ui_by_hand(cs->ui);
 }
 
 /* The call screen on the stack, or NULL */
@@ -2045,7 +2048,10 @@ static void callscr_build(FAR struct screen_s *s)
  * the right softkey decline.  In a call: A and D move over the tiles, E
  * flips the focused one, W and S step the volume, Enter and the middle
  * softkey open the keypad once answered, Q and the right softkey end it.
- * Every other key does nothing (Home, the centre's keys too).
+ * Every other key does nothing (Home, the centre's keys too).  Answering,
+ * the keypad's opening and tones, Mute and Hold take only the owner's own
+ * keys (callscr_by_hand()); a key of the developer's shell may still end
+ * or decline a call.
  */
 
 static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -2149,9 +2155,10 @@ static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       case UI_ACT_ENTER:
       case UI_ACT_SOFT_MIDDLE:
       case UI_ACT_HOLD:
-        if (state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+        if (state != PNUT_TELEPHONY_CALL_STATE_ACTIVE ||
+            !callscr_by_hand(cs))
           {
-            return true;          /* The Keypad grey: nothing */
+            return true;          /* The Keypad grey, a shell's key */
           }
 
         callscr_keypad(cs, s, true);

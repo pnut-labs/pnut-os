@@ -172,7 +172,7 @@ static int g_snoozes;
 
 /* What a step saw, for the test to check after the run */
 
-static bool g_seen[12];
+static bool g_seen[16];
 static uint32_t g_serial;
 static int g_at;                  /* g_updates at a step */
 
@@ -2514,6 +2514,188 @@ static void test_call_unreached(void **state)
     }
 }
 
+/****************************************************************************
+ * Name: test_call_shell_keys
+ *
+ * Description:
+ *   A key of the developer shell's virtual keyboard (RFC 0027) may end or
+ *   decline a call, never answer it, open the keypad, send a tone or flip
+ *   Mute or Hold.  Ringing here: Enter, the middle softkey and Enter held
+ *   past its second from the shell answer nothing; Enter by hand answers.
+ *   In the call: E on Mute, E on Hold (A and D still move), Enter and the
+ *   middle softkey (the keypad) from the shell do nothing, and each by
+ *   hand acts; on the keypad a letter from the shell sends no tone, by
+ *   hand it does.  Q from the shell ends the call; another call, Q from
+ *   the shell declines it; a third, the right softkey from the shell.
+ ****************************************************************************/
+
+static void shell_rings(void)
+{
+  input_set_layout(&g_input, "blackberry-q20");
+  rings();
+}
+
+static void shell_answer(void)
+{
+  ready();
+  key_injected(KEYMAP_ENTER, true);
+  key_injected(KEYMAP_F2, true);
+}
+
+static void shell_hold(void)
+{
+  g_seen[0] = g_answers == 0 && strcmp(top(), "call") == 0;
+  input_key_from(&g_input, KEYMAP_ENTER, true, true, true);
+}
+
+static void shell_let_go(void)
+{
+  input_key_from(&g_input, KEYMAP_ENTER, true, false, true);
+}
+
+static void shell_by_hand(void)
+{
+  g_seen[1] = g_answers == 0;
+  enter();
+}
+
+static void shell_mute(void)
+{
+  g_seen[2] = g_answers == 1 && g_asked_id == 1 &&
+              g_call.state == PNUT_TELEPHONY_CALL_STATE_ACTIVE;
+  key_injected('e', false);
+}
+
+static void shell_mute_hand(void)
+{
+  g_seen[3] = g_mutes == 0;
+  key('e', false);
+}
+
+static void shell_hold_tile(void)
+{
+  g_seen[4] = g_mutes == 1 && g_call.muted;
+  key_injected('d', false);
+  key_injected('d', false);
+  key_injected('e', false);
+}
+
+static void shell_hold_hand(void)
+{
+  g_seen[5] = g_ui.calls.focus == TILE_HOLD && g_holds == 0;
+  key('e', false);
+}
+
+static void shell_keypad(void)
+{
+  g_seen[6] = g_holds == 1 && g_call.held;
+  key_injected(KEYMAP_ENTER, true);
+}
+
+static void shell_keypad_softkey(void)
+{
+  g_seen[15] = !g_ui.calls.keypad;
+  key_injected(KEYMAP_F2, true);
+}
+
+static void shell_keypad_hand(void)
+{
+  g_seen[7] = !g_ui.calls.keypad;
+  enter();
+}
+
+static void shell_tone(void)
+{
+  g_seen[8] = g_ui.calls.keypad;
+  key_injected('w', false);
+}
+
+static void shell_tone_hand(void)
+{
+  g_seen[9] = g_tone_sends == 0;
+  key('w', false);
+}
+
+static void shell_hide(void)
+{
+  g_seen[10] = g_tone_sends == 1 && strcmp(g_tones_sent, "1") == 0;
+  enter();                                /* Hide */
+}
+
+static void shell_end(void)
+{
+  g_seen[11] = !g_ui.calls.keypad && g_hangups == 0;
+  key_injected('q', false);
+}
+
+static void shell_another(void)
+{
+  g_seen[12] = g_hangups == 1 && g_asked_id == 1;
+  call_new(2, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void shell_decline(void)
+{
+  ready();
+  key_injected('q', false);
+}
+
+static void shell_third(void)
+{
+  g_seen[13] = g_hangups == 2 && g_asked_id == 2 && g_answers == 1;
+  call_new(3, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void shell_softkey(void)
+{
+  ready();
+  key_injected(KEYMAP_F3, true);
+}
+
+static void shell_done(void)
+{
+  g_seen[14] = g_hangups == 3 && g_asked_id == 3 && g_answers == 1;
+}
+
+static void test_call_shell_keys(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, shell_rings },
+    { 700, shell_answer },
+    { 800, shell_hold },
+    { 2000, shell_let_go },
+    { 2100, shell_by_hand },
+    { 2200, shell_mute },
+    { 2300, shell_mute_hand },
+    { 2400, shell_hold_tile },
+    { 2500, shell_hold_hand },
+    { 2600, shell_keypad },
+    { 2650, shell_keypad_softkey },
+    { 2700, shell_keypad_hand },
+    { 2800, shell_tone },
+    { 2900, shell_tone_hand },
+    { 3000, shell_hide },
+    { 3100, shell_end },
+    { 3300, shell_another },
+    { 3800, shell_decline },
+    { 4000, shell_third },
+    { 4500, shell_softkey },
+    { 4700, shell_done },
+    { 4800, NULL },
+  };
+
+  int i;
+
+  run(steps, 22);
+  for (i = 0; i < 16; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
@@ -2604,6 +2786,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_beneath_both, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_unreached, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_shell_keys, setup,
                                     fake_teardown),
   };
 
