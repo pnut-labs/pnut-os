@@ -10,7 +10,11 @@
  * a thread of its own.  The device stays open with its buffers; it is
  * reserved only while sounds play and for a while after, since the board
  * switches the amplifier on and keeps the chip from light sleep while it
- * is.  Each time: reserved, set to 48 kHz mono, the codec's one channel
+ * is.  Audio is told of each reservation and release, under its lock
+ * (audio_reserved()): during a call it switches the amplifier on again
+ * after a release.  The call's switches are GPIO devices, written here
+ * for Audio (output_line()).  Each time: reserved, set to 48 kHz mono, the
+ * codec's one channel
  * (its reset after a stop takes its volume back to the driver's own), the
  * buffers filled from the mixer and queued, started, the volume set; each
  * buffer that comes back filled again, until two seconds of silence have
@@ -37,6 +41,7 @@
 #include <sys/ioctl.h>
 
 #include <nuttx/audio/audio.h>
+#include <nuttx/ioexpander/gpio.h>
 
 #include "audio.h"
 
@@ -141,6 +146,7 @@ static int output_open(FAR void *arg, FAR const char *path,
                        FAR struct audio_s *audio);
 static void output_close(FAR void *arg);
 static void output_wake(FAR void *arg);
+static int output_line(FAR void *arg, FAR const char *path, bool high);
 
 /****************************************************************************
  * Private Data
@@ -161,7 +167,8 @@ const struct audio_output_ops_s g_audio_output =
 {
   output_open,
   output_close,
-  output_wake
+  output_wake,
+  output_line
 };
 
 /****************************************************************************
@@ -187,6 +194,30 @@ static int output_index(FAR struct output_s *o,
 static int output_ioctl(FAR struct output_s *o, int cmd, unsigned long arg)
 {
   return ioctl(o->fd, cmd, arg) < 0 ? -errno : OK;
+}
+
+/* The codec's output reserved, or released, Audio told under its lock:
+ * the board's driver switches the amplifier with it, and Audio's route
+ * reads and writes the amplifier under the same lock
+ */
+
+static int output_reserve(FAR struct output_s *o)
+{
+  int ret;
+
+  pthread_mutex_lock(&o->audio->lock);
+  ret = output_ioctl(o, AUDIOIOC_RESERVE, 0);
+  audio_reserved(o->audio, ret >= 0);
+  pthread_mutex_unlock(&o->audio->lock);
+  return ret;
+}
+
+static void output_release(FAR struct output_s *o)
+{
+  pthread_mutex_lock(&o->audio->lock);
+  output_ioctl(o, AUDIOIOC_RELEASE, 0);
+  audio_reserved(o->audio, false);
+  pthread_mutex_unlock(&o->audio->lock);
 }
 
 /* A buffer filled from the mixer; whether anything still plays */
@@ -261,7 +292,7 @@ static int output_begin(FAR struct output_s *o)
       return -EIO;
     }
 
-  ret = output_ioctl(o, AUDIOIOC_RESERVE, 0);
+  ret = output_reserve(o);
   if (ret < 0)
     {
       return ret;
@@ -315,7 +346,7 @@ static int output_begin(FAR struct output_s *o)
   return OK;
 
 err:
-  output_ioctl(o, AUDIOIOC_RELEASE, 0);
+  output_release(o);
   return ret;
 }
 
@@ -364,7 +395,7 @@ static void output_end(FAR struct output_s *o)
            */
 
           o->broken = true;
-          output_ioctl(o, AUDIOIOC_RELEASE, 0);
+          output_release(o);
           audio_failed(o->audio, -ETIMEDOUT);
           return;
         }
@@ -389,7 +420,7 @@ static void output_end(FAR struct output_s *o)
         }
     }
 
-  output_ioctl(o, AUDIOIOC_RELEASE, 0);
+  output_release(o);
 
   /* After the driver's own end, every buffer is back */
 
@@ -693,4 +724,33 @@ static void output_wake(FAR void *arg)
     {
       __atomic_store_n(&o->woken, false, __ATOMIC_RELEASE);
     }
+}
+
+/****************************************************************************
+ * Name: output_line
+ *
+ * Description:
+ *   One of the call's switches, a GPIO device, written: opened each time,
+ *   as a call routes rarely.
+ *
+ ****************************************************************************/
+
+static int output_line(FAR void *arg, FAR const char *path, bool high)
+{
+  int ret = OK;
+  int fd;
+
+  fd = open(path, O_RDWR | O_CLOEXEC);
+  if (fd < 0)
+    {
+      return -errno;
+    }
+
+  if (ioctl(fd, GPIOC_WRITE, (unsigned long)high) < 0)
+    {
+      ret = -errno;
+    }
+
+  close(fd);
+  return ret;
 }

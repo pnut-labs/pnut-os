@@ -13,8 +13,12 @@
  * a caller may set the media volume, which Audio writes to its setting.
  * A stream of MP3 from an http:// URL (PlayStream), one at a time, read
  * and decoded on threads of its own (stream.c), is mixed in as one more
- * sound; the audio topic says how it goes.  So far no files handed over,
- * no microphone and no call route.
+ * sound; the audio topic says how it goes.  A call has the speaker while
+ * Telephony routes it (Route): the board's switch in front of the
+ * amplifier set to the modem's audio, the amplifier held on, what plays
+ * muted but still read, until Telephony gives it back or its connection
+ * goes.  So far no files handed over and no microphone: a call uses the
+ * modem's own.
  */
 
 /****************************************************************************
@@ -72,6 +76,7 @@ static void audio_publish(FAR struct audio_s *audio, bool force)
   pthread_mutex_unlock(&audio->lock);
 
   msg.volume_media = audio->media;
+  msg.routed       = audio->routed;
 
 #ifdef CONFIG_PNUT_AUDIO_STREAM
   msg.stream = audio->stream_handle;
@@ -848,6 +853,244 @@ static void audio_on_volume(FAR struct pnut_audio_server_s *server,
   pnut_audio_set_media_volume_reply(server, req, PNUT_STATUS_OK, &reply);
 }
 
+/****************************************************************************
+ * Name: audio_switch
+ *
+ * Description:
+ *   The route's switches as it says: while routed, the modem's audio and
+ *   the amplifier on; else the codec's, and the amplifier as the output
+ *   has it, on while it holds the codec's output (the board's driver
+ *   switches it with the output's reservation).  sel: the switch in front
+ *   of the amplifier too, not only the amplifier.  Under the lock, which
+ *   the output's thread holds across a reservation or a release
+ *   (audio_reserved()): so the output's state read here is the driver's.
+ *
+ ****************************************************************************/
+
+static void audio_switch(FAR struct audio_s *audio, bool sel)
+{
+  FAR const struct audio_config_s *c = &audio->config;
+  int rsel = OK;
+  int ramp;
+
+  if (c->sel == NULL || c->amp == NULL || c->ops->line == NULL)
+    {
+      return;
+    }
+
+  pthread_mutex_lock(&audio->lock);
+  if (sel)
+    {
+      rsel = c->ops->line(c->arg, c->sel, audio->routed);
+    }
+
+  ramp = c->ops->line(c->arg, c->amp, audio->routed || audio->reserved);
+  pthread_mutex_unlock(&audio->lock);
+
+  if (rsel < 0)
+    {
+      pnut_log(&audio->module, PNUT_LOG_WARNING, "%s not set: %d", c->sel,
+               rsel);
+    }
+
+  if (ramp < 0)
+    {
+      pnut_log(&audio->module, PNUT_LOG_WARNING, "%s not set: %d", c->amp,
+               ramp);
+    }
+}
+
+/****************************************************************************
+ * Name: audio_route
+ *
+ * Description:
+ *   The speaker to the modem for a call, or back to the codec: the
+ *   switches, what plays muted or heard again (still read meanwhile: a
+ *   stream keeps its place), the topic.  from: the connection Route came
+ *   on, kept; while routed it is looked at each AUDIO_ROUTE_MS, and the
+ *   route given back once it has closed.
+ *
+ ****************************************************************************/
+
+static void audio_route(FAR struct audio_s *audio, bool modem,
+                        FAR const struct pnut_endpoint_s *from);
+
+static void audio_route_tick(FAR struct pnut_loop_s *loop,
+                             FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+
+  if (audio->routed && !pnut_endpoint_open(&audio->route_from))
+    {
+      pnut_log(&audio->module, PNUT_LOG_INFO,
+               "Telephony's connection went: the speaker given back");
+      audio_route(audio, false, NULL);
+    }
+}
+
+static void audio_route(FAR struct audio_s *audio, bool modem,
+                        FAR const struct pnut_endpoint_s *from)
+{
+  int ret;
+
+  if (from != NULL)
+    {
+      audio->route_from = *from;
+    }
+
+  if (modem == audio->routed)
+    {
+      return;
+    }
+
+  audio->routed = modem;
+  pthread_mutex_lock(&audio->lock);
+  audio->mixer.muted = modem;
+  pthread_mutex_unlock(&audio->lock);
+  audio_switch(audio, true);
+
+  if (modem && audio->route_timer == NULL)
+    {
+      ret = pnut_timer_start(audio->module.loop, AUDIO_ROUTE_MS,
+                             AUDIO_ROUTE_MS, audio_route_tick, audio,
+                             &audio->route_timer);
+      if (ret < 0)
+        {
+          audio->route_timer = NULL;
+          pnut_log(&audio->module, PNUT_LOG_WARNING,
+                   "No timer for the route: kept until given back: %d",
+                   ret);
+        }
+    }
+  else if (!modem && audio->route_timer != NULL)
+    {
+      pnut_timer_cancel(audio->module.loop, audio->route_timer);
+      audio->route_timer = NULL;
+    }
+
+  if ((audio->config.sel == NULL || audio->config.amp == NULL ||
+       audio->config.ops->line == NULL) && !audio->no_switches)
+    {
+      audio->no_switches = true;
+      pnut_log(&audio->module, PNUT_LOG_INFO,
+               "No switches for a call's audio: Route only mutes what "
+               "plays");
+    }
+
+  pnut_log(&audio->module, PNUT_LOG_INFO, modem ?
+           "The speaker is the modem's, for a call: what plays muted" :
+           "The speaker given back");
+  audio_publish(audio, false);
+}
+
+/****************************************************************************
+ * Name: audio_route_do, audio_who, audio_on_route
+ *
+ * Description:
+ *   Route, Telephony's alone (RFC 0032): Service states says who sent it,
+ *   neither the shell nor anyone else.  Its connection gone while that
+ *   was asked, the route is given back at once.
+ *
+ ****************************************************************************/
+
+static void audio_route_do(FAR struct audio_s *audio,
+                           FAR const struct pnut_request_s *req, bool modem)
+{
+  pnut_audio_reply_t reply;
+  int ret;
+
+  audio_route(audio, modem, &req->from);
+
+  memset(&reply, 0, sizeof(reply));
+  ret = pnut_audio_route_reply(&audio->server, req, PNUT_STATUS_OK, &reply);
+  if (ret == -ENOTCONN && audio->routed &&
+      !pnut_endpoint_open(&audio->route_from))
+    {
+      pnut_log(&audio->module, PNUT_LOG_INFO,
+               "Telephony's connection went: the speaker given back");
+      audio_route(audio, false, NULL);
+    }
+}
+
+static void audio_who(FAR struct pnut_services_client_s *client, int status,
+                      FAR const pnut_services_who_reply_t *out,
+                      FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct audio_ask_s *ask = arg;
+  FAR struct audio_s *audio = ask->audio;
+
+  ask->used = false;
+  if (status == PNUT_STATUS_UNAVAILABLE || status == PNUT_STATUS_TIMEOUT)
+    {
+      pnut_audio_fail(&audio->server, &ask->req, PNUT_STATUS_UNAVAILABLE,
+                      PNUT_AUDIO_ERROR_CODE_NONE,
+                      "who calls cannot be told now");
+      return;
+    }
+
+  if (status != PNUT_STATUS_OK || out == NULL || out->shell ||
+      strcmp(out->name, AUDIO_TELEPHONY) != 0)
+    {
+      pnut_audio_fail(&audio->server, &ask->req, PNUT_STATUS_DENIED,
+                      PNUT_AUDIO_ERROR_CODE_NONE, "for Telephony alone");
+      return;
+    }
+
+  audio_route_do(audio, &ask->req, ask->modem);
+}
+
+static void audio_on_route(FAR struct pnut_audio_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_audio_route_request_t *in,
+                           FAR void *arg)
+{
+  FAR struct audio_s *audio = arg;
+  FAR struct audio_ask_s *ask = NULL;
+  pnut_services_who_request_t who;
+  int ret;
+  int i;
+
+  if (audio->config.services == NULL)
+    {
+      audio_route_do(audio, req, in->modem);
+      return;
+    }
+
+  for (i = 0; i < AUDIO_ASKS && ask == NULL; i++)
+    {
+      if (!audio->asks[i].used)
+        {
+          ask = &audio->asks[i];
+        }
+    }
+
+  if (ask == NULL)
+    {
+      pnut_audio_fail(server, req, PNUT_STATUS_BUSY,
+                      PNUT_AUDIO_ERROR_CODE_NONE, "too many requests wait");
+      return;
+    }
+
+  ask->audio = audio;
+  ask->req   = *req;
+  ask->modem = in->modem;
+
+  memset(&who, 0, sizeof(who));
+  who.pid = req->pid;
+  ret = audio->services_open ?
+        pnut_services_who(&audio->services, &who, 0, audio_who, ask) :
+        -ENOTCONN;
+  if (ret < 0)
+    {
+      pnut_audio_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                      PNUT_AUDIO_ERROR_CODE_NONE,
+                      "who calls cannot be told now");
+      return;
+    }
+
+  ask->used = true;
+}
+
 static const struct pnut_audio_handlers_s g_audio_handlers =
 {
   audio_on_play,
@@ -857,14 +1100,17 @@ static const struct pnut_audio_handlers_s g_audio_handlers =
 #else
   NULL,
 #endif
-  audio_on_volume
+  audio_on_volume,
+  audio_on_route
 };
 
 /****************************************************************************
  * Name: audio_event
  *
  * Description:
- *   The output's thread said sounds ended, or that the output failed.
+ *   The output's thread said sounds ended, that the output failed, or that
+ *   it released the codec's output: the board's driver then switched the
+ *   amplifier off, which a call keeps on.
  *
  ****************************************************************************/
 
@@ -875,6 +1121,7 @@ static void audio_event(FAR struct pnut_loop_s *loop, int fd,
   eventfd_t value;
   uint32_t played;
   uint32_t ms;
+  bool released;
   int failed;
 
   eventfd_read(fd, &value);
@@ -883,10 +1130,17 @@ static void audio_event(FAR struct pnut_loop_s *loop, int fd,
   failed           = audio->failed;
   played           = audio->played;
   ms               = audio->played_ms;
+  released         = audio->released;
   audio->failed    = 0;
   audio->played    = 0;
   audio->played_ms = 0;
+  audio->released  = false;
   pthread_mutex_unlock(&audio->lock);
+
+  if (released && audio->routed)
+    {
+      audio_switch(audio, false);
+    }
 
   if (failed < 0)
     {
@@ -1084,6 +1338,21 @@ static int audio_module_start(FAR struct pnut_module_s *module,
 
   audio->serving = true;
 
+  if (audio->config.services != NULL)
+    {
+      ret = pnut_services_connect(loop, audio->config.services, NULL, NULL,
+                                  &audio->services);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "No Service states: %d; Route refused", ret);
+        }
+      else
+        {
+          audio->services_open = true;
+        }
+    }
+
   if (audio->config.device != NULL)
     {
       audio_speaker(audio, audio->config.device);
@@ -1119,6 +1388,17 @@ static void audio_module_stop(FAR struct pnut_module_s *module,
     {
       audio->config.ops->close(audio->config.arg);
       audio->speaker = false;
+    }
+
+  /* The speaker given back, once the output no longer holds the codec's:
+   * the amplifier off
+   */
+
+  audio_route(audio, false, NULL);
+  if (audio->services_open)
+    {
+      pnut_services_disconnect(&audio->services);
+      audio->services_open = false;
     }
 
 #ifdef CONFIG_PNUT_AUDIO_STREAM
@@ -1265,6 +1545,20 @@ void audio_played(FAR struct audio_s *audio, uint32_t buffers, uint32_t ms)
   pthread_mutex_unlock(&audio->lock);
 
   eventfd_write(audio->eventfd, 1);
+}
+
+/****************************************************************************
+ * Name: audio_reserved
+ ****************************************************************************/
+
+void audio_reserved(FAR struct audio_s *audio, bool reserved)
+{
+  audio->reserved = reserved;
+  if (!reserved)
+    {
+      audio->released = true;
+      eventfd_write(audio->eventfd, 1);
+    }
 }
 
 /****************************************************************************

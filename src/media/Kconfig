@@ -48,6 +48,25 @@ config PNUT_AUDIO_DEVICE
 		path (an audio device such as /dev/audio/pcm0) skips
 		Board, for a target without its description.
 
+config PNUT_AUDIO_SEL
+	string "The switch in front of the amplifier, for a call"
+	default ""
+	---help---
+		A GPIO device: 1 sends the modem's audio to the speaker's
+		amplifier, 0 the codec's (the T-Deck Max's /dev/audio_sel).
+		Audio sets it for a call (Route, RFC 0032).  Empty, or
+		PNUT_AUDIO_AMP empty: the board has none, and Route only
+		mutes what plays.
+
+config PNUT_AUDIO_AMP
+	string "The amplifier's switch, held on for a call"
+	default ""
+	---help---
+		A GPIO device that switches the speaker's amplifier (the
+		T-Deck Max's /dev/amp_en).  The board's driver switches it
+		with the codec's playback; Audio holds it on during a call,
+		and on again whenever the driver switched it off meanwhile.
+
 config PNUT_AUDIO_SOUNDS
 	string "The built-in sounds' directory"
 	default "/usr/share/sounds"
