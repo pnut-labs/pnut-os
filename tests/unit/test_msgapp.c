@@ -103,6 +103,12 @@ static uint64_t g_read_fail;              /* A conversation not read */
 static int g_unread;                      /* Each conversation's */
 static pnut_messages_send_request_t g_send;
 static int g_sends;
+
+/* The events the fake system UI sends are from the developer shell's keys
+ * (by_hand false), not a person's
+ */
+
+static bool g_injected;
 static int g_send_status;                 /* The next Send's answer */
 static bool g_hold_send;                  /* ... held until a step */
 static struct pnut_request_s g_send_held;
@@ -558,6 +564,7 @@ static void input(uint32_t screen, int action, uint32_t row,
   ev.kind.input.action = action;
   ev.kind.input.row = row;
   ev.kind.input.option = option;
+  ev.kind.input.by_hand = !g_injected;
   push(&ev);
 }
 
@@ -581,6 +588,7 @@ static void text(FAR const char *t, bool live)
   ev.kind.text.screen = MSGAPP_THREAD;
   strcpy(ev.kind.text.text, t);
   ev.kind.text.live = live;
+  ev.kind.text.by_hand = !g_injected;
   push(&ev);
 }
 
@@ -644,6 +652,7 @@ static int setup(void **state)
   g_action_conv = 0;
   g_shows = g_sheets = g_nupdates = g_nrows = g_nbubbles = 0;
   g_resumes = g_leaves = g_sends = g_deletes = g_marks = 0;
+  g_injected = false;
   g_send_status = PNUT_STATUS_OK;
   g_hold_send = false;
   g_nconvs = 10;
@@ -1009,6 +1018,49 @@ static void test_msgapp_send(void **state)
   assert_true(g_updates[0].quiet);
   assert_string_equal(updated(PNUT_UI_UPDATE_REQUEST_HINT_TAG)->change.hint,
                       "0/160");
+}
+
+/****************************************************************************
+ * Name: test_msgapp_injected_send
+ *
+ * Description:
+ *   The composer's text submitted from the developer shell's keys: no SMS,
+ *   the composer kept as it is; the same submitted by hand: sent once.
+ ****************************************************************************/
+
+static int g_shell_sends;         /* Sent after the shell's submit */
+static bool g_kept;               /* No draft cleared after it */
+
+static void submit_injected(void)
+{
+  g_injected = true;
+  submit();
+}
+
+static void submit_by_hand(void)
+{
+  g_shell_sends = g_sends;
+  g_kept = updated(PNUT_UI_UPDATE_REQUEST_DRAFT_TAG) == NULL;
+  g_injected = false;
+  submit();
+}
+
+static void test_msgapp_injected_send(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 500, submit_injected },
+    { 600, submit_by_hand },
+    { 800, NULL },
+  };
+
+  run(steps, 4);
+  assert_int_equal(g_shell_sends, 0);
+  assert_true(g_kept);
+  assert_int_equal(g_sends, 1);
+  assert_string_equal(g_send.text, "Hej");
+  assert_non_null(updated(PNUT_UI_UPDATE_REQUEST_DRAFT_TAG));
 }
 
 /****************************************************************************
@@ -3097,6 +3149,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_msgapp_opened_marks, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_injected_send, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send_once, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send_late, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_delete, setup, teardown),
