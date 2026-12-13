@@ -488,6 +488,21 @@ void input_holding(FAR struct input_s *in, bool holding)
     }
 }
 
+void input_forget(FAR struct input_s *in)
+{
+  input_stop_repeats(in);         /* Every source's key in flight */
+
+  /* A touch down: nothing more of it until it is lifted (none down, the
+   * next touch is taken as ever)
+   */
+
+  if (in->pointer != NULL && in->down)
+    {
+      lv_indev_reset(in->pointer, NULL);
+      lv_indev_wait_release(in->pointer);
+    }
+}
+
 bool input_repeated(FAR const struct input_s *in)
 {
   return in->repeated;

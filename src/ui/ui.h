@@ -438,10 +438,11 @@ FAR struct screen_s *ui_top(FAR struct ui_s *ui);
 
 bool ui_over(FAR struct ui_s *ui);
 
-/* A full screen's content changed (another alarm rings): new again, no
- * key or tap taken until the glass shows it and UI_ARMED_MS more.  As one
- * goes, the screen beneath is new the same way (ui_s's armed): the glass
- * still shows the full one.
+/* A full screen's content changed (another alarm rings, another call):
+ * new again, no key or tap taken until the glass shows it and UI_ARMED_MS
+ * more, nor one pressed before (input_forget()).  As one goes, the screen
+ * beneath is new the same way (ui_s's armed): the glass still shows the
+ * full one.
  */
 
 void ui_arm(FAR struct screen_s *s);

@@ -609,7 +609,7 @@ static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
 
   if (s->cls->full)
     {
-      s->armed = UI_ARMED_UNDRAWN;
+      ui_arm(s);
     }
 
   ui_header_update(ui, s);
@@ -1373,6 +1373,10 @@ bool ui_over(FAR struct ui_s *ui)
 void ui_arm(FAR struct screen_s *s)
 {
   s->armed = UI_ARMED_UNDRAWN;
+  if (s->ui->config.input != NULL)
+    {
+      input_forget(s->ui->config.input);  /* Pressed before: nothing */
+    }
 }
 
 int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,

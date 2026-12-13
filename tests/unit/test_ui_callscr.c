@@ -2129,6 +2129,150 @@ static void test_call_quiet(void **state)
   assert_true(g_seen[1]);
 }
 
+/****************************************************************************
+ * Name: test_call_forget
+ *
+ * Description:
+ *   A key pressed for the screen beneath acts on no call screen armed
+ *   after it.  An alarm rings; Enter goes down to snooze it; a call comes,
+ *   its screen over the alarm's (both take holds); Enter let go once the
+ *   call's screen takes keys answers nothing (nor snoozes again).  Call
+ *   ended up, Enter down; a new call redraws it in place; Enter held past
+ *   its second (its hold, which answers) answers nothing either.  A fresh
+ *   Enter then answers.  Call ended up again, a finger on Close; a new
+ *   call makes that softkey Decline; the finger lifted declines nothing,
+ *   a fresh tap does.
+ ****************************************************************************/
+
+static void enter_down(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void enter_up(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+}
+
+static void forget_alarm_down(void)
+{
+  g_seen[0] = strcmp(top(), "ring") == 0;
+  ui_top(&g_ui)->armed = 0;
+  enter_down();
+  rings();
+}
+
+static void forget_ready(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 && g_snoozes == 1;
+  ready();                                /* Its arming over */
+}
+
+static void forget_released(void)
+{
+  enter_up();
+}
+
+static void forget_nothing(void)
+{
+  g_seen[2] = g_answers == 0 && g_snoozes == 1 &&
+              strcmp(top(), "call") == 0;
+  ready();
+  enter();
+}
+
+static void forget_answered(void)
+{
+  g_seen[3] = g_answers == 1 && g_asked_id == 1;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void forget_ended_down(void)
+{
+  g_seen[4] = shows("CALL ENDED \xc2\xb7 CELLULAR");
+  ready();
+  enter_down();
+  call_new(2, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void forget_held(void)
+{
+  g_seen[5] = g_answers == 1 && strcmp(title(), UI_T_CALL_INCOMING) == 0;
+  enter_up();
+}
+
+static void forget_fresh(void)
+{
+  ready();
+  enter();
+}
+
+static void forget_end(void)
+{
+  g_seen[6] = g_answers == 2 && g_asked_id == 2;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void forget_touch_down(void)
+{
+  ready();
+  input_touch(&g_input, RIGHT_X, KEYS_Y, true);
+  call_new(3, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void forget_lifted(void)
+{
+  ready();
+  input_touch(&g_input, RIGHT_X, KEYS_Y, false);
+}
+
+static void forget_tap(void)
+{
+  g_seen[7] = g_hangups == 0 && strcmp(title(), UI_T_CALL_INCOMING) == 0;
+  tap(RIGHT_X, KEYS_Y);
+}
+
+static void forget_declined(void)
+{
+  g_seen[8] = g_hangups == 1 && g_asked_id == 3;
+}
+
+static void test_call_forget(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, alarm_rings },
+    { 500, forget_alarm_down },
+    { 900, forget_ready },
+    { 950, forget_released },
+    { 1100, forget_nothing },
+    { 1300, forget_answered },
+    { 1600, forget_ended_down },
+    { 1700, ready },
+    { 2800, forget_held },
+    { 2900, forget_fresh },
+    { 3000, forget_end },
+    { 3300, forget_touch_down },
+    { 3500, forget_lifted },
+    { 3700, forget_tap },
+    { 3900, forget_declined },
+    { 4000, NULL },
+  };
+
+  int i;
+
+  g_before = time_before;
+  g_after  = time_after;
+  g_alarms = "alarms";
+  run(steps, 16);
+  for (i = 0; i < 9; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
@@ -2208,6 +2352,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_snooze, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_tel_gone, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_forget, setup,
                                     fake_teardown),
   };
 
