@@ -91,6 +91,8 @@ static int g_answers;
 static int g_hangups;
 static int g_mutes;
 static int g_holds;
+static int g_tone_sends;
+static char g_tones_sent[33];
 static uint32_t g_asked_id;
 static bool g_info_hold;
 static bool g_info_holding;
@@ -252,6 +254,22 @@ static void tel_hold(FAR struct pnut_telephony_server_s *server,
   tell(g_call.state);
 }
 
+/* SendTones: the tones kept for the test, as sent */
+
+static void tel_tones(FAR struct pnut_telephony_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_telephony_tones_request_t *in,
+                      FAR void *arg)
+{
+  pnut_telephony_reply_t out;
+
+  g_tone_sends++;
+  g_asked_id = in->id;
+  strlcat(g_tones_sent, in->tones, sizeof(g_tones_sent));
+  memset(&out, 0, sizeof(out));
+  pnut_telephony_send_tones_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
 static void tel_info_now(FAR const struct pnut_request_s *req)
 {
   pnut_telephony_call_info_t out;
@@ -288,6 +306,7 @@ static const struct pnut_telephony_handlers_s g_tel_handlers =
   .answer    = tel_answer,
   .hang_up   = tel_hang_up,
   .mute      = tel_mute,
+  .send_tones = tel_tones,
   .call_info = tel_info,
   .hold      = tel_hold,
 };
@@ -1135,6 +1154,121 @@ static void test_call_tiles(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_keypad
+ *
+ * Description:
+ *   Dialled, Enter opens no keypad (its softkey grey).  Answered, Enter
+ *   opens it over the call (PH21): the name and the minutes in the
+ *   header, the number, "in a call", "TONES SENT", the 12 keys, Hide and
+ *   End.  Letter keys send their digits as Dial types them, one
+ *   SendTones each: E 2, W 1, Q # (not End), A *; O (+) sends nothing; a
+ *   tap on 5 sends 5.  Enter hides it, and opens it again with the tones
+ *   still shown; the right softkey ends the call, and the tones are gone.
+ ****************************************************************************/
+
+static void keypad_dial(void)
+{
+  input_set_layout(&g_input, "blackberry-q20");
+  call_new(5, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+}
+
+static void keypad_not_yet(void)
+{
+  ready();
+  enter();
+}
+
+static void keypad_answered(void)
+{
+  g_seen[0] = !g_ui.calls.keypad && !shows(UI_T_TONES_HOW);
+  call_answered(90000);
+}
+
+static void keypad_open(void)
+{
+  enter();
+}
+
+static void keypad_look(void)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+
+  g_seen[1] = g_ui.calls.keypad && strcmp(title(), NAME) == 0 &&
+              strcmp(block_header_text(s->header, BLOCK_HEADER_PAGE),
+                     "1 min") == 0 &&
+              shows(NUMBER_SHOWN) && shows(UI_T_IN_A_CALL) &&
+              shows("TONES SENT") && shows(UI_T_TONES_HOW) &&
+              shows("1") && shows("5") && shows("JKL") && shows("#") &&
+              shows("WXYZ") && shows(UI_T_HIDE) && shows(UI_T_END) &&
+              !shows(UI_T_MUTE);
+  key('e', false);
+  key('w', false);
+  key('q', false);
+  key('o', false);
+  key('a', false);
+}
+
+static void keypad_sent(void)
+{
+  g_seen[2] = g_tone_sends == 4 && strcmp(g_tones_sent, "21#*") == 0 &&
+              g_hangups == 0 && shows("2 1 # *") && g_asked_id == 5;
+  save("call-keypad");
+  tap(120, BLOCK_HEADER_H + 24 + 6 + 13 + 6 + 30 + 6 + 30 + 13);
+}
+
+static void keypad_tapped(void)
+{
+  g_seen[3] = g_tone_sends == 5 && strcmp(g_tones_sent, "21#*5") == 0;
+  enter();
+}
+
+static void keypad_hidden(void)
+{
+  g_seen[4] = !g_ui.calls.keypad && strcmp(title(), UI_T_CALL) == 0 &&
+              shows(UI_T_MUTE) && !shows(UI_T_TONES_HOW);
+  enter();
+}
+
+static void keypad_again(void)
+{
+  g_seen[5] = g_ui.calls.keypad && shows("2 1 # * 5");
+  key(KEYMAP_F3, true);
+}
+
+static void keypad_ended(void)
+{
+  g_seen[6] = g_hangups == 1 && g_ui.calls.tones[0] == '\0' &&
+              !g_ui.calls.keypad;
+}
+
+static void test_call_keypad(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, keypad_dial },
+    { 700, keypad_not_yet },
+    { 800, keypad_answered },
+    { 900, keypad_open },
+    { 1000, keypad_look },
+    { 1100, keypad_sent },
+    { 1200, keypad_tapped },
+    { 1300, keypad_hidden },
+    { 1400, keypad_again },
+    { 1500, keypad_ended },
+    { 1600, NULL },
+  };
+
+  int i;
+
+  run(steps, 11);
+  for (i = 0; i < 7; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_call_rearm
  *
  * Description:
@@ -1204,6 +1338,8 @@ static int setup(void **state)
   g_hangups = 0;
   g_mutes   = 0;
   g_holds   = 0;
+  g_tone_sends = 0;
+  g_tones_sent[0] = '\0';
   g_asked_id = 0;
   g_info_hold = false;
   g_info_holding = false;
@@ -1240,6 +1376,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_minute, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_tiles, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_rearm, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_keypad, setup,
+                                    fake_teardown),
   };
 
   return cmocka_run_group_tests_name("ui_callscr", tests, NULL, NULL);

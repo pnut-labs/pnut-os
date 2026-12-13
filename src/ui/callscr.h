@@ -36,6 +36,12 @@
 #define CALLSCR_TIMEOUT_MS  5000
 #define CALLSCR_NAME_MS     300
 
+/* The keypad's tones kept for the call, the last so many (shown, never
+ * written anywhere nor logged: often a bank's or a voicemail's PIN)
+ */
+
+#define CALLSCR_TONES       32
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -49,7 +55,8 @@ struct screen_class_s;
  * shown full screen over every other, the alarm's ringing screen too,
  * until it ends.  The other end's number is CallInfo's, asked at each
  * new call and again when the topic says it is known; the name is
- * Contacts' Match on it.  Answer, HangUp, Mute and Hold go to Telephony;
+ * Contacts' Match on it.  Answer, HangUp, Mute, Hold and the keypad's
+ * tones (SendTones) go to Telephony;
  * the call volume is Audio's setting volume.call, read and written
  * through Settings.  The topic
  * keeps 4 events and a new reader gets the last one, however old: a call
@@ -104,6 +111,13 @@ struct callscr_s
 
   uint8_t focus;
   int8_t volume;
+
+  /* The keypad (PH21) over the call, and the tones sent from it in this
+   * call
+   */
+
+  bool keypad;
+  char tones[CALLSCR_TONES + 1];
   uint8_t volume_out;
   struct setting_s setting;
   struct setting_watch_s watch;

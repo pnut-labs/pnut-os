@@ -976,6 +976,22 @@ msgid "%u / 5"
 msgstr "%u / 5"
 
 #: src/ui/text.h
+msgid "Hide"
+msgstr "Ukryj"
+
+#: src/ui/text.h
+msgid "in a call"
+msgstr "w trakcie rozmowy"
+
+#: src/ui/text.h
+msgid "Tones sent"
+msgstr "Wysłane tony"
+
+#: src/ui/text.h
+msgid "letter keys send digits"
+msgstr "litery wysyłają cyfry"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "CAŁY DZIEŃ"
 

@@ -337,7 +337,8 @@
  * there, and once answered ("Started 14:05 · 2 min": the time it was
  * answered, then how long); the softkeys; the tiles (PH6), their names,
  * a value not there yet (Hold before the call is answered), the volume in
- * fives
+ * fives; the keypad over a call (PH21): its softkey, the line by the
+ * number, the heading over the tones and how they are typed
  */
 
 #define UI_T_CALL_INCOMING    _("Incoming call")
@@ -361,6 +362,10 @@
 #define UI_T_CALL_HOLD        C_("call", "Hold")
 #define UI_T_NOT_YET          _("Not yet")
 #define UI_T_CALL_STEPS       _("%u / 5")
+#define UI_T_HIDE             _("Hide")
+#define UI_T_IN_A_CALL        _("in a call")
+#define UI_T_TONES_SENT       _("Tones sent")
+#define UI_T_TONES_HOW        _("letter keys send digits")
 
 /* A Month's events (Cal-Month): one of the whole day, in the time's
  * column (36 px: six letters a line, two lines), in capitals as drawn

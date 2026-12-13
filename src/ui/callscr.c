@@ -15,14 +15,19 @@
  * or Hold as Telephony's topic says they are, never as pressed; Hold only
  * once answered, drawn grey ("Not yet") before; W and S step the call
  * volume, Audio's setting volume.call, 2 of its 10 at a time, shown in
- * fives; Q (or the right softkey) ends the call.  The screen keeps one
- * layout and is changed in place as the call moves on (Calling, Ringing,
- * In a call), never built again.  The other end's number is CallInfo's,
- * asked at each new call and again once the topic says Telephony has it;
- * its name is Contacts' Match on that number; the first draw of a call
- * waits up to 0.3 s for the name.  An answer that comes for another call,
- * or after the call ended, changes nothing.  Numbers and names are never
- * logged above debug (RFC 0026).
+ * fives; Q (or the right softkey) ends the call.  Once answered, Enter (or
+ * the middle softkey) opens the keypad over the call (PH21): each letter
+ * key sends its digit as Phone's Dial types it (A is *, Q is #), as does a
+ * tap on one of its 12 keys, one tone at a time; Enter hides it and the
+ * right softkey ends the call.  The tones sent show until the call ends,
+ * and are never logged nor kept.  The screen keeps one layout and is
+ * changed in place as the call moves on (Calling, Ringing, In a call),
+ * never built again.  The other end's number is CallInfo's, asked at each
+ * new call and again once the topic says Telephony has it; its name is
+ * Contacts' Match on that number; the first draw of a call waits up to 0.3
+ * s for the name.  An answer that comes for another call, or after the call
+ * ended, changes nothing.  Numbers and names are never logged above debug
+ * (RFC 0026).
  */
 
 /****************************************************************************
@@ -111,9 +116,32 @@
 #define CALLSCR_DOTS      14
 #define CALLSCR_DOT       2
 
+/* PH21's keypad: its 12 keys, their blocks' ids (the index or'ed in),
+ * their measures; the tones shown, the last so many
+ */
+
+#define CALLSCR_KEYS      12
+#define CALLSCR_KEY_ID    0x0d00
+#define CALLSCR_KEY_W     72
+#define CALLSCR_KEY_H     26
+#define CALLSCR_KEY_GAP   4
+#define CALLSCR_SHOWN     10
+
+/* What a tone may be: the keypad's keys */
+
+#define CALLSCR_TONE_KEYS "0123456789*#"
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
+
+/* A key of PH21's keypad: its tone, the letters printed under it */
+
+struct callscr_key_s
+{
+  char tone;
+  FAR const char *letters;
+};
 
 /* The call screen's parts: the column (the label in capitals, the name,
  * the number, the line of the call's state), the softkeys' labels
@@ -135,6 +163,32 @@ struct callscr_scr_s
   FAR lv_obj_t *middle_label;
   FAR lv_obj_t *dots;             /* ... or the Keypad's dots in it */
   FAR lv_obj_t *right_label;
+
+  /* The keypad (PH21): the number and "in a call", the tones sent */
+
+  FAR lv_obj_t *pad;
+  FAR lv_obj_t *pad_number;
+  FAR lv_obj_t *tones;
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static const struct callscr_key_s g_callscr_keys[CALLSCR_KEYS] =
+{
+  { '1', "" },
+  { '2', "ABC" },
+  { '3', "DEF" },
+  { '4', "GHI" },
+  { '5', "JKL" },
+  { '6', "MNO" },
+  { '7', "PQRS" },
+  { '8', "TUV" },
+  { '9', "WXYZ" },
+  { '*', "" },
+  { '0', "+" },
+  { '#', "" },
 };
 
 /****************************************************************************
@@ -457,6 +511,101 @@ static void callscr_draw_tiles(FAR struct callscr_s *cs,
     }
 }
 
+/* The other end as a title: the name, else the number, else "Private
+ * number"
+ */
+
+static void callscr_who(FAR struct callscr_s *cs, FAR char *out,
+                        FAR char *tmp)
+{
+  if (cs->name[0] != '\0')
+    {
+      describe_name(cs->name, out, UI_TEXT_MAX);
+    }
+  else if (cs->number[0] != '\0')
+    {
+      callscr_spaced(cs->number, tmp, UI_TEXT_MAX);
+      describe_text(tmp, out, UI_TEXT_MAX);
+    }
+  else
+    {
+      strlcpy(out, UI_T_CALL_PRIVATE, UI_TEXT_MAX);
+    }
+}
+
+/* PH21, the keypad over the call: in the header the name and the
+ * minutes; the number, "in a call", the tones sent so far (the last
+ * CALLSCR_SHOWN), the 12 keys; Hide and End
+ */
+
+static void callscr_draw_pad(FAR struct callscr_s *cs,
+                             FAR struct screen_s *s)
+{
+  FAR struct callscr_scr_s *st = s->state;
+  FAR char *text = s->ui->texts[0];
+  FAR char *tmp = s->ui->texts[1];
+  char shown[2 * CALLSCR_SHOWN + 1];
+  size_t len = strlen(cs->tones);
+  size_t i = len > CALLSCR_SHOWN ? len - CALLSCR_SHOWN : 0;
+  size_t o = 0;
+
+  lv_obj_add_flag(st->col, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(st->tiles, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(st->pad, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_flex_align(st->main, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                        LV_FLEX_ALIGN_START);
+
+  callscr_who(cs, text, tmp);
+  block_header_title(s->header, text);
+  callscr_length(callscr_so_far(cs), text, UI_TEXT_MAX);
+  block_header_tag(s->header, text);
+  callscr_tick(cs, true);
+
+  if (cs->number[0] != '\0')
+    {
+      callscr_spaced(cs->number, tmp, UI_TEXT_MAX);
+      describe_text(tmp, text, UI_TEXT_MAX);
+      block_set_text(st->pad_number, text);
+    }
+  else
+    {
+      block_set_text(st->pad_number, UI_T_CALL_PRIVATE);
+    }
+
+  /* The tones a space apart, as PH21 draws them ("2 1 #") */
+
+  for (; i < len; i++)
+    {
+      shown[o++] = cs->tones[i];
+      shown[o++] = ' ';
+    }
+
+  shown[o > 0 ? o - 1 : 0] = '\0';
+  block_set_text(st->tones, shown);
+  explicit_bzero(shown, sizeof(shown));
+
+  lv_obj_remove_flag(st->middle, LV_OBJ_FLAG_HIDDEN);
+  block_set_text(st->middle_label, UI_T_HIDE);
+  lv_obj_remove_flag(st->middle_label, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(st->dots, LV_OBJ_FLAG_HIDDEN);
+  callscr_grey(st->middle, false);
+  block_set_text(st->right_label, UI_T_END);
+}
+
+/* The keypad opened over the call, or hidden: its keys typed (a letter as
+ * it is, never repeated) while it is open
+ */
+
+static void callscr_keypad(FAR struct callscr_s *cs, FAR struct screen_s *s,
+                           bool open)
+{
+  if (cs->keypad != open)
+    {
+      cs->keypad = open;
+      ui_typing(s, open);
+    }
+}
+
 /* The screen's texts and softkeys from the call as it stands, changed in
  * place
  */
@@ -469,6 +618,23 @@ static void callscr_draw(FAR struct callscr_s *cs, FAR struct screen_s *s)
   FAR const char *label;
   int state = cs->call.state;
   bool incoming = state == PNUT_TELEPHONY_CALL_STATE_INCOMING;
+
+  /* The keypad only over a call answered */
+
+  if (state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+    {
+      callscr_keypad(cs, s, false);
+    }
+
+  if (cs->keypad)
+    {
+      callscr_draw_pad(cs, s);
+      return;
+    }
+
+  lv_obj_add_flag(st->pad, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(st->col, LV_OBJ_FLAG_HIDDEN);
+  block_header_tag(s->header, "");
 
   /* T15: "Incoming call", the column in the middle; PH17, PH18, PH6:
    * "Call", the column at the top
@@ -710,6 +876,52 @@ static void callscr_flip(FAR struct callscr_s *cs, int tile)
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": cannot ask Telephony: %d", cs->call.id, ret);
     }
+}
+
+static void callscr_toned(FAR struct pnut_telephony_client_s *client,
+                          int status, FAR const pnut_telephony_reply_t *out,
+                          FAR const pnut_error_t *err, FAR void *arg)
+{
+  callscr_done(arg, status, err, "SendTones");
+}
+
+/* A key of the keypad: its tone sent, once answered (the owner's own key
+ * only), and kept with those sent before for the call.  The tone is
+ * never logged.
+ */
+
+static void callscr_tone(FAR struct callscr_s *cs, char tone)
+{
+  pnut_telephony_tones_request_t in;
+  size_t len = strlen(cs->tones);
+  int ret;
+
+  if (cs->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE ||
+      !callscr_by_hand(cs))
+    {
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.id       = cs->call.id;
+  in.tones[0] = tone;
+  ret = pnut_telephony_send_tones(&cs->tel, &in, CALLSCR_TIMEOUT_MS,
+                                  callscr_toned, cs);
+  explicit_bzero(&in, sizeof(in));
+  if (ret < 0)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
+               ": cannot send a tone: %d", cs->call.id, ret);
+      return;
+    }
+
+  if (len == CALLSCR_TONES)
+    {
+      memmove(cs->tones, cs->tones + 1, --len);
+    }
+
+  cs->tones[len]     = tone;
+  cs->tones[len + 1] = '\0';
 }
 
 /* The call volume as the setting says, once no change is out */
@@ -1030,8 +1242,10 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
   cs->call = *msg;
   if (msg->id != 0 && msg->id != cs->live && callscr_live(msg->state))
     {
-      cs->live  = msg->id;
-      cs->focus = CALLSCR_MUTE;   /* PH6: Mute focused from the first */
+      cs->live   = msg->id;
+      cs->focus  = CALLSCR_MUTE;  /* PH6: Mute focused from the first */
+      cs->keypad = false;
+      explicit_bzero(cs->tones, sizeof(cs->tones));
       explicit_bzero(cs->number, sizeof(cs->number));
       explicit_bzero(cs->name, sizeof(cs->name));
       cs->matched[0] = '\0';
@@ -1068,6 +1282,11 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
       callscr_ask(cs);            /* The number came: asked again */
     }
 
+  if (!callscr_live(msg->state))
+    {
+      explicit_bzero(cs->tones, sizeof(cs->tones));
+    }
+
   callscr_settle(cs);
   callscr_check(cs);
 }
@@ -1078,6 +1297,7 @@ static void callscr_close(FAR struct callscr_s *cs, FAR struct screen_s *s)
 {
   FAR struct ui_s *ui = cs->ui;
 
+  cs->keypad = false;             /* Its typing goes with the screen */
   callscr_tick(cs, false);
   if (s != NULL)
     {
@@ -1168,6 +1388,125 @@ static FAR lv_obj_t *callscr_dots(FAR lv_obj_t *box)
   return dots;
 }
 
+/* A key of the keypad (PH21): its digit and its letters side by side,
+ * framed light grey (dotted), tapped as a block of CALLSCR_KEY_ID and its
+ * index
+ */
+
+static void callscr_key_block(FAR lv_obj_t *parent, int i)
+{
+  FAR lv_obj_t *key = lv_obj_create(parent);
+  FAR lv_obj_t *label;
+  char tone[2];
+
+  theme_box(key);
+  lv_obj_set_size(key, CALLSCR_KEY_W, CALLSCR_KEY_H);
+  lv_obj_add_flag(key, CALLSCR_GREY);
+  lv_obj_add_event_cb(key, callscr_dotted, LV_EVENT_DRAW_MAIN_END, NULL);
+  lv_obj_set_flex_flow(key, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(key, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(key, CALLSCR_KEY_GAP, 0);
+
+  tone[0] = g_callscr_keys[i].tone;
+  tone[1] = '\0';
+  label = lv_label_create(key);
+  theme_label(label, &g_ui_large_bold);
+  lv_label_set_text(label, tone);
+  if (g_callscr_keys[i].letters[0] != '\0')
+    {
+      label = lv_label_create(key);
+      theme_label(label, &g_ui_small);
+      lv_label_set_text(label, g_callscr_keys[i].letters);
+    }
+
+  block_tappable(key, CALLSCR_KEY_ID | i);
+}
+
+/* PH21's part: the number and "in a call", "TONES SENT" and how, the
+ * tones, the keys
+ */
+
+static void callscr_build_pad(FAR struct callscr_scr_s *st)
+{
+  FAR lv_obj_t *row;
+  FAR lv_obj_t *col;
+  FAR lv_obj_t *label;
+  FAR lv_obj_t *caret;
+  char caps[64];
+  int i;
+
+  st->pad = lv_obj_create(st->main);
+  theme_box(st->pad);
+  lv_obj_set_size(st->pad, 240, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(st->pad, LV_FLEX_FLOW_COLUMN);
+  lv_obj_add_flag(st->pad, LV_OBJ_FLAG_HIDDEN);
+
+  row = lv_obj_create(st->pad);
+  theme_box(row);
+  lv_obj_set_size(row, 240, LV_SIZE_CONTENT);
+  lv_obj_set_style_pad_top(row, 8, 0);
+  lv_obj_set_style_pad_hor(row, 10, 0);
+  st->pad_number = lv_label_create(row);
+  theme_label(st->pad_number, &g_ui_text_bold);
+  lv_label_set_text(st->pad_number, "");
+  lv_obj_align(st->pad_number, LV_ALIGN_LEFT_MID, 0, 0);
+  label = lv_label_create(row);
+  theme_label(label, &g_ui_text);
+  lv_label_set_text(label, UI_T_IN_A_CALL);
+  lv_obj_align(label, LV_ALIGN_RIGHT_MID, 0, 0);
+
+  col = lv_obj_create(st->pad);
+  theme_box(col);
+  lv_obj_set_size(col, 240, LV_SIZE_CONTENT);
+  lv_obj_set_style_pad_top(col, 6, 0);
+  lv_obj_set_style_pad_hor(col, 8, 0);
+  lv_obj_set_style_pad_row(col, 6, 0);
+  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+
+  row = lv_obj_create(col);
+  theme_box(row);
+  lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+  label = lv_label_create(row);
+  theme_caps(label);
+  full_caps(caps, sizeof(caps), UI_T_TONES_SENT);
+  lv_label_set_text(label, caps);
+  lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+  label = lv_label_create(row);
+  theme_label(label, &g_ui_small);
+  lv_label_set_text(label, UI_T_TONES_HOW);
+  lv_obj_align(label, LV_ALIGN_RIGHT_MID, 0, 0);
+
+  /* The tones so far, the caret after them */
+
+  row = lv_obj_create(col);
+  theme_box(row);
+  lv_obj_set_size(row, lv_pct(100), 30);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(row, 3, 0);
+  st->tones = lv_label_create(row);
+  theme_label(st->tones, &g_ui_big);
+  lv_label_set_text(st->tones, "");
+  caret = lv_obj_create(row);
+  theme_box(caret);
+  lv_obj_set_size(caret, 2, 20);
+  lv_obj_set_style_bg_color(caret, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(caret, LV_OPA_COVER, 0);
+
+  row = lv_obj_create(col);
+  theme_box(row);
+  lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_column(row, CALLSCR_KEY_GAP, 0);
+  lv_obj_set_style_pad_row(row, CALLSCR_KEY_GAP, 0);
+  for (i = 0; i < CALLSCR_KEYS; i++)
+    {
+      callscr_key_block(row, i);
+    }
+}
+
 static void callscr_build(FAR struct screen_s *s)
 {
   FAR struct callscr_scr_s *st = s->state;
@@ -1210,6 +1549,7 @@ static void callscr_build(FAR struct screen_s *s)
   callscr_tile(st, CALLSCR_MUTE, UI_ICON_MIC_OFF, UI_T_MUTE);
   callscr_tile(st, CALLSCR_VOLUME, UI_ICON_VOLUME, UI_T_VOLUME);
   callscr_tile(st, CALLSCR_HOLD, UI_ICON_PAUSE, UI_T_CALL_HOLD);
+  callscr_build_pad(st);
 
   /* The softkeys, their labels changed in place: the middle one boxed */
 
@@ -1227,18 +1567,58 @@ static void callscr_build(FAR struct screen_s *s)
 
 /* Ringing here: Enter, the middle softkey (or either held) answers, Q and
  * the right softkey decline.  In a call: A and D move over the tiles, E
- * flips the focused one, W and S step the volume, Q and the right
- * softkey end it.  Every other key does nothing (Home, the centre's keys
- * too).
+ * flips the focused one, W and S step the volume, Enter and the middle
+ * softkey open the keypad once answered, Q and the right softkey end it.
+ * Every other key does nothing (Home, the centre's keys too).
  */
 
 static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 {
   FAR struct callscr_s *cs = &s->ui->calls;
+  FAR struct input_s *in = s->ui->config.input;
   int state = cs->call.state;
+  uint32_t tone;
 
   if (!callscr_live(state))
     {
+      return true;
+    }
+
+  /* The keypad: a letter its digit or symbol, as Dial types it (Q is #
+   * here, not End); Enter or the middle softkey hides it, the right
+   * softkey ends the call
+   */
+
+  if (cs->keypad)
+    {
+      switch (action)
+        {
+          case UI_ACT_CHAR:
+            tone = keymap_printed(in != NULL ? input_layout(in) : NULL, ch);
+            if (tone != 0 && tone < 0x80 &&
+                strchr(CALLSCR_TONE_KEYS, (int)tone) != NULL)
+              {
+                callscr_tone(cs, (char)tone);
+              }
+
+            break;
+
+          case UI_ACT_CONFIRM:
+          case UI_ACT_ENTER:
+          case UI_ACT_SOFT_MIDDLE:
+          case UI_ACT_HOLD:
+            callscr_keypad(cs, s, false);
+            break;
+
+          case UI_ACT_SOFT_RIGHT:
+            callscr_hang_up(cs);
+            return true;
+
+          default:
+            return true;
+        }
+
+      callscr_draw(cs, s);
       return true;
     }
 
@@ -1280,6 +1660,17 @@ static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
         callscr_volume(cs, -CALLSCR_VOL_STEP);
         break;
 
+      case UI_ACT_ENTER:
+      case UI_ACT_SOFT_MIDDLE:
+      case UI_ACT_HOLD:
+        if (state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+          {
+            return true;          /* The Keypad grey: nothing */
+          }
+
+        callscr_keypad(cs, s, true);
+        break;
+
       case UI_ACT_BACK:
       case UI_ACT_SOFT_RIGHT:
         callscr_hang_up(cs);
@@ -1293,16 +1684,26 @@ static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   return true;
 }
 
-/* A tile tapped, in a call: focused and flipped, as E would */
+/* A tile tapped, in a call: focused and flipped, as E would; a key of
+ * the keypad: its tone sent
+ */
 
 static void callscr_tap(FAR struct screen_s *s, uint16_t id)
 {
   FAR struct callscr_s *cs = &s->ui->calls;
-  int tile = id & ~CALLSCR_TILE_ID;
+  int tile = id & 0xff;
 
-  if ((id & CALLSCR_TILE_ID) != CALLSCR_TILE_ID || tile >= CALLSCR_TILES ||
+  if ((id & 0xff00) == CALLSCR_KEY_ID && tile < CALLSCR_KEYS &&
+      cs->keypad)
+    {
+      callscr_tone(cs, g_callscr_keys[tile].tone);
+      callscr_draw(cs, s);
+      return;
+    }
+
+  if ((id & 0xff00) != CALLSCR_TILE_ID || tile >= CALLSCR_TILES ||
       !callscr_live(cs->call.state) ||
-      cs->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
+      cs->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING || cs->keypad)
     {
       return;
     }
@@ -1429,6 +1830,7 @@ void callscr_stop(FAR struct callscr_s *cs)
   callscr_tick(cs, false);
   cs->tel_up      = false;
   cs->contacts_up = false;
+  explicit_bzero(cs->tones, sizeof(cs->tones));
   explicit_bzero(cs->number, sizeof(cs->number));
   explicit_bzero(cs->name, sizeof(cs->name));
 }
