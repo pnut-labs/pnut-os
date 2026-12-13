@@ -3686,6 +3686,15 @@ static void tel_do_call(FAR struct telephony_s *tel,
                                       PNUT_STATUS_OK, &out);
             return;
           }
+
+        /* Answered once the modem's list is read (tel_call_held()) */
+
+        if (ret == -EINPROGRESS)
+          {
+            tel->hold_req     = ask->req;
+            tel->hold_pending = true;
+            return;
+          }
         break;
 
       default:
@@ -4266,11 +4275,36 @@ static void tel_volume_change(FAR struct pnut_settings_change_reader_s *r,
     }
 }
 
+/* Hold's answer, once the modem's list was read afresh (call.h) */
+
+static void tel_call_held(FAR void *arg, int result)
+{
+  FAR struct telephony_s *tel = arg;
+  pnut_telephony_reply_t out;
+
+  if (!tel->hold_pending)
+    {
+      return;
+    }
+
+  tel->hold_pending = false;
+  if (result == OK)
+    {
+      memset(&out, 0, sizeof(out));
+      pnut_telephony_hold_reply(&tel->server, &tel->hold_req,
+                                PNUT_STATUS_OK, &out);
+      return;
+    }
+
+  tel_call_fail(tel, &tel->hold_req, result);
+}
+
 static const struct call_ops_s g_tel_call_ops =
 {
   .command = tel_call_command,
   .changed = tel_call_changed,
   .route   = tel_call_route,
+  .held    = tel_call_held,
 };
 
 /****************************************************************************

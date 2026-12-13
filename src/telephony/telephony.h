@@ -272,6 +272,9 @@ struct telephony_s
   bool pin_pending;
   struct pnut_request_s command_req;
   bool command_pending;
+  struct pnut_request_s hold_req;   /* Hold, until the modem's list is
+                                     * read */
+  bool hold_pending;
 };
 
 /****************************************************************************

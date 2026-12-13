@@ -8,8 +8,8 @@
 
 /* Telephony's calls (RFC 0030, step 3) against a fake AT channel: each
  * command the call module sends is kept, and the test answers it as the
- * modem would; what it announces, and when it wants the speaker, is kept.
- * Numbers are made up.
+ * modem would; what it announces, when it wants the speaker, and Hold's
+ * answers are kept.  Numbers are made up.
  */
 
 /****************************************************************************
@@ -63,6 +63,11 @@ struct call_test_s
   int nmsgs;
   bool routed;
   int routes;
+
+  /* Hold's answers */
+
+  int helds[8];
+  int nhelds;
 };
 
 /****************************************************************************
@@ -109,11 +114,20 @@ static void call_test_route(FAR void *arg, bool modem)
   t->routes++;
 }
 
+static void call_test_held(FAR void *arg, int result)
+{
+  FAR struct call_test_s *t = arg;
+
+  assert_true(t->nhelds < 8);
+  t->helds[t->nhelds++] = result;
+}
+
 static const struct call_ops_s g_call_test_ops =
 {
   .command = call_test_command,
   .changed = call_test_changed,
   .route   = call_test_route,
+  .held    = call_test_held,
 };
 
 static void call_test_init(FAR struct call_test_s *t)
@@ -801,11 +815,12 @@ static void test_call_waiting(void **state)
  * Name: test_call_hold
  *
  * Description:
- *   Hold: refused before the call is answered; once answered, AT+CHLD=2,
- *   and held once AT+CLCC lists it so (stat 1), announced; asked as it
- *   is, nothing sent; taken off hold the same way; a refused AT+CHLD
- *   changes nothing; refused while a second call waits, which AT+CHLD=2
- *   would answer; cleared at the end.
+ *   Hold: refused before the call is answered; once answered, the
+ *   modem's list read first (AT+CLCC), and AT+CHLD=2 sent only from its
+ *   answer, the call held once AT+CLCC lists it so (stat 1), announced;
+ *   asked as it is, nothing sent; taken off hold the same way; a refused
+ *   AT+CHLD changes nothing; refused at once while a second call is
+ *   known to wait; cleared at the end.
  *
  ****************************************************************************/
 
@@ -832,11 +847,15 @@ static void test_call_hold(void **state)
   assert_false(m->held);
   assert_int_equal(t.ncmds, 0);
 
-  /* On hold once the modem lists it so */
+  /* The list first; AT+CHLD=2 from its answer; held once listed so */
 
-  assert_int_equal(call_hold(&t.call, 0, true), 0);
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
   assert_int_equal(call_hold(&t.call, 0, true), -EAGAIN);
+  assert_int_equal(t.ncmds, 1);
   n = t.nmsgs;
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nhelds, 1);
+  assert_int_equal(t.helds[0], 0);
   call_test_answer(&t, "AT+CHLD=2", 0, "");
   assert_int_equal(t.nmsgs, n);
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
@@ -855,21 +874,25 @@ static void test_call_hold(void **state)
 
   /* Off hold */
 
-  assert_int_equal(call_hold(&t.call, id, false), 0);
+  assert_int_equal(call_hold(&t.call, id, false), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
   call_test_answer(&t, "AT+CHLD=2", 0, "");
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
   assert_int_equal(t.nmsgs, n + 2);
   assert_false(call_test_last(&t)->held);
+  assert_int_equal(t.nhelds, 2);
+  assert_int_equal(t.helds[1], 0);
 
   /* Refused: the call read again, as it was */
 
-  assert_int_equal(call_hold(&t.call, 0, true), 0);
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
   call_test_answer(&t, "AT+CHLD=2", -EIO, "ERROR\n");
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
   assert_int_equal(t.nmsgs, n + 2);
   assert_false(call_test_last(&t)->held);
 
-  /* Held, and a second call waits: refused, nothing sent */
+  /* Held, and a second call known to wait: refused, nothing sent */
 
   call_poll(&t.call);
   call_test_answer(&t, "AT+CLCC", 0,
@@ -888,6 +911,109 @@ static void test_call_hold(void **state)
   assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
   assert_false(m->held);
   assert_int_equal(call_hold(&t.call, 0, false), -ENOENT);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_hold_waiter
+ *
+ * Description:
+ *   A second call that the last read did not list: found waiting by the
+ *   list Hold reads first, no AT+CHLD=2 (it would answer it), WAITING;
+ *   the call gone by then, NO_CALL.  A RING or a +CLIP while a call is
+ *   under way marks a second call waiting at once, and a +CLIP's number
+ *   is not taken for the call under way; Hold is refused then without a
+ *   command.  The list no longer showing it, Hold goes.  The modem gone
+ *   while the list is read: the answer still comes.
+ *
+ ****************************************************************************/
+
+static void test_call_hold_waiter(void **state)
+{
+  struct call_test_s t;
+  char number[TEL_NUMBER];
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  /* A withheld call answered */
+
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"\",128\n");
+  assert_int_equal(call_answer(&t.call, 0), 0);
+  call_test_answer(&t, "ATA", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+
+  /* Only the list Hold reads shows the waiter */
+
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,1,0,0,0,\"\",128\n"
+                   "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(t.nhelds, 1);
+  assert_int_equal(t.helds[0], -EALREADY);
+  assert_false(call_test_last(&t)->held);
+
+  /* Gone from the list: Hold goes */
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  assert_int_equal(t.helds[1], 0);
+  call_test_answer(&t, "AT+CHLD=2", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,1,0,0,\"\",128\n");
+  assert_true(call_test_last(&t)->held);
+
+  /* A second caller's RING, then its +CLIP: waiting at once, refused
+   * without a command; its number not taken for this call
+   */
+
+  assert_true(call_urc(&t.call, "RING"));
+  assert_int_equal(call_hold(&t.call, 0, false), -EALREADY);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,1,0,0,\"\",128\n");
+  assert_int_equal(call_hold(&t.call, 0, false), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,1,0,0,\"\",128\n");
+  call_test_answer(&t, "AT+CHLD=2", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  assert_false(call_test_last(&t)->held);
+
+  assert_true(call_urc(&t.call, "+CLIP: \"5550123\",129,,,,0"));
+  assert_int_equal(call_hold(&t.call, 0, true), -EALREADY);
+  assert_int_equal(t.ncmds, 0);
+  assert_false(call_test_last(&t)->number_known);
+  call_info(&t.call, number, sizeof(number));
+  assert_string_equal(number, "");
+
+  /* The call gone by the time the list is read: NO_CALL */
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(t.nhelds, 4);
+  assert_int_equal(t.helds[3], -ENOENT);
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+
+  /* The modem gone while the list is read: answered all the same */
+
+  assert_true(call_urc(&t.call, "+CLIP: \"5550123\",129,,,,0"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550123\",129\n");
+  assert_int_equal(call_answer(&t.call, 0), 0);
+  call_test_answer(&t, "ATA", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"5550123\",129\n");
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_gone(&t.call);
+  call_test_answer(&t, "AT+CLCC", -ECANCELED, "");
+  assert_int_equal(t.nhelds, 5);
+  assert_int_equal(t.helds[4], -ENODEV);
 
   call_test_end(&t);
 }
@@ -1258,6 +1384,7 @@ int main(void)
     cmocka_unit_test(test_call_lost),
     cmocka_unit_test(test_call_waiting),
     cmocka_unit_test(test_call_hold),
+    cmocka_unit_test(test_call_hold_waiter),
     cmocka_unit_test(test_call_number_late),
     cmocka_unit_test(test_call_hangup_again),
     cmocka_unit_test(test_call_unmute_owed),

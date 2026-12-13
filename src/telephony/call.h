@@ -61,6 +61,15 @@ struct call_ops_s
    */
 
   CODE void (*route)(FAR void *arg, bool modem);
+
+  /* Hold's answer, once the modem's list was read afresh (call_hold()):
+   * zero once AT+CHLD=2 is sent, or the call is already as asked;
+   * -EALREADY: a second call waits; -ENOENT: the call ended or changed;
+   * -EAGAIN: the modem's queue is full; -ENODEV: the modem went; -EIO:
+   * the list could not be read.  NULL for none.
+   */
+
+  CODE void (*held)(FAR void *arg, int result);
 };
 
 /* Telephony's calls (RFC 0030, step 3): one at a time.  The modem's
@@ -99,7 +108,9 @@ struct call_s
                                    * next */
   bool lost;                      /* Off the air: the modem dropped it */
   bool routed;                    /* The speaker asked for */
-  bool waiting;                   /* A second call waits */
+  bool waiting;                   /* A second call waits: as AT+CLCC
+                                   * last listed, or a RING or +CLIP of
+                                   * another call since */
 
   /* Commands out */
 
@@ -112,7 +123,10 @@ struct call_s
                                    * refused outside a call */
   bool toning;                    /* AT+VTS */
   char tones[CALL_TONES];         /* Waiting to go */
-  bool holding;                   /* AT+CHLD=2 */
+  bool holding;                   /* Hold: AT+CLCC, then AT+CHLD=2 */
+  bool hold_asked;                /* Its answer owed (ops' held) */
+  bool hold_want;                 /* What it asks */
+  uint32_t hold_for;              /* and for which call */
   bool clipping;                  /* AT+CLIP=1 */
   bool clip;                      /* and taken, since the modem came */
 };
@@ -220,14 +234,19 @@ int call_tones(FAR struct call_s *call, uint32_t id,
  *
  * Description:
  *   Put the call under way on hold, or take it off (AT+CHLD=2, which with
- *   one call holds the active one or resumes the held one): sent only
- *   when the call is not already as asked; the call topic's held follows
- *   the modem's list.  id as call_dial()'s others.
+ *   one call holds the active one or resumes the held one, and would
+ *   answer a second call that waits).  The modem's list is read first
+ *   (AT+CLCC): only from its answer, if it lists no call waiting and the
+ *   call is still answered and not as asked, is AT+CHLD=2 sent; then the
+ *   ops' held says how it went.  The call topic's held follows the
+ *   modem's list.  id as call_dial()'s others.
  *
  * Returned Value:
- *   Zero (OK); -ENOENT: no such call, or not answered (ACTIVE); -EALREADY:
- *   a second call waits, which AT+CHLD=2 would answer; -EAGAIN: the
- *   modem's queue is full, or a hold is on its way.
+ *   Zero (OK): the call is already as asked, nothing sent; -EINPROGRESS:
+ *   the list asked for, the answer to come (ops' held); -ENOENT: no such
+ *   call, or not answered (ACTIVE); -EALREADY: a second call waits, as
+ *   known already; -EAGAIN: the modem's queue is full, or a hold is on
+ *   its way.
  *
  ****************************************************************************/
 

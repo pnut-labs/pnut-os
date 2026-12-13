@@ -244,6 +244,7 @@ struct tel_test_s
 
   bool call_audio;
   bool hold;                      /* Or Hold's run, and the shell's */
+  bool waiter;                    /* A second call waits, listed */
   struct settings_s settings;
   char sdir[96];
   struct pnut_audio_settings_s asettings;
@@ -529,6 +530,11 @@ static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
                    t->call_in, t->call_stat, t->call_number,
                    t->call_number[0] == '+' ? 145 : 129);
           tel_test_say(t, line);
+        }
+
+      if (t->call_on && t->waiter)
+        {
+          tel_test_say(t, "+CLCC: 2,1,5,0,0,\"5550123\",129");
         }
 
       tel_test_say(t, "OK");
@@ -1843,9 +1849,10 @@ static void tel_test_data_call_tick(FAR struct tel_test_s *t,
 
 /* Hold's run, and the shell's answer and hang-up (the call under way, id
  * 0, as `telephony answer` and `telephony hangup` send them): Hold
- * refused before the call is answered, to the shell and the Phone app;
- * the system UI's holds and resumes it, the call topic's held following
- * the modem
+ * refused before the call is answered, to the shell and the Phone app,
+ * and while a second call waits, which only the list Hold reads first
+ * may show; the system UI's holds and resumes it, the call topic's held
+ * following the modem
  */
 
 static void tel_test_hold_tick(FAR struct tel_test_s *t,
@@ -1903,14 +1910,32 @@ static void tel_test_hold_tick(FAR struct tel_test_s *t,
         tel_test_hold(t, 0, true);
         break;
 
-      case 5:                     /* The system UI holds */
+      case 5:                     /* A second call waits, from now */
         assert_int_equal(t->status, PNUT_STATUS_DENIED);
         assert_null(strstr(t->commands, "AT+CHLD"));
-        t->who = "ui";
+        t->waiter = true;
+        t->who    = "ui";
         tel_test_hold(t, t->call.id, true);
         break;
 
-      case 6:
+      case 6:                     /* The list read first shows it */
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_TELEPHONY_ERROR_CODE_WAITING);
+        assert_null(strstr(t->commands, "AT+CHLD"));
+        assert_false(t->call.held);
+        t->waiter = false;
+        break;
+
+      case 7:                     /* Gone: the system UI holds */
+        if (t->tel.call.waiting)
+          {
+            return;
+          }
+
+        tel_test_hold(t, t->call.id, true);
+        break;
+
+      case 8:
         assert_int_equal(t->status, PNUT_STATUS_OK);
         if (!t->call.held)
           {
@@ -1922,7 +1947,7 @@ static void tel_test_hold_tick(FAR struct tel_test_s *t,
         tel_test_hold(t, 0, false);
         break;
 
-      case 7:                     /* and resumes; the shell hangs up */
+      case 9:                     /* and resumes; the shell hangs up */
         assert_int_equal(t->status, PNUT_STATUS_OK);
         if (t->call.held)
           {
@@ -1934,7 +1959,7 @@ static void tel_test_hold_tick(FAR struct tel_test_s *t,
         tel_test_hang_up(t, 0);
         break;
 
-      case 8:
+      case 10:
         assert_int_equal(t->status, PNUT_STATUS_OK);
         if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
           {
@@ -3573,10 +3598,12 @@ static void test_telephony_call_audio(void **state)
  *
  * Description:
  *   Hold, the system UI's alone: refused before the call is answered,
- *   denied to the Phone app and to the shell; the system UI's holds and
- *   resumes the call (AT+CHLD=2), the call topic saying so as the modem
- *   lists it.  The shell answers and hangs up the call under way (id 0),
- *   as its `telephony answer` and `telephony hangup` do.
+ *   denied to the Phone app and to the shell, refused (WAITING) with no
+ *   AT+CHLD=2 when the list it reads first shows a second call waiting;
+ *   the system UI's holds and resumes the call (AT+CLCC, then AT+CHLD=2),
+ *   the call topic saying so as the modem lists it.  The shell answers
+ *   and hangs up the call under way (id 0), as its `telephony answer` and
+ *   `telephony hangup` do.
  *
  ****************************************************************************/
 
@@ -3587,9 +3614,9 @@ static void test_telephony_hold(void **state)
   t->calls = true;
   t->hold  = true;
   assert_int_equal(tel_test_run(t), 0);
-  assert_int_equal(t->cstep, 9);
+  assert_int_equal(t->cstep, 11);
   assert_non_null(strstr(t->commands, "ATA;"));
-  assert_non_null(strstr(t->commands, "AT+CHLD=2;AT+CLCC;"));
+  assert_non_null(strstr(t->commands, "AT+CLCC;AT+CHLD=2;AT+CLCC;"));
   assert_non_null(strstr(t->commands, "AT+CHUP;"));
   tel_test_free(t);
 }
