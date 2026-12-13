@@ -244,7 +244,8 @@ struct tel_test_s
 
   bool call_audio;
   bool hold;                      /* Or Hold's run, and the shell's */
-  bool waiter;                    /* A second call waits, listed */
+  bool waiter;                    /* A second call waits, listed while
+                                   * the test's request is out */
   struct settings_s settings;
   char sdir[96];
   struct pnut_audio_settings_s asettings;
@@ -535,7 +536,7 @@ static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
           tel_test_say(t, line);
         }
 
-      if (t->call_on && t->waiter)
+      if (t->call_on && t->waiter && t->asked)
         {
           tel_test_say(t, "+CLCC: 2,1,5,0,0,\"5550123\",129");
         }
@@ -1913,7 +1914,14 @@ static void tel_test_hold_tick(FAR struct tel_test_s *t,
         tel_test_hold(t, 0, true);
         break;
 
-      case 5:                     /* A second call waits, from now */
+      case 5:                     /* A second call waits, from now: the
+                                   * modem lists it only while Hold is
+                                   * out, so it is the list Hold reads
+                                   * first that shows it (or, should a
+                                   * regular read fall in that moment,
+                                   * that one, refusing it as well;
+                                   * test_call checks Hold's own read
+                                   * alone) */
         assert_int_equal(t->status, PNUT_STATUS_DENIED);
         assert_null(strstr(t->commands, "AT+CHLD"));
         t->waiter = true;
@@ -1921,7 +1929,7 @@ static void tel_test_hold_tick(FAR struct tel_test_s *t,
         tel_test_hold(t, t->call.id, true);
         break;
 
-      case 6:                     /* The list read first shows it */
+      case 6:                     /* Refused, no AT+CHLD=2 */
         assert_int_equal(t->status, PNUT_STATUS_BUSY);
         assert_int_equal(t->code, PNUT_TELEPHONY_ERROR_CODE_WAITING);
         assert_null(strstr(t->commands, "AT+CHLD"));

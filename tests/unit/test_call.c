@@ -64,10 +64,11 @@ struct call_test_s
   bool routed;
   int routes;
 
-  /* Hold's answers */
+  /* Hold's answers; the AT channel taken by others, as the test says */
 
   int helds[8];
   int nhelds;
+  bool busy;
 };
 
 /****************************************************************************
@@ -122,12 +123,22 @@ static void call_test_held(FAR void *arg, int result)
   t->helds[t->nhelds++] = result;
 }
 
+/* The AT channel free: no command waiting but the one being answered */
+
+static bool call_test_idle(FAR void *arg)
+{
+  FAR struct call_test_s *t = arg;
+
+  return t->ncmds == 0 && !t->busy;
+}
+
 static const struct call_ops_s g_call_test_ops =
 {
   .command = call_test_command,
   .changed = call_test_changed,
   .route   = call_test_route,
   .held    = call_test_held,
+  .idle    = call_test_idle,
 };
 
 static void call_test_init(FAR struct call_test_s *t)
@@ -970,13 +981,17 @@ static void test_call_hold_waiter(void **state)
   assert_true(call_test_last(&t)->held);
 
   /* A second caller's RING, then its +CLIP: waiting at once, refused
-   * without a command; its number not taken for this call
+   * without a command; its number not taken for this call.  Listed no
+   * more, the RING still refuses Hold a while; then no longer
    */
 
   assert_true(call_urc(&t.call, "RING"));
   assert_int_equal(call_hold(&t.call, 0, false), -EALREADY);
   call_poll(&t.call);
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,1,0,0,\"\",128\n");
+  assert_int_equal(call_hold(&t.call, 0, false), -EALREADY);
+  assert_int_equal(t.ncmds, 0);
+  t.call.second_at -= CALL_SECOND_MS;
   assert_int_equal(call_hold(&t.call, 0, false), -EINPROGRESS);
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,1,0,0,\"\",128\n");
   call_test_answer(&t, "AT+CHLD=2", 0, "");
@@ -994,6 +1009,7 @@ static void test_call_hold_waiter(void **state)
 
   call_poll(&t.call);
   call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,0,0,0,\"\",128\n");
+  t.call.second_at -= CALL_SECOND_MS;
   assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
   call_test_answer(&t, "AT+CLCC", 0, "");
   assert_int_equal(t.ncmds, 0);
@@ -1014,6 +1030,89 @@ static void test_call_hold_waiter(void **state)
   call_test_answer(&t, "AT+CLCC", -ECANCELED, "");
   assert_int_equal(t.nhelds, 5);
   assert_int_equal(t.helds[4], -ENODEV);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_hold_fresh
+ *
+ * Description:
+ *   What Hold's own read cannot see: a second call's RING between Hold's
+ *   AT+CLCC and its answer refuses it (WAITING) though the list is clean;
+ *   another call in the list that is not waiting (held, or active)
+ *   refuses it too, since AT+CHLD=2 would swap to it; other commands
+ *   waiting on the AT channel as the list comes: read again behind them,
+ *   AT+CHLD=2 only once nothing else waits; the channel never free:
+ *   given up, BUSY.
+ *
+ ****************************************************************************/
+
+static void test_call_hold_fresh(void **state)
+{
+  struct call_test_s t;
+  uint32_t id;
+  int i;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+
+  /* A RING while the list is read */
+
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(t.nhelds, 1);
+  assert_int_equal(t.helds[0], -EALREADY);
+  t.call.second_at -= CALL_SECOND_MS;
+
+  /* Another call, held: not waiting, refused all the same */
+
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,0,0,0,\"5550100\",129\n"
+                   "+CLCC: 2,1,1,0,0,\"5550199\",129\n");
+  assert_int_equal(t.ncmds, 0);
+  assert_int_equal(t.helds[1], -EALREADY);
+  assert_int_equal(call_hold(&t.call, 0, true), -EALREADY);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+
+  /* A tone waits behind the list: read again, AT+CHLD=2 after */
+
+  assert_int_equal(call_hold(&t.call, 0, true), -EINPROGRESS);
+  assert_int_equal(call_tones(&t.call, 0, "5"), 0);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nhelds, 2);
+  assert_int_equal(t.ncmds, 2);
+  assert_string_equal(t.cmds[1], "AT+CLCC");
+  call_test_answer(&t, "AT+VTS=5", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nhelds, 3);
+  assert_int_equal(t.helds[2], 0);
+  call_test_answer(&t, "AT+CHLD=2", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
+  assert_true(call_test_last(&t)->held);
+
+  /* The channel never free: given up after so many reads */
+
+  assert_int_equal(call_hold(&t.call, 0, false), -EINPROGRESS);
+  t.busy = true;
+  for (i = 0; i < CALL_HOLD_READS; i++)
+    {
+      assert_int_equal(t.nhelds, 3);
+      call_test_answer(&t, "AT+CLCC", 0,
+                       "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
+    }
+
+  assert_int_equal(t.nhelds, 4);
+  assert_int_equal(t.helds[3], -EAGAIN);
+  assert_int_equal(t.ncmds, 0);
+  t.busy = false;
 
   call_test_end(&t);
 }
@@ -1385,6 +1484,7 @@ int main(void)
     cmocka_unit_test(test_call_waiting),
     cmocka_unit_test(test_call_hold),
     cmocka_unit_test(test_call_hold_waiter),
+    cmocka_unit_test(test_call_hold_fresh),
     cmocka_unit_test(test_call_number_late),
     cmocka_unit_test(test_call_hangup_again),
     cmocka_unit_test(test_call_unmute_owed),

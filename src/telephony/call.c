@@ -206,6 +206,8 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->hup_ath  = false;
   call->lost     = false;
   call->waiting  = false;
+  call->others   = false;
+  call->second_at = 0;
   call->holding  = false;
   call->tones[0] = '\0';
 
@@ -567,6 +569,7 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
     }
 
   call->waiting = waits;
+  call->others  = call_busy(call) && (another || waits);
 
   if (call_busy(call))
     {
@@ -599,6 +602,7 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
     {
       call_begin(call, other.incoming, other.number);
       call_follow(call, &other);
+      call->others = false;       /* The next read tells */
     }
 }
 
@@ -850,11 +854,19 @@ static void call_toned(FAR void *arg, int result, FAR const char *reply)
  *   Hold's steps: the modem's list read afresh, since a second call that
  *   began to wait after the last read would be answered by AT+CHLD=2 (the
  *   modem tells of no call waiting unasked); AT+CHLD=2 sent from its
- *   answer alone, when it lists none waiting and the call is still
- *   answered and not as asked.  AT+CHLD=2 answered: the calls read again,
- *   which says whether the call is on hold.
+ *   answer alone, when it lists no other call, none rang a moment ago,
+ *   the call is still answered and not as asked, and nothing else waits
+ *   on the AT channel (call_hold()).  AT+CHLD=2 answered: the calls read
+ *   again, which says whether the call is on hold.
  *
  ****************************************************************************/
+
+static bool call_crowded(FAR const struct call_s *call)
+{
+  return call->waiting || call->others ||
+         (call->second_at != 0 &&
+          call_now() - call->second_at < CALL_SECOND_MS);
+}
 
 static void call_hold_told(FAR struct call_s *call, int result)
 {
@@ -891,13 +903,27 @@ static void call_hold_listed(FAR void *arg, int result,
     {
       ret = -ENOENT;
     }
-  else if (call->waiting)
+  else if (call_crowded(call))
     {
       ret = -EALREADY;
     }
   else if (call->call.held == call->hold_want)
     {
       ret = OK;
+    }
+  else if (call->ops->idle != NULL && !call->ops->idle(call->arg))
+    {
+      /* Other commands wait: AT+CHLD=2 would go after them, the list
+       * older by then.  Read again, behind them.
+       */
+
+      if (++call->hold_reads < CALL_HOLD_READS &&
+          call_send(call, "AT+CLCC", "+CLCC:", 0, call_hold_listed) >= 0)
+        {
+          return;
+        }
+
+      ret = -EAGAIN;
     }
   else if (call_send(call, "AT+CHLD=2", NULL, 0, call_held) < 0)
     {
@@ -914,7 +940,7 @@ static void call_hold_listed(FAR void *arg, int result,
   if (ret == -EALREADY)
     {
       pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32
-               ": not held, a second call waits", call->call.id);
+               ": not held, another call is there", call->call.id);
     }
 
   call->holding = false;
@@ -988,7 +1014,8 @@ static void call_second(FAR struct call_s *call)
                "A second call rings: left alone, one call at a time");
     }
 
-  call->waiting = true;
+  call->waiting   = true;
+  call->second_at = call_now();
 }
 
 /****************************************************************************
@@ -1382,7 +1409,7 @@ int call_hold(FAR struct call_s *call, uint32_t id, bool held)
       return -ENOENT;
     }
 
-  if (call->waiting)
+  if (call_crowded(call))
     {
       return -EALREADY;
     }
@@ -1404,6 +1431,7 @@ int call_hold(FAR struct call_s *call, uint32_t id, bool held)
 
   call->holding    = true;
   call->hold_asked = true;
+  call->hold_reads = 0;
   call->hold_want  = held;
   call->hold_for   = call->call.id;
   return -EINPROGRESS;

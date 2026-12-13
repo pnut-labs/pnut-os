@@ -4379,12 +4379,22 @@ static void tel_call_held(FAR void *arg, int result)
   tel_call_fail(tel, &tel->hold_req, result);
 }
 
+/* Whether the AT channel has no other command waiting (call.h) */
+
+static bool tel_call_idle(FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  return at_idle(&tel->at);
+}
+
 static const struct call_ops_s g_tel_call_ops =
 {
   .command = tel_call_command,
   .changed = tel_call_changed,
   .route   = tel_call_route,
   .held    = tel_call_held,
+  .idle    = tel_call_idle,
 };
 
 /****************************************************************************
