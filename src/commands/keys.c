@@ -7,16 +7,19 @@
  ****************************************************************************/
 
 /* keys: keys pressed from the shell, for developers (RFC 0027, Testing).
- * They are written to the keyboard's device as its driver reports keys,
- * and Input reads them as the driver's; the function keys too (F1 to F3
- * from any keyboard are the function keys).
+ * They are written to the shell's virtual keyboard, the uinput keyboard
+ * (CONFIG_PNUT_UI_KEYS_DEVICE), one event at a time as it takes them; the
+ * function keys too (F1 to F3 from any keyboard are the function keys).
+ * Input marks every key from it as the shell's: no app takes such a key
+ * for the owner's, to call, to send a message or the SIM's PIN.  The real
+ * keyboards and the touch screen take no writes.
  *
- *   keys [-d <device>] <key>...
+ *   keys <key>...
  *
  * A key: one character (w, q, 1...); enter, bs, space, find, f1, f2, f3;
  * a chord, alt+<key>, shift+<key> or find+<key>; either held 0.6 s with
  * hold+ before it (hold+alt+bs: Home, RFC 0037); or "text <word>", which
- * types the word's characters.  The default device is /dev/kbd0.
+ * types the word's characters.
  */
 
 /****************************************************************************
@@ -39,9 +42,10 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define KEYS_DEVICE  "/dev/kbd0"
 #define KEYS_PAUSE   20000        /* Between keys, in us */
 #define KEYS_HOLD    600000       /* A key held, in us */
+
+#ifdef CONFIG_PNUT_UI_KEYS_DEVICE
 
 /****************************************************************************
  * Private Data
@@ -105,13 +109,22 @@ static int keys_one(FAR const char *key, FAR struct keyboard_event_s *ev,
   return -EINVAL;
 }
 
+/* A key's events, one write each (the uinput keyboard takes one event at
+ * a time), then the pause between keys
+ */
+
 static int keys_write(int fd, FAR const struct keyboard_event_s *ev, int n)
 {
-  ssize_t len = n * sizeof(ev[0]);
+  ssize_t ret;
+  int i;
 
-  if (write(fd, ev, len) != len)
+  for (i = 0; i < n; i++)
     {
-      return -errno;
+      ret = write(fd, &ev[i], sizeof(ev[i]));
+      if (ret != sizeof(ev[i]))
+        {
+          return ret < 0 ? -errno : -EIO;
+        }
     }
 
   usleep(KEYS_PAUSE);
@@ -214,20 +227,14 @@ static int keys_text(int fd, FAR const char *text)
 
 int main(int argc, FAR char *argv[])
 {
-  FAR const char *device = KEYS_DEVICE;
+  FAR const char *device = CONFIG_PNUT_UI_KEYS_DEVICE;
   int ret = 0;
   int fd;
   int i = 1;
 
-  if (argc > 2 && strcmp(argv[1], "-d") == 0)
+  if (argc < 2)
     {
-      device = argv[2];
-      i = 3;
-    }
-
-  if (i >= argc)
-    {
-      fprintf(stderr, "usage: keys [-d <device>] <key>...\n"
+      fprintf(stderr, "usage: keys <key>...\n"
               "  a character; enter bs space find f1 f2 f3;\n"
               "  alt+<key> shift+<key> find+<key>; hold+<either>;\n"
               "  text <word>\n");
@@ -265,3 +272,19 @@ int main(int argc, FAR char *argv[])
   close(fd);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
+
+#else /* CONFIG_PNUT_UI_KEYS_DEVICE */
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+/* An image without the virtual keyboard: no keys from the shell at all */
+
+int main(int argc, FAR char *argv[])
+{
+  fprintf(stderr, "keys: no virtual keyboard on this image\n");
+  return EXIT_FAILURE;
+}
+
+#endif /* CONFIG_PNUT_UI_KEYS_DEVICE */

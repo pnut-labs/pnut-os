@@ -9,8 +9,10 @@
 /* Input's devices on the device: NuttX's keyboard and touchscreen upper
  * halves, read on the loop.  A keyboard gives characters as printed and
  * special keys (RFC 0024); the function keys are a keyboard of F1 to F3,
- * and F1 to F3 from any keyboard are the function keys.  Events written to
- * a device by a test reach Input as the driver's do (RFC 0027).
+ * and F1 to F3 from any keyboard are the function keys.  The developer
+ * shell's keys come through a virtual keyboard of their own, the uinput
+ * keyboard (RFC 0027, Testing), read as a keyboard; the real devices take
+ * no writes.
  */
 
 /****************************************************************************
@@ -127,7 +129,7 @@ static void input_dev_pending(FAR struct input_s *in)
 
   for (i = 0; i < in->ndevs; i++)
     {
-      if (!in->devs[i].touch)
+      if (in->devs[i].kind != INPUT_DEV_TOUCH)
         {
           while (input_dev_keys(in, in->devs[i].fd) == INPUT_KEY_EVENTS);
         }
@@ -204,7 +206,7 @@ static void input_dev_ready(FAR struct pnut_loop_s *loop, int fd,
     {
       if (in->devs[i].fd == fd)
         {
-          if (in->devs[i].touch)
+          if (in->devs[i].kind == INPUT_DEV_TOUCH)
             {
               input_dev_touch(in, fd);
             }
@@ -223,7 +225,7 @@ static void input_dev_ready(FAR struct pnut_loop_s *loop, int fd,
  ****************************************************************************/
 
 int input_dev_open(FAR struct input_s *in, FAR const char *path,
-                   bool touch)
+                   enum input_dev_kind_e kind)
 {
   int ret;
   int fd;
@@ -251,10 +253,10 @@ int input_dev_open(FAR struct input_s *in, FAR const char *path,
       return ret;
     }
 
-  in->devs[in->ndevs].fd    = fd;
-  in->devs[in->ndevs].touch = touch;
+  in->devs[in->ndevs].fd   = fd;
+  in->devs[in->ndevs].kind = kind;
   in->ndevs++;
-  if (!touch)
+  if (kind != INPUT_DEV_TOUCH)
     {
       in->pending = input_dev_pending;
     }

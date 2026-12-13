@@ -156,7 +156,13 @@ struct ui_config_s
                           FAR struct display_config_s *config,
                           FAR size_t *len);
   CODE int (*open_input)(FAR struct input_s *in, FAR const char *path,
-                         bool touch);
+                         enum input_dev_kind_e kind);
+
+  /* The virtual keyboard the developer shell's keys come through (RFC
+   * 0027, Testing), opened beside Board's input devices; NULL: none
+   */
+
+  FAR const char *injected;
 
   /* The wall clock; NULL for time() (tests give a fixed one) */
 

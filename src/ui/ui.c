@@ -742,7 +742,8 @@ ui_part(FAR const pnut_board_description_t *description,
 
 static void ui_open_input(FAR struct ui_s *ui,
                           FAR const pnut_board_description_t *out,
-                          pnut_board_part_kind_t kind, bool touch)
+                          pnut_board_part_kind_t kind,
+                          enum input_dev_kind_e dev)
 {
   FAR const pnut_board_part_t *part = ui_part(out, kind);
   int ret;
@@ -752,7 +753,7 @@ static void ui_open_input(FAR struct ui_s *ui,
       return;
     }
 
-  ret = ui->config.open_input(ui->config.input, part->device, touch);
+  ret = ui->config.open_input(ui->config.input, part->device, dev);
   if (ret < 0)
     {
       pnut_log(&ui->module, PNUT_LOG_WARNING, "Cannot open %s: %d",
@@ -840,9 +841,25 @@ static void ui_described(FAR struct pnut_board_client_s *client,
    * T-Deck Max) resets and wakes it: about 60 ms of the loop, once
    */
 
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_KEYBOARD, false);
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_FUNCTION_KEYS, false);
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_TOUCH, true);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_KEYBOARD, INPUT_DEV_KEYS);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_FUNCTION_KEYS,
+                INPUT_DEV_KEYS);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_TOUCH, INPUT_DEV_TOUCH);
+
+  /* The shell's virtual keyboard, which an image may not have: the UI
+   * goes on without it, and keys says so
+   */
+
+  if (ui->config.injected != NULL)
+    {
+      ret = ui->config.open_input(ui->config.input, ui->config.injected,
+                                  INPUT_DEV_INJECTED);
+      if (ret < 0)
+        {
+          pnut_log(&ui->module, PNUT_LOG_DEBUG, "No virtual keyboard: %d",
+                   ret);
+        }
+    }
 
   part = ui_part(out, PNUT_BOARD_PART_KIND_KEYBOARD);
   if (part != NULL && part->which_detail == PNUT_BOARD_PART_KEYBOARD_TAG)

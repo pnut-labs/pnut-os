@@ -54,14 +54,23 @@ struct input_key_s
   bool repeat;                    /* A held key's repeat, not a press */
 };
 
-/* A device read by input_dev.c: a keyboard (the keys, the function keys)
- * or a touch screen
+/* What a device read by input_dev.c is: a keyboard (the keys, the
+ * function keys), a touch screen, or the virtual keyboard the developer
+ * shell's keys come through (RFC 0027, Testing), whose keys Input marks
+ * as the shell's
  */
+
+enum input_dev_kind_e
+{
+  INPUT_DEV_KEYS = 0,
+  INPUT_DEV_TOUCH,
+  INPUT_DEV_INJECTED
+};
 
 struct input_dev_s
 {
   int fd;
-  bool touch;
+  enum input_dev_kind_e kind;
 };
 
 /* Input (RFC 0027): a module of the system UI's program, the only reader
@@ -174,12 +183,12 @@ FAR const char *input_layout(FAR struct input_s *in);
 
 /* input_dev.c, the device's alone: open one of the devices Board's
  * description names (the system UI's program asks Board), a keyboard (the
- * keyboard, the function keys) or a touch screen, and read it on the loop
- * until Input stops
+ * keyboard, the function keys) or a touch screen, or the shell's virtual
+ * keyboard, and read it on the loop until Input stops
  */
 
 int input_dev_open(FAR struct input_s *in, FAR const char *path,
-                   bool touch);
+                   enum input_dev_kind_e kind);
 void input_dev_close(FAR struct input_s *in);
 
 #endif /* __PNUT_OS_UI_INPUT_H */

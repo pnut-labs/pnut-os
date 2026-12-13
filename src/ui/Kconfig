@@ -27,4 +27,15 @@ config PNUT_UI_STACKSIZE
 		4496 bytes used at most on the T-Deck Max, through Home, Menu,
 		its folders and a placeholder (stack coloration, 2026-11-15).
 
+config PNUT_UI_KEYS_DEVICE
+	string "The virtual keyboard of the shell's keys"
+	default "/dev/ukeyboard"
+	depends on UINPUT_KEYBOARD
+	---help---
+		The device the developer shell's keys command writes to (RFC
+		0027, Testing): the uinput keyboard.  Input reads it beside the
+		input devices Board's description names, and marks every key
+		from it as the shell's, so that no app takes such a key for the
+		owner's.  Without it, keys is not available.
+
 endif
