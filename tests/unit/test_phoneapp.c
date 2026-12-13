@@ -3913,7 +3913,8 @@ static void test_phoneapp_injected_confirm(void **state)
  *
  * Description:
  *   A Recent call's own action (MIDDLE), and Options › Call, from the
- *   developer shell's keys: not called back.
+ *   developer shell's keys: not called back; the same action by hand
+ *   then calls back.
  ****************************************************************************/
 
 static void injected_option_call(void)
@@ -3928,14 +3929,18 @@ static void test_phoneapp_injected_recent_middle(void **state)
     { 150, shell_keys },
     { 200, middle_call },
     { 300, injected_option_call },
-    { 500, NULL },
+    { 400, typed_seen },
+    { 500, middle_call },
+    { 700, NULL },
   };
 
   three_contacts();
   four_calls();
   strcpy(g_view, "recent");
-  run(steps, 4);
-  assert_int_equal(g_dials, 0);
+  run(steps, 6);
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+48221234567");
 }
 
 /****************************************************************************
@@ -3943,7 +3948,7 @@ static void test_phoneapp_injected_recent_middle(void **state)
  *
  * Description:
  *   A contact's number opened (ROW_OPENED) from the developer shell's
- *   keys: not called.
+ *   keys: not called; opened by hand then, called.
  ****************************************************************************/
 
 static void test_phoneapp_injected_contact_call(void **state)
@@ -3953,13 +3958,17 @@ static void test_phoneapp_injected_contact_call(void **state)
     { 200, open_mama },
     { 250, shell_keys },
     { 300, call_home },
-    { 500, NULL },
+    { 400, typed_seen },
+    { 500, call_home },
+    { 700, NULL },
   };
 
   three_contacts();
-  run(steps, 4);
+  run(steps, 6);
   assert_non_null(shown(PHONEAPP_CONTACT));
-  assert_int_equal(g_dials, 0);
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+10005550101");
 }
 
 /****************************************************************************
