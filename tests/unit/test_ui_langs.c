@@ -10,8 +10,8 @@
  * in the slot (CONFIG_LIBC_LOCALE_PATH, here a folder of the build), the
  * language file naming it, LANG set as the loop is made, the catalogues
  * read by gettext (fake_gettext.c, as NuttX's reads them).  Its screens
- * drawn, to see that the longer words fit; its plurals and dates.  A pack
- * refused as it is loaded: English.
+ * drawn, to see that the longer words fit (a call's among them); its
+ * plurals and dates.  A pack refused as it is loaded: English.
  */
 
 /****************************************************************************
@@ -44,6 +44,7 @@
 #include "pnut/time.topics.h"
 #include "pnut/wifi.topics.h"
 
+#include "callscr.h"
 #include "describe.h"
 #include "full.h"
 #include "input.h"
@@ -496,6 +497,86 @@ static void test_langs_ring(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_call
+ *
+ * Description:
+ *   A call in Polish and in French, as the call topic would leave the call
+ *   screen (Telephony not asked here): ringing here, in a call, its keypad
+ *   with tones sent, Call ended for a call never answered, to see that the
+ *   longer words fit.  The number and the name are made up.
+ ****************************************************************************/
+
+static void img_call(void)
+{
+  FAR struct callscr_s *cs = &g_ui.calls;
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  memset(cs, 0, sizeof(*cs));
+  cs->ui     = &g_ui;
+  cs->volume = -1;
+  cs->live   = 1;
+  cs->call.id           = 1;
+  cs->call.incoming     = true;
+  cs->call.began        = LANGS_NOW;
+  cs->call.number_known = true;
+  strcpy(cs->number, "+48600000001");
+  strcpy(cs->name, "Ola Nowak");
+  cs->call.state = PNUT_TELEPHONY_CALL_STATE_INCOMING;
+  callscr_check(cs);
+  assert_string_equal(top(), "call");
+  save("call-incoming");
+
+  cs->call.state    = PNUT_TELEPHONY_CALL_STATE_ACTIVE;
+  cs->call.answered = (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 -
+                      150000;
+  callscr_check(cs);
+  save("call-active");
+
+  cs->keypad = true;
+  strcpy(cs->tones, "21#");
+  callscr_check(cs);
+  save("call-keypad");
+
+  cs->keypad        = false;
+  cs->call.answered = 0;
+  cs->call.state    = PNUT_TELEPHONY_CALL_STATE_ENDED;
+  cs->call.reason   = PNUT_TELEPHONY_CALL_REASON_NO_ANSWER;
+  callscr_check(cs);
+  save("call-ended");
+
+  cs->over = 1;                           /* Closed */
+  callscr_check(cs);
+  assert_string_equal(top(), "home");
+}
+
+static void test_langs_call(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_call },
+    { 900, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 3);
+    }
+
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -602,6 +683,7 @@ int main(void)
     cmocka_unit_test(test_langs_polish),
     cmocka_unit_test(test_langs_french),
     cmocka_unit_test(test_langs_ring),
+    cmocka_unit_test(test_langs_call),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };
