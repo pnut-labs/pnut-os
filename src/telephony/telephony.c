@@ -183,9 +183,59 @@ static void tel_call_info(FAR struct pnut_telephony_server_s *server,
                           FAR const pnut_telephony_call_info_request_t *in,
                           FAR void *arg);
 
+/* How a name passes through the Command request, when not as the rest:
+ * AT+<name>? and AT+<name>=? alone (tel_command_reads())
+ */
+
+enum tel_pass_e
+{
+  TEL_PASS_EXEC = 0,              /* With no suffix too: it only reads */
+  TEL_PASS_NO_TEST,               /* Not its test form */
+  TEL_PASS_NEVER                  /* In no form */
+};
+
+struct tel_pass_s
+{
+  FAR const char *name;
+  uint8_t how;
+};
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
+
+/* The names the Command request takes otherwise than the rest (RFC 0030),
+ * all of them here
+ */
+
+static const struct tel_pass_s g_tel_passes[] =
+{
+  { "CSQ",    TEL_PASS_EXEC },        /* They read with no suffix: the */
+  { "CLCC",   TEL_PASS_EXEC },        /* signal, the calls, the PIN's */
+  { "SPIC",   TEL_PASS_EXEC },        /* tries, the last call's end, */
+  { "CEER",   TEL_PASS_EXEC },        /* the modem's firmware, maker */
+  { "CGMR",   TEL_PASS_EXEC },        /* and model */
+  { "CGMI",   TEL_PASS_EXEC },
+  { "CGMM",   TEL_PASS_EXEC },
+  { "COPS",   TEL_PASS_NO_TEST },     /* The scan of the networks in
+                                       * reach: it can hold the modem's
+                                       * one queue of commands for
+                                       * minutes, ahead of an emergency
+                                       * call */
+  { "SIMEI",  TEL_PASS_NEVER },       /* The phone's and the SIM's */
+  { "CGSN",   TEL_PASS_NEVER },       /* identities, which no diagnosis */
+  { "CIMI",   TEL_PASS_NEVER },       /* here needs: the IMEI, the */
+  { "CNUM",   TEL_PASS_NEVER },       /* IMSI, the SIM's own number, */
+  { "ICCID",  TEL_PASS_NEVER },       /* its ICCID */
+  { "CICCID", TEL_PASS_NEVER },
+  { "CCID",   TEL_PASS_NEVER },
+  { "CLIR",   TEL_PASS_NEVER },       /* The network's supplementary */
+  { "CLIP",   TEL_PASS_NEVER },       /* services, whose queries go out */
+  { "COLP",   TEL_PASS_NEVER },       /* to the network: the own number */
+  { "COLR",   TEL_PASS_NEVER },       /* shown or hidden, the other's */
+  { "CUSD",   TEL_PASS_NEVER },       /* shown, USSD, the barrings */
+  { "CLCK",   TEL_PASS_NEVER },
+};
 
 static FAR const char *const g_tel_setup[] =
 {
@@ -4377,19 +4427,9 @@ void telephony_deinit(FAR struct telephony_s *tel)
 
 bool tel_command_reads(FAR const char *line)
 {
-  /* The commands that read with no suffix: the signal, the calls, the
-   * PIN's tries, the last call's end, the modem's firmware, maker and
-   * model.  Not AT+CGSN, AT+CIMI, AT+CICCID or AT+CNUM, which print the
-   * phone's and the SIM's identities.
-   */
-
-  static FAR const char *const reads[] =
-  {
-    "CSQ", "CLCC", "SPIC", "CEER", "CGMR", "CGMI", "CGMM"
-  };
-
   char name[TEL_READ_NAME + 1];
   bool reads_it = false;
+  int how = -1;                   /* As the rest */
   size_t n;
   size_t i;
 
@@ -4421,9 +4461,17 @@ bool tel_command_reads(FAR const char *line)
 
   name[n] = '\0';
   line += n;
-  if (n < 2 || isalnum((unsigned char)line[0]))
+  for (i = 0; i < sizeof(g_tel_passes) / sizeof(g_tel_passes[0]); i++)
     {
-      reads_it = false;           /* Too short, or too long */
+      if (strcmp(name, g_tel_passes[i].name) == 0)
+        {
+          how = g_tel_passes[i].how;
+        }
+    }
+
+  if (n < 2 || isalnum((unsigned char)line[0]) || how == TEL_PASS_NEVER)
+    {
+      reads_it = false;           /* Too short, too long, or never */
     }
   else if (strcmp(line, "?") == 0)
     {
@@ -4431,14 +4479,11 @@ bool tel_command_reads(FAR const char *line)
     }
   else if (strcmp(line, "=?") == 0)
     {
-      reads_it = strcmp(name, "COPS") != 0;
+      reads_it = how != TEL_PASS_NO_TEST;
     }
   else if (line[0] == '\0')
     {
-      for (i = 0; i < sizeof(reads) / sizeof(reads[0]); i++)
-        {
-          reads_it = reads_it || strcmp(name, reads[i]) == 0;
-        }
+      reads_it = how == TEL_PASS_EXEC;
     }
 
   explicit_bzero(name, sizeof(name));

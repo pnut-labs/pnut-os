@@ -1723,17 +1723,53 @@ static void tel_test_command_tick(FAR struct tel_test_s *t,
 
       case 3:
         assert_int_equal(t->status, PNUT_STATUS_INVALID);
-        tel_test_pass(t, "at+cgmr");
+        tel_test_pass(t, "atd112;");
         break;
 
       case 4:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "at+cops=?");
+        break;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "AT+CGSN?");   /* An identity */
+        break;
+
+      case 6:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "AT+CSQ\x1b");  /* A control character */
+        break;
+
+      case 7:                     /* Too long, once AT is added */
+        {
+          char line[256];
+
+          assert_int_equal(t->status, PNUT_STATUS_INVALID);
+          memset(line, 'C', sizeof(line) - 1);
+          line[sizeof(line) - 1] = '\0';
+          tel_test_pass(t, line);
+        }
+        break;
+
+      case 8:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "at+cgmr");
+        break;
+
+      case 9:
         assert_int_equal(t->status, PNUT_STATUS_OK);
         assert_true(t->command_ok);
         assert_non_null(strstr(t->commands, "at+cgmr;"));
         assert_null(strstr(t->commands, "ATD"));
+        assert_null(strstr(t->commands, "atd"));
         assert_null(strstr(t->commands, "D112"));
         assert_true(strncmp(t->commands, "ATA;", 4) != 0);
         assert_null(strstr(t->commands, ";ATA;"));
+        assert_null(strstr(t->commands, "=?"));
+        assert_null(strstr(t->commands, "CGSN"));
+        assert_null(strstr(t->commands, "\x1b"));
+        assert_null(strstr(t->commands, "CCCC"));
         t->stop_at = pnut_now();
         pnut_loop_stop(loop, 0);
         break;
@@ -3316,7 +3352,8 @@ static void test_telephony_data_call(void **state)
  *   What the Command request lets through (RFC 0030): only lines that
  *   read, in either case.  A dial, an answer, a hang-up, a tone, an SMS,
  *   a stored setting, a second command joined to a read, a space, the
- *   network scan, a set form, the identities and a malformed name are
+ *   network scan, a set form, the identities and the network's
+ *   supplementary services in any form, and a malformed name are
  *   refused.
  *
  ****************************************************************************/
@@ -3338,7 +3375,11 @@ static void test_telephony_command_reads(void **state)
     "AT+ICF=3,0", "AT+CSQ;D112;", "AT D112;", "AT+CSQ ", "AT+COPS=?",
     "AT+CPIN=\"1234\"", "AT+CREG?;+CSQ", "AT+CLCK=\"SC\",2",
     "AT+CCWA=1,2", "AT+CGSN", "AT+CIMI", "AT+CREG??", "AT+=?", "AT+C?",
-    "AT+ABCDEFGHIJKLMNOPQ?", "ati0", "ATIA"
+    "AT+ABCDEFGHIJKLMNOPQ?", "ati0", "ATIA", "atd112;", "at+cops=?",
+    "AT+CGSN?", "AT+CGSN=?", "AT+SIMEI?", "AT+SIMEI", "at+cimi?",
+    "AT+CNUM?", "AT+ICCID?", "AT+ICCID", "AT+CICCID?", "AT+CCID?",
+    "AT+CLIR?", "AT+CLIP?", "AT+COLP?", "AT+COLR?", "AT+CUSD?",
+    "AT+CLCK=?", "AT+CLCK?"
   };
 
   size_t i;
@@ -3368,10 +3409,11 @@ static void test_telephony_command_reads(void **state)
  * Name: test_telephony_command_refused
  *
  * Description:
- *   Through the service, from the developer's shell: "AT+CSQ;D112;", and
- *   "A" and "D112;" (ATA and ATD112; once the AT is added) are refused
- *   INVALID, with the modem up, and never reach it; "at+cgmr" does, and
- *   its answer comes back.
+ *   Through the service, from the developer's shell: "AT+CSQ;D112;", "A"
+ *   and "D112;" (ATA and ATD112; once the AT is added), "atd112;",
+ *   "at+cops=?", an identity (AT+CGSN?), a control character and a line
+ *   too long are refused INVALID, with the modem up, and never reach it;
+ *   "at+cgmr" does, and its answer comes back.
  *
  ****************************************************************************/
 
@@ -3382,7 +3424,7 @@ static void test_telephony_command_refused(void **state)
   t->calls   = true;
   t->command = true;
   assert_int_equal(tel_test_run(t), 0);
-  assert_int_equal(t->cstep, 5);
+  assert_int_equal(t->cstep, 10);
   tel_test_free(t);
 }
 

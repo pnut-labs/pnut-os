@@ -268,7 +268,10 @@ void telephony_deinit(FAR struct telephony_s *tel);
  *   Whether a line for the Command request only reads (RFC 0030), and so
  *   may pass through: AT and ATI; AT+<name>? and AT+<name>=?, but
  *   AT+COPS=?; and the few commands that read with no suffix (AT+CSQ,
- *   AT+CLCC...).  The name is a letter, then 1 to 15 letters or digits.
+ *   AT+CLCC...).  Never, in any form, the phone's and the SIM's
+ *   identities (AT+CGSN, AT+CIMI...) nor the network's supplementary
+ *   services (AT+CLIP, AT+CUSD...): telephony.c's g_tel_passes names
+ *   them all.  The name is a letter, then 1 to 15 letters or digits.
  *   Case is ignored; nothing else may be in the line, before or after,
  *   not even a space.  Telephony's own commands never come here.
  *
