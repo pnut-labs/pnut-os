@@ -630,6 +630,51 @@ static void test_byhand_no_key(void **state)
 }
 
 /****************************************************************************
+ * Name: test_byhand_find_apart
+ *
+ * Description:
+ *   Text typed by the shell in a Conversation's composer, Find left held
+ *   there by the shell: the owner's E types an e, and submits nothing (the
+ *   shell's Find never makes it the primary action, by hand).
+ ****************************************************************************/
+
+static void shell_types_finds(void)
+{
+  g_shell = true;
+  type("See you");
+  input_key_from(&g_input, KEYMAP_FIND, true, true, true);
+}
+
+static void owner_e(void)
+{
+  g_shell = false;
+  g_hand  = g_app.nevents;
+  key('e', false);
+}
+
+static void test_byhand_find_apart(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_thread },
+    { 300, shell_types_finds },
+    { 400, owner_e },
+    { 1200, NULL },
+  };
+
+  FAR const pnut_ui_text_t *t;
+
+  write_manifest(FAKE_NOTES, "messages", 5, g_all);
+  run(steps, 6);
+  assert_null(text_of(0, -1, false));
+  t = text_of(g_hand, -1, true);
+  assert_non_null(t);
+  assert_string_equal(t->text, "See youe");
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -654,6 +699,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_byhand_tap, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_byhand_no_key, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_byhand_find_apart, fake_setup,
                                     fake_teardown),
   };
 

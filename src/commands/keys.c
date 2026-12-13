@@ -10,9 +10,12 @@
  * They are written to the shell's virtual keyboard, the uinput keyboard
  * (CONFIG_PNUT_UI_KEYS_DEVICE), one event at a time as it takes them; the
  * function keys too (F1 to F3 from any keyboard are the function keys).
- * Input marks every key from it as the shell's: no app takes such a key
- * for the owner's, to call, to send a message or the SIM's PIN.  The real
- * keyboards and the touch screen take no writes.
+ * Input marks every key from it as the shell's: the Phone and Messages
+ * apps take no such key for the owner's, to call or to send, nor does the
+ * SIM PIN screen to send a code.  The real keyboards and the touch screen
+ * take no writes.  The shell's own commands are apart, on purpose:
+ * telephony pin and puk hand the SIM a code, and messages send sends an
+ * SMS, typed by a developer.
  *
  *   keys <key>...
  *

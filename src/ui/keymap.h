@@ -139,9 +139,6 @@ struct keyrepeat_s
   bool held;
   uint8_t hold;                   /* A key's hold action, still owed */
   uint8_t owed;                   /* ... and its short press's */
-  bool injected;                  /* The press came from the developer's
-                                   * shell (input.h): its hold, repeats
-                                   * and owed press are marked too */
 };
 
 /****************************************************************************

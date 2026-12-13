@@ -187,6 +187,16 @@ static void test_typing(void **state)
   keymap_key(&s, 'q', false, true, &r);
   assert_int_equal(r.action, UI_ACT_CHAR);
   assert_int_equal(r.ch, 'q');
+
+  /* A code past Unicode is no character, typed or not: as a character it
+   * would read as one of the UI's actions
+   */
+
+  keymap_key(&s, UI_KEY(UI_ACT_OPEN), false, true, &r);
+  assert_int_equal(r.action, UI_ACT_NONE);
+  s.typing = false;
+  keymap_key(&s, UI_KEY(UI_ACT_OPEN), false, true, &r);
+  assert_int_equal(r.action, UI_ACT_NONE);
 }
 
 static void test_find_steers(void **state)
