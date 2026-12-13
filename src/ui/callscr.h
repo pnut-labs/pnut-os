@@ -15,6 +15,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <pnut/compiler.h>
 #include <pnut/timer.h>
@@ -45,6 +46,12 @@
 #define CALLSCR_RING_MS     2500
 #define CALLSCR_ENDED_MS    5000
 
+/* Telephony not reached so long after the UI started: a call the topic
+ * left under way is taken as lost
+ */
+
+#define CALLSCR_REACH_MS    5000
+
 /* The keypad's tones kept for the call, the last so many (shown, never
  * written anywhere nor logged: often a bank's or a voicemail's PIN)
  */
@@ -65,13 +72,12 @@ struct screen_class_s;
  * until it ends.  The other end's number is CallInfo's, asked at each
  * new call and again when the topic says it is known; the name is
  * Contacts' Match on it.  Answer, HangUp, Mute, Hold and the keypad's
- * tones (SendTones) go to Telephony; the ring to Audio and Haptics;
- * the call volume is Audio's setting volume.call, read and written
- * through Settings.  The topic
- * keeps 4 events and a new reader gets the last one, however old: a call
- * under way is shown, one that ended before is not.  Once a call shown
- * ends, Call ended shows for CALLSCR_ENDED_MS (none for one missed or
- * declined).
+ * tones (SendTones) go to Telephony; the ring to Audio and Haptics; the
+ * call volume is Audio's setting volume.call, read and written through
+ * Settings.  The topic keeps 4 events and a new reader gets the last one,
+ * however old: a call under way is shown, one that ended before is not.
+ * Once a call shown ends, Call ended shows for CALLSCR_ENDED_MS (none for
+ * one missed or declined).
  */
 
 struct callscr_s
@@ -82,6 +88,7 @@ struct callscr_s
   struct pnut_telephony_client_s tel;
   bool tel_open;
   bool tel_up;
+  FAR struct pnut_timer_s *reach; /* Telephony not reached yet */
   struct pnut_contacts_client_s contacts;
   bool contacts_open;
   bool contacts_up;
@@ -139,20 +146,32 @@ struct callscr_s
   uint32_t matched_call;
 
   /* The first draw of a call waits for its name, CALLSCR_NAME_MS at most;
-   * the minute's tick of a call answered
+   * the minute's tick of a call answered, at the minutes of the answered
+   * time it was started for; that time by the wall clock, worked out once
+   * for the topic's answered (0: not yet)
    */
 
   bool waiting;
   FAR struct pnut_timer_s *wait;
   FAR struct pnut_timer_s *minute;
+  uint64_t minute_for;
+  uint64_t answered_for;
+  time_t answered_wall;
 
-  /* The tile focused (Mute, Volume, Hold); the call volume, 0 to 10, as
-   * the setting says, or as asked while changes are out (-1: not known
-   * yet); the changes out
-   */
+  /* The tile focused (Mute, Volume, Hold) */
 
   uint8_t focus;
+
+  /* The call volume, 0 to 10, as the setting says, or as asked while
+   * changes are out (-1: not known yet); the changes out; the setting
+   * watched
+   */
+
   int8_t volume;
+  uint8_t volume_out;
+  struct setting_s setting;
+  struct setting_watch_s watch;
+  bool watch_open;
 
   /* The keypad (PH21) over the call, and the tones sent from it in this
    * call
@@ -160,10 +179,6 @@ struct callscr_s
 
   bool keypad;
   char tones[CALLSCR_TONES + 1];
-  uint8_t volume_out;
-  struct setting_s setting;
-  struct setting_watch_s watch;
-  bool watch_open;
 };
 
 /****************************************************************************

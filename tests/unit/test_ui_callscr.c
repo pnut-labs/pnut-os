@@ -2273,9 +2273,251 @@ static void test_call_forget(void **state)
     }
 }
 
+/****************************************************************************
+ * Name: test_call_contacts_back
+ *
+ * Description:
+ *   Contacts goes while its Match is out (the call failed as the
+ *   connection goes): the call shows its number; Contacts back, the name
+ *   is asked again and drawn.
+ ****************************************************************************/
+
+static void back_gone(void)
+{
+  g_seen[0] = g_match_holding && g_matches == 1;
+  g_match_holding = false;
+  pnut_contacts_close(&g_ct_server);
+  assert_int_equal(pnut_contacts_serve(g_loop, "contacts", 4,
+                                       &g_ct_handlers, NULL, &g_ct_server),
+                   0);
+}
+
+static void back_number(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 && shows(NUMBER_SHOWN);
+}
+
+static void back_named(void)
+{
+  g_seen[2] = g_matches == 2 && shows(NAME) && shows(NUMBER_SHOWN);
+}
+
+static void test_call_contacts_back(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, waits_rings },
+    { 200, back_gone },
+    { 600, back_number },
+    { 4000, back_named },
+    { 4100, NULL },
+  };
+
+  int i;
+
+  run(steps, 5);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_call_started_kept
+ *
+ * Description:
+ *   The time a call was answered is worked out once: the wall clock set
+ *   two minutes on mid call (the network's time came) leaves "Started
+ *   14:04" as it was, its minutes the monotonic clock's.
+ ****************************************************************************/
+
+static void kept_call(void)
+{
+  call_new(1, false, true);
+  call_answered(150000);
+}
+
+static void kept_shown(void)
+{
+  g_seen[0] = shows("Started 14:04 \xc2\xb7 2 min");
+  g_now += 120;
+  tell(PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+}
+
+static void kept_still(void)
+{
+  g_seen[1] = shows("Started 14:04 \xc2\xb7 2 min");
+}
+
+static void test_call_started_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, kept_call },
+    { 700, kept_shown },
+    { 900, kept_still },
+    { 1000, NULL },
+  };
+
+  run(steps, 4);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
+ * Name: test_call_beneath_both
+ *
+ * Description:
+ *   An alarm rings during a call (beneath the call's screen); an app's
+ *   first screen comes then: beneath both, not between them; the call
+ *   ends and its Call ended is closed: the alarm's screen is on top, the
+ *   app's under it.
+ ****************************************************************************/
+
+static void both_connect(void)
+{
+  g_seen[0] = strcmp(top(), "call") == 0 &&
+              strcmp(g_ui.stack[g_ui.depth - 2]->cls->name, "ring") == 0;
+  app_connect(&g_app);
+}
+
+static void both_open(void)
+{
+  app_open(&g_app, NULL, 32);
+}
+
+static void both_show(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = 7;
+  strcpy(in.title, "Inbox");
+  in.which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
+  strcpy(in.content.empty.heading, "Inbox");
+  app_send_show(&g_app, &in);
+}
+
+static void both_end(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 && g_ui.depth >= 4 &&
+              strcmp(g_ui.stack[g_ui.depth - 2]->cls->name, "ring") == 0 &&
+              strcmp(g_ui.stack[g_ui.depth - 3]->cls->name, "app") == 0;
+  call_end(PNUT_TELEPHONY_CALL_REASON_REMOTE);
+}
+
+static void both_close(void)
+{
+  ready();
+  key('x', false);
+}
+
+static void both_ring(void)
+{
+  g_seen[2] = strcmp(top(), "ring") == 0 &&
+              strcmp(g_ui.stack[g_ui.depth - 2]->cls->name, "app") == 0;
+}
+
+static void test_call_beneath_both(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, minute_answered },
+    { 700, alarm_rings },
+    { 1000, both_connect },
+    { 1100, both_open },
+    { 1500, both_show },
+    { 1900, both_end },
+    { 2100, both_close },
+    { 2300, both_ring },
+    { 2400, NULL },
+  };
+
+  static const int templates[] =
+  {
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
+  };
+
+  int i;
+
+  g_before = time_before;
+  g_after  = time_after;
+  g_alarms = "alarms";
+  write_manifest(FAKE_NOTES, "notes", 1, templates);
+  run(steps, 9);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_call_unreached
+ *
+ * Description:
+ *   The UI starts with the topic's last call under way and Telephony not
+ *   running (it went, its last word that call): the call shown, then,
+ *   Telephony not reached in 5 s, taken as lost: Call ended, which
+ *   closes, never left up over Home.
+ ****************************************************************************/
+
+static void stale_before(FAR struct pnut_loop_s *loop)
+{
+  assert_int_equal(pnut_telephony_call_advertise(loop, &g_call_topic), 0);
+  assert_int_equal(pnut_contacts_serve(loop, "contacts", 4, &g_ct_handlers,
+                                       NULL, &g_ct_server), 0);
+  call_new(9, true, true);
+  call_answered(60000);
+}
+
+static void stale_after(void)
+{
+  pnut_contacts_close(&g_ct_server);
+  pnut_topic_unadvertise(g_call_topic);
+}
+
+static void stale_shown(void)
+{
+  g_seen[0] = strcmp(top(), "call") == 0 &&
+              shows("IN A CALL \xc2\xb7 CELLULAR");
+}
+
+static void stale_lost(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 &&
+              shows("CALL ENDED \xc2\xb7 CELLULAR");
+}
+
+static void stale_gone(void)
+{
+  g_seen[2] = strcmp(top(), "home") == 0;
+}
+
+static void test_call_unreached(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 700, stale_shown },
+    { 5600, stale_lost },
+    { 11000, stale_gone },
+    { 11100, NULL },
+  };
+
+  int i;
+
+  g_before = stale_before;
+  g_after  = stale_after;
+  run(steps, 4);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
+  g_now = FAKE_NOW;
   g_before = calls_before;
   g_after  = calls_after;
   g_call_service = "telephony";
@@ -2354,6 +2596,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_tel_gone, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_forget, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_contacts_back, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_started_kept, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_beneath_both, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_unreached, setup,
                                     fake_teardown),
   };
 

@@ -167,11 +167,13 @@ static void ui_pin_check(FAR struct ui_s *ui)
         }
     }
 
-  /* Beneath a full screen (an alarm ringing), shown once it goes */
+  /* Beneath the full screens (an alarm ringing, a call), shown once they
+   * go
+   */
 
   if (ui_top(ui)->cls->full)
     {
-      ui_insert(ui, ui->depth - 1, &g_scr_pin, NULL);
+      ui_insert(ui, ui_under(ui), &g_scr_pin, NULL);
       return;
     }
 
@@ -1368,6 +1370,19 @@ bool ui_over(FAR struct ui_s *ui)
   FAR struct screen_s *s = ui_top(ui);
 
   return s != NULL && (s->cls == &g_scr_pin || s->cls->full);
+}
+
+int ui_under(FAR struct ui_s *ui)
+{
+  int i = ui->depth;
+
+  while (i > 1 && (ui->stack[i - 1]->cls == &g_scr_pin ||
+                   ui->stack[i - 1]->cls->full))
+    {
+      i--;
+    }
+
+  return i;
 }
 
 void ui_arm(FAR struct screen_s *s)

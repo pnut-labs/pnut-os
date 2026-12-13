@@ -69,13 +69,14 @@
 
 /* Timers at once: the UI's own, its clients' and services', and up to
  * four for each of the apps' HOST_APPS slots (its Busy, a deadline, an
- * answer owed, events waiting); the call screen's 10 (its Telephony,
+ * answer owed, events waiting); the call screen's 11 (its Telephony,
  * Contacts, Audio and Haptics clients', its Settings watch's client and
- * retry, the name's wait, the minute's tick, the ring's, Call ended's);
+ * retry, the name's wait, the minute's tick and the ring's, both
+ * periodic, Call ended's, Telephony's first reach) and one to spare;
  * from the heap
  */
 
-#define UI_TIMERS     58
+#define UI_TIMERS     60
 
 /* Descriptors, 29 beside the apps' connections: the log levels' Settings
  * link (2), the input devices (4: Board's three and the shell's virtual

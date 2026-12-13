@@ -326,11 +326,12 @@ struct ui_s
  * does when the device's state changes, what it wipes as it goes.  A full
  * one is the system's own of layer 5 that takes every key (RFC 0037: the
  * ringing screen, a call's): over every other screen, which goes beneath
- * it, and never under one but another full one (a call's is over the
- * ringing screen); Home and the centre's keys are its own, Enter is its
- * UI_ACT_ENTER (apart from E's UI_ACT_OPEN), Enter and the middle softkey
- * held its UI_ACT_HOLD (keymap.h); a key or a tap is not taken while it
- * is new (ui_arm()).
+ * it and the others of layer 5 under it (ui_under()), and never under one
+ * but another full one (a call's is over the ringing screen); Home and the
+ * centre's keys are its own, Enter is its UI_ACT_ENTER (apart from E's
+ * UI_ACT_OPEN), Enter and the middle softkey held its UI_ACT_HOLD
+ * (keymap.h); a key or a tap is not taken while it is new, nor one
+ * pressed before (ui_arm()).
  */
 
 struct screen_class_s
@@ -433,10 +434,12 @@ FAR struct screen_s *ui_top(FAR struct ui_s *ui);
 
 /* Whether the top screen is one of layer 5 (RFC 0037), the SIM PIN or a
  * full one: a screen that comes meanwhile (an app's first, its opening)
- * goes beneath it
+ * goes beneath it, and beneath every other of layer 5 above it (a call's
+ * screen over the ringing screen over the SIM PIN): at ui_under()
  */
 
 bool ui_over(FAR struct ui_s *ui);
+int ui_under(FAR struct ui_s *ui);
 
 /* A full screen's content changed (another alarm rings, another call):
  * new again, no key or tap taken until the glass shows it and UI_ARMED_MS

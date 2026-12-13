@@ -1612,7 +1612,7 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
     }
   else if (ui_over(ui))
     {
-      ret = ui_insert(ui, ui->depth - 1, &g_scr_app, in);
+      ret = ui_insert(ui, ui_under(ui), &g_scr_app, in);
     }
   else
     {

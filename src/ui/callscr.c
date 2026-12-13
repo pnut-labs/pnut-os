@@ -42,6 +42,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -137,6 +138,10 @@
 #define CALLSCR_KEY_H     26
 #define CALLSCR_KEY_GAP   4
 #define CALLSCR_SHOWN     10
+
+/* A Telephony request's call id, carried as its answer's argument */
+
+#define CALLSCR_ID_ARG(id)  ((FAR void *)(uintptr_t)(id))
 
 /* What a tone may be: the keypad's keys */
 
@@ -360,10 +365,28 @@ static uint64_t callscr_so_far(FAR const struct callscr_s *cs)
          now - cs->call.answered : 0;
 }
 
+/* Worked out once for the call's answered time (the topic's), as soon as
+ * the clock is known, and kept: worked out at each draw it could flip a
+ * minute as the clocks drift
+ */
+
 static time_t callscr_answered_at(FAR struct callscr_s *cs)
 {
-  return status_now(&cs->ui->status) -
-         (time_t)((callscr_so_far(cs) + 500) / 1000);
+  time_t at = status_now(&cs->ui->status) -
+              (time_t)((callscr_so_far(cs) + 500) / 1000);
+
+  if (cs->answered_for == cs->call.answered && cs->answered_wall != 0)
+    {
+      return cs->answered_wall;
+    }
+
+  if (cs->ui->status.has_time)
+    {
+      cs->answered_for  = cs->call.answered;
+      cs->answered_wall = at;
+    }
+
+  return at;
 }
 
 /* PH6's line: "Started 14:05 · 2 min" */
@@ -388,16 +411,24 @@ static void callscr_started(FAR struct callscr_s *cs, FAR char *out,
 static void callscr_ticked(FAR struct pnut_loop_s *loop,
                            FAR struct pnut_timer_s *timer, FAR void *arg)
 {
-  FAR struct callscr_s *cs = arg;
-
-  cs->minute = NULL;
-  callscr_check(cs);
+  callscr_check(arg);
 }
+
+/* The tick on, at the minutes of the call's answered time, or off: a
+ * periodic timer, so that it never needs a second place in the pool to
+ * start its successor (pnut_timer_start()); started again only if the
+ * answered time changed
+ */
 
 static void callscr_tick(FAR struct callscr_s *cs, bool on)
 {
   FAR struct pnut_loop_s *loop = cs->ui->module.loop;
   uint32_t due;
+
+  if (on && cs->minute != NULL && cs->minute_for == cs->call.answered)
+    {
+      return;
+    }
 
   if (cs->minute != NULL)
     {
@@ -411,10 +442,15 @@ static void callscr_tick(FAR struct callscr_s *cs, bool on)
     }
 
   due = 60000 - (uint32_t)(callscr_so_far(cs) % 60000) + CALLSCR_TICK_LATE;
-  if (pnut_timer_start(loop, due, 0, callscr_ticked, cs, &cs->minute) < 0)
+  if (pnut_timer_start(loop, due, 60000, callscr_ticked, cs,
+                       &cs->minute) < 0)
     {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "No minute's tick");
       cs->minute = NULL;          /* The minutes stay as they are */
+      return;
     }
+
+  cs->minute_for = cs->call.answered;
 }
 
 /* A grey part's dotted frame, drawn over it (at 1 bit the canvas's light
@@ -691,10 +727,16 @@ static void callscr_draw_ended(FAR struct callscr_s *cs,
 static void callscr_keypad(FAR struct callscr_s *cs, FAR struct screen_s *s,
                            bool open)
 {
+  FAR struct callscr_scr_s *st = s->state;
+
   if (cs->keypad != open)
     {
       cs->keypad = open;
       ui_typing(s, open);
+      if (!open)
+        {
+          block_set_text(st->tones, "");  /* Not kept hidden either */
+        }
     }
 }
 
@@ -847,18 +889,24 @@ static void callscr_draw(FAR struct callscr_s *cs, FAR struct screen_s *s)
     }
 }
 
-/* Telephony's answers: a failure logged (the topic says what became of
- * the call)
+/* Telephony's answers: a failure logged with the call it was asked for
+ * (each request's own, carried as its answer's argument: the call shown
+ * may be another by then); the topic says what became of the call
  */
 
-static void callscr_done(FAR struct callscr_s *cs, int status,
-                         FAR const pnut_error_t *err, FAR const char *what)
+static void callscr_done(FAR struct pnut_telephony_client_s *client,
+                         int status, FAR const pnut_error_t *err,
+                         FAR void *arg, FAR const char *what)
 {
+  FAR struct callscr_s *cs = (FAR struct callscr_s *)
+                             ((FAR char *)client -
+                              offsetof(struct callscr_s, tel));
+
   if (status != PNUT_STATUS_OK)
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
-               ": %s refused: %d (%" PRIu32 ")", cs->call.id, what, status,
-               err != NULL ? err->code : 0);
+               ": %s refused: %d (%" PRIu32 ")", (uint32_t)(uintptr_t)arg,
+               what, status, err != NULL ? err->code : 0);
     }
 }
 
@@ -867,7 +915,7 @@ static void callscr_answered(FAR struct pnut_telephony_client_s *client,
                              FAR const pnut_telephony_reply_t *out,
                              FAR const pnut_error_t *err, FAR void *arg)
 {
-  callscr_done(arg, status, err, "Answer");
+  callscr_done(client, status, err, arg, "Answer");
 }
 
 static void callscr_hung_up(FAR struct pnut_telephony_client_s *client,
@@ -875,7 +923,7 @@ static void callscr_hung_up(FAR struct pnut_telephony_client_s *client,
                             FAR const pnut_telephony_reply_t *out,
                             FAR const pnut_error_t *err, FAR void *arg)
 {
-  callscr_done(arg, status, err, "HangUp");
+  callscr_done(client, status, err, arg, "HangUp");
 }
 
 /* Answer the call ringing here (the owner's own key only) */
@@ -893,7 +941,7 @@ static void callscr_answer(FAR struct callscr_s *cs)
   memset(&in, 0, sizeof(in));
   in.id = cs->call.id;
   ret = pnut_telephony_answer(&cs->tel, &in, CALLSCR_TIMEOUT_MS,
-                              callscr_answered, cs);
+                              callscr_answered, CALLSCR_ID_ARG(in.id));
   if (ret < 0)
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
@@ -911,7 +959,7 @@ static void callscr_hang_up(FAR struct callscr_s *cs)
   memset(&in, 0, sizeof(in));
   in.id = cs->call.id;
   ret = pnut_telephony_hang_up(&cs->tel, &in, CALLSCR_TIMEOUT_MS,
-                               callscr_hung_up, cs);
+                               callscr_hung_up, CALLSCR_ID_ARG(in.id));
   if (ret < 0)
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
@@ -923,14 +971,14 @@ static void callscr_muted(FAR struct pnut_telephony_client_s *client,
                           int status, FAR const pnut_telephony_reply_t *out,
                           FAR const pnut_error_t *err, FAR void *arg)
 {
-  callscr_done(arg, status, err, "Mute");
+  callscr_done(client, status, err, arg, "Mute");
 }
 
 static void callscr_held(FAR struct pnut_telephony_client_s *client,
                          int status, FAR const pnut_telephony_reply_t *out,
                          FAR const pnut_error_t *err, FAR void *arg)
 {
-  callscr_done(arg, status, err, "Hold");
+  callscr_done(client, status, err, arg, "Hold");
 }
 
 /* A tile flipped (E, a tap; the owner's own only): Mute, as the topic
@@ -958,7 +1006,7 @@ static void callscr_flip(FAR struct callscr_s *cs, int tile)
       mute.id    = cs->call.id;
       mute.muted = !cs->call.muted;
       ret = pnut_telephony_mute(&cs->tel, &mute, CALLSCR_TIMEOUT_MS,
-                                callscr_muted, cs);
+                                callscr_muted, CALLSCR_ID_ARG(mute.id));
     }
   else
     {
@@ -966,7 +1014,7 @@ static void callscr_flip(FAR struct callscr_s *cs, int tile)
       hold.id   = cs->call.id;
       hold.held = !cs->call.held;
       ret = pnut_telephony_hold(&cs->tel, &hold, CALLSCR_TIMEOUT_MS,
-                                callscr_held, cs);
+                                callscr_held, CALLSCR_ID_ARG(hold.id));
     }
 
   if (ret < 0)
@@ -980,7 +1028,7 @@ static void callscr_toned(FAR struct pnut_telephony_client_s *client,
                           int status, FAR const pnut_telephony_reply_t *out,
                           FAR const pnut_error_t *err, FAR void *arg)
 {
-  callscr_done(arg, status, err, "SendTones");
+  callscr_done(client, status, err, arg, "SendTones");
 }
 
 /* A key of the keypad: its tone sent, once answered (the owner's own key
@@ -1004,7 +1052,7 @@ static void callscr_tone(FAR struct callscr_s *cs, char tone)
   in.id       = cs->call.id;
   in.tones[0] = tone;
   ret = pnut_telephony_send_tones(&cs->tel, &in, CALLSCR_TIMEOUT_MS,
-                                  callscr_toned, cs);
+                                  callscr_toned, CALLSCR_ID_ARG(in.id));
   explicit_bzero(&in, sizeof(in));
   if (ret < 0)
     {
@@ -1366,8 +1414,13 @@ static void callscr_matched(FAR struct pnut_contacts_client_s *client,
     }
   else
     {
+      /* The connection going fails the calls out before its state is
+       * told: asked again once Contacts is back
+       */
+
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": no name: %d", cs->call.id, status);
+      cs->match_owed = status == PNUT_STATUS_UNAVAILABLE;
     }
 
   if (cs->match_owed)
@@ -1410,6 +1463,7 @@ static void callscr_match(FAR struct callscr_s *cs)
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": cannot ask for the name: %d", cs->call.id, ret);
+      cs->match_owed = true;      /* Once Contacts is reached again */
       return;
     }
 
@@ -1432,6 +1486,7 @@ static void callscr_info(FAR struct pnut_telephony_client_s *client,
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": no number: %d", cs->call.id, status);
+      cs->ask_owed = cs->ask_owed || status == PNUT_STATUS_UNAVAILABLE;
     }
   else if (out->id == cs->call.id && callscr_wanted(cs) &&
            strcmp(out->number, cs->number) != 0)
@@ -1483,15 +1538,56 @@ static void callscr_ask(FAR struct callscr_s *cs)
     {
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
                ": cannot ask for the number: %d", cs->call.id, ret);
+      cs->ask_owed = true;        /* Once Telephony is reached again */
       return;
     }
 
   cs->asking = true;
 }
 
-/* Telephony or Contacts reached (again): what was owed asked; lost, what
- * was out is gone with it
+/* Telephony or Contacts reached (again): what was owed asked (a request
+ * out as the connection went was failed first, and owed then)
  */
+
+/* A call under way that Telephony can no longer say anything about (it
+ * went, or was never reached since the UI started): lost with it, shown
+ * as Call ended, never left up over everything
+ */
+
+static void callscr_lost(FAR struct callscr_s *cs, FAR const char *why)
+{
+  if (cs->call.id == 0 || cs->call.id != cs->live ||
+      !callscr_live(cs->call.state))
+    {
+      return;
+    }
+
+  pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32 ": %s",
+           cs->call.id, why);
+  cs->call.state  = PNUT_TELEPHONY_CALL_STATE_ENDED;
+  cs->call.reason = PNUT_TELEPHONY_CALL_REASON_LOST;
+  cs->call.ended  = callscr_ms();
+  explicit_bzero(cs->tones, sizeof(cs->tones));
+  callscr_ring(cs);
+  callscr_check(cs);
+}
+
+/* Telephony not reached in CALLSCR_REACH_MS since the UI started: a call
+ * the topic's last event left under way is lost (Telephony may never
+ * come back to end it)
+ */
+
+static void callscr_unreached(FAR struct pnut_loop_s *loop,
+                              FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct callscr_s *cs = arg;
+
+  cs->reach = NULL;
+  if (!cs->tel_up)
+    {
+      callscr_lost(cs, "Telephony not reached");
+    }
+}
 
 static void callscr_tel_state(FAR struct pnut_telephony_client_s *client,
                               bool connected, FAR void *arg)
@@ -1501,27 +1597,14 @@ static void callscr_tel_state(FAR struct pnut_telephony_client_s *client,
   cs->tel_up = connected;
   if (!connected)
     {
-      cs->ask_owed = cs->ask_owed || cs->asking;
-      cs->asking   = false;
-
-      /* Telephony gone with a call under way: the call is lost with it
-       * (no topic will say so), shown as Call ended, never left up
-       */
-
-      if (cs->call.id != 0 && cs->call.id == cs->live &&
-          callscr_live(cs->call.state))
-        {
-          pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
-                   ": Telephony gone", cs->call.id);
-          cs->call.state  = PNUT_TELEPHONY_CALL_STATE_ENDED;
-          cs->call.reason = PNUT_TELEPHONY_CALL_REASON_LOST;
-          cs->call.ended  = callscr_ms();
-          explicit_bzero(cs->tones, sizeof(cs->tones));
-          callscr_ring(cs);
-          callscr_check(cs);
-        }
-
+      callscr_lost(cs, "Telephony gone");
       return;
+    }
+
+  if (cs->reach != NULL)
+    {
+      pnut_timer_cancel(cs->ui->module.loop, cs->reach);
+      cs->reach = NULL;
     }
 
   if (cs->ask_owed)
@@ -1536,14 +1619,7 @@ static void callscr_contacts_state(FAR struct pnut_contacts_client_s *client,
   FAR struct callscr_s *cs = arg;
 
   cs->contacts_up = connected;
-  if (!connected)
-    {
-      cs->match_owed = cs->match_owed || cs->matching;
-      cs->matching   = false;
-      return;
-    }
-
-  if (cs->match_owed)
+  if (connected && cs->match_owed)
     {
       callscr_match(cs);
     }
@@ -1597,6 +1673,8 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
       cs->live   = msg->id;
       cs->over   = 0;
       cs->ended  = 0;
+      cs->answered_for  = 0;
+      cs->answered_wall = 0;
       cs->focus  = CALLSCR_MUTE;  /* PH6: Mute focused from the first */
       explicit_bzero(cs->tones, sizeof(cs->tones));
       explicit_bzero(cs->number, sizeof(cs->number));
@@ -2162,6 +2240,17 @@ int callscr_start(FAR struct callscr_s *cs, FAR struct ui_s *ui,
 
   memset(cs, 0, sizeof(*cs));
   cs->ui = ui;
+
+  /* A call the topic left under way is lost if Telephony is not reached
+   * soon (it would never say it ended)
+   */
+
+  if (pnut_timer_start(ui->module.loop, CALLSCR_REACH_MS, 0,
+                       callscr_unreached, cs, &cs->reach) < 0)
+    {
+      cs->reach = NULL;
+    }
+
   ret = pnut_telephony_connect(ui->module.loop, service, callscr_tel_state,
                                cs, &cs->tel);
   if (ret < 0)
@@ -2283,6 +2372,12 @@ void callscr_stop(FAR struct callscr_s *cs)
     {
       pnut_timer_cancel(loop, cs->close);
       cs->close = NULL;
+    }
+
+  if (cs->reach != NULL)
+    {
+      pnut_timer_cancel(loop, cs->reach);
+      cs->reach = NULL;
     }
 
   callscr_tick(cs, false);
