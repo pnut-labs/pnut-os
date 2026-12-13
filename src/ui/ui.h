@@ -30,6 +30,7 @@
 #include "pnut/telephony.pnut.h"
 #include "pnut/wifi.pnut.h"
 
+#include "callscr.h"
 #include "display.h"
 #include "host.h"
 #include "input.h"
@@ -47,11 +48,11 @@
 #define UI_OPTIONS  8
 
 /* Room on the stack past UI_DEPTH for the screens of layer 5 (RFC 0037):
- * the ringing screen, and the SIM PIN under it, never refused for want of
- * room
+ * a call's screen, the ringing screen under it, and the SIM PIN under
+ * them, never refused for want of room
  */
 
-#define UI_DEPTH_OVER  2
+#define UI_DEPTH_OVER  3
 
 /* Room for an app's text as drawn, every byte perhaps \xNN (app.c): the
  * short texts (titles, lines, labels, values, up to 64 bytes), four at
@@ -202,6 +203,12 @@ struct ui_config_s
 
   FAR const char *alarms;
 
+  /* Telephony's service, whose call topic raises the call screen
+   * (callscr.c); NULL: none
+   */
+
+  FAR const char *calls;
+
   /* A question over the screen (an app asked before it notifies) takes no
    * key or tap so long after it appears (0: UI_ARMED_MS)
    */
@@ -291,6 +298,8 @@ struct ui_s
   bool notif_open;
   struct ring_s ring;             /* Time's alarms, the ringing screen */
   bool ring_open;
+  struct callscr_s calls;         /* Telephony's calls, the call screen */
+  bool calls_open;
   bool host_open;
 
   /* An app's text as drawn: a template draws from these, one screen at a
@@ -316,10 +325,12 @@ struct ui_s
  * blocks (true: handled; else Back and the right softkey pop it), what it
  * does when the device's state changes, what it wipes as it goes.  A full
  * one is the system's own of layer 5 that takes every key (RFC 0037: the
- * ringing screen; later a call): over every other screen, which goes
- * beneath it, and never under one; Home and the centre's keys are its own,
- * Enter and the middle softkey held its UI_ACT_HOLD (keymap.h); a key or
- * a tap is not taken while it is new (ui_arm()).
+ * ringing screen, a call's): over every other screen, which goes beneath
+ * it, and never under one but another full one (a call's is over the
+ * ringing screen); Home and the centre's keys are its own, Enter is its
+ * UI_ACT_ENTER (apart from E's UI_ACT_OPEN), Enter and the middle softkey
+ * held its UI_ACT_HOLD (keymap.h); a key or a tap is not taken while it
+ * is new (ui_arm()).
  */
 
 struct screen_class_s

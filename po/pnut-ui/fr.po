@@ -892,6 +892,67 @@ msgid "Stop"
 msgstr "Arrêter"
 
 #: src/ui/text.h
+msgid "Incoming call"
+msgstr "Appel entrant"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Call"
+msgstr "Appel"
+
+#: src/ui/text.h
+msgid "Calling · cellular"
+msgstr "Appel · réseau mobile"
+
+#: src/ui/text.h
+msgid "Ringing · cellular"
+msgstr "Ça sonne · réseau mobile"
+
+#: src/ui/text.h
+msgid "In a call · cellular"
+msgstr "En communication · réseau mobile"
+
+#: src/ui/text.h
+msgid "Private number"
+msgstr "Numéro masqué"
+
+#: src/ui/text.h
+msgid "Calling…"
+msgstr "Appel en cours…"
+
+#: src/ui/text.h
+msgid "Ringing…"
+msgstr "Ça sonne…"
+
+#: src/ui/text.h
+msgid "Started %s"
+msgstr "Début %s"
+
+#: src/ui/text.h
+msgid "under 1 min"
+msgstr "moins d’1 min"
+
+#: src/ui/text.h
+msgid "%u min"
+msgstr "%u min"
+
+#: src/ui/text.h
+msgid "%u h %u min"
+msgstr "%u h %u min"
+
+#: src/ui/text.h
+msgid "Answer"
+msgstr "Répondre"
+
+#: src/ui/text.h
+msgid "Decline"
+msgstr "Refuser"
+
+#: src/ui/text.h
+msgid "End"
+msgstr "Raccrocher"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "JOUR ENTIER"
 

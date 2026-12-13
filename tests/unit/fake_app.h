@@ -268,6 +268,12 @@ static FAR const char *g_notifications;
 
 static FAR const char *g_alarms;
 
+/* Telephony's service the UI reaches, whose call topic raises the call
+ * screen (NULL: none)
+ */
+
+static FAR const char *g_call_service;
+
 /* The font pack the UI starts in, its id written to the font's file, as
  * Settings › Font writes it (NULL: no file, Pnut Pixel)
  */
@@ -1131,6 +1137,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.times    = g_times;
   uconfig.notifications = g_notifications;
   uconfig.alarms   = g_alarms;
+  uconfig.calls    = g_call_service;
   if (g_pack != NULL)
     {
       snprintf(g_pack_file, sizeof(g_pack_file), "%s/font", g_dir);
@@ -1189,6 +1196,7 @@ static int fake_setup(void **state)
   g_after = NULL;
   g_notifications = NULL;
   g_alarms = NULL;
+  g_call_service = NULL;
   g_pack = NULL;
   return 0;
 }

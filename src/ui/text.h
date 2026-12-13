@@ -331,6 +331,30 @@
 #define UI_T_HOLD             _("Hold")
 #define UI_T_STOP             _("Stop")
 
+/* A call (T15, PH17, PH18, PH6): the header's title, ringing here and
+ * in a call; the label over the name, as the call stands; the name when
+ * the number is withheld; the line under the number, dialled and ringing
+ * there, and once answered ("Started 14:05 · 2 min": the time it was
+ * answered, then how long); the softkeys
+ */
+
+#define UI_T_CALL_INCOMING    _("Incoming call")
+#define UI_T_CALL             C_("call", "Call")
+#define UI_T_CALL_CELLULAR    _("Cellular")
+#define UI_T_CALL_DIALING     _("Calling \xc2\xb7 cellular")
+#define UI_T_CALL_ALERTING    _("Ringing \xc2\xb7 cellular")
+#define UI_T_CALL_ACTIVE      _("In a call \xc2\xb7 cellular")
+#define UI_T_CALL_PRIVATE     _("Private number")
+#define UI_T_CALL_CALLING     _("Calling\xe2\x80\xa6")
+#define UI_T_CALL_RINGING     _("Ringing\xe2\x80\xa6")
+#define UI_T_CALL_STARTED     _("Started %s")
+#define UI_T_CALL_UNDER       _("under 1 min")
+#define UI_T_CALL_MINUTES     _("%u min")
+#define UI_T_CALL_HOURS       _("%u h %u min")
+#define UI_T_ANSWER           _("Answer")
+#define UI_T_DECLINE          _("Decline")
+#define UI_T_END              _("End")
+
 /* A Month's events (Cal-Month): one of the whole day, in the time's
  * column (36 px: six letters a line, two lines), in capitals as drawn
  */

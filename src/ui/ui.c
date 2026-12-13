@@ -432,9 +432,11 @@ static void ui_key_handle(FAR lv_event_t *e)
       return;
     }
 
-  /* Enter is the primary action, as E, but on an app's List (app.c) */
+  /* Enter is the primary action, as E, but on an app's List (app.c) and
+   * on a full screen (a call's: E flips a tile, Enter opens the keypad)
+   */
 
-  if (action == UI_ACT_ENTER &&
+  if (action == UI_ACT_ENTER && !s->cls->full &&
       (s->cls != &g_scr_app || ui_options_open(s->ui)))
     {
       action = UI_ACT_OPEN;
@@ -752,6 +754,11 @@ static int ui_show(FAR struct ui_s *ui,
   if (ui->ring_open)
     {
       ring_check(&ui->ring);      /* An alarm rang before the screen */
+    }
+
+  if (ui->calls_open)
+    {
+      callscr_check(&ui->calls);  /* A call came before the screen */
     }
 
   return ret;
@@ -1082,6 +1089,19 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (ui->config.calls != NULL)
+    {
+      ret = callscr_start(&ui->calls, ui, ui->config.calls);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING, "No calls: %d", ret);
+        }
+      else
+        {
+          ui->calls_open = true;
+        }
+    }
+
   pnut_module_ready(module);
   if (ui->config.board == NULL)
     {
@@ -1122,6 +1142,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
     {
       ring_stop(&ui->ring);
       ui->ring_open = false;
+    }
+
+  if (ui->calls_open)
+    {
+      callscr_stop(&ui->calls);
+      ui->calls_open = false;
     }
 
   if (ui->retry != NULL)
