@@ -63,6 +63,8 @@
 #define TEL_PIN_MS        15000     /* For the SIM to take a PIN */
 #define TEL_COMMAND_MS    10000     /* A command passed through */
 #define TEL_COMMAND_MAX   180000    /* and the longest it may take */
+#define TEL_READ_NAME     16        /* A command's name passed through,
+                                     * at most (tel_command_reads()) */
 
 #define TEL_SILENT_MAX    2         /* Unanswered in a row: it stopped */
 #define TEL_OPEN_TRIES    3
@@ -3429,6 +3431,21 @@ static void tel_do_command(FAR struct telephony_s *tel,
         }
     }
 
+  /* Only what reads, judged on the whole line (RFC 0030): no call, answer,
+   * hang-up, tone or message goes out this way, alone or joined to a
+   * read; nor a network scan, which can hold the one queue of commands
+   * for minutes ahead of an emergency call.  The line is not logged.
+   */
+
+  if (!tel_command_reads(cmd))
+    {
+      explicit_bzero(cmd, sizeof(cmd));
+      tel_fail(tel, req, PNUT_STATUS_INVALID,
+               PNUT_TELEPHONY_ERROR_CODE_NONE,
+               "only reading commands pass through");
+      return;
+    }
+
   if (tel->command_pending)
     {
       explicit_bzero(cmd, sizeof(cmd));
@@ -4352,4 +4369,78 @@ void telephony_init(FAR struct telephony_s *tel,
 void telephony_deinit(FAR struct telephony_s *tel)
 {
   data_deinit(&tel->data);
+}
+
+/****************************************************************************
+ * Name: tel_command_reads
+ ****************************************************************************/
+
+bool tel_command_reads(FAR const char *line)
+{
+  /* The commands that read with no suffix: the signal, the calls, the
+   * PIN's tries, the last call's end, the modem's firmware, maker and
+   * model.  Not AT+CGSN, AT+CIMI, AT+CICCID or AT+CNUM, which print the
+   * phone's and the SIM's identities.
+   */
+
+  static FAR const char *const reads[] =
+  {
+    "CSQ", "CLCC", "SPIC", "CEER", "CGMR", "CGMI", "CGMM"
+  };
+
+  char name[TEL_READ_NAME + 1];
+  bool reads_it = false;
+  size_t n;
+  size_t i;
+
+  if (toupper((unsigned char)line[0]) != 'A' ||
+      toupper((unsigned char)line[1]) != 'T')
+    {
+      return false;
+    }
+
+  line += 2;
+  if (line[0] == '\0' ||
+      (toupper((unsigned char)line[0]) == 'I' && line[1] == '\0'))
+    {
+      return true;                /* AT, ATI */
+    }
+
+  if (line[0] != '+' || !isalpha((unsigned char)line[1]))
+    {
+      return false;
+    }
+
+  /* The name, upper-cased: wiped after, as tel_secret() wipes its copy */
+
+  line++;
+  for (n = 0; isalnum((unsigned char)line[n]) && n < TEL_READ_NAME; n++)
+    {
+      name[n] = toupper((unsigned char)line[n]);
+    }
+
+  name[n] = '\0';
+  line += n;
+  if (n < 2 || isalnum((unsigned char)line[0]))
+    {
+      reads_it = false;           /* Too short, or too long */
+    }
+  else if (strcmp(line, "?") == 0)
+    {
+      reads_it = true;
+    }
+  else if (strcmp(line, "=?") == 0)
+    {
+      reads_it = strcmp(name, "COPS") != 0;
+    }
+  else if (line[0] == '\0')
+    {
+      for (i = 0; i < sizeof(reads) / sizeof(reads[0]); i++)
+        {
+          reads_it = reads_it || strcmp(name, reads[i]) == 0;
+        }
+    }
+
+  explicit_bzero(name, sizeof(name));
+  return reads_it;
 }

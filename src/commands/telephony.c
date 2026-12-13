@@ -8,7 +8,8 @@
 
 /* telephony: the modem from the shell (RFC 0030), for developers.  A
  * command typed in the developer's shell may do what the system UI may:
- * hand the SIM its PIN, and pass an AT command through, for diagnosis.
+ * hand the SIM its PIN, and pass an AT command through, for diagnosis;
+ * Telephony passes only commands that read (AT+CSQ, AT+CREG?...).
  *   telephony                         the modem's and the network's state
  *   telephony pin <PIN>               the SIM's PIN
  *   telephony puk <PUK> <PIN>         its PUK, with a new PIN
