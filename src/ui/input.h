@@ -209,6 +209,16 @@ bool input_repeated(FAR const struct input_s *in);
 
 bool input_injected(FAR const struct input_s *in);
 
+/* Whether a person's own key or touch is in hand now: a key of a real
+ * keyboard LVGL hands out, a tap being handled, or a finger on the glass
+ * (a key a screen sends itself while a touch is held, from its timer).
+ * Never while a key from the developer's shell is handed out, and not
+ * with nothing in hand (a timer, a draw, a key a screen sends with no key
+ * or touch in hand).
+ */
+
+bool input_by_hand(FAR const struct input_s *in);
+
 /* Make LVGL's keypad and pointer, once the screen is open: Input's start
  * does, if it is by then
  */

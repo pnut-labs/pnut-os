@@ -388,10 +388,14 @@ extern const struct screen_class_s g_scr_focus;
 
 void ui_init(FAR struct ui_s *ui, FAR const struct ui_config_s *config);
 
-/* Whether the system UI is handling a person's own key or tap now: not a
- * key from the developer's shell (RFC 0027), and not with no key or tap
- * in hand (a timer, a draw).  Every UiInput and UiText an app gets says
- * so (host_event_to()); the SIM PIN screen sends no code without it.
+/* Whether the system UI is handling a person's own key or tap now, as
+ * Input says (input_by_hand()): a key of a real keyboard, a tap, or a key
+ * a screen sends itself while a finger is on the glass (a touch held,
+ * full.c's).  Not a key from the developer's shell (RFC 0027), and not
+ * with nothing in hand: a timer, a draw, a key a screen sends with no key
+ * or touch in hand, or no Input at all.  Every UiInput and UiText an app
+ * gets says so (host_event_to()); the SIM PIN screen sends no code
+ * without it.
  */
 
 bool ui_by_hand(FAR const struct ui_s *ui);

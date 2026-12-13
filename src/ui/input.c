@@ -494,6 +494,11 @@ bool input_injected(FAR const struct input_s *in)
   return in->injected;
 }
 
+bool input_by_hand(FAR const struct input_s *in)
+{
+  return !in->injected && (in->sending || in->down);
+}
+
 int input_attach(FAR struct input_s *in)
 {
   if (in->keypad != NULL)

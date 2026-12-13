@@ -511,11 +511,11 @@ static void ui_key_handle(FAR lv_event_t *e)
   ui_place(s->ui);
 }
 
-/* A key, by hand unless Input marks it the developer shell's (RFC 0027),
- * a tap's softkey's too: by_hand while it is handled, for every event an
- * app gets meanwhile.  What it was before is put back after (a key sent
- * from another's handler), so that no event sent later, with no key in
- * hand, is by hand.
+/* A key: by hand while it is handled if Input says a person's own key or
+ * touch is in hand (never a key of the developer shell's, RFC 0027), for
+ * every event an app gets meanwhile; with no Input, never.  What it was
+ * before is put back after (a key sent from another's handler), so that
+ * no event sent later, with nothing in hand, is by hand.
  */
 
 static void ui_key_event(FAR lv_event_t *e)
@@ -524,8 +524,8 @@ static void ui_key_event(FAR lv_event_t *e)
   FAR struct ui_s *ui = s->ui;
   bool was = ui->by_hand;
 
-  ui->by_hand = ui->config.input == NULL ||
-                !input_injected(ui->config.input);
+  ui->by_hand = ui->config.input != NULL &&
+                input_by_hand(ui->config.input);
   ui_key_handle(e);
   ui->by_hand = was;
 }
@@ -578,7 +578,9 @@ static void ui_block_handle(FAR lv_event_t *e)
     }
 }
 
-/* A tap on a block: a person's own, by hand while it is handled */
+/* A tap on a block: by hand while it is handled, as Input says (a tap
+ * being handled is a person's own)
+ */
 
 static void ui_block_event(FAR lv_event_t *e)
 {
@@ -586,7 +588,8 @@ static void ui_block_event(FAR lv_event_t *e)
   FAR struct ui_s *ui = s->ui;
   bool was = ui->by_hand;
 
-  ui->by_hand = true;
+  ui->by_hand = ui->config.input != NULL &&
+                input_by_hand(ui->config.input);
   ui_block_handle(e);
   ui->by_hand = was;
 }

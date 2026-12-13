@@ -68,6 +68,8 @@ static lv_obj_t *g_label;
 static uint32_t g_keys[64];
 static bool g_repeats[64];        /* Each key marked a held key's repeat */
 static bool g_injected[64];       /* ... marked the shell's */
+static bool g_hands[64];          /* ... a person's own key in hand */
+static bool g_click_hand;         /* A tap's handler: by hand */
 static bool g_click_injected;     /* A tap's handler saw a mark */
 static int g_mixed;               /* A tap's handler queues the shell's key
                                    * and the keyboard's: 1 the shell's
@@ -102,6 +104,7 @@ static void on_key(lv_event_t *e)
   assert_true(g_nkeys < 64);
   g_repeats[g_nkeys] = input_repeated(&g_input);
   g_injected[g_nkeys] = input_injected(&g_input);
+  g_hands[g_nkeys] = input_by_hand(&g_input);
   g_keys[g_nkeys++] = lv_event_get_key(e);
   if (g_reenter)
     {
@@ -121,6 +124,7 @@ static void on_click(lv_event_t *e)
 
   g_clicks++;
   g_click_injected = input_injected(&g_input);
+  g_click_hand = input_by_hand(&g_input);
   if (g_reenter)
     {
       g_reenter = false;
@@ -1349,6 +1353,84 @@ static void test_input_tap_by_hand(void **state)
   run(steps, 4);
 }
 
+/* test_input_by_hand: a person's own key or touch in hand: a key of the
+ * keyboard's, a tap, a key sent straight to the screen while a finger is
+ * on the glass (a touch held); not a key of the shell's, even with a
+ * finger on the glass, nor a key sent straight with nothing in hand, nor
+ * outside a key's handling with no finger down
+ */
+
+static bool g_free[4];            /* Outside a key's handling, in turn */
+
+static void send_straight(void)
+{
+  uint32_t key = UI_KEY(UI_ACT_SOFT_MIDDLE);
+
+  lv_obj_send_event(g_target, LV_EVENT_KEY, &key);
+}
+
+static void by_hand_keys(void)
+{
+  key('w', false);
+  key_injected('s', false);
+  send_straight();
+  g_free[0] = input_by_hand(&g_input);
+  input_touch(&g_input, 60, 60, true);
+  input_touch(&g_input, 60, 60, false);
+}
+
+static void by_hand_finger(void)
+{
+  input_touch(&g_input, 150, 150, true);    /* Off the button, held */
+  g_free[1] = input_by_hand(&g_input);
+  key_injected('a', false);
+  key('d', false);
+  send_straight();
+  input_touch(&g_input, 150, 150, false);
+  g_free[2] = input_by_hand(&g_input);
+  send_straight();
+  g_free[3] = input_by_hand(&g_input);
+}
+
+static void by_hand_check(void)
+{
+  assert_int_equal(g_nkeys, 7);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_UP));
+  assert_true(g_hands[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_DOWN));
+  assert_false(g_hands[1]);
+  assert_int_equal(g_keys[2], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_false(g_hands[2]);                 /* Nothing in hand */
+  assert_false(g_free[0]);
+  assert_int_equal(g_clicks, 1);
+  assert_true(g_click_hand);
+  assert_true(g_free[1]);                   /* A finger down */
+  assert_int_equal(g_keys[3], UI_KEY(UI_ACT_LEFT));
+  assert_false(g_hands[3]);                 /* The shell's, all the same */
+  assert_int_equal(g_keys[4], UI_KEY(UI_ACT_RIGHT));
+  assert_true(g_hands[4]);
+  assert_int_equal(g_keys[5], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_true(g_hands[5]);                  /* A touch held */
+  assert_false(g_free[2]);
+  assert_int_equal(g_keys[6], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_false(g_hands[6]);
+  assert_false(g_free[3]);
+}
+
+static void test_input_by_hand(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, by_hand_keys },
+    { 100, by_hand_finger },
+    { 150, by_hand_check },
+    { 170, NULL },
+  };
+
+  run(steps, 5);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1377,6 +1459,7 @@ int main(void)
     cmocka_unit_test(test_input_hold_apart),
     cmocka_unit_test(test_input_modifiers_apart),
     cmocka_unit_test(test_input_past_unicode),
+    cmocka_unit_test(test_input_by_hand),
     cmocka_unit_test(test_input_queue_mixed),
     cmocka_unit_test(test_input_tap_by_hand),
   };

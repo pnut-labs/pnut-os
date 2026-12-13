@@ -675,6 +675,48 @@ static void test_byhand_find_apart(void **state)
 }
 
 /****************************************************************************
+ * Name: test_byhand_key_no_hand
+ *
+ * Description:
+ *   A key sent straight to a List's screen with no key or touch in hand
+ *   (as a screen's timer could): the row opened is not by hand; E by hand
+ *   after it is.
+ ****************************************************************************/
+
+static void open_straight(void)
+{
+  uint32_t key = UI_KEY(UI_ACT_OPEN);
+
+  g_marked = g_app.nevents;
+  lv_obj_send_event(ui_top(&g_ui)->root, LV_EVENT_KEY, &key);
+}
+
+static void test_byhand_key_no_hand(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_list },
+    { 300, open_straight },
+    { 400, by_hand },
+    { 410, e_key },
+    { 500, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  write_manifest(FAKE_NOTES, "phone", 5, g_all);
+  run(steps, 7);
+  in = input_of(g_marked, g_hand, PNUT_UI_INPUT_ACTION_ROW_OPENED);
+  assert_non_null(in);
+  assert_false(in->by_hand);
+  in = input_of(g_hand, -1, PNUT_UI_INPUT_ACTION_ROW_OPENED);
+  assert_non_null(in);
+  assert_true(in->by_hand);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -701,6 +743,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_byhand_no_key, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_byhand_find_apart, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_byhand_key_no_hand, fake_setup,
                                     fake_teardown),
   };
 
