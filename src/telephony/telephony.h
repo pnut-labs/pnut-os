@@ -238,11 +238,12 @@ struct telephony_s
   FAR struct pnut_publisher_s *calls;
 
   /* A call's audio: Audio's Route as the call wants the speaker (route),
-   * asked again when Audio comes, or comes back; the call volume, Audio's
-   * setting volume.call (0 to 10), read through Settings and its topic,
-   * given to the modem; the chip held awake during a call (awake, a
-   * descriptor while held, else -1); the modem's voice device as last
-   * given (AT+CSDVC)
+   * what Audio took last known only from an OK answer (route_known), sent
+   * again on a timer after a failed one and at each connection to Audio;
+   * the call volume, Audio's setting volume.call (0 to 10), read through
+   * Settings and its topic, given to the modem; the chip held awake
+   * during a call (awake, a descriptor while held, else -1); the modem's
+   * voice device as last given (AT+CSDVC)
    */
 
   struct pnut_audio_client_s audio;
@@ -250,8 +251,12 @@ struct telephony_s
   bool audio_up;                  /* Connected */
   bool route;                     /* What the call wants */
   bool route_told;                /* What Audio took last */
+  bool route_known;               /* and whether that is known */
   bool route_asked;               /* What the request out asks */
   bool routing;                   /* A request out */
+  bool route_failed;              /* Since the last OK answer */
+  FAR struct pnut_timer_s *route_timer;
+  uint32_t route_backoff;         /* The timer's next wait, ms */
   struct pnut_settings_client_s volumes;
   bool volumes_open;
   struct pnut_settings_change_reader_s volume_changes;

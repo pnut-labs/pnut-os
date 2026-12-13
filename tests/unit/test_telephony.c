@@ -251,8 +251,11 @@ struct tel_test_s
   bool asettings_open;
   struct pnut_audio_server_s audio;
   bool audio_serving;
-  int routes;                     /* Route requests taken */
-  bool routed;                    /* The last one's */
+  int takes;                      /* Route(modem) taken */
+  bool routed;                    /* The last taken's */
+  bool refuse_take;               /* Refuse the next Route(modem) */
+  bool refuse_give;               /* Refuse the next Route(back) */
+  int refusals;
   char awake[96];
 
   /* What the program announced */
@@ -1989,7 +1992,19 @@ static void tel_test_route(FAR struct pnut_audio_server_s *server,
   FAR struct tel_test_s *t = arg;
   pnut_audio_reply_t out;
 
-  t->routes++;
+  /* Refused once, as asked: as if Audio could not be reached */
+
+  if ((in->modem && t->refuse_take) || (!in->modem && t->refuse_give))
+    {
+      t->refuse_take = t->refuse_take && !in->modem;
+      t->refuse_give = t->refuse_give && in->modem;
+      t->refusals++;
+      pnut_audio_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                      PNUT_AUDIO_ERROR_CODE_NONE, "not now");
+      return;
+    }
+
+  t->takes += in->modem;
   t->routed = in->modem;
   memset(&out, 0, sizeof(out));
   pnut_audio_route_reply(server, req, PNUT_STATUS_OK, &out);
@@ -2000,8 +2015,10 @@ static const struct pnut_audio_handlers_s g_tel_test_audio =
   .route = tel_test_route,
 };
 
-/* A call's audio, a step at a time as the calls' run: the speaker asked
- * of Audio once it is up, the modem's gain from the call volume at the
+/* A call's audio, a step at a time as the calls' run: the voice device
+ * given at setup, and again as its setting changes; the speaker asked of
+ * Audio once it is up, and asked again after Audio refused it, to take
+ * it and to give it back; the modem's gain from the call volume at the
  * dial and as it changes mid-call, not once the call is over; the chip
  * held awake from the dial and from the ring until the call ends, by the
  * caller or as it is lost
@@ -2027,13 +2044,25 @@ static void tel_test_audio_tick(FAR struct tel_test_s *t,
           }
 
         assert_non_null(strstr(t->commands, "AT+CSDVC=1;"));
+        assert_null(strstr(t->commands, "AT+CSDVC=3"));
         assert_null(strstr(t->commands, "AT+COUTGAIN"));
         assert_int_equal(t->tel.awake, -1);
         assert_int_equal(t->tel.volume, 6);
+
+        /* The speaker phone's voice device, as the settings' cache tells
+         * Telephony of a change
+         */
+
+        t->tel.settings.values.call_device = 3;
+        t->tel.settings.cache.changed(&t->tel.settings.cache,
+                                      PNUT_TELEPHONY_SETTINGS_CALL_DEVICE,
+                                      t->tel.settings.cache.arg);
+
         assert_int_equal(pnut_audio_serve(loop, "audio", 0,
                                           &g_tel_test_audio, t, &t->audio),
                          0);
         t->audio_serving = true;
+        t->refuse_take   = true;
         t->who = "org.pnut.phone";
         tel_test_dial(t, "+15550100");
         break;
@@ -2045,17 +2074,19 @@ static void tel_test_audio_tick(FAR struct tel_test_s *t,
             return;
           }
 
+        assert_non_null(strstr(t->commands, "AT+CSDVC=3;"));
         assert_non_null(strstr(t->commands, "AT+COUTGAIN=4;"));
         assert_true(t->tel.awake >= 0);
         break;
 
-      case 2:                     /* The speaker, once Audio is up */
+      case 2:                     /* The speaker, refused, asked again */
         if (!t->routed)
           {
             return;
           }
 
-        assert_int_equal(t->routes, 1);
+        assert_int_equal(t->refusals, 1);
+        assert_int_equal(t->takes, 1);
         assert_int_equal(pnut_audio_settings_set_volume_call(&t->asettings,
                                                              10, NULL, NULL),
                          0);
@@ -2067,17 +2098,20 @@ static void tel_test_audio_tick(FAR struct tel_test_s *t,
             return;
           }
 
+        t->refuse_give = true;
         tel_test_hang_up(t, 0);
         break;
 
-      case 4:                     /* Ended: given back, asleep again */
+      case 4:                     /* Ended: given back, the refusal asked
+                                   * again; asleep again */
         assert_int_equal(t->status, PNUT_STATUS_OK);
         if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED || t->routed)
           {
             return;
           }
 
-        assert_int_equal(t->routes, 2);
+        assert_int_equal(t->refusals, 2);
+        assert_int_equal(t->takes, 1);
         assert_int_equal(t->tel.awake, -1);
         assert_int_equal(pnut_audio_settings_set_volume_call(&t->asettings,
                                                              2, NULL, NULL),
@@ -2115,7 +2149,8 @@ static void tel_test_audio_tick(FAR struct tel_test_s *t,
 
         assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_LOST);
         assert_int_equal(t->tel.awake, -1);
-        assert_int_equal(t->routes, 2);
+        assert_int_equal(t->takes, 1);
+        assert_false(t->routed);
         t->stop_at = pnut_now();
         pnut_loop_stop(loop, 0);
         break;
@@ -2541,7 +2576,7 @@ static int tel_test_run(FAR struct tel_test_s *t)
    */
 
   config.fds    = CONFIG_PNUT_LIB_FDS + 7;
-  config.timers = CONFIG_PNUT_LIB_TIMERS + 6;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 7;
 
   /* Settings and a fake Audio share it too, for a call's audio */
 
@@ -3572,12 +3607,13 @@ static void test_telephony_calls(void **state)
  * Name: test_telephony_call_audio
  *
  * Description:
- *   A call's audio: the voice device given at setup; dialled, the modem's
- *   gain from the call volume, the speaker asked of Audio once it is up,
+ *   A call's audio: the voice device given at setup, and again once its
+ *   setting changes; dialled, the modem's gain from the call volume, the
+ *   speaker asked of Audio once it is up, refused once and asked again,
  *   the chip held awake; the volume changed mid-call, the gain follows,
- *   and not once the call is over; the speaker given back and the chip
- *   let sleep at the end, and at the end of a ringing call lost to
- *   airplane mode.
+ *   and not once the call is over; the speaker given back, refused once
+ *   and asked again, the chip let sleep at the end, and at the end of a
+ *   ringing call lost to airplane mode.
  *
  ****************************************************************************/
 

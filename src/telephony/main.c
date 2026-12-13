@@ -135,13 +135,13 @@ int main(int argc, FAR char *argv[])
   /* Calls bring two more callers, each a connection the loop watches (the
    * Phone app, and Contacts for CallInfo), and a timer of their own; a
    * call's audio three descriptors more (Audio's client, and Settings'
-   * client and topic for the call volume) and two timers; with the
-   * clients, the sms transport and mobile data, the library's 16 of each
-   * are too close
+   * client and topic for the call volume) and three timers (the clients',
+   * and Route's asked again); with the clients, the sms transport and
+   * mobile data, the library's 16 of each are too close
    */
 
   config.fds    = CONFIG_PNUT_LIB_FDS + 7;
-  config.timers = CONFIG_PNUT_LIB_TIMERS + 6;
+  config.timers = CONFIG_PNUT_LIB_TIMERS + 7;
 
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)

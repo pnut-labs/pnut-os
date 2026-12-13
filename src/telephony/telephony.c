@@ -94,6 +94,13 @@
 #define TEL_VOLUME        6
 #define TEL_GAIN(v)       (((v) * 7 + 5) / 10)
 
+/* Audio's Route asked again after a failed answer: first this long, each
+ * time twice as long, up to the most (tel_route_later())
+ */
+
+#define TEL_ROUTE_MS      1000
+#define TEL_ROUTE_MAX_MS  30000
+
 /* The modem's voice devices (AT+CSDVC): the handset's tuning, its own
  * default; the speaker phone's
  */
@@ -158,6 +165,7 @@ static size_t tel_verb(FAR const char *cmd);
 static void tel_setup_next(FAR struct telephony_s *tel);
 static void tel_refresh(FAR struct telephony_s *tel);
 static void tel_hourly(FAR struct telephony_s *tel);
+static void tel_device_follow(FAR struct telephony_s *tel);
 static void tel_publish(FAR struct telephony_s *tel);
 static void tel_flush(FAR struct telephony_s *tel);
 static void tel_status(FAR struct pnut_telephony_server_s *server,
@@ -383,11 +391,14 @@ static void tel_step(FAR struct telephony_s *tel, uint8_t step)
   tel->step  = step;
   tel->since = tel_now();
 
-  /* On: a call already there is read */
+  /* On: a call already there is read; the calls' voice device given
+   * again if its setting changed since the settings were given
+   */
 
   if (came)
     {
       call_ready(&tel->call);
+      tel_device_follow(tel);
     }
 
   /* After the step changed: data's reset publishes, and the state it
@@ -1780,7 +1791,9 @@ static void tel_setup_done(FAR void *arg, int result, FAR const char *reply)
     {
       pnut_log(&tel->module, PNUT_LOG_WARNING, "%s failed: %s",
                tel->setup > 0 && tel->setup <= TEL_SETUP_BASIC ?
-               g_tel_setup[tel->setup - 1] : "A setting",
+               g_tel_setup[tel->setup - 1] :
+               tel->setup == TEL_SETUP_BASIC + SETUP_DEVICE + 1 ?
+               "AT+CSDVC, the calls' voice device," : "A setting",
                tel_why(result, reply, last, sizeof(last)));
     }
 
@@ -2281,6 +2294,26 @@ static void tel_device_set(FAR void *arg, int result, FAR const char *reply)
                "The calls' voice device not set: %s",
                tel_why(result, reply, last, sizeof(last)));
     }
+}
+
+/* The calls' voice device given again once on, if its setting is not
+ * what was last given
+ */
+
+static void tel_device_follow(FAR struct telephony_s *tel)
+{
+  char cmd[16];
+
+  if (tel->step != STEP_ON || tel_device(tel) == tel->device)
+    {
+      return;
+    }
+
+  tel->device = tel_device(tel);
+  pnut_log(&tel->module, PNUT_LOG_INFO, "Calls' voice device %u",
+           tel->device);
+  snprintf(cmd, sizeof(cmd), "AT+CSDVC=%u", tel->device);
+  tel_send(tel, cmd, NULL, 0, tel_device_set);
 }
 
 /****************************************************************************
@@ -2915,16 +2948,7 @@ static void tel_settings(FAR struct pnut_settings_cache_s *cache, int index,
         }
     }
 
-  if (tel->step == STEP_ON && tel_device(tel) != tel->device)
-    {
-      char cmd[16];
-
-      tel->device = tel_device(tel);
-      pnut_log(&tel->module, PNUT_LOG_INFO, "Calls' voice device %u",
-               tel->device);
-      snprintf(cmd, sizeof(cmd), "AT+CSDVC=%u", tel->device);
-      tel_send(tel, cmd, NULL, 0, tel_device_set);
-    }
+  tel_device_follow(tel);
 
   if (gsm != tel->gsm)
     {
@@ -4099,35 +4123,89 @@ static void tel_gain(FAR struct telephony_s *tel)
 }
 
 /* Audio's Route (RFC 0032): asked as the call wants the speaker, one
- * request at a time, the latest want sent once it is answered.  Audio not
- * up, or refusing, is logged; it is asked again once it comes (it gives
- * back the route of a connection that went, so a new one starts
- * without).
+ * request at a time, the latest want sent once it is answered.  What
+ * Audio has is known only from an OK answer: after a failed one (refused,
+ * unanswered, the connection lost) it is not known, Audio may have
+ * applied it or not, and the want is sent again whatever it is, after a
+ * while that grows from TEL_ROUTE_MS to TEL_ROUTE_MAX_MS, until Audio
+ * takes it.  Each connection to Audio, the first and any after, starts
+ * not known: the want is sent at once (Audio gives back the route of a
+ * connection that went, and a new Audio starts without).
  */
 
 static void tel_route_send(FAR struct telephony_s *tel);
+
+static void tel_route_retry(FAR struct pnut_loop_s *loop,
+                            FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  tel->route_timer = NULL;
+  tel_route_send(tel);
+}
+
+static void tel_route_later(FAR struct telephony_s *tel)
+{
+  int ret;
+
+  tel->route_known  = false;
+  tel->route_failed = true;
+  if (tel->route_timer != NULL)
+    {
+      return;
+    }
+
+  ret = pnut_timer_start(tel->module.loop, tel->route_backoff, 0,
+                         tel_route_retry, tel, &tel->route_timer);
+  if (ret < 0)
+    {
+      tel->route_timer = NULL;
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "No timer: the speaker asked again only as the call "
+               "changes: %d", ret);
+      return;
+    }
+
+  tel->route_backoff = tel->route_backoff * 2 > TEL_ROUTE_MAX_MS ?
+                       TEL_ROUTE_MAX_MS : tel->route_backoff * 2;
+}
 
 static void tel_routed(FAR struct pnut_audio_client_s *client, int status,
                        FAR const pnut_audio_reply_t *out,
                        FAR const pnut_error_t *err, FAR void *arg)
 {
   FAR struct telephony_s *tel = arg;
+  bool was = tel->route_told;
 
   tel->routing = false;
   if (status != PNUT_STATUS_OK)
     {
       pnut_log(&tel->module, PNUT_LOG_WARNING,
-               "Audio did not %s the speaker: status %d%s%s",
+               "Audio did not %s the speaker: status %d%s%s; asked again",
                tel->route_asked ? "give the call" : "take back", status,
                err != NULL && err->text[0] != '\0' ? ", " : "",
                err != NULL ? err->text : "");
+      tel_route_later(tel);
       return;
     }
 
-  tel->route_told = tel->route_asked;
-  pnut_log(&tel->module, PNUT_LOG_INFO, "Audio %s",
-           tel->route_told ? "gave the call the speaker" :
-           "took the speaker back");
+  tel->route_told    = tel->route_asked;
+  tel->route_known   = true;
+  tel->route_backoff = TEL_ROUTE_MS;
+  if (tel->route_timer != NULL)
+    {
+      pnut_timer_cancel(tel->module.loop, tel->route_timer);
+      tel->route_timer = NULL;
+    }
+
+  if (tel->route_told != was || tel->route_failed)
+    {
+      pnut_log(&tel->module, PNUT_LOG_INFO, "Audio %s",
+               tel->route_told ? "gave the call the speaker" :
+               "took the speaker back");
+    }
+
+  tel->route_failed = false;
   tel_route_send(tel);
 }
 
@@ -4136,7 +4214,8 @@ static void tel_route_send(FAR struct telephony_s *tel)
   pnut_audio_route_request_t req;
   int ret;
 
-  if (!tel->audio_up || tel->routing || tel->route == tel->route_told)
+  if (!tel->audio_up || tel->routing ||
+      (tel->route_known && tel->route == tel->route_told))
     {
       return;
     }
@@ -4147,7 +4226,8 @@ static void tel_route_send(FAR struct telephony_s *tel)
   if (ret < 0)
     {
       pnut_log(&tel->module, PNUT_LOG_WARNING,
-               "Cannot ask Audio for the speaker: %d", ret);
+               "Cannot ask Audio for the speaker: %d; asked again", ret);
+      tel_route_later(tel);
       return;
     }
 
@@ -4160,8 +4240,8 @@ static void tel_audio_state(FAR struct pnut_audio_client_s *client,
 {
   FAR struct telephony_s *tel = arg;
 
-  tel->audio_up   = connected;
-  tel->route_told = false;
+  tel->audio_up    = connected;
+  tel->route_known = false;
   tel_route_send(tel);
 }
 
@@ -4685,6 +4765,12 @@ static void tel_stop(FAR struct pnut_module_s *module,
       tel->airplanes_open = false;
     }
 
+  if (tel->route_timer != NULL)
+    {
+      pnut_timer_cancel(loop, tel->route_timer);
+      tel->route_timer = NULL;
+    }
+
   if (tel->audio_open)
     {
       pnut_audio_disconnect(&tel->audio);
@@ -4747,6 +4833,7 @@ void telephony_init(FAR struct telephony_s *tel,
   tel->module.finish = tel_finish;
   tel->uart          = -1;
   tel->awake         = -1;
+  tel->route_backoff = TEL_ROUTE_MS;
   tel->volume        = TEL_VOLUME;
   tel->device        = TEL_DEVICE;
   for (i = 0; i < TELEPHONY_LINES; i++)
