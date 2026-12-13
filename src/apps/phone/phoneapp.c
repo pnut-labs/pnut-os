@@ -465,6 +465,15 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
     }
 
   pnut_ui_open_credit(client, d->stream, 1);
+
+  /* Whether a person's own key or tap made it (RFC 0037), for the calls
+   * it leads to, this event alone
+   */
+
+  d->by_hand = (ev->which_kind == PNUT_UI_EVENT_INPUT_TAG &&
+                ev->kind.input.by_hand) ||
+               (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+                ev->kind.text.by_hand);
   switch (ev->which_kind)
     {
       case PNUT_UI_EVENT_WELCOME_TAG:
@@ -557,6 +566,8 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
       default:
         break;
     }
+
+  d->by_hand = false;
 }
 
 static void phoneapp_opened(FAR struct pnut_ui_client_s *client,
@@ -988,6 +999,16 @@ void phoneapp_call(FAR struct phoneapp_s *d, FAR const char *number)
   char question[sizeof(((FAR pnut_ui_confirm_t *)0)->question)];
   char dialable[sizeof(d->emergency_number)];
   size_t len = phoneapp_dialable(number, dialable, sizeof(dialable));
+
+  /* Only on a person's own key or tap (RFC 0037), never the developer
+   * shell's keys: nothing asked, nothing changed
+   */
+
+  if (!d->by_hand)
+    {
+      pnut_log(&d->module, PNUT_LOG_INFO, "call refused: not by hand");
+      return;
+    }
 
   /* An emergency number on its way (dialled, its call under way hung
    * up) holds the others back; one only asked is asked no more

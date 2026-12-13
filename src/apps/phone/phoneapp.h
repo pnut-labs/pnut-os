@@ -240,6 +240,14 @@ struct phoneapp_s
   uint8_t contact_from;
   uint8_t edit_from;
 
+  /* The event being handled was made by a person's own key or tap (its
+   * by_hand, RFC 0037): set while phoneapp_event() handles it, false
+   * otherwise, so that no call is placed on the developer shell's keys,
+   * nor with no event in hand
+   */
+
+  bool by_hand;
+
   /* What Welcome said: started again, its token, which the first screen
    * takes once Contacts is there
    */
