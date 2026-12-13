@@ -19,6 +19,11 @@
  * Touches reach LVGL as a pointer, read when they come (event mode: no
  * polling).  Each key opens the redraw's gathering window first, so what
  * it changes is drawn with the keys that follow it within half a second.
+ *
+ * A key from the developer shell's virtual keyboard is marked (RFC 0027),
+ * and so are its hold, its repeats and its short press owed, which Input
+ * sends later: the mark is kept with the queued key and the held one, and
+ * screens read it while LVGL hands the key out (input_injected).
  */
 
 /****************************************************************************
@@ -53,6 +58,7 @@ static void input_read_keypad(FAR lv_indev_t *indev,
       data->key    = in->last;
       data->state  = LV_INDEV_STATE_RELEASED;
       in->repeated = false;
+      in->injected = false;
       return;
     }
 
@@ -61,6 +67,7 @@ static void input_read_keypad(FAR lv_indev_t *indev,
   in->count--;
   in->last     = k->key;
   in->repeated = k->repeat;
+  in->injected = k->injected;
   data->key    = k->key;
   data->state  = k->pressed ? LV_INDEV_STATE_PRESSED :
                               LV_INDEV_STATE_RELEASED;
@@ -98,15 +105,17 @@ static void input_drain(FAR struct input_s *in)
 }
 
 /* A key for LVGL, pressed and released, and LVGL told of it; repeat, a
- * held key's repeat.  A key sent while LVGL handles input (from a key's
- * or a tap's handler) is queued, and delivered once that is over: LVGL's
- * input processing is not re-entrant.
+ * held key's repeat; injected, from the developer's shell.  Each queued
+ * key keeps its own marks.  A key sent while LVGL handles input (from a
+ * key's or a tap's handler) is queued, and delivered once that is over:
+ * LVGL's input processing is not re-entrant.
  */
 
 static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
-                       bool repeat)
+                       bool repeat, bool injected)
 {
   uint32_t key = action == UI_ACT_CHAR ? ch : UI_KEY(action);
+  FAR struct input_key_s *k;
   int i;
 
   if (in->keypad == NULL || in->count + 2 > INPUT_QUEUE)
@@ -116,9 +125,11 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
 
   for (i = 0; i < 2; i++)
     {
-      in->queue[(in->head + in->count) % INPUT_QUEUE].key     = key;
-      in->queue[(in->head + in->count) % INPUT_QUEUE].pressed = i == 0;
-      in->queue[(in->head + in->count) % INPUT_QUEUE].repeat  = repeat;
+      k = &in->queue[(in->head + in->count) % INPUT_QUEUE];
+      k->key      = key;
+      k->pressed  = i == 0;
+      k->repeat   = repeat;
+      k->injected = injected;
       in->count++;
     }
 
@@ -128,6 +139,7 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
       display_input(in->config.display);
       input_drain(in);
       in->repeated = false;
+      in->injected = false;
       in->sending = false;
     }
 }
@@ -163,12 +175,15 @@ static void input_repeat(FAR struct pnut_loop_s *loop,
       in->pending(in);
     }
 
-  /* A repeat, or a key's hold action, sent once: no repeat */
+  /* A repeat, or a key's hold action, sent once: no repeat.  Marked as
+   * its press was: no key is in hand here.
+   */
 
   hold = in->repeat.hold != UI_ACT_NONE;
   if (keyrepeat_fire(&in->repeat, glue_now()))
     {
-      input_send(in, in->repeat.action, in->repeat.ch, !hold);
+      input_send(in, in->repeat.action, in->repeat.ch, !hold,
+                 in->repeat.injected);
     }
 
   input_arm(in);
@@ -263,11 +278,12 @@ void input_init(FAR struct input_s *in, FAR const struct input_config_s *c)
   in->module.stop  = input_stop;
 }
 
-void input_key(FAR struct input_s *in, uint32_t code, bool special,
-               bool press)
+void input_key_from(FAR struct input_s *in, uint32_t code, bool special,
+                    bool press, bool injected)
 {
   struct keymap_result_s r;
   uint8_t owed;
+  bool mark;
 
   /* Before LVGL's input devices exist (the screen not open yet) keys mean
    * nothing
@@ -281,16 +297,19 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
   keymap_key(&in->state, code, special, press, &r);
   if (!press)
     {
-      /* A key with a hold action let go sooner: its short press now */
+      /* A key with a hold action let go sooner: its short press now,
+       * marked as the press was, whichever device let it go
+       */
 
       if (in->repeat.held && code == in->held &&
           special == in->held_special)
         {
+          mark = in->repeat.injected;
           owed = keyrepeat_release(&in->repeat);
           input_stop_repeat(in);
           if (owed != UI_ACT_NONE)
             {
-              input_send(in, owed, 0, false);
+              input_send(in, owed, 0, false, mark);
             }
         }
 
@@ -317,19 +336,27 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
 
   if (in->repeat.held && in->repeat.hold == UI_ACT_CONFIRM_HELD)
     {
+      mark = in->repeat.injected;     /* The Enter's, not this key's */
       owed = keyrepeat_release(&in->repeat);
       input_stop_repeat(in);
-      input_send(in, owed, 0, false);
+      input_send(in, owed, 0, false, mark);
     }
 
   keyrepeat_press(&in->repeat, glue_now(), &r);
+  in->repeat.injected = injected;
   in->held         = code;
   in->held_special = special;
   input_arm(in);
   if (r.hold == UI_ACT_NONE)
     {
-      input_send(in, r.action, r.ch, false);
+      input_send(in, r.action, r.ch, false, injected);
     }
+}
+
+void input_key(FAR struct input_s *in, uint32_t code, bool special,
+               bool press)
+{
+  input_key_from(in, code, special, press, false);
 }
 
 void input_touch(FAR struct input_s *in, int16_t x, int16_t y, bool down)
@@ -349,6 +376,8 @@ void input_touch(FAR struct input_s *in, int16_t x, int16_t y, bool down)
   /* Keys a tap's handler sent */
 
   input_drain(in);
+  in->repeated = false;
+  in->injected = false;
   in->sending = false;
 }
 
@@ -415,6 +444,11 @@ void input_holding(FAR struct input_s *in, bool holding)
 bool input_repeated(FAR const struct input_s *in)
 {
   return in->repeated;
+}
+
+bool input_injected(FAR const struct input_s *in)
+{
+  return in->injected;
 }
 
 int input_attach(FAR struct input_s *in)

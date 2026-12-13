@@ -74,16 +74,20 @@ static const uint32_t g_input_specials[][2] =
  * Private Functions
  ****************************************************************************/
 
-/* A keyboard's events, as many as one read gives; how many it gave */
+/* A keyboard's events, as many as one read gives; how many it gave.  The
+ * shell's virtual keyboard's are marked as its.
+ */
 
-static size_t input_dev_keys(FAR struct input_s *in, int fd)
+static size_t input_dev_keys(FAR struct input_s *in,
+                             FAR const struct input_dev_s *dev)
 {
+  bool injected = dev->kind == INPUT_DEV_INJECTED;
   struct keyboard_event_s ev[INPUT_KEY_EVENTS];
   ssize_t n;
   size_t i;
   size_t j;
 
-  n = read(fd, ev, sizeof(ev));
+  n = read(dev->fd, ev, sizeof(ev));
   if (n <= 0)
     {
       return 0;
@@ -95,8 +99,8 @@ static size_t input_dev_keys(FAR struct input_s *in, int fd)
         {
           case KEYBOARD_PRESS:
           case KEYBOARD_RELEASE:
-            input_key(in, ev[i].code, false,
-                      ev[i].type == KEYBOARD_PRESS);
+            input_key_from(in, ev[i].code, false,
+                           ev[i].type == KEYBOARD_PRESS, injected);
             break;
 
           case KEYBOARD_SPECPRESS:
@@ -106,8 +110,9 @@ static size_t input_dev_keys(FAR struct input_s *in, int fd)
               {
                 if (g_input_specials[j][0] == ev[i].code)
                   {
-                    input_key(in, g_input_specials[j][1], true,
-                              ev[i].type == KEYBOARD_SPECPRESS);
+                    input_key_from(in, g_input_specials[j][1], true,
+                                   ev[i].type == KEYBOARD_SPECPRESS,
+                                   injected);
                     break;
                   }
               }
@@ -131,7 +136,7 @@ static void input_dev_pending(FAR struct input_s *in)
     {
       if (in->devs[i].kind != INPUT_DEV_TOUCH)
         {
-          while (input_dev_keys(in, in->devs[i].fd) == INPUT_KEY_EVENTS);
+          while (input_dev_keys(in, &in->devs[i]) == INPUT_KEY_EVENTS);
         }
     }
 }
@@ -212,7 +217,7 @@ static void input_dev_ready(FAR struct pnut_loop_s *loop, int fd,
             }
           else
             {
-              input_dev_keys(in, fd);
+              input_dev_keys(in, &in->devs[i]);
             }
 
           return;
