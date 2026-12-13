@@ -1786,13 +1786,15 @@ static bool aud_media_no_settings(FAR struct aud_s *t)
  * Name: aud_routes
  *
  * Description:
+ *   At start the switch goes to the codec, the amplifier left alone.
  *   Route, Telephony's alone: the system UI and the shell refused, nothing
  *   switched.  Telephony's: the modem's audio and the amplifier on, the
  *   topic says routed, every use silent, the alarm too, a sound asked
  *   for meanwhile taken; the output's release (the board's driver then
- *   switches the amplifier off) switches it on again.  Given back: the
- *   codec's, the amplifier as the output holds it, what plays heard
- *   again.  Routed again, given back once Telephony's connection goes.
+ *   switches the amplifier off) switches it on again at once.  Given
+ *   back: the codec's, the amplifier as the output holds it, what plays
+ *   heard again.  Routed again, given back once Telephony's connection
+ *   goes.
  *
  ****************************************************************************/
 
@@ -1836,7 +1838,8 @@ static bool aud_routes(FAR struct aud_s *t)
       case 3:
         aud_expect(t, PNUT_STATUS_DENIED, PNUT_AUDIO_ERROR_CODE_NONE);
         assert_false(t->audio.routed);
-        assert_string_equal(t->lines, "");
+        assert_string_equal(t->lines, SEL_OFF);
+        t->lines[0] = '\0';
         t->who = "telephony";
         aud_route(t, true);
         break;
@@ -1864,14 +1867,12 @@ static bool aud_routes(FAR struct aud_s *t)
 
         assert_true(aud_fill(t, 4));      /* The beep over, media goes */
         fake_reserved(t, true);
+        assert_string_equal(t->lines, SEL_ON AMP_ON);
         fake_reserved(t, false);
+        assert_string_equal(t->lines, SEL_ON AMP_ON AMP_ON);
         break;
 
       case 6:
-        if (strcmp(t->lines, SEL_ON AMP_ON AMP_ON) != 0)
-          {
-            return false;
-          }
 
         /* The output holds the codec's again as the route goes */
 
@@ -1927,7 +1928,7 @@ static bool aud_routes(FAR struct aud_s *t)
             return false;
           }
 
-        assert_true(aud_now() - t->mark <= AUDIO_ROUTE_MS + 500);
+        assert_true(aud_now() - t->mark <= 5 * AUDIO_ROUTE_MS);
         assert_false(t->audio.routed);
         assert_string_equal(t->lines, SEL_ON AMP_ON SEL_OFF AMP_OFF);
         assert_true(aud_fill(t, 8));

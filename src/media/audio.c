@@ -943,8 +943,8 @@ static void audio_route(FAR struct audio_s *audio, bool modem,
       return;
     }
 
-  audio->routed = modem;
   pthread_mutex_lock(&audio->lock);
+  audio->routed      = modem;
   audio->mixer.muted = modem;
   pthread_mutex_unlock(&audio->lock);
   audio_switch(audio, true);
@@ -1109,8 +1109,7 @@ static const struct pnut_audio_handlers_s g_audio_handlers =
  *
  * Description:
  *   The output's thread said sounds ended, that the output failed, or that
- *   it released the codec's output: the board's driver then switched the
- *   amplifier off, which a call keeps on.
+ *   the amplifier did not switch on again at a release during a call.
  *
  ****************************************************************************/
 
@@ -1121,25 +1120,26 @@ static void audio_event(FAR struct pnut_loop_s *loop, int fd,
   eventfd_t value;
   uint32_t played;
   uint32_t ms;
-  bool released;
+  int amp_failed;
   int failed;
 
   eventfd_read(fd, &value);
 
   pthread_mutex_lock(&audio->lock);
-  failed           = audio->failed;
-  played           = audio->played;
-  ms               = audio->played_ms;
-  released         = audio->released;
-  audio->failed    = 0;
-  audio->played    = 0;
-  audio->played_ms = 0;
-  audio->released  = false;
+  failed            = audio->failed;
+  played            = audio->played;
+  ms                = audio->played_ms;
+  amp_failed        = audio->amp_failed;
+  audio->failed     = 0;
+  audio->played     = 0;
+  audio->played_ms  = 0;
+  audio->amp_failed = 0;
   pthread_mutex_unlock(&audio->lock);
 
-  if (released && audio->routed)
+  if (amp_failed < 0)
     {
-      audio_switch(audio, false);
+      pnut_log(&audio->module, PNUT_LOG_WARNING, "%s not set: %d",
+               audio->config.amp, amp_failed);
     }
 
   if (failed < 0)
@@ -1318,6 +1318,25 @@ static int audio_module_start(FAR struct pnut_module_s *module,
   audio->media = audio_level(audio->settings.values.volume_media);
   audio_volumes(audio);
   audio_load(audio);
+
+  /* The switch to the codec: a media program that stopped while a call
+   * had the speaker left it to the modem, as the board's lines keep their
+   * state.  The amplifier is the driver's, until a call.
+   */
+
+  if (audio->config.sel != NULL && audio->config.amp != NULL &&
+      audio->config.ops->line != NULL)
+    {
+      pthread_mutex_lock(&audio->lock);
+      ret = audio->config.ops->line(audio->config.arg, audio->config.sel,
+                                    false);
+      pthread_mutex_unlock(&audio->lock);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING, "%s not set: %d",
+                   audio->config.sel, ret);
+        }
+    }
 
   ret = pnut_audio_info_advertise(loop, &audio->topic);
   if (ret < 0)
@@ -1553,10 +1572,20 @@ void audio_played(FAR struct audio_s *audio, uint32_t buffers, uint32_t ms)
 
 void audio_reserved(FAR struct audio_s *audio, bool reserved)
 {
+  FAR const struct audio_config_s *c = &audio->config;
+  int ret;
+
   audio->reserved = reserved;
-  if (!reserved)
+  if (reserved || !audio->routed || c->sel == NULL || c->amp == NULL ||
+      c->ops->line == NULL)
     {
-      audio->released = true;
+      return;
+    }
+
+  ret = c->ops->line(c->arg, c->amp, true);
+  if (ret < 0)
+    {
+      audio->amp_failed = ret;
       eventfd_write(audio->eventfd, 1);
     }
 }

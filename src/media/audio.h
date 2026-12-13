@@ -203,8 +203,10 @@ struct audio_s
   /* The call's route (Route): Telephony's while the connection it asked
    * on lasts, looked at on a timer; Service states says who asks.  The
    * board's driver switches the amplifier off whenever the codec's output
-   * is released, so while routed Audio switches it on again after each
-   * release (reserved, below).
+   * is released, so while routed Audio switches it on again at each
+   * release, from the output's thread (audio_reserved()).  routed is
+   * written under the lock, for that thread to read; at start the switch
+   * goes to the codec, wherever a media program that stopped left it.
    */
 
   struct pnut_services_client_s services;
@@ -230,8 +232,8 @@ struct audio_s
   uint32_t played;                /* The output's last time playing: its */
   uint32_t played_ms;             /* buffers, the first to the last */
   bool reserved;                  /* The output holds the codec's */
-  bool released;                  /* It let it go, not yet seen by the
-                                   * loop */
+  int amp_failed;                 /* The amplifier not switched on again
+                                   * at a release: not yet logged */
 };
 
 /****************************************************************************
@@ -303,8 +305,9 @@ void audio_played(FAR struct audio_s *audio, uint32_t buffers,
  *   released it (false), which the board's driver switches the amplifier
  *   with.  Called with the lock held across the driver's call and this
  *   one, so that a route given back reads the output's state as it is,
- *   and Route's switches are never written between the two.  A release
- *   wakes the loop, which switches the amplifier on again while routed.
+ *   and Route's switches are never written between the two.  At a
+ *   release while routed, the amplifier the driver just switched off is
+ *   switched on again at once, here.
  *
  ****************************************************************************/
 
