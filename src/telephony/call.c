@@ -194,6 +194,7 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->call.incoming = incoming;
   call->call.began    = (int64_t)time(NULL);
   strlcpy(call->number, number, sizeof(call->number));
+  call->call.number_known = call->number[0] != '\0';
 
   call->since    = call_now();
   call->dialled  = 0;
@@ -205,6 +206,7 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->hup_ath  = false;
   call->lost     = false;
   call->waiting  = false;
+  call->holding  = false;
   call->tones[0] = '\0';
 
   call_timer(call, true);
@@ -306,6 +308,7 @@ static void call_end(FAR struct call_s *call, uint32_t reason)
   call->call.reason = reason;
   call->call.ended  = call_now();
   call->call.muted  = false;
+  call->call.held   = false;
   call->tones[0]    = '\0';
 
   call_timer(call, false);
@@ -353,17 +356,46 @@ static bool call_mine(FAR const struct call_s *call,
 }
 
 /****************************************************************************
+ * Name: call_number
+ *
+ * Description:
+ *   The other end's number came, after the call began: kept for CallInfo,
+ *   and said on the call topic (number_known), announced unless announce
+ *   is false (the caller announces).  The number is logged at debug only.
+ *
+ ****************************************************************************/
+
+static void call_number(FAR struct call_s *call, FAR const char *number,
+                        bool announce)
+{
+  strlcpy(call->number, number, sizeof(call->number));
+  call->call.number_known = true;
+  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": its number came",
+           call->call.id);
+  pnut_log(call->module, PNUT_LOG_DEBUG, "Call %" PRIu32 ": %s",
+           call->call.id, call->number);
+  if (announce)
+    {
+      call_announce(call);
+    }
+}
+
+/****************************************************************************
  * Name: call_follow
  *
  * Description:
- *   The call under way, as AT+CLCC lists it: its state followed.
+ *   The call under way, as AT+CLCC lists it: its state followed, whether
+ *   it is on hold, and its number if it came only now; announced when
+ *   any of these changed.
  *
  ****************************************************************************/
 
 static void call_follow(FAR struct call_s *call,
                         FAR const struct tel_clcc_s *c)
 {
+  bool changed = false;            /* Besides the state */
   uint32_t state;
+  bool held;
 
   switch (c->stat)
     {
@@ -389,11 +421,26 @@ static void call_follow(FAR struct call_s *call,
   call->index = c->index;
   if (call->number[0] == '\0' && c->number[0] != '\0')
     {
-      strlcpy(call->number, c->number, sizeof(call->number));
+      call_number(call, c->number, false);
+      changed = true;
+    }
+
+  held = c->stat == TEL_CLCC_HELD;
+  if (held != call->call.held)
+    {
+      call->call.held = held;
+      pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+               call->call.id, held ? "on hold" : "off hold");
+      changed = true;
     }
 
   if (state == call->call.state)
     {
+      if (changed)
+        {
+          call_announce(call);
+        }
+
       return;
     }
 
@@ -797,6 +844,37 @@ static void call_toned(FAR void *arg, int result, FAR const char *reply)
 }
 
 /****************************************************************************
+ * Name: call_held
+ *
+ * Description:
+ *   AT+CHLD=2 answered: the calls read again, which says whether the call
+ *   is on hold.
+ *
+ ****************************************************************************/
+
+static void call_held(FAR void *arg, int result, FAR const char *reply)
+{
+  FAR struct call_s *call = arg;
+  char last[48];
+
+  call->holding = false;
+  if (result == -ECANCELED)
+    {
+      return;
+    }
+
+  if (result != OK)
+    {
+      call_last(reply, last, sizeof(last));
+      pnut_log(call->module, PNUT_LOG_WARNING, "Call %" PRIu32
+               ": AT+CHLD=2 failed: %s", call->call.id,
+               result == -EIO ? last : "no answer");
+    }
+
+  call_poll(call);
+}
+
+/****************************************************************************
  * Name: call_clip
  ****************************************************************************/
 
@@ -860,6 +938,7 @@ void call_ready(FAR struct call_s *call)
   call->muting  = false;
   call->toning  = false;
   call->hupping = false;
+  call->holding = false;
   if (call->unmute)
     {
       call_unmute(call);
@@ -877,6 +956,7 @@ void call_gone(FAR struct call_s *call)
   call->again    = false;
   call->toning   = false;
   call->hupping  = false;
+  call->holding  = false;
   call->clip     = false;
   call->clipping = false;
   if (call_busy(call))
@@ -941,9 +1021,9 @@ bool call_urc(FAR struct call_s *call, FAR const char *line)
             }
         }
       else if (call_busy(call) && call->call.incoming &&
-               call->number[0] == '\0')
+               call->number[0] == '\0' && number[0] != '\0')
         {
-          strlcpy(call->number, number, sizeof(call->number));
+          call_number(call, number, true);
         }
 
       return true;
@@ -1183,6 +1263,40 @@ int call_tones(FAR struct call_s *call, uint32_t id,
 
   call->tones[have + n] = '\0';
   call_tone_next(call);
+  return OK;
+}
+
+int call_hold(FAR struct call_s *call, uint32_t id, bool held)
+{
+  if (!call_find(call, id) ||
+      call->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+    {
+      return -ENOENT;
+    }
+
+  if (call->waiting)
+    {
+      return -EALREADY;
+    }
+
+  if (call->holding)
+    {
+      return -EAGAIN;
+    }
+
+  if (call->call.held == held)
+    {
+      return OK;
+    }
+
+  if (call_send(call, "AT+CHLD=2", NULL, 0, call_held) < 0)
+    {
+      return -EAGAIN;
+    }
+
+  call->holding = true;
+  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+           call->call.id, held ? "holding" : "resuming");
   return OK;
 }
 

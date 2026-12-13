@@ -136,6 +136,7 @@ struct telephony_ask_s
     pnut_telephony_call_request_t call;
     pnut_telephony_mute_request_t mute;
     pnut_telephony_tones_request_t tones;
+    pnut_telephony_hold_request_t hold;
   } in;
 };
 

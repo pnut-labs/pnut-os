@@ -200,6 +200,10 @@ static void tel_call_info(FAR struct pnut_telephony_server_s *server,
                           FAR const struct pnut_request_s *req,
                           FAR const pnut_telephony_call_info_request_t *in,
                           FAR void *arg);
+static void tel_hold(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_hold_request_t *in,
+                     FAR void *arg);
 
 /****************************************************************************
  * Private Data
@@ -236,6 +240,7 @@ static const struct pnut_telephony_handlers_s g_tel_handlers =
   .mute       = tel_mute,
   .send_tones = tel_send_tones,
   .call_info  = tel_call_info,
+  .hold       = tel_hold,
 };
 
 /****************************************************************************
@@ -3580,6 +3585,12 @@ static void tel_call_fail(FAR struct telephony_s *tel,
                  "too many commands wait");
         break;
 
+      case -EALREADY:
+        tel_fail(tel, req, PNUT_STATUS_BUSY,
+                 PNUT_TELEPHONY_ERROR_CODE_WAITING,
+                 "a second call waits: holding would answer it");
+        break;
+
       default:
         tel_fail(tel, req, PNUT_STATUS_INTERNAL,
                  PNUT_TELEPHONY_ERROR_CODE_NONE, "failed");
@@ -3667,6 +3678,16 @@ static void tel_do_call(FAR struct telephony_s *tel,
                                        PNUT_STATUS_OK, &info);
         return;
 
+      case PNUT_TELEPHONY_HOLD:
+        ret = call_hold(&tel->call, ask->in.hold.id, ask->in.hold.held);
+        if (ret == OK)
+          {
+            pnut_telephony_hold_reply(&tel->server, &ask->req,
+                                      PNUT_STATUS_OK, &out);
+            return;
+          }
+        break;
+
       default:
         ret = -ENOSYS;
         break;
@@ -3680,14 +3701,20 @@ static void tel_do_call(FAR struct telephony_s *tel,
  *
  * Description:
  *   Who may send a request: the system UI and the developer's shell
- *   anything (RFC 0030); the Phone app the calls' (RFC 0037); the data
- *   program, where Contacts keeps the call history, CallInfo (RFC 0038).
+ *   anything (RFC 0030) but Hold, the system UI's alone; the Phone app
+ *   the calls' (RFC 0037); the data program, where Contacts keeps the
+ *   call history, CallInfo (RFC 0038).
  *
  ****************************************************************************/
 
 static bool tel_may(uint16_t method,
                     FAR const pnut_services_who_reply_t *who)
 {
+  if (method == PNUT_TELEPHONY_HOLD)
+    {
+      return !who->shell && strcmp(who->name, TEL_UI) == 0;
+    }
+
   if (who->shell || strcmp(who->name, TEL_UI) == 0)
     {
       return true;
@@ -3869,7 +3896,7 @@ static void tel_command(FAR struct pnut_telephony_server_s *server,
 
 /****************************************************************************
  * Name: tel_dial, tel_answer, tel_hang_up, tel_mute, tel_send_tones,
- *       tel_call_info
+ *       tel_call_info, tel_hold
  *
  * Description:
  *   Calls' requests: who sent each is asked first (tel_may()).
@@ -3922,6 +3949,14 @@ static void tel_call_info(FAR struct pnut_telephony_server_s *server,
                           FAR void *arg)
 {
   tel_ask(arg, req, PNUT_TELEPHONY_CALL_INFO, in, sizeof(*in));
+}
+
+static void tel_hold(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_hold_request_t *in,
+                     FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_HOLD, in, sizeof(*in));
 }
 
 /****************************************************************************

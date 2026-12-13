@@ -798,6 +798,189 @@ static void test_call_waiting(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_hold
+ *
+ * Description:
+ *   Hold: refused before the call is answered; once answered, AT+CHLD=2,
+ *   and held once AT+CLCC lists it so (stat 1), announced; asked as it
+ *   is, nothing sent; taken off hold the same way; a refused AT+CHLD
+ *   changes nothing; refused while a second call waits, which AT+CHLD=2
+ *   would answer; cleared at the end.
+ *
+ ****************************************************************************/
+
+static void test_call_hold(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  uint32_t id;
+  int n;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  assert_int_equal(call_hold(&t.call, 0, true), -ENOENT);
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  assert_int_equal(call_hold(&t.call, 0, true), -ENOENT);
+  call_test_answer(&t, "ATD5550100;", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,3,0,0,\"5550100\",129\n");
+  assert_int_equal(call_hold(&t.call, id, true), -ENOENT);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  assert_false(m->held);
+  assert_int_equal(t.ncmds, 0);
+
+  /* On hold once the modem lists it so */
+
+  assert_int_equal(call_hold(&t.call, 0, true), 0);
+  assert_int_equal(call_hold(&t.call, 0, true), -EAGAIN);
+  n = t.nmsgs;
+  call_test_answer(&t, "AT+CHLD=2", 0, "");
+  assert_int_equal(t.nmsgs, n);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nmsgs, n + 1);
+  m = call_test_last(&t);
+  assert_true(m->held);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+
+  /* As it is: nothing sent; listed again so, nothing announced */
+
+  assert_int_equal(call_hold(&t.call, 0, true), 0);
+  assert_int_equal(t.ncmds, 0);
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,1,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nmsgs, n + 1);
+
+  /* Off hold */
+
+  assert_int_equal(call_hold(&t.call, id, false), 0);
+  call_test_answer(&t, "AT+CHLD=2", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nmsgs, n + 2);
+  assert_false(call_test_last(&t)->held);
+
+  /* Refused: the call read again, as it was */
+
+  assert_int_equal(call_hold(&t.call, 0, true), 0);
+  call_test_answer(&t, "AT+CHLD=2", -EIO, "ERROR\n");
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,0,0,0,0,\"5550100\",129\n");
+  assert_int_equal(t.nmsgs, n + 2);
+  assert_false(call_test_last(&t)->held);
+
+  /* Held, and a second call waits: refused, nothing sent */
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0,
+                   "+CLCC: 1,0,1,0,0,\"5550100\",129\n"
+                   "+CLCC: 2,1,5,0,0,\"5550199\",129\n");
+  assert_true(call_test_last(&t)->held);
+  assert_int_equal(call_hold(&t.call, 0, false), -EALREADY);
+  assert_int_equal(t.ncmds, 0);
+
+  /* Ended while held: no longer held */
+
+  assert_int_equal(call_hangup(&t.call, 0), 0);
+  call_test_answer(&t, "AT+CHUP", 0, "");
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_ENDED);
+  assert_false(m->held);
+  assert_int_equal(call_hold(&t.call, 0, false), -ENOENT);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
+ * Name: test_call_number_late
+ *
+ * Description:
+ *   A caller's number that comes after the ring: the call announced
+ *   without it (number_known false), then again with it, still ringing,
+ *   once +CLIP brings it, or once AT+CLCC lists it; CallInfo has it from
+ *   then, and nothing more is announced when it is listed again.  A
+ *   number known from the start (+CLIP first, or dialled) is announced
+ *   so.
+ *
+ ****************************************************************************/
+
+static void test_call_number_late(void **state)
+{
+  FAR const pnut_telephony_call_t *m;
+  struct call_test_s t;
+  char number[TEL_NUMBER];
+  uint32_t id;
+  int n;
+
+  call_test_init(&t);
+  call_test_ready(&t);
+
+  /* RING, listed without its number; +CLIP brings it */
+
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"\",128\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_false(m->number_known);
+  n = t.nmsgs;
+
+  assert_true(call_urc(&t.call, "+CLIP: \"5550199\",129,,,,0"));
+  assert_int_equal(t.nmsgs, n + 1);
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 1);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_true(m->number_known);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 1);
+  assert_string_equal(number, "5550199");
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550199\",129\n");
+  assert_int_equal(t.nmsgs, n + 1);
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  m = call_test_last(&t);
+  assert_int_equal(m->reason, PNUT_TELEPHONY_CALL_REASON_MISSED);
+  assert_true(m->number_known);
+
+  /* RING, listed without it; AT+CLCC brings it */
+
+  assert_true(call_urc(&t.call, "RING"));
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"\",128\n");
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 2);
+  assert_false(m->number_known);
+  n = t.nmsgs;
+
+  call_poll(&t.call);
+  call_test_answer(&t, "AT+CLCC", 0, "+CLCC: 1,1,4,0,0,\"5550123\",129\n");
+  assert_int_equal(t.nmsgs, n + 1);
+  m = call_test_last(&t);
+  assert_int_equal(m->state, PNUT_TELEPHONY_CALL_STATE_INCOMING);
+  assert_true(m->number_known);
+  assert_int_equal(call_info(&t.call, number, sizeof(number)), 2);
+  assert_string_equal(number, "5550123");
+  assert_true(call_urc(&t.call, "NO CARRIER"));
+  call_test_answer(&t, "AT+CLCC", 0, "");
+
+  /* Known from the start */
+
+  assert_true(call_urc(&t.call, "+CLIP: \"+15550111\",145"));
+  m = call_test_last(&t);
+  assert_int_equal(m->id, 3);
+  assert_true(m->number_known);
+  call_test_answer(&t, "AT+CLCC", 0, "");
+  assert_int_equal(call_test_last(&t)->state,
+                   PNUT_TELEPHONY_CALL_STATE_ENDED);
+
+  assert_int_equal(call_dial(&t.call, "5550100", &id), 0);
+  assert_true(call_test_last(&t)->number_known);
+
+  call_test_end(&t);
+}
+
+/****************************************************************************
  * Name: test_call_hangup_again
  *
  * Description:
@@ -1074,6 +1257,8 @@ int main(void)
     cmocka_unit_test(test_call_refused),
     cmocka_unit_test(test_call_lost),
     cmocka_unit_test(test_call_waiting),
+    cmocka_unit_test(test_call_hold),
+    cmocka_unit_test(test_call_number_late),
     cmocka_unit_test(test_call_hangup_again),
     cmocka_unit_test(test_call_unmute_owed),
     cmocka_unit_test(test_call_emergency_after),

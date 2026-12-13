@@ -67,7 +67,10 @@ struct call_ops_s
  * list of calls (AT+CLCC) is what is true: it is read each second while a
  * call is under way, and at once after a command or a line the modem
  * sends unasked about a call.  A second call, while one is under way, is
- * left alone until the first ends (call waiting comes later).
+ * left alone until the first ends (call waiting comes later).  The call
+ * topic says when the call is on hold, as the modem lists it, and when
+ * its number has come (number_known), announced again then: a caller's
+ * number can come after the ring.
  */
 
 struct call_s
@@ -109,6 +112,7 @@ struct call_s
                                    * refused outside a call */
   bool toning;                    /* AT+VTS */
   char tones[CALL_TONES];         /* Waiting to go */
+  bool holding;                   /* AT+CHLD=2 */
   bool clipping;                  /* AT+CLIP=1 */
   bool clip;                      /* and taken, since the modem came */
 };
@@ -210,6 +214,24 @@ int call_hangup(FAR struct call_s *call, uint32_t id);
 int call_mute(FAR struct call_s *call, uint32_t id, bool muted);
 int call_tones(FAR struct call_s *call, uint32_t id,
                FAR const char *tones);
+
+/****************************************************************************
+ * Name: call_hold
+ *
+ * Description:
+ *   Put the call under way on hold, or take it off (AT+CHLD=2, which with
+ *   one call holds the active one or resumes the held one): sent only
+ *   when the call is not already as asked; the call topic's held follows
+ *   the modem's list.  id as call_dial()'s others.
+ *
+ * Returned Value:
+ *   Zero (OK); -ENOENT: no such call, or not answered (ACTIVE); -EALREADY:
+ *   a second call waits, which AT+CHLD=2 would answer; -EAGAIN: the
+ *   modem's queue is full, or a hold is on its way.
+ *
+ ****************************************************************************/
+
+int call_hold(FAR struct call_s *call, uint32_t id, bool held);
 
 /****************************************************************************
  * Name: call_info

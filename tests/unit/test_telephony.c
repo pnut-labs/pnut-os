@@ -243,6 +243,7 @@ struct tel_test_s
    */
 
   bool call_audio;
+  bool hold;                      /* Or Hold's run, and the shell's */
   struct settings_s settings;
   char sdir[96];
   struct pnut_audio_settings_s asettings;
@@ -494,8 +495,8 @@ static bool tel_test_sms(FAR struct tel_test_s *t, FAR const char *cmd)
 }
 
 /* The modem's call commands: its one call dialled (ringing there at
- * once; refused off the air), listed, answered, hung up; the microphone
- * muted; tones
+ * once; refused off the air), listed, answered, hung up, held; the
+ * microphone muted; tones
  */
 
 static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
@@ -574,6 +575,23 @@ static bool tel_test_call(FAR struct tel_test_s *t, FAR const char *cmd)
     {
       strlcat(t->vts, cmd + 7, sizeof(t->vts));
       tel_test_say(t, "OK");
+      return true;
+    }
+
+  /* One call: on hold, or off it */
+
+  if (strcmp(cmd, "AT+CHLD=2") == 0)
+    {
+      if (t->call_on && (t->call_stat == 0 || t->call_stat == 1))
+        {
+          t->call_stat = t->call_stat == 0 ? 1 : 0;
+          tel_test_say(t, "OK");
+        }
+      else
+        {
+          tel_test_say(t, "+CME ERROR: operation not allowed");
+        }
+
       return true;
     }
 
@@ -1361,6 +1379,19 @@ static void tel_test_mute(FAR struct tel_test_s *t, uint32_t id, bool on)
                                        tel_test_replied, t), 0);
 }
 
+static void tel_test_hold(FAR struct tel_test_s *t, uint32_t id,
+                          bool held)
+{
+  pnut_telephony_hold_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.id   = id;
+  in.held = held;
+  tel_test_asking(t);
+  assert_int_equal(pnut_telephony_hold(&t->client, &in, 2000,
+                                       tel_test_replied, t), 0);
+}
+
 static void tel_test_tones(FAR struct tel_test_s *t, uint32_t id,
                            FAR const char *tones)
 {
@@ -1810,6 +1841,119 @@ static void tel_test_data_call_tick(FAR struct tel_test_s *t,
   t->cstep++;
 }
 
+/* Hold's run, and the shell's answer and hang-up (the call under way, id
+ * 0, as `telephony answer` and `telephony hangup` send them): Hold
+ * refused before the call is answered, to the shell and the Phone app;
+ * the system UI's holds and resumes it, the call topic's held following
+ * the modem
+ */
+
+static void tel_test_hold_tick(FAR struct tel_test_s *t,
+                               FAR struct pnut_loop_s *loop)
+{
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:                     /* Ringing here */
+        if (!t->was_on || t->calls_seen == 0)
+          {
+            return;
+          }
+
+        tel_test_ring(t, "5550199", true);
+        break;
+
+      case 1:                     /* Not answered yet: no hold */
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_INCOMING)
+          {
+            return;
+          }
+
+        assert_true(t->call.number_known);
+        t->who = "ui";
+        tel_test_hold(t, 0, true);
+        break;
+
+      case 2:                     /* The shell answers */
+        assert_int_equal(t->status, PNUT_STATUS_NOTFOUND);
+        assert_int_equal(t->code, PNUT_TELEPHONY_ERROR_CODE_NO_CALL);
+        t->who = NULL;
+        tel_test_answer(t, 0);
+        break;
+
+      case 3:                     /* Neither the Phone app nor the shell */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+          {
+            return;
+          }
+
+        t->who = "org.pnut.phone";
+        tel_test_hold(t, 0, true);
+        break;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        assert_int_equal(t->code, PNUT_TELEPHONY_ERROR_CODE_DENIED);
+        t->who = NULL;
+        tel_test_hold(t, 0, true);
+        break;
+
+      case 5:                     /* The system UI holds */
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        assert_null(strstr(t->commands, "AT+CHLD"));
+        t->who = "ui";
+        tel_test_hold(t, t->call.id, true);
+        break;
+
+      case 6:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (!t->call.held)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call_stat, 1);
+        assert_int_equal(t->call.state, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+        tel_test_hold(t, 0, false);
+        break;
+
+      case 7:                     /* and resumes; the shell hangs up */
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.held)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call_stat, 0);
+        t->who = NULL;
+        tel_test_hang_up(t, 0);
+        break;
+
+      case 8:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        if (t->call.state != PNUT_TELEPHONY_CALL_STATE_ENDED)
+          {
+            return;
+          }
+
+        assert_int_equal(t->call.reason, PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
+        assert_false(t->call.held);
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
 /* The fake Audio: Route taken, as Audio does */
 
 static void tel_test_route(FAR struct pnut_audio_server_s *server,
@@ -2005,6 +2149,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->calls && t->call_audio)
     {
       tel_test_audio_tick(t, loop);
+      return;
+    }
+
+  if (t->calls && t->hold)
+    {
+      tel_test_hold_tick(t, loop);
       return;
     }
 
@@ -3419,6 +3569,32 @@ static void test_telephony_call_audio(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_hold
+ *
+ * Description:
+ *   Hold, the system UI's alone: refused before the call is answered,
+ *   denied to the Phone app and to the shell; the system UI's holds and
+ *   resumes the call (AT+CHLD=2), the call topic saying so as the modem
+ *   lists it.  The shell answers and hangs up the call under way (id 0),
+ *   as its `telephony answer` and `telephony hangup` do.
+ *
+ ****************************************************************************/
+
+static void test_telephony_hold(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls = true;
+  t->hold  = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 9);
+  assert_non_null(strstr(t->commands, "ATA;"));
+  assert_non_null(strstr(t->commands, "AT+CHLD=2;AT+CLCC;"));
+  assert_non_null(strstr(t->commands, "AT+CHUP;"));
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Name: test_telephony_emergency
  *
  * Description:
@@ -3517,6 +3693,7 @@ int main(void)
     cmocka_unit_test(test_telephony_data_clip),
     cmocka_unit_test(test_telephony_calls),
     cmocka_unit_test(test_telephony_call_audio),
+    cmocka_unit_test(test_telephony_hold),
     cmocka_unit_test(test_telephony_emergency),
   };
 
