@@ -953,6 +953,27 @@ msgid "End"
 msgstr "Raccrocher"
 
 #: src/ui/text.h
+msgid "Mute"
+msgstr "Muet"
+
+#: src/ui/text.h
+msgid "Volume"
+msgstr "Volume"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Hold"
+msgstr "Attente"
+
+#: src/ui/text.h
+msgid "Not yet"
+msgstr "Pas encore"
+
+#: src/ui/text.h
+msgid "%u / 5"
+msgstr "%u / 5"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "JOUR ENTIER"
 

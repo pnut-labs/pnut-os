@@ -8,13 +8,16 @@
 
 /* A call (callscr.c; the boards T15, PH17, PH18 and PH6): the system UI's
  * own full screen of layer 5, raised by a fake Telephony's call topic over
- * Home; the other end's number asked of the fake's CallInfo, its name of
- * a fake Contacts' Match; Enter answers and Q declines a call ringing
- * here, Q ends one under way, each asked of the fake; the screen changed
- * in place as the call moves on and gone once it ends; a call that ends
- * while its name is awaited never shown, nor one that ended before the
- * UI started.  Nothing dials: the Telephony is the test's own fake, and
- * the numbers and names are made up.  The pictures go to SCREENS_DIR.
+ * Home; the other end's number asked of the fake's CallInfo, its name of a
+ * fake Contacts' Match; Enter answers and Q declines a call ringing here,
+ * Q ends one under way, each asked of the fake; the tiles Mute and Hold
+ * flipped through the fake and shown as its topic says, the call volume
+ * stepped through a real Settings, Audio's settings registered as Audio
+ * would; the screen changed in place as the call moves on and gone once it
+ * ends; a call that ends while its name is awaited never shown, nor one
+ * that ended before the UI started.  Nothing dials: the Telephony is the
+ * test's own fake, and the numbers and names are made up.  The pictures go
+ * to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -29,9 +32,12 @@
 
 #include "fake_app.h"
 
+#include "pnut/audio.settings.h"
 #include "pnut/contacts.pnut.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/telephony.topics.h"
+
+#include "settings.h"
 
 #include "blocks.h"
 #include "callscr.h"
@@ -50,11 +56,22 @@
 #define OTHER         "+48600000002"
 #define OTHER_SHOWN   "+48 600 000 002"
 
-/* The softkeys' centres */
+/* The softkeys' centres; the tiles' (PH6: under the column, 70 px wide,
+ * 6 px apart, in the middle)
+ */
 
 #define MIDDLE_X      120
 #define RIGHT_X       200
 #define KEYS_Y        (320 - 16)
+#define MUTE_X        (9 + 35)
+#define HOLD_X        (9 + 2 * 76 + 35)
+#define TILES_Y       (BLOCK_HEADER_H + 113 + 27)
+
+/* The tiles, as callscr.c numbers them */
+
+#define TILE_MUTE     0
+#define TILE_VOLUME   1
+#define TILE_HOLD     2
 
 /****************************************************************************
  * Private Data
@@ -72,6 +89,8 @@ static char g_number[33];
 static int g_infos;
 static int g_answers;
 static int g_hangups;
+static int g_mutes;
+static int g_holds;
 static uint32_t g_asked_id;
 static bool g_info_hold;
 static bool g_info_holding;
@@ -88,6 +107,20 @@ static char g_match_asked[33];
 static bool g_match_hold;
 static bool g_match_holding;
 static struct pnut_request_s g_match_req;
+
+/* Settings, real, and Audio's settings registered as Audio's program
+ * would (test_call_tiles)
+ */
+
+static const struct settings_limits_s g_limits =
+{
+  .owners    = 4,
+  .per_owner = 64,
+};
+
+static struct settings_s g_settings;
+static struct pnut_module_s g_owner;
+static struct pnut_audio_settings_s g_audio;
 
 /* What a step saw, for the test to check after the run */
 
@@ -178,6 +211,47 @@ static void tel_hang_up(FAR struct pnut_telephony_server_s *server,
            PNUT_TELEPHONY_CALL_REASON_HUNG_UP);
 }
 
+/* Mute: the microphone as asked, on the topic */
+
+static void tel_mute(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_mute_request_t *in,
+                     FAR void *arg)
+{
+  pnut_telephony_reply_t out;
+
+  g_mutes++;
+  g_asked_id = in->id;
+  memset(&out, 0, sizeof(out));
+  pnut_telephony_mute_reply(server, req, PNUT_STATUS_OK, &out);
+  g_call.muted = in->muted;
+  tell(g_call.state);
+}
+
+/* Hold: only once answered, as Telephony; then on the topic */
+
+static void tel_hold(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_hold_request_t *in,
+                     FAR void *arg)
+{
+  pnut_telephony_reply_t out;
+
+  g_holds++;
+  g_asked_id = in->id;
+  if (g_call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+    {
+      pnut_telephony_fail(server, req, PNUT_STATUS_INVALID,
+                          PNUT_TELEPHONY_ERROR_CODE_NO_CALL, "no call");
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  pnut_telephony_hold_reply(server, req, PNUT_STATUS_OK, &out);
+  g_call.held = in->held;
+  tell(g_call.state);
+}
+
 static void tel_info_now(FAR const struct pnut_request_s *req)
 {
   pnut_telephony_call_info_t out;
@@ -213,7 +287,9 @@ static const struct pnut_telephony_handlers_s g_tel_handlers =
 {
   .answer    = tel_answer,
   .hang_up   = tel_hang_up,
+  .mute      = tel_mute,
   .call_info = tel_info,
+  .hold      = tel_hold,
 };
 
 /* Match: the contact, for its number */
@@ -272,6 +348,47 @@ static void calls_after(void)
   pnut_topic_unadvertise(g_call_topic);
 }
 
+/* Settings, and Audio's settings registered, beside the fakes */
+
+static void owner_changed(FAR struct pnut_settings_cache_s *cache,
+                          int index, FAR void *arg)
+{
+}
+
+static int owner_start(FAR struct pnut_module_s *module,
+                       FAR struct pnut_loop_s *loop)
+{
+  pnut_module_ready(module);
+  assert_int_equal(pnut_audio_settings_open(module, owner_changed, NULL,
+                                            &g_audio), 0);
+  return 0;
+}
+
+static void owner_stop(FAR struct pnut_module_s *module,
+                       FAR struct pnut_loop_s *loop)
+{
+  pnut_audio_settings_close(&g_audio);
+}
+
+static void settings_before(FAR struct pnut_loop_s *loop)
+{
+  struct settings_config_s sconfig;
+
+  calls_before(loop);
+  memset(&sconfig, 0, sizeof(sconfig));
+  sconfig.dir    = g_dir;
+  sconfig.limits = g_limits;
+  sconfig.delay  = 20;
+  settings_init(&g_settings, &sconfig);
+  assert_int_equal(pnut_module_add(loop, &g_settings.module), 0);
+
+  memset(&g_owner, 0, sizeof(g_owner));
+  g_owner.name  = "audio";
+  g_owner.start = owner_start;
+  g_owner.stop  = owner_stop;
+  assert_int_equal(pnut_module_add(loop, &g_owner), 0);
+}
+
 /* What the screen shows */
 
 static FAR const char *top(void)
@@ -308,6 +425,11 @@ static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
 static bool shows(FAR const char *text)
 {
   return shown_in(ui_top(&g_ui)->root, text);
+}
+
+static FAR const char *value(int tile)
+{
+  return callscr_value(ui_top(&g_ui), tile);
 }
 
 static FAR const char *title(void)
@@ -888,6 +1010,186 @@ static void test_call_minute(void **state)
   assert_true(g_seen[1]);
 }
 
+/****************************************************************************
+ * Name: test_call_tiles
+ *
+ * Description:
+ *   A call dialled: PH17's tiles, Mute focused, "Off"; Volume as the
+ *   setting says (6: "3 / 5"); Hold grey, "Not yet".  E flips Mute
+ *   through Telephony, shown "On" once the topic says so; Hold is not
+ *   asked before the call is answered, and the Keypad softkey is grey.
+ *   Answered: Hold no longer grey, D D then E holds it.  A on Volume, E
+ *   does nothing; W steps the setting to 8 ("4 / 5"), S five times to 0,
+ *   never below.  A tap on Mute flips it back.
+ ****************************************************************************/
+
+static void tiles_dial(void)
+{
+  call_new(5, false, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_DIALING);
+}
+
+static void tiles_look(void)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+
+  g_seen[0] = strcmp(top(), "call") == 0 && g_ui.calls.focus == TILE_MUTE &&
+              shows(UI_T_MUTE) && shows(UI_T_VOLUME) &&
+              shows(UI_T_CALL_HOLD) &&
+              strcmp(value(TILE_MUTE), UI_T_OFF) == 0 &&
+              strcmp(value(TILE_VOLUME), "3 / 5") == 0 &&
+              strcmp(value(TILE_HOLD), UI_T_NOT_YET) == 0 &&
+              callscr_tile_grey(s, TILE_HOLD) &&
+              !callscr_tile_grey(s, TILE_MUTE) && callscr_keypad_grey(s);
+  save("call-calling");
+  ready();
+  key('e', false);
+}
+
+static void tiles_muted(void)
+{
+  g_seen[1] = g_mutes == 1 && g_call.muted &&
+              strcmp(value(TILE_MUTE), UI_T_ON) == 0;
+  key('d', false);
+  key('d', false);
+  key('e', false);                        /* Hold: not yet */
+}
+
+static void tiles_not_yet(void)
+{
+  g_seen[2] = g_ui.calls.focus == TILE_HOLD && g_holds == 0;
+  call_answered(150000);
+}
+
+static void tiles_active(void)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+
+  g_seen[3] = !callscr_tile_grey(s, TILE_HOLD) &&
+              !callscr_keypad_grey(s) &&
+              strcmp(value(TILE_HOLD), UI_T_OFF) == 0;
+  key('e', false);
+}
+
+static void tiles_held(void)
+{
+  g_seen[4] = g_holds == 1 && g_call.held &&
+              strcmp(value(TILE_HOLD), UI_T_ON) == 0 &&
+              strcmp(value(TILE_MUTE), UI_T_ON) == 0;
+  save("call-active-muted-held");
+  key('a', false);
+  key('e', false);                        /* Volume: nothing */
+  key('w', false);
+}
+
+static void tiles_louder(void)
+{
+  g_seen[5] = g_ui.calls.focus == TILE_VOLUME && g_mutes == 1 &&
+              g_holds == 1 && strcmp(value(TILE_VOLUME), "4 / 5") == 0 &&
+              g_audio.values.volume_call == 8;
+  key('s', false);
+  key('s', false);
+  key('s', false);
+  key('s', false);
+  key('s', false);
+}
+
+static void tiles_quiet(void)
+{
+  g_seen[6] = strcmp(value(TILE_VOLUME), "0 / 5") == 0 &&
+              g_audio.values.volume_call == 0;
+  tap(MUTE_X, TILES_Y);
+}
+
+static void tiles_tapped(void)
+{
+  g_seen[7] = g_mutes == 2 && !g_call.muted &&
+              g_ui.calls.focus == TILE_MUTE &&
+              strcmp(value(TILE_MUTE), UI_T_OFF) == 0;
+}
+
+static void test_call_tiles(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, tiles_dial },
+    { 900, tiles_look },
+    { 1000, tiles_muted },
+    { 1100, tiles_not_yet },
+    { 1200, tiles_active },
+    { 1300, tiles_held },
+    { 1600, tiles_louder },
+    { 2000, tiles_quiet },
+    { 2200, tiles_tapped },
+    { 2300, NULL },
+  };
+
+  int i;
+
+  g_before = settings_before;
+  run(steps, 10);
+  for (i = 0; i < 8; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_call_rearm
+ *
+ * Description:
+ *   A new call while the screen shows another (here one under way that
+ *   Telephony replaced): the screen new again, so Enter at once (meant
+ *   for the last call) answers nothing; after its arming (the glass and
+ *   UI_ARMED_MS), Enter answers the new call.
+ ****************************************************************************/
+
+static void rearm_first(void)
+{
+  call_new(1, false, true);
+  call_answered(30000);
+}
+
+static void rearm_new(void)
+{
+  ready();
+  call_new(2, true, true);
+  tell(PNUT_TELEPHONY_CALL_STATE_INCOMING);
+}
+
+static void rearm_dropped(void)
+{
+  g_seen[0] = g_answers == 0 && strcmp(top(), "call") == 0 &&
+              strcmp(title(), UI_T_CALL_INCOMING) == 0;
+}
+
+static void rearm_answered(void)
+{
+  g_seen[1] = g_answers == 1 && g_asked_id == 2;
+}
+
+static void test_call_rearm(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, rearm_first },
+    { 700, rearm_new },
+    { 750, enter },
+    { 900, rearm_dropped },
+    { 3300, enter },
+    { 3400, rearm_answered },
+    { 3500, NULL },
+  };
+
+  int i;
+
+  run(steps, 7);
+  for (i = 0; i < 2; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
@@ -900,6 +1202,8 @@ static int setup(void **state)
   g_infos   = 0;
   g_answers = 0;
   g_hangups = 0;
+  g_mutes   = 0;
+  g_holds   = 0;
   g_asked_id = 0;
   g_info_hold = false;
   g_info_holding = false;
@@ -934,6 +1238,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_restart, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_minute, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_tiles, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_rearm, setup, fake_teardown),
   };
 
   return cmocka_run_group_tests_name("ui_callscr", tests, NULL, NULL);

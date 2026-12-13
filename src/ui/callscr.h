@@ -23,6 +23,8 @@
 #include "pnut/telephony.pnut.h"
 #include "pnut/telephony.topics.h"
 
+#include "setting.h"
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -39,6 +41,7 @@
  ****************************************************************************/
 
 struct ui_s;
+struct screen_s;
 struct screen_class_s;
 
 /* The call screen's side of Telephony's calls (RFC 0030; RFC 0037, layer
@@ -46,7 +49,9 @@ struct screen_class_s;
  * shown full screen over every other, the alarm's ringing screen too,
  * until it ends.  The other end's number is CallInfo's, asked at each
  * new call and again when the topic says it is known; the name is
- * Contacts' Match on it.  Answer, HangUp go to Telephony.  The topic
+ * Contacts' Match on it.  Answer, HangUp, Mute and Hold go to Telephony;
+ * the call volume is Audio's setting volume.call, read and written
+ * through Settings.  The topic
  * keeps 4 events and a new reader gets the last one, however old: a call
  * under way is shown, one that ended before is not.
  */
@@ -91,6 +96,18 @@ struct callscr_s
   bool waiting;
   FAR struct pnut_timer_s *wait;
   FAR struct pnut_timer_s *minute;
+
+  /* The tile focused (Mute, Volume, Hold); the call volume, 0 to 10, as
+   * the setting says, or as asked while changes are out (-1: not known
+   * yet); the changes out
+   */
+
+  uint8_t focus;
+  int8_t volume;
+  uint8_t volume_out;
+  struct setting_s setting;
+  struct setting_watch_s watch;
+  bool watch_open;
 };
 
 /****************************************************************************
@@ -103,8 +120,8 @@ extern const struct screen_class_s g_scr_call;
  * Public Function Prototypes
  ****************************************************************************/
 
-/* Read the call topic and connect to Telephony (service) and Contacts;
- * stop
+/* Read the call topic, connect to Telephony (service) and Contacts,
+ * watch the call volume; stop
  */
 
 int callscr_start(FAR struct callscr_s *cs, FAR struct ui_s *ui,
@@ -116,5 +133,13 @@ void callscr_stop(FAR struct callscr_s *cs);
  */
 
 void callscr_check(FAR struct callscr_s *cs);
+
+/* For tests: a tile's value as drawn (0 Mute, 1 Volume, 2 Hold), and
+ * whether it is drawn grey; whether the Keypad softkey is
+ */
+
+FAR const char *callscr_value(FAR struct screen_s *s, int tile);
+bool callscr_tile_grey(FAR struct screen_s *s, int tile);
+bool callscr_keypad_grey(FAR struct screen_s *s);
 
 #endif /* __PNUT_OS_UI_CALLSCR_H */

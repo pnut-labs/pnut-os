@@ -955,6 +955,27 @@ msgid "End"
 msgstr "Zakończ"
 
 #: src/ui/text.h
+msgid "Mute"
+msgstr "Wycisz"
+
+#: src/ui/text.h
+msgid "Volume"
+msgstr "Głośność"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Hold"
+msgstr "Zawieś"
+
+#: src/ui/text.h
+msgid "Not yet"
+msgstr "Jeszcze nie"
+
+#: src/ui/text.h
+msgid "%u / 5"
+msgstr "%u / 5"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "CAŁY DZIEŃ"
 

@@ -8,17 +8,21 @@
 
 /* A call (RFC 0030; RFC 0037, layer 5; the design note's 8.2 and the
  * boards T15, PH17, PH18 and PH6): Telephony's call topic read, the call
- * under way shown full screen over every other screen, the alarm's
- * ringing screen too, until it ends.  Ringing here, Enter (or the middle
- * softkey) answers and Q (or the right softkey) declines; in a call Q (or
- * the right softkey) ends it.  The screen keeps one layout and is changed
- * in place as the call moves on (Calling, Ringing, In a call), never built
- * again.  The other end's number is CallInfo's, asked at each new call and
- * again once the topic says Telephony has it; its name is Contacts' Match
- * on that number; the first draw of a call waits up to 0.3 s for the
- * name.  An answer that comes for another call, or after the call ended,
- * changes nothing.  Numbers and names are never logged above debug
- * (RFC 0026).
+ * under way shown full screen over every other screen, the alarm's ringing
+ * screen too, until it ends.  Ringing here, Enter (or the middle softkey)
+ * answers and Q (or the right softkey) declines.  In a call, the tiles
+ * Mute, Volume and Hold: A and D move the focus, E (or a tap) flips Mute
+ * or Hold as Telephony's topic says they are, never as pressed; Hold only
+ * once answered, drawn grey ("Not yet") before; W and S step the call
+ * volume, Audio's setting volume.call, 2 of its 10 at a time, shown in
+ * fives; Q (or the right softkey) ends the call.  The screen keeps one
+ * layout and is changed in place as the call moves on (Calling, Ringing,
+ * In a call), never built again.  The other end's number is CallInfo's,
+ * asked at each new call and again once the topic says Telephony has it;
+ * its name is Contacts' Match on that number; the first draw of a call
+ * waits up to 0.3 s for the name.  An answer that comes for another call,
+ * or after the call ended, changes nothing.  Numbers and names are never
+ * logged above debug (RFC 0026).
  */
 
 /****************************************************************************
@@ -71,6 +75,42 @@
 
 #define CALLSCR_TICK_LATE 50
 
+/* PH6's tiles, in order, their blocks' ids (the index or'ed in), their
+ * measures
+ */
+
+#define CALLSCR_MUTE      0
+#define CALLSCR_VOLUME    1
+#define CALLSCR_HOLD      2
+#define CALLSCR_TILES     3
+#define CALLSCR_TILE_ID   0x0c00
+#define CALLSCR_TILE_W    70
+#define CALLSCR_TILE_H    54
+#define CALLSCR_TILE_GAP  6
+
+/* The call volume: Audio's setting (RFC 0032), 0 to 10, 6 by default; a
+ * key steps it by 2, a fifth of it, as the tile shows it
+ */
+
+#define CALLSCR_VOL_OWNER "audio"
+#define CALLSCR_VOL_KEY   "volume.call"
+#define CALLSCR_VOL_MAX   10
+#define CALLSCR_VOL_STEP  2
+#define CALLSCR_VOL_DEF   6
+
+/* A part drawn grey (Hold before the call is answered, the Keypad
+ * softkey): at 1 bit, its frame dotted
+ */
+
+#define CALLSCR_GREY      LV_OBJ_FLAG_USER_1
+
+/* The Keypad softkey's dots (PH6): three rows of three, 2 px each, 4 px
+ * apart, in a 14 px square
+ */
+
+#define CALLSCR_DOTS      14
+#define CALLSCR_DOT       2
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -87,9 +127,13 @@ struct callscr_scr_s
   FAR lv_obj_t *name;
   FAR lv_obj_t *number;
   FAR lv_obj_t *status;
+  FAR lv_obj_t *tiles;
+  FAR lv_obj_t *tile[CALLSCR_TILES];
+  FAR lv_obj_t *value[CALLSCR_TILES];
   FAR lv_obj_t *keys;
   FAR lv_obj_t *middle;           /* The middle softkey's box */
   FAR lv_obj_t *middle_label;
+  FAR lv_obj_t *dots;             /* ... or the Keypad's dots in it */
   FAR lv_obj_t *right_label;
 };
 
@@ -308,6 +352,111 @@ static void callscr_tick(FAR struct callscr_s *cs, bool on)
     }
 }
 
+/* A grey part's dotted frame, drawn over it (at 1 bit the canvas's light
+ * grey is a dotted hairline)
+ */
+
+static void callscr_dotted(FAR lv_event_t *e)
+{
+  FAR lv_obj_t *obj = lv_event_get_current_target(e);
+  FAR lv_layer_t *layer = lv_event_get_layer(e);
+  lv_draw_line_dsc_t dsc;
+  lv_area_t a;
+
+  if (!lv_obj_has_flag(obj, CALLSCR_GREY))
+    {
+      return;
+    }
+
+  lv_obj_get_coords(obj, &a);
+  lv_draw_line_dsc_init(&dsc);
+  dsc.color      = lv_color_black();
+  dsc.width      = 1;
+  dsc.dash_width = 1;
+  dsc.dash_gap   = 1;
+  dsc.p1.x = a.x1;
+  dsc.p1.y = a.y1;
+  dsc.p2.x = a.x2;
+  dsc.p2.y = a.y1;
+  lv_draw_line(layer, &dsc);
+  dsc.p1.y = a.y2;
+  dsc.p2.y = a.y2;
+  lv_draw_line(layer, &dsc);
+  dsc.p1.x = a.x1;
+  dsc.p1.y = a.y1;
+  dsc.p2.x = a.x1;
+  dsc.p2.y = a.y2;
+  lv_draw_line(layer, &dsc);
+  dsc.p1.x = a.x2;
+  dsc.p2.x = a.x2;
+  lv_draw_line(layer, &dsc);
+}
+
+/* A framed part drawn grey, its frame dotted, or plain, its frame 2 px
+ * black
+ */
+
+static void callscr_grey(FAR lv_obj_t *obj, bool grey)
+{
+  if (lv_obj_has_flag(obj, CALLSCR_GREY) == grey)
+    {
+      return;
+    }
+
+  if (grey)
+    {
+      lv_obj_add_flag(obj, CALLSCR_GREY);
+    }
+  else
+    {
+      lv_obj_remove_flag(obj, CALLSCR_GREY);
+    }
+
+  lv_obj_set_style_border_width(obj, grey ? 0 : 2, 0);
+  lv_obj_invalidate(obj);
+}
+
+/* The call volume as known, or the setting's default before it is */
+
+static int callscr_volume_now(FAR const struct callscr_s *cs)
+{
+  return cs->volume >= 0 ? cs->volume : CALLSCR_VOL_DEF;
+}
+
+/* PH6's tiles, in a call: Mute and Hold as the topic says (Hold grey,
+ * "Not yet", until answered), the volume in fives; the focused one
+ * inverted.  None ringing here.
+ */
+
+static void callscr_draw_tiles(FAR struct callscr_s *cs,
+                               FAR struct callscr_scr_s *st)
+{
+  int state = cs->call.state;
+  bool active = state == PNUT_TELEPHONY_CALL_STATE_ACTIVE;
+  char steps[16];
+  int i;
+
+  if (state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
+    {
+      lv_obj_add_flag(st->tiles, LV_OBJ_FLAG_HIDDEN);
+      return;
+    }
+
+  lv_obj_remove_flag(st->tiles, LV_OBJ_FLAG_HIDDEN);
+  block_set_text(st->value[CALLSCR_MUTE], cs->call.muted ? UI_T_ON :
+                                                           UI_T_OFF);
+  snprintf(steps, sizeof(steps), UI_T_CALL_STEPS,
+           (unsigned int)(callscr_volume_now(cs) + 1) / 2);
+  block_set_text(st->value[CALLSCR_VOLUME], steps);
+  block_set_text(st->value[CALLSCR_HOLD], !active ? UI_T_NOT_YET :
+                 cs->call.held ? UI_T_ON : UI_T_OFF);
+  callscr_grey(st->tile[CALLSCR_HOLD], !active);
+  for (i = 0; i < CALLSCR_TILES; i++)
+    {
+      theme_inverted(st->tile[i], i == cs->focus);
+    }
+}
+
 /* The screen's texts and softkeys from the call as it stands, changed in
  * place
  */
@@ -410,20 +559,26 @@ static void callscr_draw(FAR struct callscr_s *cs, FAR struct screen_s *s)
     }
 
   callscr_tick(cs, state == PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  callscr_draw_tiles(cs, st);
 
   /* The softkeys: the left one blank (V10); Answer and Decline ringing
-   * here, End in a call
+   * here; in a call the Keypad, grey until answered, and End
    */
 
+  lv_obj_remove_flag(st->middle, LV_OBJ_FLAG_HIDDEN);
   if (incoming)
     {
       block_set_text(st->middle_label, UI_T_ANSWER);
-      lv_obj_remove_flag(st->middle, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_remove_flag(st->middle_label, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(st->dots, LV_OBJ_FLAG_HIDDEN);
+      callscr_grey(st->middle, false);
       block_set_text(st->right_label, UI_T_DECLINE);
     }
   else
     {
-      lv_obj_add_flag(st->middle, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(st->middle_label, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_remove_flag(st->dots, LV_OBJ_FLAG_HIDDEN);
+      callscr_grey(st->middle, state != PNUT_TELEPHONY_CALL_STATE_ACTIVE);
       block_set_text(st->right_label, UI_T_END);
     }
 }
@@ -498,6 +653,143 @@ static void callscr_hang_up(FAR struct callscr_s *cs)
       pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
                "Call %" PRIu32 ": cannot hang up: %d", cs->call.id, ret);
     }
+}
+
+static void callscr_muted(FAR struct pnut_telephony_client_s *client,
+                          int status, FAR const pnut_telephony_reply_t *out,
+                          FAR const pnut_error_t *err, FAR void *arg)
+{
+  callscr_done(arg, status, err, "Mute");
+}
+
+static void callscr_held(FAR struct pnut_telephony_client_s *client,
+                         int status, FAR const pnut_telephony_reply_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  callscr_done(arg, status, err, "Hold");
+}
+
+/* A tile flipped (E, a tap; the owner's own only): Mute, as the topic
+ * says it is, the other way; Hold the same, once answered; Volume
+ * nothing (W and S step it)
+ */
+
+static void callscr_flip(FAR struct callscr_s *cs, int tile)
+{
+  pnut_telephony_mute_request_t mute;
+  pnut_telephony_hold_request_t hold;
+  int ret;
+
+  if (tile == CALLSCR_VOLUME ||
+      (tile == CALLSCR_HOLD &&
+       cs->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE) ||
+      !callscr_by_hand(cs))
+    {
+      return;
+    }
+
+  if (tile == CALLSCR_MUTE)
+    {
+      memset(&mute, 0, sizeof(mute));
+      mute.id    = cs->call.id;
+      mute.muted = !cs->call.muted;
+      ret = pnut_telephony_mute(&cs->tel, &mute, CALLSCR_TIMEOUT_MS,
+                                callscr_muted, cs);
+    }
+  else
+    {
+      memset(&hold, 0, sizeof(hold));
+      hold.id   = cs->call.id;
+      hold.held = !cs->call.held;
+      ret = pnut_telephony_hold(&cs->tel, &hold, CALLSCR_TIMEOUT_MS,
+                                callscr_held, cs);
+    }
+
+  if (ret < 0)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING, "Call %" PRIu32
+               ": cannot ask Telephony: %d", cs->call.id, ret);
+    }
+}
+
+/* The call volume as the setting says, once no change is out */
+
+static void callscr_volume_known(FAR struct callscr_s *cs)
+{
+  int64_t v;
+
+  if (cs->volume_out > 0)
+    {
+      return;
+    }
+
+  if (!cs->setting.known ||
+      cs->setting.value.which_value != PNUT_SETTING_VALUE_INTEGER_TAG)
+    {
+      cs->volume = -1;
+      return;
+    }
+
+  v = cs->setting.value.value.integer;
+  cs->volume = (int8_t)(v < 0 ? 0 : v > CALLSCR_VOL_MAX ? CALLSCR_VOL_MAX :
+                        v);
+}
+
+static void callscr_volume_changed(FAR void *arg, int index)
+{
+  FAR struct callscr_s *cs = arg;
+
+  callscr_volume_known(cs);
+  if (callscr_screen(cs->ui) != NULL)
+    {
+      callscr_check(cs);
+    }
+}
+
+static void callscr_volume_set(FAR void *arg, int status, uint32_t code)
+{
+  FAR struct callscr_s *cs = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
+               "Call volume not set: %d (%" PRIu32 ")", status, code);
+    }
+
+  cs->volume_out--;
+  callscr_volume_known(cs);
+  if (callscr_screen(cs->ui) != NULL)
+    {
+      callscr_check(cs);
+    }
+}
+
+/* W and S: the call volume a step up or down, 0 to 10, written through
+ * Settings, so that the next call keeps it (Telephony sets the modem's
+ * level from it); shown at once as asked
+ */
+
+static void callscr_volume(FAR struct callscr_s *cs, int step)
+{
+  int v = callscr_volume_now(cs) + step;
+  int ret;
+
+  v = v < 0 ? 0 : v > CALLSCR_VOL_MAX ? CALLSCR_VOL_MAX : v;
+  if (!cs->watch_open || v == callscr_volume_now(cs))
+    {
+      return;
+    }
+
+  ret = setting_set_int(&cs->watch, 0, v, callscr_volume_set, cs);
+  if (ret < 0)
+    {
+      pnut_log(&cs->ui->module, PNUT_LOG_WARNING,
+               "Call volume not set: %d", ret);
+      return;
+    }
+
+  cs->volume_out++;
+  cs->volume = (int8_t)v;
 }
 
 /* Nothing more owed for the name of the call shown: its first draw waits
@@ -729,6 +1021,7 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
                           FAR void *arg)
 {
   FAR struct callscr_s *cs = arg;
+  FAR struct screen_s *s;
   bool known = msg->id == cs->call.id && cs->call.number_known;
   int ret;
 
@@ -737,7 +1030,8 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
   cs->call = *msg;
   if (msg->id != 0 && msg->id != cs->live && callscr_live(msg->state))
     {
-      cs->live = msg->id;
+      cs->live  = msg->id;
+      cs->focus = CALLSCR_MUTE;   /* PH6: Mute focused from the first */
       explicit_bzero(cs->number, sizeof(cs->number));
       explicit_bzero(cs->name, sizeof(cs->name));
       cs->matched[0] = '\0';
@@ -745,6 +1039,17 @@ static void callscr_event(FAR struct pnut_telephony_call_reader_s *reader,
         {
           pnut_timer_cancel(cs->ui->module.loop, cs->wait);
           cs->wait = NULL;
+        }
+
+      /* The screen still up (the last call's): new again, as the ringing
+       * screen is for another alarm, so that a key meant for the last
+       * call (Enter as its other end hung up) never acts on this one
+       */
+
+      s = callscr_screen(cs->ui);
+      if (s != NULL)
+        {
+          ui_arm(s);
         }
 
       cs->waiting = true;
@@ -798,6 +1103,71 @@ static FAR lv_obj_t *callscr_text(FAR lv_obj_t *parent,
   return label;
 }
 
+/* A tile (PH6): an icon over its name over its value, framed, tapped as
+ * a block of CALLSCR_TILE_ID and its index
+ */
+
+static FAR lv_obj_t *callscr_tile(FAR struct callscr_scr_s *st, int i,
+                                  FAR const char *icon,
+                                  FAR const char *name)
+{
+  FAR lv_obj_t *tile = lv_obj_create(st->tiles);
+  FAR lv_obj_t *label;
+
+  theme_box(tile);
+  lv_obj_set_size(tile, CALLSCR_TILE_W, CALLSCR_TILE_H);
+  lv_obj_set_style_border_width(tile, 2, 0);
+  lv_obj_set_style_border_color(tile, lv_color_black(), 0);
+  lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(tile, 2, 0);
+  lv_obj_add_event_cb(tile, callscr_dotted, LV_EVENT_DRAW_MAIN_END, NULL);
+
+  label = lv_label_create(tile);
+  theme_label(label, &g_ui_icons_16);
+  lv_label_set_text(label, icon);
+  label = lv_label_create(tile);
+  theme_label(label, &g_ui_text_bold);
+  lv_label_set_text(label, name);
+  st->value[i] = lv_label_create(tile);
+  theme_label(st->value[i], &g_ui_small);
+  lv_label_set_text(st->value[i], "");
+  block_tappable(tile, CALLSCR_TILE_ID | i);
+  st->tile[i] = tile;
+  return tile;
+}
+
+/* The Keypad softkey's icon, PH6's nine dots, in the middle softkey's
+ * box: drawn as squares, which at 1 bit read better than an icon's
+ * strokes this small
+ */
+
+static FAR lv_obj_t *callscr_dots(FAR lv_obj_t *box)
+{
+  FAR lv_obj_t *dots = lv_obj_create(box);
+  FAR lv_obj_t *dot;
+  int i;
+
+  theme_box(dots);
+  lv_obj_remove_flag(dots, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(dots, CALLSCR_DOTS, CALLSCR_DOTS);
+  lv_obj_center(dots);
+  for (i = 0; i < 9; i++)
+    {
+      dot = lv_obj_create(dots);
+      theme_box(dot);
+      lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_pos(dot, CALLSCR_DOT + (i % 3) * 2 * CALLSCR_DOT,
+                     CALLSCR_DOT + (i / 3) * 2 * CALLSCR_DOT);
+      lv_obj_set_size(dot, CALLSCR_DOT, CALLSCR_DOT);
+      lv_obj_set_style_bg_color(dot, lv_color_black(), 0);
+      lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+
+  return dots;
+}
+
 static void callscr_build(FAR struct screen_s *s)
 {
   FAR struct callscr_scr_s *st = s->state;
@@ -828,20 +1198,38 @@ static void callscr_build(FAR struct screen_s *s)
   st->number = callscr_text(st->col, &g_ui_text_bold);
   st->status = callscr_text(st->col, &g_ui_text);
 
+  /* Under it, in a call, the tiles */
+
+  st->tiles = lv_obj_create(st->main);
+  theme_box(st->tiles);
+  lv_obj_set_size(st->tiles, 240, CALLSCR_TILE_H);
+  lv_obj_set_flex_flow(st->tiles, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(st->tiles, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(st->tiles, CALLSCR_TILE_GAP, 0);
+  callscr_tile(st, CALLSCR_MUTE, UI_ICON_MIC_OFF, UI_T_MUTE);
+  callscr_tile(st, CALLSCR_VOLUME, UI_ICON_VOLUME, UI_T_VOLUME);
+  callscr_tile(st, CALLSCR_HOLD, UI_ICON_PAUSE, UI_T_CALL_HOLD);
+
   /* The softkeys, their labels changed in place: the middle one boxed */
 
   st->keys = block_softkeys(s->root, "", UI_T_ANSWER, UI_T_DECLINE);
   cell = block_softkey(st->keys, 1);
   st->middle       = lv_obj_get_child(cell, 0);
   st->middle_label = lv_obj_get_child(st->middle, 0);
+  st->dots         = callscr_dots(st->middle);
   st->right_label  = lv_obj_get_child(block_softkey(st->keys, 2), 0);
+  lv_obj_add_event_cb(st->middle, callscr_dotted, LV_EVENT_DRAW_MAIN_END,
+                      NULL);
 
   callscr_draw(cs, s);
 }
 
 /* Ringing here: Enter, the middle softkey (or either held) answers, Q and
- * the right softkey decline.  In a call Q and the right softkey end it.
- * Every other key does nothing (Home, the centre's keys too).
+ * the right softkey decline.  In a call: A and D move over the tiles, E
+ * flips the focused one, W and S step the volume, Q and the right
+ * softkey end it.  Every other key does nothing (Home, the centre's keys
+ * too).
  */
 
 static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -854,30 +1242,74 @@ static bool callscr_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       return true;
     }
 
+  if (state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
+    {
+      if (action == UI_ACT_ENTER || action == UI_ACT_SOFT_MIDDLE ||
+          action == UI_ACT_HOLD)
+        {
+          callscr_answer(cs);
+        }
+      else if (action == UI_ACT_BACK || action == UI_ACT_SOFT_RIGHT)
+        {
+          callscr_hang_up(cs);
+        }
+
+      return true;
+    }
+
   switch (action)
     {
-      case UI_ACT_ENTER:
-      case UI_ACT_OPEN:
-      case UI_ACT_SOFT_MIDDLE:
-      case UI_ACT_HOLD:
-        if (state == PNUT_TELEPHONY_CALL_STATE_INCOMING &&
-            action != UI_ACT_OPEN)
-          {
-            callscr_answer(cs);
-          }
+      case UI_ACT_LEFT:
+        cs->focus = cs->focus > 0 ? cs->focus - 1 : 0;
+        break;
 
+      case UI_ACT_RIGHT:
+        cs->focus = cs->focus < CALLSCR_TILES - 1 ? cs->focus + 1 :
+                    cs->focus;
+        break;
+
+      case UI_ACT_OPEN:
+        callscr_flip(cs, cs->focus);
+        break;
+
+      case UI_ACT_UP:
+        callscr_volume(cs, CALLSCR_VOL_STEP);
+        break;
+
+      case UI_ACT_DOWN:
+        callscr_volume(cs, -CALLSCR_VOL_STEP);
         break;
 
       case UI_ACT_BACK:
       case UI_ACT_SOFT_RIGHT:
         callscr_hang_up(cs);
-        break;
+        return true;
 
       default:
-        break;
+        return true;
     }
 
+  callscr_draw(cs, s);
   return true;
+}
+
+/* A tile tapped, in a call: focused and flipped, as E would */
+
+static void callscr_tap(FAR struct screen_s *s, uint16_t id)
+{
+  FAR struct callscr_s *cs = &s->ui->calls;
+  int tile = id & ~CALLSCR_TILE_ID;
+
+  if ((id & CALLSCR_TILE_ID) != CALLSCR_TILE_ID || tile >= CALLSCR_TILES ||
+      !callscr_live(cs->call.state) ||
+      cs->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
+    {
+      return;
+    }
+
+  cs->focus = (uint8_t)tile;
+  callscr_flip(cs, tile);
+  callscr_draw(cs, s);
 }
 
 static void callscr_leave(FAR struct screen_s *s)
@@ -894,7 +1326,7 @@ const struct screen_class_s g_scr_call =
   "call",
   callscr_build,
   callscr_key,
-  NULL,
+  callscr_tap,
   NULL,
   callscr_leave,
   sizeof(struct callscr_scr_s),
@@ -938,12 +1370,37 @@ int callscr_start(FAR struct callscr_s *cs, FAR struct ui_s *ui,
     }
 
   cs->reading = true;
+
+  /* The call volume: read as Settings is reached, and as it changes; the
+   * screen shows the default until then
+   */
+
+  cs->volume        = -1;
+  cs->setting.owner = CALLSCR_VOL_OWNER;
+  cs->setting.key   = CALLSCR_VOL_KEY;
+  ret = setting_open(&cs->watch, ui->module.loop, &cs->setting, 1,
+                     callscr_volume_changed, cs);
+  if (ret < 0)
+    {
+      pnut_log(&ui->module, PNUT_LOG_WARNING, "No call volume: %d", ret);
+    }
+  else
+    {
+      cs->watch_open = true;
+    }
+
   return OK;
 }
 
 void callscr_stop(FAR struct callscr_s *cs)
 {
   FAR struct pnut_loop_s *loop = cs->ui->module.loop;
+
+  if (cs->watch_open)
+    {
+      setting_close(&cs->watch);
+      cs->watch_open = false;
+    }
 
   if (cs->reading)
     {
@@ -974,6 +1431,27 @@ void callscr_stop(FAR struct callscr_s *cs)
   cs->contacts_up = false;
   explicit_bzero(cs->number, sizeof(cs->number));
   explicit_bzero(cs->name, sizeof(cs->name));
+}
+
+FAR const char *callscr_value(FAR struct screen_s *s, int tile)
+{
+  FAR struct callscr_scr_s *st = s->state;
+
+  return lv_label_get_text(st->value[tile]);
+}
+
+bool callscr_tile_grey(FAR struct screen_s *s, int tile)
+{
+  FAR struct callscr_scr_s *st = s->state;
+
+  return lv_obj_has_flag(st->tile[tile], CALLSCR_GREY);
+}
+
+bool callscr_keypad_grey(FAR struct screen_s *s)
+{
+  FAR struct callscr_scr_s *st = s->state;
+
+  return lv_obj_has_flag(st->middle, CALLSCR_GREY);
 }
 
 void callscr_check(FAR struct callscr_s *cs)

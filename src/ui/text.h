@@ -335,7 +335,9 @@
  * in a call; the label over the name, as the call stands; the name when
  * the number is withheld; the line under the number, dialled and ringing
  * there, and once answered ("Started 14:05 · 2 min": the time it was
- * answered, then how long); the softkeys
+ * answered, then how long); the softkeys; the tiles (PH6), their names,
+ * a value not there yet (Hold before the call is answered), the volume in
+ * fives
  */
 
 #define UI_T_CALL_INCOMING    _("Incoming call")
@@ -354,6 +356,11 @@
 #define UI_T_ANSWER           _("Answer")
 #define UI_T_DECLINE          _("Decline")
 #define UI_T_END              _("End")
+#define UI_T_MUTE             _("Mute")
+#define UI_T_VOLUME           _("Volume")
+#define UI_T_CALL_HOLD        C_("call", "Hold")
+#define UI_T_NOT_YET          _("Not yet")
+#define UI_T_CALL_STEPS       _("%u / 5")
 
 /* A Month's events (Cal-Month): one of the whole day, in the time's
  * column (36 px: six letters a line, two lines), in capitals as drawn

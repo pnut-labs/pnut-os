@@ -114,5 +114,7 @@ int setting_set_bool(FAR struct setting_watch_s *w, int index, bool value,
 int setting_set_text(FAR struct setting_watch_s *w, int index,
                      FAR const char *text, setting_done_t done,
                      FAR void *arg);
+int setting_set_int(FAR struct setting_watch_s *w, int index, int64_t value,
+                    setting_done_t done, FAR void *arg);
 
 #endif /* __PNUT_OS_UI_SETTING_H */
