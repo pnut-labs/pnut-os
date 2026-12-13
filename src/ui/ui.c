@@ -421,7 +421,7 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
     }
 }
 
-static void ui_key_event(FAR lv_event_t *e)
+static void ui_key_handle(FAR lv_event_t *e)
 {
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint32_t key = lv_event_get_key(e);
@@ -511,7 +511,26 @@ static void ui_key_event(FAR lv_event_t *e)
   ui_place(s->ui);
 }
 
-static void ui_block_event(FAR lv_event_t *e)
+/* A key, by hand unless Input marks it the developer shell's (RFC 0027),
+ * a tap's softkey's too: by_hand while it is handled, for every event an
+ * app gets meanwhile.  What it was before is put back after (a key sent
+ * from another's handler), so that no event sent later, with no key in
+ * hand, is by hand.
+ */
+
+static void ui_key_event(FAR lv_event_t *e)
+{
+  FAR struct screen_s *s = lv_event_get_user_data(e);
+  FAR struct ui_s *ui = s->ui;
+  bool was = ui->by_hand;
+
+  ui->by_hand = ui->config.input == NULL ||
+                !input_injected(ui->config.input);
+  ui_key_handle(e);
+  ui->by_hand = was;
+}
+
+static void ui_block_handle(FAR lv_event_t *e)
 {
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint16_t id = (uint16_t)(uintptr_t)lv_event_get_param(e);
@@ -557,6 +576,19 @@ static void ui_block_event(FAR lv_event_t *e)
       s->cls->event(s, (uint16_t)(uintptr_t)lv_event_get_param(e));
       ui_place(s->ui);
     }
+}
+
+/* A tap on a block: a person's own, by hand while it is handled */
+
+static void ui_block_event(FAR lv_event_t *e)
+{
+  FAR struct screen_s *s = lv_event_get_user_data(e);
+  FAR struct ui_s *ui = s->ui;
+  bool was = ui->by_hand;
+
+  ui->by_hand = true;
+  ui_block_handle(e);
+  ui->by_hand = was;
 }
 
 /* Show a screen of the stack: loaded, with the keys, its header as the
@@ -1143,6 +1175,11 @@ static void ui_stop(FAR struct pnut_module_s *module,
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+bool ui_by_hand(FAR const struct ui_s *ui)
+{
+  return ui->by_hand;
+}
 
 void ui_times_default(FAR struct ui_times_s *t)
 {

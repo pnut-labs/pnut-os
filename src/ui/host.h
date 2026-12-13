@@ -358,7 +358,9 @@ void host_top(FAR struct host_s *h);
 /* An event for the open app, or for an app, sent as its credit allows.
  * -ENOTCONN when there is none, or it is not connected; -ENOSPC when
  * HOST_EVENTS wait already: the app's stream is ended, the app taken off,
- * and its task stopped by Service states.
+ * and its task stopped by Service states.  A UiInput or a UiText is
+ * stamped by_hand as the system UI is (ui_by_hand()), whatever the sender
+ * set.
  */
 
 int host_event(FAR struct host_s *h, FAR const pnut_ui_event_t *ev);

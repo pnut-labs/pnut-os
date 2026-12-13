@@ -2666,6 +2666,9 @@ void host_top(FAR struct host_s *h)
 
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
+  FAR pnut_ui_event_t *q;
+  bool by_hand;
+
   if (!app->connected)
     {
       return -ENOTCONN;
@@ -2677,7 +2680,23 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
       return -ENOSPC;
     }
 
-  app->queue[(app->head + app->count) % HOST_EVENTS] = *ev;
+  /* Every event to an app passes here: whether a person's own key or tap
+   * made it is the system UI's to say (RFC 0037), never the sender's, and
+   * with nothing in hand it is not
+   */
+
+  q  = &app->queue[(app->head + app->count) % HOST_EVENTS];
+  *q = *ev;
+  by_hand = app->host->ui != NULL && ui_by_hand(app->host->ui);
+  if (q->which_kind == PNUT_UI_EVENT_INPUT_TAG)
+    {
+      q->kind.input.by_hand = by_hand;
+    }
+  else if (q->which_kind == PNUT_UI_EVENT_TEXT_TAG)
+    {
+      q->kind.text.by_hand = by_hand;
+    }
+
   app->count++;
 
   /* An answer owed to what the open app is sent */

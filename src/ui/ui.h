@@ -306,6 +306,10 @@ struct ui_s
   int fd;                         /* The framebuffer's, or -1 */
   FAR void *map;                  /* Its mapping, or NULL */
   size_t maplen;
+
+  /* A person's own key or tap is being handled (ui_by_hand()) */
+
+  bool by_hand;
 };
 
 /* A kind of screen: what it builds, how it takes keys and taps on its
@@ -383,6 +387,14 @@ extern const struct screen_class_s g_scr_focus;
  ****************************************************************************/
 
 void ui_init(FAR struct ui_s *ui, FAR const struct ui_config_s *config);
+
+/* Whether the system UI is handling a person's own key or tap now: not a
+ * key from the developer's shell (RFC 0027), and not with no key or tap
+ * in hand (a timer, a draw).  Every UiInput and UiText an app gets says
+ * so (host_event_to()); the SIM PIN screen sends no code without it.
+ */
+
+bool ui_by_hand(FAR const struct ui_s *ui);
 
 /* The UI_TIME_ defaults */
 
