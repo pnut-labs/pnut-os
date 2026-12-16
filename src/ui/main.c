@@ -54,6 +54,12 @@
 
 #define UI_ALARMS    "alarms"
 
+/* Telephony's service (its program's), whose call topic raises the call
+ * screen
+ */
+
+#define UI_CALLS     "telephony"
+
 /* A handler's budget: drawing a screen on the loop takes tens of ms on
  * the ESP32-S3 (25-60 ms measured), building one as long; over this the
  * library logs it
@@ -63,21 +69,27 @@
 
 /* Timers at once: the UI's own, its clients' and services', and up to
  * four for each of the apps' HOST_APPS slots (its Busy, a deadline, an
- * answer owed, events waiting); from the heap
+ * answer owed, events waiting); the call screen's 11 (its Telephony,
+ * Contacts, Audio and Haptics clients', its Settings watch's client and
+ * retry, the name's wait, the minute's tick and the ring's, both
+ * periodic, Call ended's, Telephony's first reach) and one to spare;
+ * from the heap
  */
 
-#define UI_TIMERS     48
+#define UI_TIMERS     60
 
-/* Descriptors, 22 beside the apps' connections: the log levels' Settings
+/* Descriptors, 29 beside the apps' connections: the log levels' Settings
  * link (2), the input devices (4: Board's three and the shell's virtual
  * keyboard), the header's topics (4), Notifications' client and topic
  * (RFC 0020), Time's alarm topic and its Alarms client (the ringing
- * screen's), Service states' client and services topic, the apps'
- * service's socket, the screens' clients (Wi-Fi, Power, Telephony: 3,
- * kept once opened) and one screen's Settings watch (2: Wi-Fi's, Mobile
- * network's or Focus's, never two of them on the stack).  Then the
- * connections the apps' service takes (served with conns 0:
- * CONFIG_PNUT_LIB_CONNS, 8 by default, 32 in all),
+ * screen's), the call topic and the call screen's Telephony, Contacts,
+ * Audio and Haptics clients and its Settings watch of the call volume (7),
+ * Service states' client and services topic, the apps' service's socket,
+ * the screens' clients (Wi-Fi, Power, Telephony: 3, kept once opened) and
+ * one screen's Settings watch (2: Wi-Fi's, Mobile network's or Focus's,
+ * never two of them on the stack).  Then the connections the apps' service
+ * takes (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 39 in
+ * all),
  * and 2 to spare: a descriptor closed in a handler frees its slot once
  * the batch of events is done (Board's client as the input devices open,
  * an app's connection gone as another comes).  Past that a watch fails
@@ -85,7 +97,7 @@
  * nothing, and the app tries again later.
  */
 
-#define UI_FDS        (22 + CONFIG_PNUT_LIB_CONNS + 2)
+#define UI_FDS        (29 + CONFIG_PNUT_LIB_CONNS + 2)
 
 /****************************************************************************
  * Public Functions
@@ -153,6 +165,7 @@ int main(int argc, FAR char *argv[])
   uconfig.font        = UI_FONT;
   uconfig.notifications = "notifications";
   uconfig.alarms      = UI_ALARMS;
+  uconfig.calls       = UI_CALLS;
   uconfig.services    = UI_SERVICES;
   ui_init(ui, &uconfig);
 

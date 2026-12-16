@@ -22,6 +22,7 @@
 
 #include <pnut/log.h>
 #include <pnut/msg.h>
+#include <pnut/service.h>
 #include <pnut/worker.h>
 
 #include <sodium.h>
@@ -1721,6 +1722,13 @@ static int settings_start(FAR struct pnut_module_s *module,
       pnut_log(module, PNUT_LOG_ERROR, "Cannot serve: %d", ret);
       goto errout;
     }
+
+  /* A program may hold more connections to Settings than to another
+   * service: the system UI needs three at once
+   */
+
+  pnut_service_percaller(settings->server.service,
+                         settings->config.percaller);
 
   settings->serving = true;
   pnut_module_ready(module);

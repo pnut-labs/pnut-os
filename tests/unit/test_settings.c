@@ -1766,6 +1766,104 @@ static void test_settings_service_big_file(void **state)
   free(s);
 }
 
+/* One program holds three connections to Settings at once, as the system
+ * UI does with a settings screen open (its log levels' link, the call
+ * volume's watch, the screen's watch), and each is served, with the
+ * limit the system program gives Settings (PNUT_SETTINGS_PERCALLER, 4 by
+ * default).  With the library's 2 the third was closed as it came.
+ */
+
+struct held_s
+{
+  struct pnut_settings_client_s client;
+  int ups;
+  int answers;
+  int status;                     /* The first answer's */
+};
+
+static void held_got(FAR struct pnut_settings_client_s *client, int status,
+                     FAR const pnut_setting_value_t *out,
+                     FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct held_s *h = arg;
+
+  if (h->answers++ == 0)
+    {
+      h->status = status;
+    }
+}
+
+static void held_state(FAR struct pnut_settings_client_s *client, bool up,
+                       FAR void *arg)
+{
+  FAR struct held_s *h = arg;
+  pnut_settings_get_request_t get;
+
+  if (!up)
+    {
+      return;
+    }
+
+  h->ups++;
+  memset(&get, 0, sizeof(get));
+  strcpy(get.owner, OWNER);
+  strcpy(get.key, "volume");
+  assert_int_equal(pnut_settings_get(client, &get, 0, held_got, h), 0);
+}
+
+static void test_settings_service_held(void **state)
+{
+  struct pnut_loop_config_s config;
+  struct settings_config_s sconfig;
+  FAR struct service_s *s = calloc(1, sizeof(*s));
+  FAR struct held_s *held = calloc(3, sizeof(*held));
+  int i;
+
+  assert_non_null(s);
+  assert_non_null(held);
+
+  snprintf(s->dir, sizeof(s->dir), "/tmp/pnut-settings-%d", getpid());
+  mkdir(s->dir, 0700);
+
+  pnut_loop_defaults(&config);
+  config.rundir = s->dir;
+  assert_int_equal(pnut_loop_create(&config, &s->loop), 0);
+
+  memset(&sconfig, 0, sizeof(sconfig));
+  sconfig.dir       = s->dir;
+  sconfig.limits    = g_limits;
+  sconfig.delay     = 20;
+  sconfig.percaller = 4;
+  settings_init(&s->settings, &sconfig);
+  assert_int_equal(pnut_module_add(s->loop, &s->settings.module), 0);
+
+  for (i = 0; i < 3; i++)
+    {
+      assert_int_equal(pnut_settings_connect(s->loop, SETTINGS_SERVICE,
+                                             held_state, &held[i],
+                                             &held[i].client), 0);
+    }
+
+  pnut_timer_start(s->loop, 1000, 0, service_stop, NULL, NULL);
+  assert_int_equal(pnut_loop_run(s->loop), 0);
+
+  /* Each connected once and answered: no such owner */
+
+  for (i = 0; i < 3; i++)
+    {
+      assert_int_equal(held[i].ups, 1);
+      assert_int_equal(held[i].answers, 1);
+      assert_int_equal(held[i].status, PNUT_STATUS_NOTFOUND);
+      pnut_settings_disconnect(&held[i].client);
+    }
+
+  pnut_loop_destroy(s->loop);
+  settings_deinit(&s->settings);
+  service_clean(s);
+  free(held);
+  free(s);
+}
+
 /* What a caller who is neither the owner nor the system UI sees: the
  * settings marked public, and no other
  */
@@ -2543,6 +2641,7 @@ int main(void)
     cmocka_unit_test(test_settings_service_unreadable),
     cmocka_unit_test(test_settings_service_bad_file),
     cmocka_unit_test(test_settings_service_big_file),
+    cmocka_unit_test(test_settings_service_held),
   };
 
   return cmocka_run_group_tests_name("settings", tests, NULL, NULL);

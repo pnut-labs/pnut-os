@@ -287,7 +287,7 @@ void app_opening(FAR struct ui_s *ui, FAR struct host_app_s *app)
 
   if (ui_over(ui))
     {
-      ui_insert(ui, ui->depth - 1, &g_scr_opening, app);
+      ui_insert(ui, ui_under(ui), &g_scr_opening, app);
     }
   else
     {
@@ -345,7 +345,7 @@ void app_failed(FAR struct ui_s *ui, FAR const struct host_app_s *app,
     }
   else if (ui_over(ui))
     {
-      ui_insert(ui, ui->depth - 1, &g_scr_failed, &f);
+      ui_insert(ui, ui_under(ui), &g_scr_failed, &f);
     }
   else
     {

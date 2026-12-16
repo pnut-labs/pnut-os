@@ -50,9 +50,11 @@
 
 #define NMETHODS      (sizeof(g_methods) / sizeof(g_methods[0]))
 
-/* One more client than a program may hold connections to a service */
+/* Room for one more client than a program may hold connections to a
+ * service: CONFIG_PNUT_LIB_PERCALLER, or one more where a test raises it
+ */
 
-#define CALLERS       (CONFIG_PNUT_LIB_PERCALLER + 1)
+#define CALLERS       (CONFIG_PNUT_LIB_PERCALLER + 2)
 
 /****************************************************************************
  * Private Types
@@ -758,17 +760,22 @@ static void caller_state(FAR struct pnut_client_s *client, bool up,
     }
 }
 
-static void test_ipc_per_caller(void **state)
+/* Open one client more than kept to the service named, all from this
+ * program, and run for a second
+ */
+
+static void per_caller(FAR struct fixture_s *f, FAR const char *name,
+                       int kept)
 {
-  FAR struct fixture_s *f = *state;
   FAR struct pnut_client_s *clients[CALLERS];
   int ups[CALLERS];
   int i;
 
+  assert_true(kept < CALLERS);
   memset(ups, 0, sizeof(ups));
-  for (i = 0; i < CALLERS; i++)
+  for (i = 0; i <= kept; i++)
     {
-      assert_int_equal(pnut_client_open(f->loop, "test", 0, NULL,
+      assert_int_equal(pnut_client_open(f->loop, name, 0, NULL,
                                         caller_state, &ups[i],
                                         &clients[i]), 0);
     }
@@ -776,7 +783,7 @@ static void test_ipc_per_caller(void **state)
   pnut_timer_start(f->loop, 1000, 0, stop_timer, NULL, NULL);
   assert_int_equal(pnut_loop_run(f->loop), 0);
 
-  for (i = 0; i < CALLERS - 1; i++)
+  for (i = 0; i < kept; i++)
     {
       assert_int_equal(ups[i], 1);
       assert_true(pnut_client_connected(clients[i]));
@@ -784,12 +791,41 @@ static void test_ipc_per_caller(void **state)
 
   /* Refused, and tried again: at 0, 100, 300 and 700 ms */
 
-  assert_in_range(ups[CALLERS - 1], 2, 5);
+  assert_in_range(ups[kept], 2, 5);
 
-  for (i = 0; i < CALLERS; i++)
+  for (i = 0; i <= kept; i++)
     {
       pnut_client_close(clients[i]);
     }
+}
+
+static void test_ipc_per_caller(void **state)
+{
+  per_caller(*state, "test", CONFIG_PNUT_LIB_PERCALLER);
+}
+
+/* A service may let a program hold more (Settings does): one more than
+ * the library's limit here, and the next refused.  Zero is the library's
+ * limit again.
+ */
+
+static void test_ipc_per_caller_more(void **state)
+{
+  FAR struct fixture_s *f = *state;
+  FAR struct pnut_service_s *more;
+  FAR struct pnut_service_s *zero;
+
+  assert_int_equal(pnut_service_open(f->loop, "more", g_methods, NMETHODS,
+                                     0, f, &more), 0);
+  pnut_service_percaller(more, CONFIG_PNUT_LIB_PERCALLER + 1);
+  per_caller(f, "more", CONFIG_PNUT_LIB_PERCALLER + 1);
+  pnut_service_close(more);
+
+  assert_int_equal(pnut_service_open(f->loop, "zero", g_methods, NMETHODS,
+                                     0, f, &zero), 0);
+  pnut_service_percaller(zero, 0);
+  per_caller(f, "zero", CONFIG_PNUT_LIB_PERCALLER);
+  pnut_service_close(zero);
 }
 
 /* A client takes one of the loop's timers, however many calls it has in
@@ -883,6 +919,8 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_ipc_backoff, setup, teardown),
     cmocka_unit_test_setup_teardown(test_ipc_per_caller, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_ipc_per_caller_more, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_ipc_timers, setup, teardown),
   };

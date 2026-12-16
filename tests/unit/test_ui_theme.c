@@ -498,7 +498,7 @@ static void test_theme_icons(void **state)
 
   assert_string_equal(UI_ICON_AI_CHAT, "\xee\x80\x80");
   assert_string_equal(UI_ICON_LOCK, "\xee\x80\x94");
-  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xae");
+  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xb1");
 }
 
 /* Whether cp may leave font's cell (Small's comma-below letters) */

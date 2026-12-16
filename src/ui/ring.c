@@ -627,7 +627,11 @@ void ring_check(FAR struct ring_s *r)
     {
       if (s != NULL)
         {
-          display_switch(&ui->display);
+          if (s == ui_top(ui))
+            {
+              display_switch(&ui->display);   /* Not beneath a call's */
+            }
+
           ui_remove(ui, s);
           ui_place(ui);
         }
@@ -643,6 +647,18 @@ void ring_check(FAR struct ring_s *r)
   a = &r->alarms[r->count - 1];
   if (s == NULL)
     {
+      /* Beneath a call's screen (callscr.c), shown once the call ends */
+
+      if (ui_top(ui)->cls->full)
+        {
+          if (ui_insert(ui, ui->depth - 1, &g_scr_ring, NULL) < 0)
+            {
+              pnut_log(&ui->module, PNUT_LOG_ERROR, "No ringing screen");
+            }
+
+          return;
+        }
+
       display_switch(&ui->display);
       if (ui_push(ui, &g_scr_ring, NULL) < 0)
         {
@@ -663,4 +679,14 @@ void ring_check(FAR struct ring_s *r)
 
   ring_draw(s, a);
   ui_place(ui);
+}
+
+void ring_snooze(FAR struct ring_s *r)
+{
+  FAR struct screen_s *s = ring_screen(r->ui);
+
+  if (s != NULL && r->count > 0)
+    {
+      ring_answer(r, s, RING_ANY);
+    }
 }

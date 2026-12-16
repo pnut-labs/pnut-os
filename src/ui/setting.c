@@ -326,3 +326,14 @@ int setting_set_text(FAR struct setting_watch_s *w, int index,
   strlcpy(v.value.text, text, sizeof(v.value.text));
   return setting_set(w, index, &v, done, arg);
 }
+
+int setting_set_int(FAR struct setting_watch_s *w, int index, int64_t value,
+                    setting_done_t done, FAR void *arg)
+{
+  pnut_setting_value_t v;
+
+  memset(&v, 0, sizeof(v));
+  v.which_value   = PNUT_SETTING_VALUE_INTEGER_TAG;
+  v.value.integer = value;
+  return setting_set(w, index, &v, done, arg);
+}

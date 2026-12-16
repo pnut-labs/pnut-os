@@ -894,6 +894,124 @@ msgid "Stop"
 msgstr "Stop"
 
 #: src/ui/text.h
+msgid "Incoming call"
+msgstr "Połączenie przychodzące"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Call"
+msgstr "Połączenie"
+
+#: src/ui/text.h
+msgid "Calling · cellular"
+msgstr "Łączenie · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Ringing · cellular"
+msgstr "Dzwoni · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "In a call · cellular"
+msgstr "Rozmowa · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Private number"
+msgstr "Numer zastrzeżony"
+
+#: src/ui/text.h
+msgid "Calling…"
+msgstr "Łączenie…"
+
+#: src/ui/text.h
+msgid "Ringing…"
+msgstr "Dzwoni…"
+
+#: src/ui/text.h
+msgid "Started %s"
+msgstr "Od %s"
+
+#: src/ui/text.h
+msgid "under 1 min"
+msgstr "poniżej 1 min"
+
+#: src/ui/text.h
+msgid "%u min"
+msgstr "%u min"
+
+#: src/ui/text.h
+msgid "%u h %u min"
+msgstr "%u godz. %u min"
+
+#: src/ui/text.h
+msgid "Answer"
+msgstr "Odbierz"
+
+#: src/ui/text.h
+msgid "Decline"
+msgstr "Odrzuć"
+
+#: src/ui/text.h
+msgid "End"
+msgstr "Zakończ"
+
+#: src/ui/text.h
+msgid "Mute"
+msgstr "Wycisz"
+
+#: src/ui/text.h
+msgid "Volume"
+msgstr "Głośność"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Hold"
+msgstr "Zawieś"
+
+#: src/ui/text.h
+msgid "Not yet"
+msgstr "Jeszcze nie"
+
+#: src/ui/text.h
+msgid "%u / 5"
+msgstr "%u / 5"
+
+#: src/ui/text.h
+msgid "Hide"
+msgstr "Ukryj"
+
+#: src/ui/text.h
+msgid "in a call"
+msgstr "w trakcie rozmowy"
+
+#: src/ui/text.h
+msgid "Tones sent"
+msgstr "Wysłane tony"
+
+#: src/ui/text.h
+msgid "letter keys send digits"
+msgstr "litery wysyłają cyfry"
+
+#: src/ui/text.h
+msgid "Call ended · cellular"
+msgstr "Zakończone · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Busy · cellular"
+msgstr "Zajęte · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "No answer · cellular"
+msgstr "Nie odebrano · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "Call failed · cellular"
+msgstr "Nieudane · sieć komórkowa"
+
+#: src/ui/text.h
+msgid "%s – %s"
+msgstr "%s – %s"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "CAŁY DZIEŃ"
 

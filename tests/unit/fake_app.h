@@ -268,6 +268,12 @@ static FAR const char *g_notifications;
 
 static FAR const char *g_alarms;
 
+/* Telephony's service the UI reaches, whose call topic raises the call
+ * screen (NULL: none)
+ */
+
+static FAR const char *g_call_service;
+
 /* The font pack the UI starts in, its id written to the font's file, as
  * Settings › Font writes it (NULL: no file, Pnut Pixel)
  */
@@ -279,17 +285,29 @@ static char g_pack_file[96];
  * Inline Functions
  ****************************************************************************/
 
-/* Updates sent to the screen, and the full ones among them */
+/* Updates sent to the screen, and the full ones among them; the rows
+ * they covered since updates_mark() (g_upd_top > g_upd_bottom: none)
+ */
 
 static int g_updates;
 static int g_fulls;
+static int16_t g_upd_top = FAKE_HEIGHT;
+static int16_t g_upd_bottom = -1;
 
 static int fake_update(FAR void *arg, int16_t x, int16_t y, int16_t w,
                        int16_t h, bool full)
 {
   g_updates++;
   g_fulls += full ? 1 : 0;
+  g_upd_top    = y < g_upd_top ? y : g_upd_top;
+  g_upd_bottom = y + h - 1 > g_upd_bottom ? y + h - 1 : g_upd_bottom;
   return 0;
+}
+
+static void updates_mark(void)
+{
+  g_upd_top    = FAKE_HEIGHT;
+  g_upd_bottom = -1;
 }
 
 static const struct display_ops_s g_fake_ops =
@@ -1131,6 +1149,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.times    = g_times;
   uconfig.notifications = g_notifications;
   uconfig.alarms   = g_alarms;
+  uconfig.calls    = g_call_service;
   if (g_pack != NULL)
     {
       snprintf(g_pack_file, sizeof(g_pack_file), "%s/font", g_dir);
@@ -1189,6 +1208,7 @@ static int fake_setup(void **state)
   g_after = NULL;
   g_notifications = NULL;
   g_alarms = NULL;
+  g_call_service = NULL;
   g_pack = NULL;
   return 0;
 }

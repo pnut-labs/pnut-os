@@ -892,6 +892,124 @@ msgid "Stop"
 msgstr "Arrêter"
 
 #: src/ui/text.h
+msgid "Incoming call"
+msgstr "Appel entrant"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Call"
+msgstr "Appel"
+
+#: src/ui/text.h
+msgid "Calling · cellular"
+msgstr "Appel · réseau mobile"
+
+#: src/ui/text.h
+msgid "Ringing · cellular"
+msgstr "Ça sonne · réseau mobile"
+
+#: src/ui/text.h
+msgid "In a call · cellular"
+msgstr "En communication · réseau mobile"
+
+#: src/ui/text.h
+msgid "Private number"
+msgstr "Numéro masqué"
+
+#: src/ui/text.h
+msgid "Calling…"
+msgstr "Appel en cours…"
+
+#: src/ui/text.h
+msgid "Ringing…"
+msgstr "Ça sonne…"
+
+#: src/ui/text.h
+msgid "Started %s"
+msgstr "Début %s"
+
+#: src/ui/text.h
+msgid "under 1 min"
+msgstr "moins d’1 min"
+
+#: src/ui/text.h
+msgid "%u min"
+msgstr "%u min"
+
+#: src/ui/text.h
+msgid "%u h %u min"
+msgstr "%u h %u min"
+
+#: src/ui/text.h
+msgid "Answer"
+msgstr "Répondre"
+
+#: src/ui/text.h
+msgid "Decline"
+msgstr "Refuser"
+
+#: src/ui/text.h
+msgid "End"
+msgstr "Raccrocher"
+
+#: src/ui/text.h
+msgid "Mute"
+msgstr "Muet"
+
+#: src/ui/text.h
+msgid "Volume"
+msgstr "Volume"
+
+#: src/ui/text.h
+msgctxt "call"
+msgid "Hold"
+msgstr "Attente"
+
+#: src/ui/text.h
+msgid "Not yet"
+msgstr "Pas encore"
+
+#: src/ui/text.h
+msgid "%u / 5"
+msgstr "%u / 5"
+
+#: src/ui/text.h
+msgid "Hide"
+msgstr "Masquer"
+
+#: src/ui/text.h
+msgid "in a call"
+msgstr "en communication"
+
+#: src/ui/text.h
+msgid "Tones sent"
+msgstr "Tonalités"
+
+#: src/ui/text.h
+msgid "letter keys send digits"
+msgstr "une lettre, un chiffre"
+
+#: src/ui/text.h
+msgid "Call ended · cellular"
+msgstr "Appel terminé · réseau mobile"
+
+#: src/ui/text.h
+msgid "Busy · cellular"
+msgstr "Occupé · réseau mobile"
+
+#: src/ui/text.h
+msgid "No answer · cellular"
+msgstr "Sans réponse · réseau mobile"
+
+#: src/ui/text.h
+msgid "Call failed · cellular"
+msgstr "Échec · réseau mobile"
+
+#: src/ui/text.h
+msgid "%s – %s"
+msgstr "%s – %s"
+
+#: src/ui/text.h
 msgid "ALL DAY"
 msgstr "JOUR ENTIER"
 

@@ -193,6 +193,16 @@ void input_line(FAR struct input_s *in, bool line);
 
 void input_holding(FAR struct input_s *in, bool holding);
 
+/* The key in flight forgotten, and the touch: a full screen new again
+ * (ui_load(), ui_arm()) takes nothing pressed before it, neither the
+ * short press of a key with a hold let go after it, nor its hold, nor a
+ * repeat, nor a tap let go after it.  Without this a key pressed for the
+ * screen beneath (Enter to snooze an alarm) and let go once the new one
+ * is armed would act on it (answer a call).
+ */
+
+void input_forget(FAR struct input_s *in);
+
 /* Whether the key LVGL hands out now (LV_EVENT_KEY's) is a held key's
  * repeat rather than its press: for a screen that takes a key held as one
  * press (a Grid's move), the others repeating as ever.  Outside a key's

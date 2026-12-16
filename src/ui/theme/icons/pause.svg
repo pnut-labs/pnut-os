@@ -1,0 +1,5 @@
+<!-- The "E-ink Softkey Phone" canvas's pause (a call's Hold) icon, its
+     bars 2 px at 16 px -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M9 5v14M15 5v14"/>
+</svg>

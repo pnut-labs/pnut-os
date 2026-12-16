@@ -167,11 +167,13 @@ static void ui_pin_check(FAR struct ui_s *ui)
         }
     }
 
-  /* Beneath a full screen (an alarm ringing), shown once it goes */
+  /* Beneath the full screens (an alarm ringing, a call), shown once they
+   * go
+   */
 
   if (ui_top(ui)->cls->full)
     {
-      ui_insert(ui, ui->depth - 1, &g_scr_pin, NULL);
+      ui_insert(ui, ui_under(ui), &g_scr_pin, NULL);
       return;
     }
 
@@ -432,9 +434,11 @@ static void ui_key_handle(FAR lv_event_t *e)
       return;
     }
 
-  /* Enter is the primary action, as E, but on an app's List (app.c) */
+  /* Enter is the primary action, as E, but on an app's List (app.c) and
+   * on a full screen (a call's: E flips a tile, Enter opens the keypad)
+   */
 
-  if (action == UI_ACT_ENTER &&
+  if (action == UI_ACT_ENTER && !s->cls->full &&
       (s->cls != &g_scr_app || ui_options_open(s->ui)))
     {
       action = UI_ACT_OPEN;
@@ -607,7 +611,7 @@ static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
 
   if (s->cls->full)
     {
-      s->armed = UI_ARMED_UNDRAWN;
+      ui_arm(s);
     }
 
   ui_header_update(ui, s);
@@ -752,6 +756,11 @@ static int ui_show(FAR struct ui_s *ui,
   if (ui->ring_open)
     {
       ring_check(&ui->ring);      /* An alarm rang before the screen */
+    }
+
+  if (ui->calls_open)
+    {
+      callscr_check(&ui->calls);  /* A call came before the screen */
     }
 
   return ret;
@@ -1082,6 +1091,19 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (ui->config.calls != NULL)
+    {
+      ret = callscr_start(&ui->calls, ui, ui->config.calls);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING, "No calls: %d", ret);
+        }
+      else
+        {
+          ui->calls_open = true;
+        }
+    }
+
   pnut_module_ready(module);
   if (ui->config.board == NULL)
     {
@@ -1122,6 +1144,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
     {
       ring_stop(&ui->ring);
       ui->ring_open = false;
+    }
+
+  if (ui->calls_open)
+    {
+      callscr_stop(&ui->calls);
+      ui->calls_open = false;
     }
 
   if (ui->retry != NULL)
@@ -1344,9 +1372,26 @@ bool ui_over(FAR struct ui_s *ui)
   return s != NULL && (s->cls == &g_scr_pin || s->cls->full);
 }
 
+int ui_under(FAR struct ui_s *ui)
+{
+  int i = ui->depth;
+
+  while (i > 1 && (ui->stack[i - 1]->cls == &g_scr_pin ||
+                   ui->stack[i - 1]->cls->full))
+    {
+      i--;
+    }
+
+  return i;
+}
+
 void ui_arm(FAR struct screen_s *s)
 {
   s->armed = UI_ARMED_UNDRAWN;
+  if (s->ui->config.input != NULL)
+    {
+      input_forget(s->ui->config.input);  /* Pressed before: nothing */
+    }
 }
 
 int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,

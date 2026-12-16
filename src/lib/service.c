@@ -52,6 +52,7 @@ struct pnut_service_s
   FAR void *arg;
   FAR struct pnut_conn_s *conns;
   uint8_t nconns;
+  uint8_t percaller;              /* Connections one program holds */
   uint8_t dispatching;            /* Handlers running */
   bool closing;                   /* Closed by a handler: freed after */
   bool failing;                   /* Accepting fails; logged once */
@@ -554,14 +555,14 @@ static void service_accept(FAR struct pnut_loop_s *loop, int fd,
         }
 
       /* A program holds a few of the service's connections at most, so
-       * that it cannot take them all (RFC 0023).  A caller not known by
-       * its pid is not counted: it cannot be told from the others.  A
-       * refused client's tries grow apart, and so do these lines in the
-       * log.
+       * that it cannot take them all (RFC 0023): CONFIG_PNUT_LIB_PERCALLER,
+       * or what pnut_service_percaller() set.  A caller not known by its
+       * pid is not counted: it cannot be told from the others.  A refused
+       * client's tries grow apart, and so do these lines in the log.
        */
 
       if (cred.pid > 0 &&
-          service_held(service, cred.pid) >= CONFIG_PNUT_LIB_PERCALLER)
+          service_held(service, cred.pid) >= service->percaller)
         {
           pnut_loop_log(loop, PNUT_LOG_WARNING,
                         "%s: pid %d holds as many connections as it may",
@@ -621,12 +622,13 @@ int pnut_service_open(FAR struct pnut_loop_s *loop, FAR const char *name,
       return -ENOMEM;
     }
 
-  service->loop     = loop;
-  service->fd       = -1;
-  service->methods  = methods;
-  service->nmethods = nmethods;
-  service->arg      = arg;
-  service->nconns   = conns > 0 ? conns : CONFIG_PNUT_LIB_CONNS;
+  service->loop      = loop;
+  service->fd        = -1;
+  service->methods   = methods;
+  service->nmethods  = nmethods;
+  service->arg       = arg;
+  service->nconns    = conns > 0 ? conns : CONFIG_PNUT_LIB_CONNS;
+  service->percaller = CONFIG_PNUT_LIB_PERCALLER;
 
   service->addr.sun_family = AF_UNIX;
   ret = snprintf(service->addr.sun_path, sizeof(service->addr.sun_path),
@@ -748,6 +750,13 @@ void pnut_service_close(FAR struct pnut_service_s *service)
     }
 
   service_free(service);
+}
+
+void pnut_service_percaller(FAR struct pnut_service_s *service,
+                            uint8_t percaller)
+{
+  service->percaller = percaller > 0 ? percaller :
+                       CONFIG_PNUT_LIB_PERCALLER;
 }
 
 int pnut_reply(FAR const struct pnut_request_s *req, int status,
