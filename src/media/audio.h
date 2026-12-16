@@ -20,12 +20,14 @@
 #include <time.h>
 
 #include <pnut/module.h>
+#include <pnut/service.h>
 #include <pnut/timer.h>
 
 #include "pnut/audio.pnut.h"
 #include "pnut/audio.settings.h"
 #include "pnut/audio.topics.h"
 #include "pnut/board.pnut.h"
+#include "pnut/services.pnut.h"
 
 #include "mixer.h"
 #ifdef CONFIG_PNUT_AUDIO_STREAM
@@ -52,6 +54,15 @@
 #define AUDIO_STREAM_MS    1000
 #define AUDIO_STREAMS      3
 
+/* The call's route (Route): Telephony's program, the only one that may
+ * ask; how often its connection is looked at while it has the speaker;
+ * Route's requests waiting for Service states to say who sent them
+ */
+
+#define AUDIO_TELEPHONY    "telephony"
+#define AUDIO_ROUTE_MS     1000
+#define AUDIO_ASKS         2
+
 /* The output's clock: buffers checked as they come back, in windows of
  * so many (see audio_clock_back())
  */
@@ -67,7 +78,10 @@ struct audio_s;
 /* The speaker's output: its driver on the device, a fake in the tests.
  * Once open, its thread asks audio_fill() for sound while it plays; wake
  * says a sound was added, so it plays if it was idle.  open and close are
- * called on the loop, wake on the loop too.
+ * called on the loop, wake on the loop too.  line writes one of the
+ * board's switches in front of the speaker, a GPIO device (the call's
+ * route): zero, or a negated errno value; called on the loop, under the
+ * lock (audio_reserved()).
  */
 
 struct audio_output_ops_s
@@ -76,6 +90,7 @@ struct audio_output_ops_s
                    FAR struct audio_s *audio);
   CODE void (*close)(FAR void *arg);
   CODE void (*wake)(FAR void *arg);
+  CODE int (*line)(FAR void *arg, FAR const char *path, bool high);
 };
 
 struct audio_config_s
@@ -94,6 +109,31 @@ struct audio_config_s
   uint32_t highpass;              /* The speaker's high-pass, Hz; 0: none */
   int stream_timeout_ms;          /* A stream's, to connect and for each
                                    * byte; 0: STREAM_TIMEOUT_MS */
+
+  /* Service states': who sends Route, which Telephony alone may; NULL:
+   * not asked, anyone may (the tests that do not route)
+   */
+
+  FAR const char *services;
+
+  /* The call's route: the switch in front of the amplifier (1: the
+   * modem's audio, 0: the codec's) and the amplifier's own, GPIO devices
+   * written with line; NULL, either: the device has none, and Route only
+   * says routed and mutes what plays
+   */
+
+  FAR const char *sel;
+  FAR const char *amp;
+};
+
+/* Route asked, kept while Service states says who sent it */
+
+struct audio_ask_s
+{
+  FAR struct audio_s *audio;
+  struct pnut_request_s req;
+  bool modem;
+  bool used;
 };
 
 /* The output's clock: the window's start, and the buffers back since */
@@ -160,6 +200,23 @@ struct audio_s
   bool writing;
   uint8_t written;                /* The value under way */
 
+  /* The call's route (Route): Telephony's while the connection it asked
+   * on lasts, looked at on a timer; Service states says who asks.  The
+   * board's driver switches the amplifier off whenever the codec's output
+   * is released, so while routed Audio switches it on again at each
+   * release, from the output's thread (audio_reserved()).  routed is
+   * written under the lock, for that thread to read; at start the switch
+   * goes to the codec, wherever a media program that stopped left it.
+   */
+
+  struct pnut_services_client_s services;
+  bool services_open;
+  struct audio_ask_s asks[AUDIO_ASKS];
+  bool routed;
+  struct pnut_endpoint_s route_from;
+  FAR struct pnut_timer_s *route_timer;
+  bool no_switches;               /* Said once: the device has none */
+
   /* The output's thread tells the loop that sounds ended, or that the
    * output failed
    */
@@ -174,6 +231,9 @@ struct audio_s
                                    * logged; 0 none */
   uint32_t played;                /* The output's last time playing: its */
   uint32_t played_ms;             /* buffers, the first to the last */
+  bool reserved;                  /* The output holds the codec's */
+  int amp_failed;                 /* The amplifier not switched on again
+                                   * at a release: not yet logged */
 };
 
 /****************************************************************************
@@ -236,6 +296,22 @@ void audio_failed(FAR struct audio_s *audio, int error);
 
 void audio_played(FAR struct audio_s *audio, uint32_t buffers,
                   uint32_t ms);
+
+/****************************************************************************
+ * Name: audio_reserved
+ *
+ * Description:
+ *   The output's thread: it reserved the codec's output (true), or
+ *   released it (false), which the board's driver switches the amplifier
+ *   with.  Called with the lock held across the driver's call and this
+ *   one, so that a route given back reads the output's state as it is,
+ *   and Route's switches are never written between the two.  At a
+ *   release while routed, the amplifier the driver just switched off is
+ *   switched on again at once, here.
+ *
+ ****************************************************************************/
+
+void audio_reserved(FAR struct audio_s *audio, bool reserved);
 
 /****************************************************************************
  * Name: audio_clock_start

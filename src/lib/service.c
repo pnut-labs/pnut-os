@@ -843,6 +843,11 @@ int pnut_event(FAR const struct pnut_endpoint_s *to, uint16_t iface,
   return ret;
 }
 
+bool pnut_endpoint_open(FAR const struct pnut_endpoint_s *ep)
+{
+  return ep->conn != NULL && ep->conn->fd >= 0 && ep->conn->gen == ep->gen;
+}
+
 int pnut_stream_accept(FAR struct pnut_service_s *service,
                        FAR const struct pnut_request_s *req,
                        FAR struct pnut_stream_s *stream,

@@ -13,6 +13,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -225,6 +226,20 @@ int pnut_reply(FAR const struct pnut_request_s *req, int status,
 
 int pnut_event(FAR const struct pnut_endpoint_s *to, uint16_t iface,
                uint16_t method, FAR const void *payload, uint16_t len);
+
+/****************************************************************************
+ * Name: pnut_endpoint_open
+ *
+ * Description:
+ *   Whether the connection a kept endpoint names (a request's from) is
+ *   still open.  Only a stream is told when its connection goes: a module
+ *   that gives a caller something for as long as its connection lasts,
+ *   without a stream, asks this from time to time.  Valid while the
+ *   service is open, as the endpoint is.
+ *
+ ****************************************************************************/
+
+bool pnut_endpoint_open(FAR const struct pnut_endpoint_s *ep);
 
 /****************************************************************************
  * Name: pnut_stream_accept

@@ -83,6 +83,15 @@ service Telephony {
   rpc CallInfo (TelephonyCallInfoRequest) returns (TelephonyCallInfo) {
     option (pnut.method) = 10;
   }
+
+  // Put the call under way on hold here, or take it off (AT+CHLD=2): only
+  // once answered (ACTIVE), and not while a second call waits, since the
+  // command would answer that one (WAITING).  Done once the modem has the
+  // command; the call topic's held follows the modem.  Only the system UI
+  // may.
+  rpc Hold (TelephonyHoldRequest) returns (TelephonyReply) {
+    option (pnut.method) = 11;
+  }
 }
 
 // The detail of an error answer (pnut.Error's code)
@@ -96,6 +105,7 @@ message TelephonyError {
     DENIED = 5;                   // Not for this caller
     NO_CALL = 6;                  // No such call, or not in that state
     IN_CALL = 7;                  // A call is under way: one at a time
+    WAITING = 8;                  // Hold: a second call waits
   }
 }
 
@@ -253,6 +263,11 @@ message TelephonyCall {
   uint64 ended = 7;               // When it ended, the same clock; 0
                                   // while under way
   Reason reason = 8;              // NOT_ENDED until ENDED
+  bool held = 9;                  // ACTIVE and on hold here (Hold), as
+                                  // the modem says
+  bool number_known = 10;         // CallInfo has the other end's number.
+                                  // It can come after INCOMING: the call
+                                  // is announced again when it does
 }
 
 // The number to call: 1 to 32 of digits, '*' and '#', a '+' first
@@ -280,6 +295,11 @@ message TelephonyTonesRequest {
   uint32 id = 1;                  // As TelephonyCallRequest's
   string tones = 2 [(nanopb).max_size = 33,   // 0-9, '*', '#', A-D; up
                     (pnut.sensitive) = true];  // to 32.  May be a PIN
+}
+
+message TelephonyHoldRequest {
+  uint32 id = 1;                  // As TelephonyCallRequest's
+  bool held = 2;                  // On hold, or off it
 }
 
 message TelephonyCallInfoRequest {
@@ -320,4 +340,12 @@ message TelephonySettings {
   string apn = 4 [(pnut.setting) = { default: "",
                                      label: "telephony.apn" },
                   (nanopb).max_size = 64];
+
+  // The modem's voice device for calls (AT+CSDVC), given once the modem
+  // is set up and whenever it changes: 1 the handset's tuning, the
+  // modem's own default; 3 the speaker phone's, should the other end hear
+  // itself back.  Any other value is taken as 1.
+  uint32 call_device = 5 [(pnut.setting) = { default: "1",
+                                             label: "telephony.call_device",
+                                             min: 1, max: 3 }];
 }

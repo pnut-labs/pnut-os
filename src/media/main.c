@@ -32,9 +32,12 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* Board's service, in the system program: the motor, the speaker */
+/* Board's service, in the system program: the motor, the speaker; and
+ * Service states', who sends Audio's Route
+ */
 
-#define MEDIA_BOARD  "board"
+#define MEDIA_BOARD     "board"
+#define MEDIA_SERVICES  "services"
 
 /****************************************************************************
  * Private Types
@@ -65,7 +68,7 @@ int main(int argc, FAR char *argv[])
 #endif
   int ret;
 
-  /* The modules' state (Haptics' 5.2 KB, Audio's 5.5 KB) from the heap, in
+  /* The modules' state (Haptics' 5.2 KB, Audio's 6.6 KB) from the heap, in
    * external memory: statics would keep it in the internal memory, the
    * kernel's (#180)
    */
@@ -82,6 +85,13 @@ int main(int argc, FAR char *argv[])
   config.levels  = true;
   config.workers = 0;
   config.jobs    = 0;
+
+  /* Audio's route: a client of Service states, and a timer while a call
+   * has the speaker
+   */
+
+  config.fds     = CONFIG_PNUT_LIB_FDS + 1;
+  config.timers  = CONFIG_PNUT_LIB_TIMERS + 2;
 
   ret = pnut_loop_create(&config, &loop);
   if (ret < 0)
@@ -111,9 +121,17 @@ int main(int argc, FAR char *argv[])
       aconfig.board    = MEDIA_BOARD;
       aconfig.sounds   = CONFIG_PNUT_AUDIO_SOUNDS;
       aconfig.highpass = CONFIG_PNUT_AUDIO_HIGHPASS;
+      aconfig.services = MEDIA_SERVICES;
       if (CONFIG_PNUT_AUDIO_DEVICE[0] != '\0')
         {
           aconfig.device = CONFIG_PNUT_AUDIO_DEVICE;
+        }
+
+      if (CONFIG_PNUT_AUDIO_SEL[0] != '\0' &&
+          CONFIG_PNUT_AUDIO_AMP[0] != '\0')
+        {
+          aconfig.sel = CONFIG_PNUT_AUDIO_SEL;
+          aconfig.amp = CONFIG_PNUT_AUDIO_AMP;
         }
 
       audio_init(&m->audio, &aconfig);

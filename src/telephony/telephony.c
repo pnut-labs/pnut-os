@@ -12,6 +12,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,31 @@
 #define TEL_PHONE         "org.pnut.phone"
 #define TEL_DATA          "data"
 
+/* The call volume: Audio's setting (RFC 0032), 0 to 10, 6 by default,
+ * read through Settings' service; the modem's speaker gain, AT+COUTGAIN,
+ * 0 to 7 on the A7682E (it has no AT+CLVL), 4 its own, which 6 gives
+ */
+
+#define TEL_SETTINGS      "settings"
+#define TEL_VOLUME_OWNER  "audio"
+#define TEL_VOLUME_KEY    "volume.call"
+#define TEL_VOLUME        6
+#define TEL_GAIN(v)       (((v) * 7 + 5) / 10)
+
+/* Audio's Route asked again after a failed answer: first this long, each
+ * time twice as long, up to the most (tel_route_later())
+ */
+
+#define TEL_ROUTE_MS      1000
+#define TEL_ROUTE_MAX_MS  30000
+
+/* The modem's voice devices (AT+CSDVC): the handset's tuning, its own
+ * default; the speaker phone's
+ */
+
+#define TEL_DEVICE        1
+#define TEL_DEVICE_SPEAKER 3
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -116,12 +142,13 @@ enum telephony_after_e
 };
 
 /* The settings set again at each start (RFC 0030), in order; then the
- * bands and the mode, airplane mode, and the SIM
+ * calls' voice device, the bands and the mode, airplane mode, and the SIM
  */
 
 enum telephony_setup_e
 {
-  SETUP_BANDS = 0,
+  SETUP_DEVICE = 0,
+  SETUP_BANDS,
   SETUP_MODE,
   SETUP_AIRPLANE,
   SETUP_SIM,
@@ -138,6 +165,7 @@ static size_t tel_verb(FAR const char *cmd);
 static void tel_setup_next(FAR struct telephony_s *tel);
 static void tel_refresh(FAR struct telephony_s *tel);
 static void tel_hourly(FAR struct telephony_s *tel);
+static void tel_device_follow(FAR struct telephony_s *tel);
 static void tel_publish(FAR struct telephony_s *tel);
 static void tel_flush(FAR struct telephony_s *tel);
 static void tel_status(FAR struct pnut_telephony_server_s *server,
@@ -180,6 +208,10 @@ static void tel_call_info(FAR struct pnut_telephony_server_s *server,
                           FAR const struct pnut_request_s *req,
                           FAR const pnut_telephony_call_info_request_t *in,
                           FAR void *arg);
+static void tel_hold(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_hold_request_t *in,
+                     FAR void *arg);
 
 /****************************************************************************
  * Private Data
@@ -216,6 +248,7 @@ static const struct pnut_telephony_handlers_s g_tel_handlers =
   .mute       = tel_mute,
   .send_tones = tel_send_tones,
   .call_info  = tel_call_info,
+  .hold       = tel_hold,
 };
 
 /****************************************************************************
@@ -358,11 +391,14 @@ static void tel_step(FAR struct telephony_s *tel, uint8_t step)
   tel->step  = step;
   tel->since = tel_now();
 
-  /* On: a call already there is read */
+  /* On: a call already there is read; the calls' voice device given
+   * again if its setting changed since the settings were given
+   */
 
   if (came)
     {
       call_ready(&tel->call);
+      tel_device_follow(tel);
     }
 
   /* After the step changed: data's reset publishes, and the state it
@@ -1755,7 +1791,9 @@ static void tel_setup_done(FAR void *arg, int result, FAR const char *reply)
     {
       pnut_log(&tel->module, PNUT_LOG_WARNING, "%s failed: %s",
                tel->setup > 0 && tel->setup <= TEL_SETUP_BASIC ?
-               g_tel_setup[tel->setup - 1] : "A setting",
+               g_tel_setup[tel->setup - 1] :
+               tel->setup == TEL_SETUP_BASIC + SETUP_DEVICE + 1 ?
+               "AT+CSDVC, the calls' voice device," : "A setting",
                tel_why(result, reply, last, sizeof(last)));
     }
 
@@ -2231,6 +2269,54 @@ static void tel_trial(FAR struct telephony_s *tel)
 }
 
 /****************************************************************************
+ * Name: tel_device
+ *
+ * Description:
+ *   The calls' voice device the setting telephony.call_device asks: 3 the
+ *   speaker phone's, anything else the handset's, the modem's own.
+ *
+ ****************************************************************************/
+
+static uint8_t tel_device(FAR struct telephony_s *tel)
+{
+  return tel->settings.values.call_device == TEL_DEVICE_SPEAKER ?
+         TEL_DEVICE_SPEAKER : TEL_DEVICE;
+}
+
+static void tel_device_set(FAR void *arg, int result, FAR const char *reply)
+{
+  FAR struct telephony_s *tel = arg;
+  char last[96];
+
+  if (result != -ECANCELED && tel_answered(tel, result) && result < 0)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "The calls' voice device not set: %s",
+               tel_why(result, reply, last, sizeof(last)));
+    }
+}
+
+/* The calls' voice device given again once on, if its setting is not
+ * what was last given
+ */
+
+static void tel_device_follow(FAR struct telephony_s *tel)
+{
+  char cmd[16];
+
+  if (tel->step != STEP_ON || tel_device(tel) == tel->device)
+    {
+      return;
+    }
+
+  tel->device = tel_device(tel);
+  pnut_log(&tel->module, PNUT_LOG_INFO, "Calls' voice device %u",
+           tel->device);
+  snprintf(cmd, sizeof(cmd), "AT+CSDVC=%u", tel->device);
+  tel_send(tel, cmd, NULL, 0, tel_device_set);
+}
+
+/****************************************************************************
  * Name: tel_setup_next
  *
  * Description:
@@ -2241,6 +2327,7 @@ static void tel_trial(FAR struct telephony_s *tel)
 static void tel_setup_next(FAR struct telephony_s *tel)
 {
   uint8_t i = tel->setup++;
+  char cmd[16];
 
   if (i < TEL_SETUP_BASIC)
     {
@@ -2250,6 +2337,12 @@ static void tel_setup_next(FAR struct telephony_s *tel)
 
   switch (i - TEL_SETUP_BASIC)
     {
+      case SETUP_DEVICE:
+        tel->device = tel_device(tel);
+        snprintf(cmd, sizeof(cmd), "AT+CSDVC=%u", tel->device);
+        tel_send(tel, cmd, NULL, 0, tel_setup_done);
+        return;
+
       case SETUP_BANDS:
         if (tel->lte_bands != 0)
           {
@@ -2854,6 +2947,8 @@ static void tel_settings(FAR struct pnut_settings_cache_s *cache, int index,
           tel->after = AFTER_RESTART;     /* Up again once it is down */
         }
     }
+
+  tel_device_follow(tel);
 
   if (gsm != tel->gsm)
     {
@@ -3514,6 +3609,12 @@ static void tel_call_fail(FAR struct telephony_s *tel,
                  "too many commands wait");
         break;
 
+      case -EALREADY:
+        tel_fail(tel, req, PNUT_STATUS_BUSY,
+                 PNUT_TELEPHONY_ERROR_CODE_WAITING,
+                 "a second call waits: holding would answer it");
+        break;
+
       default:
         tel_fail(tel, req, PNUT_STATUS_INTERNAL,
                  PNUT_TELEPHONY_ERROR_CODE_NONE, "failed");
@@ -3601,6 +3702,25 @@ static void tel_do_call(FAR struct telephony_s *tel,
                                        PNUT_STATUS_OK, &info);
         return;
 
+      case PNUT_TELEPHONY_HOLD:
+        ret = call_hold(&tel->call, ask->in.hold.id, ask->in.hold.held);
+        if (ret == OK)
+          {
+            pnut_telephony_hold_reply(&tel->server, &ask->req,
+                                      PNUT_STATUS_OK, &out);
+            return;
+          }
+
+        /* Answered once the modem's list is read (tel_call_held()) */
+
+        if (ret == -EINPROGRESS)
+          {
+            tel->hold_req     = ask->req;
+            tel->hold_pending = true;
+            return;
+          }
+        break;
+
       default:
         ret = -ENOSYS;
         break;
@@ -3614,14 +3734,20 @@ static void tel_do_call(FAR struct telephony_s *tel,
  *
  * Description:
  *   Who may send a request: the system UI and the developer's shell
- *   anything (RFC 0030); the Phone app the calls' (RFC 0037); the data
- *   program, where Contacts keeps the call history, CallInfo (RFC 0038).
+ *   anything (RFC 0030) but Hold, the system UI's alone; the Phone app
+ *   the calls' (RFC 0037); the data program, where Contacts keeps the
+ *   call history, CallInfo (RFC 0038).
  *
  ****************************************************************************/
 
 static bool tel_may(uint16_t method,
                     FAR const pnut_services_who_reply_t *who)
 {
+  if (method == PNUT_TELEPHONY_HOLD)
+    {
+      return !who->shell && strcmp(who->name, TEL_UI) == 0;
+    }
+
   if (who->shell || strcmp(who->name, TEL_UI) == 0)
     {
       return true;
@@ -3803,7 +3929,7 @@ static void tel_command(FAR struct pnut_telephony_server_s *server,
 
 /****************************************************************************
  * Name: tel_dial, tel_answer, tel_hang_up, tel_mute, tel_send_tones,
- *       tel_call_info
+ *       tel_call_info, tel_hold
  *
  * Description:
  *   Calls' requests: who sent each is asked first (tel_may()).
@@ -3856,6 +3982,14 @@ static void tel_call_info(FAR struct pnut_telephony_server_s *server,
                           FAR void *arg)
 {
   tel_ask(arg, req, PNUT_TELEPHONY_CALL_INFO, in, sizeof(*in));
+}
+
+static void tel_hold(FAR struct pnut_telephony_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_telephony_hold_request_t *in,
+                     FAR void *arg)
+{
+  tel_ask(arg, req, PNUT_TELEPHONY_HOLD, in, sizeof(*in));
 }
 
 /****************************************************************************
@@ -3912,12 +4046,43 @@ static int tel_call_command(FAR void *arg, FAR const char *command,
   return ret;
 }
 
+/* The chip held out of light sleep while a call is under way: the
+ * modem's UART stops in light sleep, and a call's audio reserves no codec
+ * (whose reservation keeps the chip awake for a sound)
+ */
+
+static void tel_awake(FAR struct telephony_s *tel, bool on)
+{
+  if (on && tel->awake < 0 && tel->config.awake != NULL)
+    {
+      tel->awake = open(tel->config.awake, O_RDONLY | O_CLOEXEC);
+      if (tel->awake < 0)
+        {
+          pnut_log(&tel->module, PNUT_LOG_WARNING,
+                   "%s does not open: %d; the chip may sleep in the call",
+                   tel->config.awake, -errno);
+        }
+      else
+        {
+          pnut_log(&tel->module, PNUT_LOG_INFO, "Awake for the call");
+        }
+    }
+  else if (!on && tel->awake >= 0)
+    {
+      close(tel->awake);
+      tel->awake = -1;
+      pnut_log(&tel->module, PNUT_LOG_INFO, "Awake no longer: the call "
+               "ended");
+    }
+}
+
 static void tel_call_changed(FAR void *arg,
                              FAR const pnut_telephony_call_t *msg)
 {
   FAR struct telephony_s *tel = arg;
   int ret;
 
+  tel_awake(tel, call_busy(&tel->call));
   if (tel->calls == NULL)
     {
       return;
@@ -3931,16 +4096,296 @@ static void tel_call_changed(FAR void *arg,
     }
 }
 
-/* Audio's Route (RFC 0032) is not built yet: the speaker stays the
- * codec's, and a call is silent on this side until it is
+/* The modem's speaker gain from the call volume: given as the route is
+ * taken, and as the volume changes while a call has it
  */
+
+static void tel_gain_set(FAR void *arg, int result, FAR const char *reply)
+{
+  FAR struct telephony_s *tel = arg;
+  char last[96];
+
+  if (result != -ECANCELED && tel_answered(tel, result) && result < 0)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "The call volume not set: %s",
+               tel_why(result, reply, last, sizeof(last)));
+    }
+}
+
+static void tel_gain(FAR struct telephony_s *tel)
+{
+  char cmd[24];
+
+  snprintf(cmd, sizeof(cmd), "AT+COUTGAIN=%u",
+           (unsigned int)TEL_GAIN(tel->volume));
+  tel_send(tel, cmd, NULL, 0, tel_gain_set);
+}
+
+/* Audio's Route (RFC 0032): asked as the call wants the speaker, one
+ * request at a time, the latest want sent once it is answered.  What
+ * Audio has is known only from an OK answer: after a failed one (refused,
+ * unanswered, the connection lost) it is not known, Audio may have
+ * applied it or not, and the want is sent again whatever it is, after a
+ * while that grows from TEL_ROUTE_MS to TEL_ROUTE_MAX_MS, until Audio
+ * takes it.  Each connection to Audio, the first and any after, starts
+ * not known: the want is sent at once (Audio gives back the route of a
+ * connection that went, and a new Audio starts without).
+ */
+
+static void tel_route_send(FAR struct telephony_s *tel);
+
+static void tel_route_retry(FAR struct pnut_loop_s *loop,
+                            FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  tel->route_timer = NULL;
+  tel_route_send(tel);
+}
+
+static void tel_route_later(FAR struct telephony_s *tel)
+{
+  int ret;
+
+  tel->route_known  = false;
+  tel->route_failed = true;
+  if (tel->route_timer != NULL)
+    {
+      return;
+    }
+
+  ret = pnut_timer_start(tel->module.loop, tel->route_backoff, 0,
+                         tel_route_retry, tel, &tel->route_timer);
+  if (ret < 0)
+    {
+      tel->route_timer = NULL;
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "No timer: the speaker asked again only as the call "
+               "changes: %d", ret);
+      return;
+    }
+
+  tel->route_backoff = tel->route_backoff * 2 > TEL_ROUTE_MAX_MS ?
+                       TEL_ROUTE_MAX_MS : tel->route_backoff * 2;
+}
+
+static void tel_routed(FAR struct pnut_audio_client_s *client, int status,
+                       FAR const pnut_audio_reply_t *out,
+                       FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+  bool was = tel->route_told;
+
+  tel->routing = false;
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "Audio did not %s the speaker: status %d%s%s; asked again",
+               tel->route_asked ? "give the call" : "take back", status,
+               err != NULL && err->text[0] != '\0' ? ", " : "",
+               err != NULL ? err->text : "");
+      tel_route_later(tel);
+      return;
+    }
+
+  tel->route_told    = tel->route_asked;
+  tel->route_known   = true;
+  tel->route_backoff = TEL_ROUTE_MS;
+  if (tel->route_timer != NULL)
+    {
+      pnut_timer_cancel(tel->module.loop, tel->route_timer);
+      tel->route_timer = NULL;
+    }
+
+  if (tel->route_told != was || tel->route_failed)
+    {
+      pnut_log(&tel->module, PNUT_LOG_INFO, "Audio %s",
+               tel->route_told ? "gave the call the speaker" :
+               "took the speaker back");
+    }
+
+  tel->route_failed = false;
+  tel_route_send(tel);
+}
+
+static void tel_route_send(FAR struct telephony_s *tel)
+{
+  pnut_audio_route_request_t req;
+  int ret;
+
+  if (!tel->audio_up || tel->routing ||
+      (tel->route_known && tel->route == tel->route_told))
+    {
+      return;
+    }
+
+  memset(&req, 0, sizeof(req));
+  req.modem = tel->route;
+  ret = pnut_audio_route(&tel->audio, &req, 0, tel_routed, tel);
+  if (ret < 0)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING,
+               "Cannot ask Audio for the speaker: %d; asked again", ret);
+      tel_route_later(tel);
+      return;
+    }
+
+  tel->routing     = true;
+  tel->route_asked = req.modem;
+}
+
+static void tel_audio_state(FAR struct pnut_audio_client_s *client,
+                            bool connected, FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  tel->audio_up    = connected;
+  tel->route_known = false;
+  tel_route_send(tel);
+}
 
 static void tel_call_route(FAR void *arg, bool modem)
 {
   FAR struct telephony_s *tel = arg;
 
-  pnut_log(&tel->module, PNUT_LOG_INFO, "The speaker %s: no Audio yet",
-           modem ? "wanted for a call" : "given back");
+  tel->route = modem;
+  if (modem)
+    {
+      tel_gain(tel);
+    }
+
+  if (!tel->audio_open)
+    {
+      pnut_log(&tel->module, PNUT_LOG_INFO, "The speaker %s: no Audio",
+               modem ? "wanted for a call" : "given back");
+      return;
+    }
+
+  if (!tel->audio_up)
+    {
+      pnut_log(&tel->module, PNUT_LOG_WARNING, "The speaker %s: Audio is "
+               "not up, asked once it is", modem ? "wanted for a call" :
+               "given back");
+    }
+
+  tel_route_send(tel);
+}
+
+/* The call volume, Audio's setting: read as Settings is reached, and
+ * again when its topic tells of a change to Audio's settings.  Until it
+ * is read, or should Settings not have it yet, the default.
+ */
+
+static void tel_volume_read(FAR struct telephony_s *tel);
+
+static void tel_volume_got(FAR struct pnut_settings_client_s *client,
+                           int status, FAR const pnut_setting_value_t *out,
+                           FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+  int64_t v;
+
+  tel->volume_reading = false;
+  if (status == PNUT_STATUS_OK && out != NULL &&
+      out->which_value == PNUT_SETTING_VALUE_INTEGER_TAG)
+    {
+      v = out->value.integer;
+      v = v < 0 ? 0 : v > 10 ? 10 : v;
+      if ((uint8_t)v != tel->volume)
+        {
+          tel->volume = (uint8_t)v;
+          pnut_log(&tel->module, PNUT_LOG_DEBUG, "Call volume %u",
+                   tel->volume);
+          if (tel->call.routed && call_busy(&tel->call))
+            {
+              tel_gain(tel);
+            }
+        }
+    }
+
+  if (tel->volume_again)
+    {
+      tel->volume_again = false;
+      tel_volume_read(tel);
+    }
+}
+
+static void tel_volume_read(FAR struct telephony_s *tel)
+{
+  pnut_settings_get_request_t req;
+
+  if (!tel->volumes_open)
+    {
+      return;
+    }
+
+  if (tel->volume_reading)
+    {
+      tel->volume_again = true;
+      return;
+    }
+
+  memset(&req, 0, sizeof(req));
+  strlcpy(req.owner, TEL_VOLUME_OWNER, sizeof(req.owner));
+  strlcpy(req.key, TEL_VOLUME_KEY, sizeof(req.key));
+  if (pnut_settings_get(&tel->volumes, &req, 0, tel_volume_got, tel) == 0)
+    {
+      tel->volume_reading = true;
+    }
+}
+
+static void tel_volumes_state(FAR struct pnut_settings_client_s *client,
+                              bool connected, FAR void *arg)
+{
+  if (connected)
+    {
+      tel_volume_read(arg);
+    }
+}
+
+static void tel_volume_change(FAR struct pnut_settings_change_reader_s *r,
+                              FAR const pnut_settings_change_t *msg,
+                              FAR void *arg)
+{
+  if (strcmp(msg->owner, TEL_VOLUME_OWNER) == 0 &&
+      (msg->key[0] == '\0' || strcmp(msg->key, TEL_VOLUME_KEY) == 0))
+    {
+      tel_volume_read(arg);
+    }
+}
+
+/* Hold's answer, once the modem's list was read afresh (call.h) */
+
+static void tel_call_held(FAR void *arg, int result)
+{
+  FAR struct telephony_s *tel = arg;
+  pnut_telephony_reply_t out;
+
+  if (!tel->hold_pending)
+    {
+      return;
+    }
+
+  tel->hold_pending = false;
+  if (result == OK)
+    {
+      memset(&out, 0, sizeof(out));
+      pnut_telephony_hold_reply(&tel->server, &tel->hold_req,
+                                PNUT_STATUS_OK, &out);
+      return;
+    }
+
+  tel_call_fail(tel, &tel->hold_req, result);
+}
+
+/* Whether the AT channel has no other command waiting (call.h) */
+
+static bool tel_call_idle(FAR void *arg)
+{
+  FAR struct telephony_s *tel = arg;
+
+  return at_idle(&tel->at);
 }
 
 static const struct call_ops_s g_tel_call_ops =
@@ -3948,6 +4393,8 @@ static const struct call_ops_s g_tel_call_ops =
   .command = tel_call_command,
   .changed = tel_call_changed,
   .route   = tel_call_route,
+  .held    = tel_call_held,
+  .idle    = tel_call_idle,
 };
 
 /****************************************************************************
@@ -4137,6 +4584,41 @@ static int tel_start(FAR struct pnut_module_s *module,
         }
     }
 
+  if (tel->config.audio != NULL)
+    {
+      ret = pnut_audio_connect(loop, tel->config.audio, tel_audio_state, tel,
+                               &tel->audio);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "No Audio: %d; calls silent here", ret);
+        }
+      else
+        {
+          tel->audio_open = true;
+        }
+
+      ret = pnut_settings_change_subscribe(loop, tel_volume_change, tel,
+                                           &tel->volume_changes);
+      if (ret >= 0)
+        {
+          tel->volume_changes_open = true;
+          ret = pnut_settings_connect(loop, TEL_SETTINGS, tel_volumes_state,
+                                      tel, &tel->volumes);
+        }
+
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "The call volume not read: %d; %d meanwhile", ret,
+                   TEL_VOLUME);
+        }
+      else
+        {
+          tel->volumes_open = true;
+        }
+    }
+
   ret = pnut_airplane_mode_subscribe(loop, tel_airplane, tel,
                                      &tel->airplanes);
   if (ret < 0)
@@ -4243,6 +4725,7 @@ static void tel_stop(FAR struct pnut_module_s *module,
   transport_stop(&tel->transport);
   call_stop(&tel->call);
   data_stop(&tel->data);
+  tel_awake(tel, false);
   tel_untime(tel);
   at_cancel(&tel->at, -ECANCELED);
 
@@ -4292,6 +4775,31 @@ static void tel_stop(FAR struct pnut_module_s *module,
       tel->airplanes_open = false;
     }
 
+  if (tel->route_timer != NULL)
+    {
+      pnut_timer_cancel(loop, tel->route_timer);
+      tel->route_timer = NULL;
+    }
+
+  if (tel->audio_open)
+    {
+      pnut_audio_disconnect(&tel->audio);
+      tel->audio_open = false;
+      tel->audio_up   = false;
+    }
+
+  if (tel->volumes_open)
+    {
+      pnut_settings_disconnect(&tel->volumes);
+      tel->volumes_open = false;
+    }
+
+  if (tel->volume_changes_open)
+    {
+      pnut_settings_change_unsubscribe(&tel->volume_changes);
+      tel->volume_changes_open = false;
+    }
+
   if (tel->network_open)
     {
       pnut_network_info_unsubscribe(&tel->network);
@@ -4334,6 +4842,10 @@ void telephony_init(FAR struct telephony_s *tel,
   tel->module.stop   = tel_stop;
   tel->module.finish = tel_finish;
   tel->uart          = -1;
+  tel->awake         = -1;
+  tel->route_backoff = TEL_ROUTE_MS;
+  tel->volume        = TEL_VOLUME;
+  tel->device        = TEL_DEVICE;
   for (i = 0; i < TELEPHONY_LINES; i++)
     {
       tel->line[i] = -1;

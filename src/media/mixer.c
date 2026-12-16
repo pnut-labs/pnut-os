@@ -9,7 +9,8 @@
 /* Audio's mixer (RFC 0032): every sound playing, resampled to the
  * output's rate by linear interpolation (a stereo one averaged to the mono
  * output), scaled by its use's volume, ducked or muted under a higher use,
- * summed, high-passed for the speaker, and clipped.  Pure computation: the
+ * or all muted while a call has the speaker, summed, high-passed for the
+ * speaker, and clipped.  Pure computation: the
  * output's thread calls it with a buffer.  A stream's sound comes resampled
  * already, into a ring its decoding thread fills (mixer_resample()) and
  * the mixer reads, neither waiting on the other.
@@ -140,7 +141,8 @@ static int16_t mixer_clip(float x)
 }
 
 /* A use's gain, Q15, with the highest use playing (top; -1 none): its
- * volume's, muted under alarm and ring, ducked under a notification
+ * volume's, muted under alarm and ring, ducked under a notification; none
+ * while the mixer is muted, whatever the use: the speaker is a call's
  */
 
 static int32_t mixer_gain(FAR const struct mixer_s *m, uint8_t use, int top)
@@ -148,6 +150,11 @@ static int32_t mixer_gain(FAR const struct mixer_s *m, uint8_t use, int top)
   uint8_t level = m->volume[use] < MIXER_LEVELS ? m->volume[use] :
                   MIXER_LEVELS - 1;
   int32_t gain;
+
+  if (m->muted)
+    {
+      return 0;
+    }
 
   if (use == USE_ALARM && level == 0)
     {
