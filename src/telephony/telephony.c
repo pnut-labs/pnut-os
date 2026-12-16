@@ -64,6 +64,8 @@
 #define TEL_PIN_MS        15000     /* For the SIM to take a PIN */
 #define TEL_COMMAND_MS    10000     /* A command passed through */
 #define TEL_COMMAND_MAX   180000    /* and the longest it may take */
+#define TEL_READ_NAME     16        /* A command's name passed through,
+                                     * at most (tel_command_reads()) */
 
 #define TEL_SILENT_MAX    2         /* Unanswered in a row: it stopped */
 #define TEL_OPEN_TRIES    3
@@ -213,9 +215,59 @@ static void tel_hold(FAR struct pnut_telephony_server_s *server,
                      FAR const pnut_telephony_hold_request_t *in,
                      FAR void *arg);
 
+/* How a name passes through the Command request, when not as the rest:
+ * AT+<name>? and AT+<name>=? alone (tel_command_reads())
+ */
+
+enum tel_pass_e
+{
+  TEL_PASS_EXEC = 0,              /* With no suffix too: it only reads */
+  TEL_PASS_NO_TEST,               /* Not its test form */
+  TEL_PASS_NEVER                  /* In no form */
+};
+
+struct tel_pass_s
+{
+  FAR const char *name;
+  uint8_t how;
+};
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
+
+/* The names the Command request takes otherwise than the rest (RFC 0030),
+ * all of them here
+ */
+
+static const struct tel_pass_s g_tel_passes[] =
+{
+  { "CSQ",    TEL_PASS_EXEC },        /* They read with no suffix: the */
+  { "CLCC",   TEL_PASS_EXEC },        /* signal, the calls, the PIN's */
+  { "SPIC",   TEL_PASS_EXEC },        /* tries, the last call's end, */
+  { "CEER",   TEL_PASS_EXEC },        /* the modem's firmware, maker */
+  { "CGMR",   TEL_PASS_EXEC },        /* and model */
+  { "CGMI",   TEL_PASS_EXEC },
+  { "CGMM",   TEL_PASS_EXEC },
+  { "COPS",   TEL_PASS_NO_TEST },     /* The scan of the networks in
+                                       * reach: it can hold the modem's
+                                       * one queue of commands for
+                                       * minutes, ahead of an emergency
+                                       * call */
+  { "SIMEI",  TEL_PASS_NEVER },       /* The phone's and the SIM's */
+  { "CGSN",   TEL_PASS_NEVER },       /* identities, which no diagnosis */
+  { "CIMI",   TEL_PASS_NEVER },       /* here needs: the IMEI, the */
+  { "CNUM",   TEL_PASS_NEVER },       /* IMSI, the SIM's own number, */
+  { "ICCID",  TEL_PASS_NEVER },       /* its ICCID */
+  { "CICCID", TEL_PASS_NEVER },
+  { "CCID",   TEL_PASS_NEVER },
+  { "CLIR",   TEL_PASS_NEVER },       /* The network's supplementary */
+  { "CLIP",   TEL_PASS_NEVER },       /* services, whose queries go out */
+  { "COLP",   TEL_PASS_NEVER },       /* to the network: the own number */
+  { "COLR",   TEL_PASS_NEVER },       /* shown or hidden, the other's */
+  { "CUSD",   TEL_PASS_NEVER },       /* shown, USSD, the barrings */
+  { "CLCK",   TEL_PASS_NEVER },
+};
 
 static FAR const char *const g_tel_setup[] =
 {
@@ -3524,6 +3576,21 @@ static void tel_do_command(FAR struct telephony_s *tel,
         }
     }
 
+  /* Only what reads, judged on the whole line (RFC 0030): no call, answer,
+   * hang-up, tone or message goes out this way, alone or joined to a
+   * read; nor a network scan, which can hold the one queue of commands
+   * for minutes ahead of an emergency call.  The line is not logged.
+   */
+
+  if (!tel_command_reads(cmd))
+    {
+      explicit_bzero(cmd, sizeof(cmd));
+      tel_fail(tel, req, PNUT_STATUS_INVALID,
+               PNUT_TELEPHONY_ERROR_CODE_NONE,
+               "only reading commands pass through");
+      return;
+    }
+
   if (tel->command_pending)
     {
       explicit_bzero(cmd, sizeof(cmd));
@@ -4864,4 +4931,73 @@ void telephony_init(FAR struct telephony_s *tel,
 void telephony_deinit(FAR struct telephony_s *tel)
 {
   data_deinit(&tel->data);
+}
+
+/****************************************************************************
+ * Name: tel_command_reads
+ ****************************************************************************/
+
+bool tel_command_reads(FAR const char *line)
+{
+  char name[TEL_READ_NAME + 1];
+  bool reads_it = false;
+  int how = -1;                   /* As the rest */
+  size_t n;
+  size_t i;
+
+  if (toupper((unsigned char)line[0]) != 'A' ||
+      toupper((unsigned char)line[1]) != 'T')
+    {
+      return false;
+    }
+
+  line += 2;
+  if (line[0] == '\0' ||
+      (toupper((unsigned char)line[0]) == 'I' && line[1] == '\0'))
+    {
+      return true;                /* AT, ATI */
+    }
+
+  if (line[0] != '+' || !isalpha((unsigned char)line[1]))
+    {
+      return false;
+    }
+
+  /* The name, upper-cased: wiped after, as tel_secret() wipes its copy */
+
+  line++;
+  for (n = 0; isalnum((unsigned char)line[n]) && n < TEL_READ_NAME; n++)
+    {
+      name[n] = toupper((unsigned char)line[n]);
+    }
+
+  name[n] = '\0';
+  line += n;
+  for (i = 0; i < sizeof(g_tel_passes) / sizeof(g_tel_passes[0]); i++)
+    {
+      if (strcmp(name, g_tel_passes[i].name) == 0)
+        {
+          how = g_tel_passes[i].how;
+        }
+    }
+
+  if (n < 2 || isalnum((unsigned char)line[0]) || how == TEL_PASS_NEVER)
+    {
+      reads_it = false;           /* Too short, too long, or never */
+    }
+  else if (strcmp(line, "?") == 0)
+    {
+      reads_it = true;
+    }
+  else if (strcmp(line, "=?") == 0)
+    {
+      reads_it = how != TEL_PASS_NO_TEST;
+    }
+  else if (line[0] == '\0')
+    {
+      reads_it = how == TEL_PASS_EXEC;
+    }
+
+  explicit_bzero(name, sizeof(name));
+  return reads_it;
 }

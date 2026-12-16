@@ -121,6 +121,12 @@ static int g_dial_fail;                   /* The next Dial's error */
 static int g_hang_ups;
 static int g_hang_up_fail;                /* The next hang-up's error */
 static bool g_in_call;
+
+/* The events the fake system UI sends are from the developer shell's keys
+ * (by_hand false), not a person's
+ */
+
+static bool g_injected;
 static bool g_no_contacts;                /* Contacts not served */
 static int g_matches;                     /* MatchParts asked */
 static FAR struct pnut_publisher_s *g_info;
@@ -684,6 +690,7 @@ static void input(uint32_t screen, int action, uint32_t row,
   ev.kind.input.action = action;
   ev.kind.input.row = row;
   ev.kind.input.option = option;
+  ev.kind.input.by_hand = !g_injected;
   push(&ev);
 }
 
@@ -701,6 +708,7 @@ static void choose_view(uint32_t screen, uint32_t view)
   ev.kind.input.screen = screen;
   ev.kind.input.action = PNUT_UI_INPUT_ACTION_VIEW_CHOSEN;
   ev.kind.input.view = view;
+  ev.kind.input.by_hand = !g_injected;
   push(&ev);
 }
 
@@ -720,6 +728,7 @@ static void dial_text(FAR const char *t, bool live, uint32_t row)
   ev.kind.text.screen = PHONEAPP_DIAL;
   ev.kind.text.live = live;
   ev.kind.text.row = row;
+  ev.kind.text.by_hand = !g_injected;
   strcpy(ev.kind.text.text, t);
   push(&ev);
 }
@@ -735,6 +744,7 @@ static void dial_held(FAR const char *t, uint32_t row)
   ev.kind.text.screen = PHONEAPP_DIAL;
   ev.kind.text.row = row;
   ev.kind.text.held = true;
+  ev.kind.text.by_hand = !g_injected;
   strcpy(ev.kind.text.text, t);
   push(&ev);
 }
@@ -747,6 +757,7 @@ static void text(uint32_t row, FAR const char *t)
   ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
   ev.kind.text.screen = PHONEAPP_EDIT;
   ev.kind.text.row = row;
+  ev.kind.text.by_hand = !g_injected;
   strcpy(ev.kind.text.text, t);
   push(&ev);
 }
@@ -891,6 +902,7 @@ static int setup(void **state)
   g_hang_ups = 0;
   g_hang_up_fail = 0;
   g_in_call = false;
+  g_injected = false;
   g_no_contacts = false;
   g_matches = 0;
   return 0;
@@ -3773,6 +3785,192 @@ static void test_phoneapp_stop_add(void **state)
   assert_int_equal(g_resume.token.bytes[2], PHONEAPP_RECENT);
 }
 
+/* The events after this from the developer shell's keys, or a person's */
+
+static void shell_keys(void)
+{
+  g_injected = true;
+}
+
+static void own_keys(void)
+{
+  g_injected = false;
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_injected_typed
+ *
+ * Description:
+ *   A number typed on Dial and submitted from the developer shell's keys
+ *   is not called; the same by hand is.
+ ****************************************************************************/
+
+static void typed_seen(void)
+{
+  g_rows_seen[0] = g_dials;
+  own_keys();
+}
+
+static void test_phoneapp_injected_typed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 150, shell_keys },
+    { 200, call_typed },
+    { 300, typed_seen },
+    { 400, call_typed },
+    { 600, NULL },
+  };
+
+  strcpy(g_view, "dial");
+  run(steps, 5);
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "5550199");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_injected_emergency_held
+ *
+ * Description:
+ *   112 submitted held from the developer shell's keys while a call is
+ *   under way: nothing is dialled, and the call under way is not hung up,
+ *   then or later.
+ ****************************************************************************/
+
+static void injected_in_call(void)
+{
+  g_in_call = true;
+  publish_call(5, PNUT_TELEPHONY_CALL_STATE_ACTIVE);
+  g_injected = true;
+  dial_held("112", PHONEAPP_ROW_CALL);
+}
+
+static void injected_call_ended(void)
+{
+  publish_call(5, PNUT_TELEPHONY_CALL_STATE_ENDED);
+}
+
+static void test_phoneapp_injected_emergency_held(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, injected_in_call },
+    { 500, injected_call_ended },
+    { 900, NULL },
+  };
+
+  strcpy(g_view, "dial");
+  run(steps, 3);
+  assert_int_equal(g_dials, 0);
+  assert_int_equal(g_hang_ups, 0);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_injected_confirm
+ *
+ * Description:
+ *   112 from Recent, asked by hand ("Call 112?"), confirmed from the
+ *   developer shell's keys: not called, and no longer asked; asked and
+ *   confirmed by hand afterwards, called.
+ ****************************************************************************/
+
+static void injected_confirm(void)
+{
+  g_injected = true;
+  input(PHONEAPP_SHEET, PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+}
+
+static void injected_confirm_none(void)
+{
+  g_rows_seen[0] = g_dials;
+  g_injected = false;
+  row_ask();
+}
+
+static void test_phoneapp_injected_confirm(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, row_ask },
+    { 400, injected_confirm },
+    { 500, injected_confirm_none },
+    { 600, row_confirm },
+    { 800, NULL },
+  };
+
+  four_calls_112();
+  strcpy(g_view, "recent");
+  run(steps, 5);
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_non_null(shown(PHONEAPP_SHEET));
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "112");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_injected_recent_middle
+ *
+ * Description:
+ *   A Recent call's own action (MIDDLE), and Options › Call, from the
+ *   developer shell's keys: not called back; the same action by hand
+ *   then calls back.
+ ****************************************************************************/
+
+static void injected_option_call(void)
+{
+  option(PHONEAPP_RECENT, 102, PHONEAPP_OPT_CALL);
+}
+
+static void test_phoneapp_injected_recent_middle(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 150, shell_keys },
+    { 200, middle_call },
+    { 300, injected_option_call },
+    { 400, typed_seen },
+    { 500, middle_call },
+    { 700, NULL },
+  };
+
+  three_contacts();
+  four_calls();
+  strcpy(g_view, "recent");
+  run(steps, 6);
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+48221234567");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_injected_contact_call
+ *
+ * Description:
+ *   A contact's number opened (ROW_OPENED) from the developer shell's
+ *   keys: not called; opened by hand then, called.
+ ****************************************************************************/
+
+static void test_phoneapp_injected_contact_call(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 250, shell_keys },
+    { 300, call_home },
+    { 400, typed_seen },
+    { 500, call_home },
+    { 700, NULL },
+  };
+
+  three_contacts();
+  run(steps, 6);
+  assert_non_null(shown(PHONEAPP_CONTACT));
+  assert_int_equal(g_rows_seen[0], 0);
+  assert_int_equal(g_dials, 1);
+  assert_string_equal(g_dialed, "+10005550101");
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -3806,6 +4004,16 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_emergency_in_call, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_injected_typed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_injected_emergency_held,
+                                    setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_injected_confirm, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_injected_recent_middle,
+                                    setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_injected_contact_call,
+                                    setup, teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_emergency_late, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_emergency_refused, setup,

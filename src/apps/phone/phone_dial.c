@@ -686,6 +686,17 @@ void phoneapp_emergency_confirmed(FAR struct phoneapp_s *d)
       return;
     }
 
+  /* Confirmed by the developer shell's keys: not called, and no longer
+   * asked (its sheet is gone), as if cancelled
+   */
+
+  if (!d->by_hand)
+    {
+      pnut_log(&d->module, PNUT_LOG_INFO, "call refused: not by hand");
+      d->emergency = PHONEAPP_EMERGENCY_NONE;
+      return;
+    }
+
   pnut_log(&d->module, PNUT_LOG_INFO, "emergency call asked");
   dial_emergency(d);
 }
@@ -697,6 +708,16 @@ void phoneapp_emergency_confirmed(FAR struct phoneapp_s *d)
 void phoneapp_emergency_call(FAR struct phoneapp_s *d,
                              FAR const char *dialable)
 {
+  /* Enter held from the developer's shell: nothing latched, so nothing
+   * hung up or dialled later either
+   */
+
+  if (!d->by_hand)
+    {
+      pnut_log(&d->module, PNUT_LOG_INFO, "call refused: not by hand");
+      return;
+    }
+
   if (d->emergency > PHONEAPP_EMERGENCY_ASKED)
     {
       return;

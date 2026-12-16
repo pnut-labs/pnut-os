@@ -35,7 +35,16 @@ service Telephony {
 
   // The system interface (RFC 0004): one AT command passed through, for
   // diagnosis, and the modem's answer.  Only the system UI and the
-  // developer's shell may.
+  // developer's shell may, and only commands that read pass (RFC 0030):
+  // AT and ATI; AT+<name>? and AT+<name>=?, but AT+COPS=?, a scan that
+  // can hold the modem for minutes ahead of an emergency call; and AT+CSQ,
+  // AT+CLCC, AT+SPIC, AT+CEER, AT+CGMR, AT+CGMI and AT+CGMM.  Never, in
+  // any form, the phone's and the SIM's identities (AT+CGSN, AT+SIMEI,
+  // AT+CIMI, AT+CNUM, AT+ICCID, AT+CICCID, AT+CCID) nor the network's
+  // supplementary services (AT+CLIR, AT+CLIP, AT+COLP, AT+COLR, AT+CUSD,
+  // AT+CLCK).  Case aside, nothing else: a space, a second command joined
+  // with ";", or a set form (AT+CFUN=0) is refused INVALID.  Telephony's
+  // own commands are not affected.
   rpc Command (TelephonyCommandRequest) returns (TelephonyCommandReply) {
     option (pnut.method) = 4;
   }

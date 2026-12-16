@@ -156,7 +156,13 @@ struct ui_config_s
                           FAR struct display_config_s *config,
                           FAR size_t *len);
   CODE int (*open_input)(FAR struct input_s *in, FAR const char *path,
-                         bool touch);
+                         enum input_dev_kind_e kind);
+
+  /* The virtual keyboard the developer shell's keys come through (RFC
+   * 0027, Testing), opened beside Board's input devices; NULL: none
+   */
+
+  FAR const char *injected;
 
   /* The wall clock; NULL for time() (tests give a fixed one) */
 
@@ -300,6 +306,10 @@ struct ui_s
   int fd;                         /* The framebuffer's, or -1 */
   FAR void *map;                  /* Its mapping, or NULL */
   size_t maplen;
+
+  /* A person's own key or tap is being handled (ui_by_hand()) */
+
+  bool by_hand;
 };
 
 /* A kind of screen: what it builds, how it takes keys and taps on its
@@ -377,6 +387,18 @@ extern const struct screen_class_s g_scr_focus;
  ****************************************************************************/
 
 void ui_init(FAR struct ui_s *ui, FAR const struct ui_config_s *config);
+
+/* Whether the system UI is handling a person's own key or tap now, as
+ * Input says (input_by_hand()): a key of a real keyboard, a tap, or a key
+ * a screen sends itself while a finger is on the glass (a touch held,
+ * full.c's).  Not a key from the developer's shell (RFC 0027), and not
+ * with nothing in hand: a timer, a draw, a key a screen sends with no key
+ * or touch in hand, or no Input at all.  Every UiInput and UiText an app
+ * gets says so (host_event_to()); the SIM PIN screen sends no code
+ * without it.
+ */
+
+bool ui_by_hand(FAR const struct ui_s *ui);
 
 /* The UI_TIME_ defaults */
 

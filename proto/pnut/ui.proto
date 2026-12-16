@@ -273,6 +273,13 @@ message UiInput {
   // asks before it throws the changes away)
   bool edited = 23;
   uint32 view = 20;               // VIEW_CHOSEN's: the view's id
+
+  // Made while the system UI handled a person's own key or tap; false for
+  // keys from the developer's shell (RFC 0027) and with no key in hand
+  // (an event the system UI sends from a timer).  An app places no call,
+  // answers none, sends no tones and sends no message on an input that is
+  // not by hand.
+  bool by_hand = 9;
 }
 
 // A list wants rows from the index first on (from 0, in the list's
@@ -339,6 +346,12 @@ message UiText {
                                   // (a Readout's enter key and a tap on a
                                   // row too); not for an echo, nor for a
                                   // Form's row left
+
+  // Made while the system UI handled a person's own key or tap; false for
+  // keys from the developer's shell (RFC 0027) and with no key in hand
+  // (an echo, sent from a timer).  An app places no call and sends no
+  // message on a text that is not by hand.
+  bool by_hand = 7;
 }
 
 // An Editor's text sent up, kept for ReadText under this serial (never 0,

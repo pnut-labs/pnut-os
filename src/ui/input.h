@@ -38,6 +38,12 @@
 
 #define INPUT_DEVICES  4
 
+/* The sources of keys, each with its own modifiers, hold and repeat: the
+ * keyboards (0) and the developer shell's virtual keyboard (1)
+ */
+
+#define INPUT_SOURCES  2
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -52,16 +58,48 @@ struct input_key_s
   uint32_t key;                   /* LVGL's: UI_KEY(action), a character */
   bool pressed;
   bool repeat;                    /* A held key's repeat, not a press */
+  bool injected;                  /* From the developer's shell */
 };
 
-/* A device read by input_dev.c: a keyboard (the keys, the function keys)
- * or a touch screen
+/* What a device read by input_dev.c is: a keyboard (the keys, the
+ * function keys), a touch screen, or the virtual keyboard the developer
+ * shell's keys come through (RFC 0027, Testing), whose keys Input marks
+ * as the shell's
  */
+
+enum input_dev_kind_e
+{
+  INPUT_DEV_KEYS = 0,
+  INPUT_DEV_TOUCH,
+  INPUT_DEV_INJECTED
+};
 
 struct input_dev_s
 {
   int fd;
-  bool touch;
+  enum input_dev_kind_e kind;
+};
+
+/* What a source of keys holds down and repeats: the keyboards', and the
+ * developer shell's virtual keyboard's (RFC 0027), kept apart, so that
+ * neither's Shift, Alt or Find changes what the other's keys mean, and a
+ * key of the shell's never ends, nor turns into a tap, a key the owner
+ * holds
+ */
+
+struct input_s;
+
+struct input_src_s
+{
+  FAR struct input_s *in;
+  bool injected;                  /* The shell's: its keys are marked */
+  bool shift;                     /* Its modifiers held */
+  bool alt;
+  bool find;
+  struct keyrepeat_s repeat;
+  uint32_t held;                  /* Its repeating key's code */
+  bool held_special;
+  FAR struct pnut_timer_s *timer; /* Its next repeat */
 };
 
 /* Input (RFC 0027): a module of the system UI's program, the only reader
@@ -75,15 +113,15 @@ struct input_s
   struct pnut_module_s module;    /* First: "input" */
   struct input_config_s config;
   FAR struct pnut_loop_s *loop;
-  struct keymap_state_s state;
-  struct keyrepeat_s repeat;
-  uint32_t held;                  /* The repeating key's code */
-  bool held_special;
-  FAR struct pnut_timer_s *timer; /* The next repeat */
+  struct keymap_state_s state;    /* The UI's: typing, a line, holds,
+                                   * the layout (the modifiers are each
+                                   * source's) */
+  struct input_src_s src[INPUT_SOURCES];
   struct input_key_s queue[INPUT_QUEUE];
   uint8_t head;
   uint8_t count;
   bool repeated;                  /* The key LVGL handles is a repeat */
+  bool injected;                  /* ... is from the developer's shell */
   uint32_t last;                  /* The key LVGL read last */
   FAR lv_group_t *group;
   FAR lv_indev_t *keypad;
@@ -113,9 +151,17 @@ struct input_s
 void input_init(FAR struct input_s *in, FAR const struct input_config_s *c);
 
 /* A key pressed or released: a character, or with special set, a
- * keymap_special_e (keymap.h).  From a device, or a test.
+ * keymap_special_e (keymap.h).  From a device, or a test.  With injected,
+ * from the developer shell's virtual keyboard (RFC 0027): the key, its
+ * hold, its repeats and its short press owed are marked so while LVGL
+ * hands them out (input_injected()).  Each source has its own modifiers
+ * and its own held key: a release ends a hold of its own source only.  A
+ * key of a real keyboard ends a hold or repeat the shell left, sending
+ * nothing for it.  input_key() is a key of a real keyboard.
  */
 
+void input_key_from(FAR struct input_s *in, uint32_t code, bool special,
+                    bool press, bool injected);
 void input_key(FAR struct input_s *in, uint32_t code, bool special,
                bool press);
 
@@ -155,6 +201,24 @@ void input_holding(FAR struct input_s *in, bool holding);
 
 bool input_repeated(FAR const struct input_s *in);
 
+/* Whether the key LVGL hands out now came from the developer shell's
+ * virtual keyboard (RFC 0027), as input_repeated() tells a repeat: the
+ * system UI tells the apps so.  Outside a key's handling, and for a tap,
+ * false.
+ */
+
+bool input_injected(FAR const struct input_s *in);
+
+/* Whether a person's own key or touch is in hand now: a key of a real
+ * keyboard LVGL hands out, a tap being handled, or a finger on the glass
+ * (a key a screen sends itself while a touch is held, from its timer).
+ * Never while a key from the developer's shell is handed out, and not
+ * with nothing in hand (a timer, a draw, a key a screen sends with no key
+ * or touch in hand).
+ */
+
+bool input_by_hand(FAR const struct input_s *in);
+
 /* Make LVGL's keypad and pointer, once the screen is open: Input's start
  * does, if it is by then
  */
@@ -174,12 +238,12 @@ FAR const char *input_layout(FAR struct input_s *in);
 
 /* input_dev.c, the device's alone: open one of the devices Board's
  * description names (the system UI's program asks Board), a keyboard (the
- * keyboard, the function keys) or a touch screen, and read it on the loop
- * until Input stops
+ * keyboard, the function keys) or a touch screen, or the shell's virtual
+ * keyboard, and read it on the loop until Input stops
  */
 
 int input_dev_open(FAR struct input_s *in, FAR const char *path,
-                   bool touch);
+                   enum input_dev_kind_e kind);
 void input_dev_close(FAR struct input_s *in);
 
 #endif /* __PNUT_OS_UI_INPUT_H */

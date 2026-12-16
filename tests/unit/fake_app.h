@@ -840,6 +840,16 @@ static void key(uint32_t code, bool special)
   input_key(&g_input, code, special, false);
 }
 
+/* A key from the developer shell's virtual keyboard (RFC 0027), marked as
+ * Input marks those
+ */
+
+static void key_injected(uint32_t code, bool special)
+{
+  input_key_from(&g_input, code, special, true, true);
+  input_key_from(&g_input, code, special, false, true);
+}
+
 static void tap(int16_t x, int16_t y)
 {
   input_touch(&g_input, x, y, true);

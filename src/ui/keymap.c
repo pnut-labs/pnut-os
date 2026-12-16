@@ -228,7 +228,11 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
       return;
     }
 
-  if (!press)
+  /* A code past Unicode is no character: typed, it would read as one of
+   * the UI's actions (UI_KEY), which only the key map gives
+   */
+
+  if (!press || code >= UI_KEY(0))
     {
       return;
     }

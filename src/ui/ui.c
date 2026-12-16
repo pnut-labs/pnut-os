@@ -421,7 +421,7 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
     }
 }
 
-static void ui_key_event(FAR lv_event_t *e)
+static void ui_key_handle(FAR lv_event_t *e)
 {
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint32_t key = lv_event_get_key(e);
@@ -511,7 +511,26 @@ static void ui_key_event(FAR lv_event_t *e)
   ui_place(s->ui);
 }
 
-static void ui_block_event(FAR lv_event_t *e)
+/* A key: by hand while it is handled if Input says a person's own key or
+ * touch is in hand (never a key of the developer shell's, RFC 0027), for
+ * every event an app gets meanwhile; with no Input, never.  What it was
+ * before is put back after (a key sent from another's handler), so that
+ * no event sent later, with nothing in hand, is by hand.
+ */
+
+static void ui_key_event(FAR lv_event_t *e)
+{
+  FAR struct screen_s *s = lv_event_get_user_data(e);
+  FAR struct ui_s *ui = s->ui;
+  bool was = ui->by_hand;
+
+  ui->by_hand = ui->config.input != NULL &&
+                input_by_hand(ui->config.input);
+  ui_key_handle(e);
+  ui->by_hand = was;
+}
+
+static void ui_block_handle(FAR lv_event_t *e)
 {
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint16_t id = (uint16_t)(uintptr_t)lv_event_get_param(e);
@@ -557,6 +576,22 @@ static void ui_block_event(FAR lv_event_t *e)
       s->cls->event(s, (uint16_t)(uintptr_t)lv_event_get_param(e));
       ui_place(s->ui);
     }
+}
+
+/* A tap on a block: by hand while it is handled, as Input says (a tap
+ * being handled is a person's own)
+ */
+
+static void ui_block_event(FAR lv_event_t *e)
+{
+  FAR struct screen_s *s = lv_event_get_user_data(e);
+  FAR struct ui_s *ui = s->ui;
+  bool was = ui->by_hand;
+
+  ui->by_hand = ui->config.input != NULL &&
+                input_by_hand(ui->config.input);
+  ui_block_handle(e);
+  ui->by_hand = was;
 }
 
 /* Show a screen of the stack: loaded, with the keys, its header as the
@@ -742,7 +777,8 @@ ui_part(FAR const pnut_board_description_t *description,
 
 static void ui_open_input(FAR struct ui_s *ui,
                           FAR const pnut_board_description_t *out,
-                          pnut_board_part_kind_t kind, bool touch)
+                          pnut_board_part_kind_t kind,
+                          enum input_dev_kind_e dev)
 {
   FAR const pnut_board_part_t *part = ui_part(out, kind);
   int ret;
@@ -752,7 +788,7 @@ static void ui_open_input(FAR struct ui_s *ui,
       return;
     }
 
-  ret = ui->config.open_input(ui->config.input, part->device, touch);
+  ret = ui->config.open_input(ui->config.input, part->device, dev);
   if (ret < 0)
     {
       pnut_log(&ui->module, PNUT_LOG_WARNING, "Cannot open %s: %d",
@@ -840,9 +876,25 @@ static void ui_described(FAR struct pnut_board_client_s *client,
    * T-Deck Max) resets and wakes it: about 60 ms of the loop, once
    */
 
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_KEYBOARD, false);
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_FUNCTION_KEYS, false);
-  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_TOUCH, true);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_KEYBOARD, INPUT_DEV_KEYS);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_FUNCTION_KEYS,
+                INPUT_DEV_KEYS);
+  ui_open_input(ui, out, PNUT_BOARD_PART_KIND_TOUCH, INPUT_DEV_TOUCH);
+
+  /* The shell's virtual keyboard, which an image may not have: the UI
+   * goes on without it, and keys says so
+   */
+
+  if (ui->config.injected != NULL)
+    {
+      ret = ui->config.open_input(ui->config.input, ui->config.injected,
+                                  INPUT_DEV_INJECTED);
+      if (ret < 0)
+        {
+          pnut_log(&ui->module, PNUT_LOG_DEBUG, "No virtual keyboard: %d",
+                   ret);
+        }
+    }
 
   part = ui_part(out, PNUT_BOARD_PART_KIND_KEYBOARD);
   if (part != NULL && part->which_detail == PNUT_BOARD_PART_KEYBOARD_TAG)
@@ -1126,6 +1178,11 @@ static void ui_stop(FAR struct pnut_module_s *module,
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+bool ui_by_hand(FAR const struct ui_s *ui)
+{
+  return ui->by_hand;
+}
 
 void ui_times_default(FAR struct ui_times_s *t)
 {

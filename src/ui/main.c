@@ -68,15 +68,16 @@
 
 #define UI_TIMERS     48
 
-/* Descriptors, 21 beside the apps' connections: the log levels' Settings
- * link (2), the input devices (3), the header's topics (4),
- * Notifications' client and topic (RFC 0020), Time's alarm topic and its
- * Alarms client (the ringing screen's), Service states' client and
- * services topic, the apps' service's socket, the screens' clients
- * (Wi-Fi, Power, Telephony: 3, kept once opened) and one screen's
- * Settings watch (2: Wi-Fi's, Mobile network's or Focus's, never two of
- * them on the stack).  Then the connections the apps' service takes
- * (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 31 in all),
+/* Descriptors, 22 beside the apps' connections: the log levels' Settings
+ * link (2), the input devices (4: Board's three and the shell's virtual
+ * keyboard), the header's topics (4), Notifications' client and topic
+ * (RFC 0020), Time's alarm topic and its Alarms client (the ringing
+ * screen's), Service states' client and services topic, the apps'
+ * service's socket, the screens' clients (Wi-Fi, Power, Telephony: 3,
+ * kept once opened) and one screen's Settings watch (2: Wi-Fi's, Mobile
+ * network's or Focus's, never two of them on the stack).  Then the
+ * connections the apps' service takes (served with conns 0:
+ * CONFIG_PNUT_LIB_CONNS, 8 by default, 32 in all),
  * and 2 to spare: a descriptor closed in a handler frees its slot once
  * the batch of events is done (Board's client as the input devices open,
  * an app's connection gone as another comes).  Past that a watch fails
@@ -84,7 +85,7 @@
  * nothing, and the app tries again later.
  */
 
-#define UI_FDS        (21 + CONFIG_PNUT_LIB_CONNS + 2)
+#define UI_FDS        (22 + CONFIG_PNUT_LIB_CONNS + 2)
 
 /****************************************************************************
  * Public Functions
@@ -145,6 +146,9 @@ int main(int argc, FAR char *argv[])
   uconfig.input       = input;
   uconfig.open_screen = fb_open;
   uconfig.open_input  = input_dev_open;
+#ifdef CONFIG_PNUT_UI_KEYS_DEVICE
+  uconfig.injected    = CONFIG_PNUT_UI_KEYS_DEVICE;
+#endif
   uconfig.apps        = UI_APPS;
   uconfig.font        = UI_FONT;
   uconfig.notifications = "notifications";

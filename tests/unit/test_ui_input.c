@@ -8,7 +8,9 @@
 
 /* Input (RFC 0027, input.c): keys and touches reach LVGL's objects as the
  * system UI's actions, held keys repeat, and keys open the redraw's
- * gathering window.  The devices are left out: the tests give the keys.
+ * gathering window.  Keys from the developer shell's virtual keyboard stay
+ * marked through holds, repeats and owed presses.  The devices are left
+ * out: the tests give the keys.
  */
 
 /****************************************************************************
@@ -65,6 +67,16 @@ static lv_obj_t *g_button;        /* Takes taps */
 static lv_obj_t *g_label;
 static uint32_t g_keys[64];
 static bool g_repeats[64];        /* Each key marked a held key's repeat */
+static bool g_injected[64];       /* ... marked the shell's */
+static bool g_hands[64];          /* ... a person's own key in hand */
+static bool g_click_hand;         /* A tap's handler: by hand */
+static bool g_click_injected;     /* A tap's handler saw a mark */
+static int g_mixed;               /* A tap's handler queues the shell's key
+                                   * and the keyboard's: 1 the shell's
+                                   * first, 2 the keyboard's first */
+static bool g_softkey;            /* A tap's handler sends a softkey's key
+                                   * straight to the target, as a softkey
+                                   * tapped does */
 static int g_nkeys;
 static int g_clicks;
 static int g_updates;
@@ -91,6 +103,8 @@ static void on_key(lv_event_t *e)
 {
   assert_true(g_nkeys < 64);
   g_repeats[g_nkeys] = input_repeated(&g_input);
+  g_injected[g_nkeys] = input_injected(&g_input);
+  g_hands[g_nkeys] = input_by_hand(&g_input);
   g_keys[g_nkeys++] = lv_event_get_key(e);
   if (g_reenter)
     {
@@ -106,12 +120,31 @@ static void on_key(lv_event_t *e)
 
 static void on_click(lv_event_t *e)
 {
+  uint32_t key = UI_KEY(UI_ACT_SOFT_MIDDLE);
+
   g_clicks++;
+  g_click_injected = input_injected(&g_input);
+  g_click_hand = input_by_hand(&g_input);
   if (g_reenter)
     {
       g_reenter = false;
       input_key(&g_input, 'w', false, true);
       input_key(&g_input, 'w', false, false);
+    }
+
+  if (g_mixed != 0)
+    {
+      input_key_from(&g_input, 'w', false, true, g_mixed == 1);
+      input_key_from(&g_input, 'w', false, false, g_mixed == 1);
+      input_key_from(&g_input, 's', false, true, g_mixed == 2);
+      input_key_from(&g_input, 's', false, false, g_mixed == 2);
+      g_mixed = 0;
+    }
+
+  if (g_softkey)
+    {
+      g_softkey = false;
+      lv_obj_send_event(g_target, LV_EVENT_KEY, &key);
     }
 }
 
@@ -149,6 +182,34 @@ static void key(uint32_t code, bool special)
   input_key(&g_input, code, special, false);
 }
 
+/* A key from the shell's virtual keyboard, as input_dev.c gives it */
+
+static void key_injected(uint32_t code, bool special)
+{
+  input_key_from(&g_input, code, special, true, true);
+  input_key_from(&g_input, code, special, false, true);
+}
+
+/* Whether the n-th key of a code LVGL handed out (0: the first) was
+ * marked the shell's
+ */
+
+static bool marked(uint32_t key, int n)
+{
+  int i;
+
+  for (i = 0; i < g_nkeys; i++)
+    {
+      if (g_keys[i] == key && n-- == 0)
+        {
+          return g_injected[i];
+        }
+    }
+
+  fail_msg("not so many keys of %d", (int)key);
+  return false;
+}
+
 static void step_timer(FAR struct pnut_loop_s *loop,
                        FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -176,6 +237,9 @@ static void run(FAR const struct step_s *steps, int nsteps)
   g_clicks  = 0;
   g_updates = 0;
   g_reenter = false;
+  g_mixed   = 0;
+  g_softkey = false;
+  g_click_injected = false;
 
   assert_int_equal(pnut_loop_create(NULL, &loop), 0);
   assert_int_equal(glue_start(loop), 0);
@@ -813,6 +877,601 @@ static void test_input_hold_waiting(void **state)
   run(steps, 14);
 }
 
+/* A Readout's line has the keys: Enter tapped is Confirm, held 0.5 s
+ * Confirm held (RFC 0037)
+ */
+
+static void line_on(void)
+{
+  input_typing(&g_input, true);
+  input_line(&g_input, true);
+}
+
+static void line_off(void)
+{
+  input_typing(&g_input, false);
+}
+
+static void enter_press(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, true);
+}
+
+static void enter_release(void)
+{
+  input_key(&g_input, KEYMAP_ENTER, true, false);
+}
+
+static void enter_press_injected(void)
+{
+  input_key_from(&g_input, KEYMAP_ENTER, true, true, true);
+}
+
+static void enter_release_injected(void)
+{
+  input_key_from(&g_input, KEYMAP_ENTER, true, false, true);
+}
+
+/* test_input_injected_press: a key from the shell's virtual keyboard is
+ * marked while LVGL hands it out; a key of the keyboard's after it is
+ * not; nothing is outside a key's handling
+ */
+
+static void injected_press(void)
+{
+  key_injected('w', false);
+  key('s', false);
+}
+
+static void injected_press_check(void)
+{
+  assert_int_equal(g_nkeys, 2);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_UP));
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_DOWN));
+  assert_false(g_injected[1]);
+  assert_false(input_injected(&g_input));
+}
+
+static void test_input_injected_press(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, injected_press },
+    { 100, injected_press_check },
+    { 120, NULL },
+  };
+
+  run(steps, 4);
+}
+
+/* test_input_injected_hold: Enter from the shell held 0.65 s in a
+ * Readout's line: its Confirm held, which Input's timer sends with no key
+ * in hand, is marked; the keyboard's Enter held so is not.  A key from the
+ * shell held repeats marked, each repeat.
+ */
+
+static void injected_hold_w(void)
+{
+  input_key_from(&g_input, 'w', false, true, true);
+}
+
+static void injected_hold_w_release(void)
+{
+  input_key_from(&g_input, 'w', false, false, true);
+}
+
+static void injected_hold_check(void)
+{
+  int i;
+
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 2);
+  assert_true(marked(UI_KEY(UI_ACT_CONFIRM_HELD), 0));
+  assert_false(marked(UI_KEY(UI_ACT_CONFIRM_HELD), 1));
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 0);
+  assert_true(count(UI_KEY(UI_ACT_UP)) >= 3);
+  for (i = 0; i < count(UI_KEY(UI_ACT_UP)); i++)
+    {
+      assert_true(marked(UI_KEY(UI_ACT_UP), i));
+    }
+}
+
+static void test_input_injected_hold(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },
+    { 50, enter_press_injected },         /* Held at 550 */
+    { 700, enter_release_injected },
+    { 800, enter_press },                 /* Held at 1300 */
+    { 1450, enter_release },
+    { 1500, line_off },
+    { 1550, injected_hold_w },            /* Repeats from 2050 */
+    { 2250, injected_hold_w_release },
+    { 2300, injected_hold_check },
+    { 2320, NULL },
+  };
+
+  run(steps, 11);
+}
+
+/* test_input_injected_owed: Enter from the shell tapped in a Readout's
+ * line: its Confirm, owed until it is let go, is marked, and the
+ * keyboard's key after it is not.  Enter pressed and not let go, then
+ * another key of the same source: the Enter's Confirm goes first, then
+ * the key, marked as their source is, either source.
+ */
+
+static void owed_tap(void)
+{
+  key_injected(KEYMAP_ENTER, true);
+  key('1', false);
+}
+
+static void owed_flush_shell(void)
+{
+  enter_press_injected();
+  key_injected('2', false);
+  enter_release_injected();
+}
+
+static void owed_flush_keyboard(void)
+{
+  enter_press();
+  key('3', false);
+  enter_release();
+}
+
+static void owed_check(void)
+{
+  assert_int_equal(g_nkeys, 6);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_CONFIRM));
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], '1');
+  assert_false(g_injected[1]);
+  assert_int_equal(g_keys[2], UI_KEY(UI_ACT_CONFIRM));
+  assert_true(g_injected[2]);
+  assert_int_equal(g_keys[3], '2');
+  assert_true(g_injected[3]);
+  assert_int_equal(g_keys[4], UI_KEY(UI_ACT_CONFIRM));
+  assert_false(g_injected[4]);
+  assert_int_equal(g_keys[5], '3');
+  assert_false(g_injected[5]);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 0);
+}
+
+static void test_input_injected_owed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },
+    { 50, owed_tap },
+    { 100, owed_flush_shell },
+    { 200, owed_flush_keyboard },
+    { 900, owed_check },
+    { 920, NULL },
+  };
+
+  run(steps, 7);
+}
+
+/* test_input_hold_mixed_release: a hold is its source's alone.  Enter
+ * from the shell let go by the keyboard's Enter is still held: its
+ * Confirm held comes, marked; the keyboard's Enter let go by the shell's,
+ * likewise, not marked.  Neither turns into a tap.
+ */
+
+static void mixed_check(void)
+{
+  assert_int_equal(g_nkeys, 2);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_CONFIRM_HELD));
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_CONFIRM_HELD));
+  assert_false(g_injected[1]);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 0);
+}
+
+static void test_input_hold_mixed_release(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },
+    { 50, enter_press_injected },         /* Held at 550 */
+    { 200, enter_release },               /* Not its source's */
+    { 700, enter_release_injected },
+    { 800, enter_press },                 /* Held at 1300 */
+    { 950, enter_release_injected },
+    { 1400, enter_release },
+    { 1500, mixed_check },
+    { 1520, NULL },
+  };
+
+  run(steps, 10);
+}
+
+/* test_input_hold_apart: a key from the shell while the owner holds Enter
+ * in a Readout's line neither ends the hold nor turns it into a tap: the
+ * owner's Confirm held comes, by hand.  The owner's key ends what the
+ * shell holds, sending nothing for it: an Enter (no Confirm, held or
+ * not), and a Space left repeating.
+ */
+
+static void apart_shell_key(void)
+{
+  key_injected('1', false);
+}
+
+static void apart_owner_key(void)
+{
+  key('2', false);
+}
+
+static void apart_space(void)
+{
+  input_key_from(&g_input, ' ', false, true, true);
+}
+
+static void apart_owner_ends(void)
+{
+  g_at = count(' ');
+  key('3', false);
+}
+
+static void apart_check(void)
+{
+  int i;
+
+  assert_int_equal(g_keys[0], '1');
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_CONFIRM_HELD));
+  assert_false(g_injected[1]);
+  assert_int_equal(g_keys[2], '2');
+  assert_false(g_injected[2]);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM_HELD)), 1);
+  assert_int_equal(count(UI_KEY(UI_ACT_CONFIRM)), 0);
+
+  /* The Space pressed and repeating (from 1900) until the owner's key at
+   * 2010, none after it
+   */
+
+  assert_true(g_at >= 2);
+  assert_int_equal(count(' '), g_at);
+  for (i = 0; i < count(' '); i++)
+    {
+      assert_true(marked(' ', i));
+    }
+
+  assert_int_equal(g_keys[g_nkeys - 1], '3');
+  assert_false(g_injected[g_nkeys - 1]);
+}
+
+static void test_input_hold_apart(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },
+    { 50, enter_press },                  /* Held at 550 */
+    { 200, apart_shell_key },
+    { 700, enter_release },
+    { 800, enter_press_injected },        /* Would be held at 1300 */
+    { 900, apart_owner_key },
+    { 1000, enter_release_injected },
+    { 1400, apart_space },                /* Repeats from 1900 */
+    { 2010, apart_owner_ends },
+    { 2400, apart_check },
+    { 2420, NULL },
+  };
+
+  run(steps, 12);
+}
+
+/* test_input_owner_modifier_ends: the owner's Shift alone, which sends
+ * nothing, ends a Space the shell left repeating, as any key of the
+ * owner's does
+ */
+
+static void modifier_ends(void)
+{
+  g_at = count(' ');
+  input_key(&g_input, KEYMAP_SHIFT, true, true);
+}
+
+static void modifier_ends_check(void)
+{
+  int i;
+
+  assert_true(g_at >= 2);
+  assert_int_equal(count(' '), g_at);
+  assert_int_equal(g_nkeys, g_at);
+  for (i = 0; i < g_nkeys; i++)
+    {
+      assert_true(g_injected[i]);
+    }
+
+  input_key(&g_input, KEYMAP_SHIFT, true, false);
+}
+
+static void test_input_owner_modifier_ends(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },                      /* Space is a character */
+    { 400, apart_space },                 /* Repeats from 900 */
+    { 1010, modifier_ends },
+    { 1400, modifier_ends_check },
+    { 1420, NULL },
+  };
+
+  run(steps, 6);
+}
+
+/* test_input_modifiers_apart: each source's Shift, Alt and Find are its
+ * own.  Find left held by the shell: the owner's E types an e in a field
+ * (never the primary action, Find and E), the shell's E is the primary
+ * action.  The owner's Shift held: the shell's Space is the next page,
+ * the owner's the page before.  Alt left held by the shell: the owner's
+ * Enter is Enter, the shell's Options.
+ */
+
+static void apart_find(void)
+{
+  input_typing(&g_input, true);
+  input_key_from(&g_input, KEYMAP_FIND, true, true, true);
+  key('e', false);
+  key_injected('e', false);
+  input_key_from(&g_input, KEYMAP_FIND, true, false, true);
+  input_typing(&g_input, false);
+}
+
+static void apart_shift(void)
+{
+  input_key(&g_input, KEYMAP_SHIFT, true, true);
+  key_injected(' ', false);
+  key(' ', false);
+  input_key(&g_input, KEYMAP_SHIFT, true, false);
+}
+
+static void apart_alt(void)
+{
+  input_key_from(&g_input, KEYMAP_ALT, true, true, true);
+  key(KEYMAP_ENTER, true);
+  key_injected(KEYMAP_ENTER, true);
+  input_key_from(&g_input, KEYMAP_ALT, true, false, true);
+}
+
+static void modifiers_check(void)
+{
+  assert_int_equal(g_nkeys, 6);
+  assert_int_equal(g_keys[0], 'e');
+  assert_false(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_OPEN));
+  assert_true(g_injected[1]);
+  assert_int_equal(g_keys[2], UI_KEY(UI_ACT_PAGE_NEXT));
+  assert_true(g_injected[2]);
+  assert_int_equal(g_keys[3], UI_KEY(UI_ACT_PAGE_PREV));
+  assert_false(g_injected[3]);
+  assert_int_equal(g_keys[4], UI_KEY(UI_ACT_ENTER));
+  assert_false(g_injected[4]);
+  assert_int_equal(g_keys[5], UI_KEY(UI_ACT_OPTIONS));
+  assert_true(g_injected[5]);
+}
+
+static void test_input_modifiers_apart(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, apart_find },
+    { 100, apart_shift },
+    { 150, apart_alt },
+    { 200, modifiers_check },
+    { 220, NULL },
+  };
+
+  run(steps, 6);
+}
+
+/* test_input_past_unicode: a code past Unicode, from the shell's virtual
+ * keyboard or another, reaches no screen, in a field or not: as a
+ * character it would read as one of the UI's actions
+ */
+
+static void past_unicode(void)
+{
+  input_typing(&g_input, true);
+  key_injected(UI_KEY(UI_ACT_OPEN), false);
+  key(UI_KEY(UI_ACT_OPEN), false);
+  input_typing(&g_input, false);
+  key_injected(UI_KEY(UI_ACT_HOME), false);
+  key('w', false);
+}
+
+static void past_unicode_check(void)
+{
+  assert_int_equal(g_nkeys, 1);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_UP));
+}
+
+static void test_input_past_unicode(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, past_unicode },
+    { 100, past_unicode_check },
+    { 120, NULL },
+  };
+
+  run(steps, 4);
+}
+
+/* test_input_queue_mixed: keys of both kinds queued in one tap's handler
+ * keep their own marks, either way round
+ */
+
+static void mixed_shell_first(void)
+{
+  g_mixed = 1;
+  input_touch(&g_input, 60, 60, true);
+  input_touch(&g_input, 60, 60, false);
+}
+
+static void mixed_keyboard_first(void)
+{
+  g_mixed = 2;
+  input_touch(&g_input, 60, 60, true);
+  input_touch(&g_input, 60, 60, false);
+}
+
+static void queue_mixed_check(void)
+{
+  assert_int_equal(g_clicks, 2);
+  assert_int_equal(g_nkeys, 4);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_UP));
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_DOWN));
+  assert_false(g_injected[1]);
+  assert_int_equal(g_keys[2], UI_KEY(UI_ACT_UP));
+  assert_false(g_injected[2]);
+  assert_int_equal(g_keys[3], UI_KEY(UI_ACT_DOWN));
+  assert_true(g_injected[3]);
+  assert_false(input_injected(&g_input));
+}
+
+static void test_input_queue_mixed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, mixed_shell_first },
+    { 100, mixed_keyboard_first },
+    { 150, queue_mixed_check },
+    { 170, NULL },
+  };
+
+  run(steps, 5);
+}
+
+/* test_input_tap_by_hand: after a key from the shell, a tap, and the
+ * softkey's key its handler sends straight to the screen (no queue), are
+ * not marked
+ */
+
+static void tap_after_shell(void)
+{
+  key_injected('w', false);
+  g_softkey = true;
+  input_touch(&g_input, 60, 60, true);
+  input_touch(&g_input, 60, 60, false);
+}
+
+static void tap_by_hand_check(void)
+{
+  assert_int_equal(g_clicks, 1);
+  assert_false(g_click_injected);
+  assert_int_equal(g_nkeys, 2);
+  assert_true(g_injected[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_false(g_injected[1]);
+}
+
+static void test_input_tap_by_hand(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, tap_after_shell },
+    { 100, tap_by_hand_check },
+    { 120, NULL },
+  };
+
+  run(steps, 4);
+}
+
+/* test_input_by_hand: a person's own key or touch in hand: a key of the
+ * keyboard's, a tap, a key sent straight to the screen while a finger is
+ * on the glass (a touch held); not a key of the shell's, even with a
+ * finger on the glass, nor a key sent straight with nothing in hand, nor
+ * outside a key's handling with no finger down
+ */
+
+static bool g_free[4];            /* Outside a key's handling, in turn */
+
+static void send_straight(void)
+{
+  uint32_t key = UI_KEY(UI_ACT_SOFT_MIDDLE);
+
+  lv_obj_send_event(g_target, LV_EVENT_KEY, &key);
+}
+
+static void by_hand_keys(void)
+{
+  key('w', false);
+  key_injected('s', false);
+  send_straight();
+  g_free[0] = input_by_hand(&g_input);
+  input_touch(&g_input, 60, 60, true);
+  input_touch(&g_input, 60, 60, false);
+}
+
+static void by_hand_finger(void)
+{
+  input_touch(&g_input, 150, 150, true);    /* Off the button, held */
+  g_free[1] = input_by_hand(&g_input);
+  key_injected('a', false);
+  key('d', false);
+  send_straight();
+  input_touch(&g_input, 150, 150, false);
+  g_free[2] = input_by_hand(&g_input);
+  send_straight();
+  g_free[3] = input_by_hand(&g_input);
+}
+
+static void by_hand_check(void)
+{
+  assert_int_equal(g_nkeys, 7);
+  assert_int_equal(g_keys[0], UI_KEY(UI_ACT_UP));
+  assert_true(g_hands[0]);
+  assert_int_equal(g_keys[1], UI_KEY(UI_ACT_DOWN));
+  assert_false(g_hands[1]);
+  assert_int_equal(g_keys[2], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_false(g_hands[2]);                 /* Nothing in hand */
+  assert_false(g_free[0]);
+  assert_int_equal(g_clicks, 1);
+  assert_true(g_click_hand);
+  assert_true(g_free[1]);                   /* A finger down */
+  assert_int_equal(g_keys[3], UI_KEY(UI_ACT_LEFT));
+  assert_false(g_hands[3]);                 /* The shell's, all the same */
+  assert_int_equal(g_keys[4], UI_KEY(UI_ACT_RIGHT));
+  assert_true(g_hands[4]);
+  assert_int_equal(g_keys[5], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_true(g_hands[5]);                  /* A touch held */
+  assert_false(g_free[2]);
+  assert_int_equal(g_keys[6], UI_KEY(UI_ACT_SOFT_MIDDLE));
+  assert_false(g_hands[6]);
+  assert_false(g_free[3]);
+}
+
+static void test_input_by_hand(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 50, by_hand_keys },
+    { 100, by_hand_finger },
+    { 150, by_hand_check },
+    { 170, NULL },
+  };
+
+  run(steps, 5);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -834,6 +1493,17 @@ int main(void)
     cmocka_unit_test(test_input_unattached),
     cmocka_unit_test(test_input_fingers),
     cmocka_unit_test(test_input_hold_waiting),
+    cmocka_unit_test(test_input_injected_press),
+    cmocka_unit_test(test_input_injected_hold),
+    cmocka_unit_test(test_input_injected_owed),
+    cmocka_unit_test(test_input_hold_mixed_release),
+    cmocka_unit_test(test_input_hold_apart),
+    cmocka_unit_test(test_input_owner_modifier_ends),
+    cmocka_unit_test(test_input_modifiers_apart),
+    cmocka_unit_test(test_input_past_unicode),
+    cmocka_unit_test(test_input_by_hand),
+    cmocka_unit_test(test_input_queue_mixed),
+    cmocka_unit_test(test_input_tap_by_hand),
   };
 
   return cmocka_run_group_tests_name("ui_input", tests, NULL, NULL);

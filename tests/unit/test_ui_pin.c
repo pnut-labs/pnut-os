@@ -8,8 +8,9 @@
 
 /* The SIM PIN screen (scr_pin.c): shown over any screen when Telephony's
  * topic says the SIM needs its PIN or PUK, the code typed with the letter
- * keys' digits, sent to a fake Telephony, wiped.  The pictures go to
- * SCREENS_DIR, as test_ui_screens'.
+ * keys' digits, sent to a fake Telephony, wiped; never sent on the
+ * developer shell's keys.  The pictures go to SCREENS_DIR, as
+ * test_ui_screens'.
  */
 
 /****************************************************************************
@@ -329,6 +330,24 @@ static void type(FAR const char *text)
   while (*text != '\0')
     {
       key((uint8_t)*text++, false);
+    }
+}
+
+/* Keys from the developer shell's virtual keyboard (RFC 0027), marked as
+ * Input marks those
+ */
+
+static void key_injected(uint32_t code, bool special)
+{
+  input_key_from(&g_input, code, special, true, true);
+  input_key_from(&g_input, code, special, false, true);
+}
+
+static void type_injected(FAR const char *text)
+{
+  while (*text != '\0')
+    {
+      key_injected((uint8_t)*text++, false);
     }
 }
 
@@ -674,6 +693,79 @@ static void test_pin_typing_back(void **state)
   run(steps, 4);
 }
 
+/* test_pin_injected_not_sent: four digits and Enter from the developer's
+ * shell send no PIN, and leave nothing typed; the same by hand send it.
+ * A PUK, then a new PIN whose Enter is the shell's: nothing sent, the PUK
+ * asked again and wiped.
+ */
+
+static void injected_locked(void)
+{
+  publish_time();
+  publish_sim(PNUT_TELEPHONY_INFO_SIM_NEEDS_PIN, 3);
+}
+
+static void injected_typed(void)
+{
+  assert_string_equal(top(), "pin");
+  g_state = ui_top(&g_ui)->state;
+  type_injected("1234");
+  assert_true(shows(DOTS4));
+  key_injected(KEYMAP_ENTER, true);
+  assert_false(shows(DOTS4));
+  zeroed(g_state->code, sizeof(g_state->code));
+}
+
+static void injected_by_hand(void)
+{
+  assert_int_equal(g_pins, 0);
+  type("1234");
+  key(KEYMAP_ENTER, true);
+}
+
+static void injected_puk_asked(void)
+{
+  assert_int_equal(g_pins, 1);
+  assert_string_equal(g_pin, "1234");
+  publish_sim(PNUT_TELEPHONY_INFO_SIM_NEEDS_PUK, 10);
+}
+
+static void injected_puk(void)
+{
+  assert_true(shows(UI_T_SIM_PUK_HEAD));
+  g_state = ui_top(&g_ui)->state;
+  type("12345678");
+  key(KEYMAP_ENTER, true);
+  assert_true(shows(UI_T_SIM_NEW_PIN_HEAD));
+  type("4321");
+  key_injected(KEYMAP_ENTER, true);
+  assert_true(shows(UI_T_SIM_PUK_HEAD));
+  zeroed(g_state->code, sizeof(g_state->code));
+  zeroed(g_state->puk, sizeof(g_state->puk));
+}
+
+static void injected_puk_none(void)
+{
+  assert_int_equal(g_puks, 0);
+  assert_int_equal(g_pins, 1);
+}
+
+static void test_pin_injected_not_sent(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, injected_locked },
+    { 500, injected_typed },
+    { 700, injected_by_hand },
+    { 900, injected_puk_asked },
+    { 1300, injected_puk },
+    { 1700, injected_puk_none },
+    { 1800, NULL },
+  };
+
+  run(steps, 7);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -687,6 +779,7 @@ int main(void)
     cmocka_unit_test(test_pin_to_puk),
     cmocka_unit_test(test_pin_skipped),
     cmocka_unit_test(test_pin_typing_back),
+    cmocka_unit_test(test_pin_injected_not_sent),
   };
 
   return cmocka_run_group_tests_name("ui_pin", tests, NULL, NULL);

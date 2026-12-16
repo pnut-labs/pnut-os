@@ -15,7 +15,9 @@
  *
  * A code is only ever in the screen's buffers and the request: the request
  * wiped after the call, the buffers after it too and as the screen goes;
- * nothing logs it.  An answer after the screen went changes nothing.
+ * nothing logs it.  An answer after the screen went changes nothing.  A
+ * code is sent only on a person's own key or tap, never on the developer
+ * shell's keys (RFC 0027): three wrong ones block the SIM.
  */
 
 /****************************************************************************
@@ -27,6 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <pnut/log.h>
 #include <pnut/msg.h>
 
 #include "blocks.h"
@@ -269,6 +272,26 @@ static void pin_send(FAR struct screen_s *s)
   pnut_telephony_pin_request_t pin;
   pnut_telephony_puk_request_t puk;
   int ret = -ENOTCONN;
+
+  /* Not by hand (the shell's keys): nothing sent, what was typed wiped;
+   * after a PUK, the PUK asked again
+   */
+
+  if (!ui_by_hand(s->ui))
+    {
+      pnut_log(&s->ui->module, PNUT_LOG_INFO, "PIN not sent: not by hand");
+      if (st->stage == PIN_STAGE_NEW)
+        {
+          pin_stage(s, PIN_STAGE_PUK);
+        }
+      else
+        {
+          pin_wipe(st);
+          pin_show_dots(st);
+        }
+
+      return;
+    }
 
   st->sent_puk = st->stage == PIN_STAGE_NEW;
   if (client != NULL && !st->sent_puk)

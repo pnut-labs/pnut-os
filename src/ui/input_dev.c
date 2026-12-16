@@ -9,8 +9,10 @@
 /* Input's devices on the device: NuttX's keyboard and touchscreen upper
  * halves, read on the loop.  A keyboard gives characters as printed and
  * special keys (RFC 0024); the function keys are a keyboard of F1 to F3,
- * and F1 to F3 from any keyboard are the function keys.  Events written to
- * a device by a test reach Input as the driver's do (RFC 0027).
+ * and F1 to F3 from any keyboard are the function keys.  The developer
+ * shell's keys come through a virtual keyboard of their own, the uinput
+ * keyboard (RFC 0027, Testing), read as a keyboard; the real devices take
+ * no writes.
  */
 
 /****************************************************************************
@@ -72,16 +74,20 @@ static const uint32_t g_input_specials[][2] =
  * Private Functions
  ****************************************************************************/
 
-/* A keyboard's events, as many as one read gives; how many it gave */
+/* A keyboard's events, as many as one read gives; how many it gave.  The
+ * shell's virtual keyboard's are marked as its.
+ */
 
-static size_t input_dev_keys(FAR struct input_s *in, int fd)
+static size_t input_dev_keys(FAR struct input_s *in,
+                             FAR const struct input_dev_s *dev)
 {
+  bool injected = dev->kind == INPUT_DEV_INJECTED;
   struct keyboard_event_s ev[INPUT_KEY_EVENTS];
   ssize_t n;
   size_t i;
   size_t j;
 
-  n = read(fd, ev, sizeof(ev));
+  n = read(dev->fd, ev, sizeof(ev));
   if (n <= 0)
     {
       return 0;
@@ -93,8 +99,8 @@ static size_t input_dev_keys(FAR struct input_s *in, int fd)
         {
           case KEYBOARD_PRESS:
           case KEYBOARD_RELEASE:
-            input_key(in, ev[i].code, false,
-                      ev[i].type == KEYBOARD_PRESS);
+            input_key_from(in, ev[i].code, false,
+                           ev[i].type == KEYBOARD_PRESS, injected);
             break;
 
           case KEYBOARD_SPECPRESS:
@@ -104,8 +110,9 @@ static size_t input_dev_keys(FAR struct input_s *in, int fd)
               {
                 if (g_input_specials[j][0] == ev[i].code)
                   {
-                    input_key(in, g_input_specials[j][1], true,
-                              ev[i].type == KEYBOARD_SPECPRESS);
+                    input_key_from(in, g_input_specials[j][1], true,
+                                   ev[i].type == KEYBOARD_SPECPRESS,
+                                   injected);
                     break;
                   }
               }
@@ -127,9 +134,9 @@ static void input_dev_pending(FAR struct input_s *in)
 
   for (i = 0; i < in->ndevs; i++)
     {
-      if (!in->devs[i].touch)
+      if (in->devs[i].kind != INPUT_DEV_TOUCH)
         {
-          while (input_dev_keys(in, in->devs[i].fd) == INPUT_KEY_EVENTS);
+          while (input_dev_keys(in, &in->devs[i]) == INPUT_KEY_EVENTS);
         }
     }
 }
@@ -204,13 +211,13 @@ static void input_dev_ready(FAR struct pnut_loop_s *loop, int fd,
     {
       if (in->devs[i].fd == fd)
         {
-          if (in->devs[i].touch)
+          if (in->devs[i].kind == INPUT_DEV_TOUCH)
             {
               input_dev_touch(in, fd);
             }
           else
             {
-              input_dev_keys(in, fd);
+              input_dev_keys(in, &in->devs[i]);
             }
 
           return;
@@ -223,7 +230,7 @@ static void input_dev_ready(FAR struct pnut_loop_s *loop, int fd,
  ****************************************************************************/
 
 int input_dev_open(FAR struct input_s *in, FAR const char *path,
-                   bool touch)
+                   enum input_dev_kind_e kind)
 {
   int ret;
   int fd;
@@ -251,10 +258,10 @@ int input_dev_open(FAR struct input_s *in, FAR const char *path,
       return ret;
     }
 
-  in->devs[in->ndevs].fd    = fd;
-  in->devs[in->ndevs].touch = touch;
+  in->devs[in->ndevs].fd   = fd;
+  in->devs[in->ndevs].kind = kind;
   in->ndevs++;
-  if (!touch)
+  if (kind != INPUT_DEV_TOUCH)
     {
       in->pending = input_dev_pending;
     }

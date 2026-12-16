@@ -210,6 +210,8 @@ struct tel_test_s
 
   bool calls;                     /* The calls' run */
   bool emergency;                 /* or the emergency number's */
+  bool command;                   /* or the pass-through's */
+  bool command_ok;                /* Its answer: the modem said OK */
   bool data_call;                 /* or a call against mobile data's dial */
   bool data_later;                /* Data wanted once a call rings */
   uint64_t mark;                  /* A step's start */
@@ -1327,6 +1329,17 @@ static void tel_test_informed(FAR struct pnut_telephony_client_s *client,
   tel_test_answered(t, status, err);
 }
 
+static void tel_test_passed(FAR struct pnut_telephony_client_s *client,
+                            int status,
+                            FAR const pnut_telephony_command_reply_t *out,
+                            FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+
+  t->command_ok = out != NULL && out->ok;
+  tel_test_answered(t, status, err);
+}
+
 static void tel_test_asking(FAR struct tel_test_s *t)
 {
   t->asked  = true;
@@ -1343,6 +1356,20 @@ static void tel_test_dial(FAR struct tel_test_s *t, FAR const char *number)
   tel_test_asking(t);
   assert_int_equal(pnut_telephony_dial(&t->client, &in, 2000,
                                        tel_test_dialled, t), 0);
+}
+
+/* A line through the Command request, from the shell (who NULL) */
+
+static void tel_test_pass(FAR struct tel_test_s *t, FAR const char *line)
+{
+  pnut_telephony_command_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.command, line, sizeof(in.command));
+  tel_test_asking(t);
+  t->command_ok = false;
+  assert_int_equal(pnut_telephony_command(&t->client, &in, 2000,
+                                          tel_test_passed, t), 0);
 }
 
 static void tel_test_call_info(FAR struct tel_test_s *t)
@@ -1707,6 +1734,102 @@ static void tel_test_emergency_tick(FAR struct tel_test_s *t,
         assert_int_equal(t->status, PNUT_STATUS_OK);
         assert_int_equal(t->got_id, 1);
         assert_string_equal(t->got_number, "112");
+        t->stop_at = pnut_now();
+        pnut_loop_stop(loop, 0);
+        break;
+
+      default:
+        return;
+    }
+
+  t->cstep++;
+}
+
+/* The pass-through's run: lines that would dial or answer, joined to a
+ * read or with the "AT" left out, refused INVALID with the modem up and
+ * never sent to it; one that reads, and that Telephony never sends
+ * itself, sent and answered
+ */
+
+static void tel_test_command_tick(FAR struct tel_test_s *t,
+                                  FAR struct pnut_loop_s *loop)
+{
+  if (t->asked)
+    {
+      return;
+    }
+
+  switch (t->cstep)
+    {
+      case 0:                     /* On, the SIM ready */
+        if (!t->was_on || t->info.sim != PNUT_TELEPHONY_INFO_SIM_READY ||
+            t->calls_seen == 0)
+          {
+            return;
+          }
+
+        tel_test_pass(t, "AT+CSQ;D112;");
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "A");    /* ATA */
+        break;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "D112;");
+        break;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "atd112;");
+        break;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "at+cops=?");
+        break;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "AT+CGSN?");   /* An identity */
+        break;
+
+      case 6:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "AT+CSQ\x1b");  /* A control character */
+        break;
+
+      case 7:                     /* Too long, once AT is added */
+        {
+          char line[256];
+
+          assert_int_equal(t->status, PNUT_STATUS_INVALID);
+          memset(line, 'C', sizeof(line) - 1);
+          line[sizeof(line) - 1] = '\0';
+          tel_test_pass(t, line);
+        }
+        break;
+
+      case 8:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        tel_test_pass(t, "at+cgmr");
+        break;
+
+      case 9:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_true(t->command_ok);
+        assert_non_null(strstr(t->commands, "at+cgmr;"));
+        assert_null(strstr(t->commands, "ATD"));
+        assert_null(strstr(t->commands, "atd"));
+        assert_null(strstr(t->commands, "D112"));
+        assert_true(strncmp(t->commands, "ATA;", 4) != 0);
+        assert_null(strstr(t->commands, ";ATA;"));
+        assert_null(strstr(t->commands, "=?"));
+        assert_null(strstr(t->commands, "CGSN"));
+        assert_null(strstr(t->commands, "\x1b"));
+        assert_null(strstr(t->commands, "CCCC"));
         t->stop_at = pnut_now();
         pnut_loop_stop(loop, 0);
         break;
@@ -2223,6 +2346,12 @@ static void tel_test_tick(FAR struct pnut_loop_s *loop,
   if (t->calls && t->hold)
     {
       tel_test_hold_tick(t, loop);
+      return;
+    }
+
+  if (t->calls && t->command)
+    {
+      tel_test_command_tick(t, loop);
       return;
     }
 
@@ -3731,6 +3860,89 @@ static void test_telephony_data_call(void **state)
 }
 
 /****************************************************************************
+ * Name: test_telephony_command_reads
+ *
+ * Description:
+ *   What the Command request lets through (RFC 0030): only lines that
+ *   read, in either case.  A dial, an answer, a hang-up, a tone, an SMS,
+ *   a stored setting, a second command joined to a read, a space, the
+ *   network scan, a set form, the identities and the network's
+ *   supplementary services in any form, and a malformed name are
+ *   refused.
+ *
+ ****************************************************************************/
+
+static void test_telephony_command_reads(void **state)
+{
+  static const char * const reads[] =
+  {
+    "AT", "ATI", "at", "AT+CSQ", "AT+CREG?", "at+cpms?", "AT+CNBP?",
+    "AT+CPSI?", "AT+CLCC", "AT+CEER", "AT+CGMR", "AT+COPS?", "AT+CMGF=?",
+    "AT+SPIC", "AT+CEN?"
+  };
+
+  static const char * const refused[] =
+  {
+    "ATD112;", "ATD*99***1#", "ATA", "ATH", "ATS0=1", "ATS0?", "ATZ",
+    "AT&F", "AT+CHUP", "AT+CHLD=2", "AT+VTS=1", "AT+CMGS=20", "AT+CMSS=1",
+    "AT+CMGD=1", "AT+CPOF", "AT+CFUN=0", "AT+CNMP=13", "AT+CNBP=0x80,0x0",
+    "AT+ICF=3,0", "AT+CSQ;D112;", "AT D112;", "AT+CSQ ", "AT+COPS=?",
+    "AT+CPIN=\"1234\"", "AT+CREG?;+CSQ", "AT+CLCK=\"SC\",2",
+    "AT+CCWA=1,2", "AT+CGSN", "AT+CIMI", "AT+CREG??", "AT+=?", "AT+C?",
+    "AT+ABCDEFGHIJKLMNOPQ?", "ati0", "ATIA", "atd112;", "at+cops=?",
+    "AT+CGSN?", "AT+CGSN=?", "AT+SIMEI?", "AT+SIMEI", "at+cimi?",
+    "AT+CNUM?", "AT+ICCID?", "AT+ICCID", "AT+CICCID?", "AT+CCID?",
+    "AT+CLIR?", "AT+CLIP?", "AT+COLP?", "AT+COLR?", "AT+CUSD?",
+    "AT+CLCK=?", "AT+CLCK?"
+  };
+
+  size_t i;
+
+  for (i = 0; i < sizeof(reads) / sizeof(reads[0]); i++)
+    {
+      if (!tel_command_reads(reads[i]))
+        {
+          fail_msg("refused, but it reads: %s", reads[i]);
+        }
+    }
+
+  for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+    {
+      if (tel_command_reads(refused[i]))
+        {
+          fail_msg("let through: %s", refused[i]);
+        }
+    }
+
+  /* The longest name passes, one more does not */
+
+  assert_true(tel_command_reads("AT+ABCDEFGHIJKLMNOP?"));
+}
+
+/****************************************************************************
+ * Name: test_telephony_command_refused
+ *
+ * Description:
+ *   Through the service, from the developer's shell: "AT+CSQ;D112;", "A"
+ *   and "D112;" (ATA and ATD112; once the AT is added), "atd112;",
+ *   "at+cops=?", an identity (AT+CGSN?), a control character and a line
+ *   too long are refused INVALID, with the modem up, and never reach it;
+ *   "at+cgmr" does, and its answer comes back.
+ *
+ ****************************************************************************/
+
+static void test_telephony_command_refused(void **state)
+{
+  FAR struct tel_test_s *t = tel_test_new();
+
+  t->calls   = true;
+  t->command = true;
+  assert_int_equal(tel_test_run(t), 0);
+  assert_int_equal(t->cstep, 10);
+  tel_test_free(t);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -3766,6 +3978,8 @@ int main(void)
     cmocka_unit_test(test_telephony_call_audio),
     cmocka_unit_test(test_telephony_hold),
     cmocka_unit_test(test_telephony_emergency),
+    cmocka_unit_test(test_telephony_command_reads),
+    cmocka_unit_test(test_telephony_command_refused),
   };
 
   return cmocka_run_group_tests_name("telephony", tests, NULL, NULL);

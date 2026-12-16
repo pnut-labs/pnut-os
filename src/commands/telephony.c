@@ -11,6 +11,7 @@
  * UI may: hand the SIM its PIN, pass an AT command through, for
  * diagnosis, and answer or hang up the call under way, so that a call's
  * audio can be heard before there is a screen for calls.  It never dials.
+ * Telephony passes only commands that read (AT+CSQ, AT+CREG?...).
  *   telephony                         the modem's and the network's state
  *   telephony pin <PIN>               the SIM's PIN
  *   telephony puk <PUK> <PIN>         its PUK, with a new PIN

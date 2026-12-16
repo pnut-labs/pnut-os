@@ -1335,6 +1335,16 @@ static void msgapp_text(FAR struct msgapp_s *d, FAR const pnut_ui_text_t *t)
       return;
     }
 
+  /* Sent only on a person's own submit (RFC 0037), never the developer
+   * shell's keys: the composer's text kept, as it was
+   */
+
+  if (!t->by_hand)
+    {
+      pnut_log(&d->module, PNUT_LOG_INFO, "send refused: not by hand");
+      return;
+    }
+
   /* One send at a time: Enter again before Messages answered would send
    * the same SMS twice; the composer is emptied once it answers
    */

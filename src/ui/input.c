@@ -19,6 +19,13 @@
  * Touches reach LVGL as a pointer, read when they come (event mode: no
  * polling).  Each key opens the redraw's gathering window first, so what
  * it changes is drawn with the keys that follow it within half a second.
+ *
+ * A key from the developer shell's virtual keyboard is marked (RFC 0027),
+ * and so are its hold, its repeats and its short press owed, which Input
+ * sends later: the mark is kept with the queued key and the held one, and
+ * screens read it while LVGL hands the key out (input_injected).  The
+ * shell's keys have modifiers and a held key of their own, apart from the
+ * keyboards' (input_src_s).
  */
 
 /****************************************************************************
@@ -36,7 +43,7 @@
  * Private Function Prototypes
  ****************************************************************************/
 
-static void input_arm(FAR struct input_s *in);
+static void input_arm(FAR struct input_src_s *src);
 
 /****************************************************************************
  * Private Functions
@@ -53,6 +60,7 @@ static void input_read_keypad(FAR lv_indev_t *indev,
       data->key    = in->last;
       data->state  = LV_INDEV_STATE_RELEASED;
       in->repeated = false;
+      in->injected = false;
       return;
     }
 
@@ -61,6 +69,7 @@ static void input_read_keypad(FAR lv_indev_t *indev,
   in->count--;
   in->last     = k->key;
   in->repeated = k->repeat;
+  in->injected = k->injected;
   data->key    = k->key;
   data->state  = k->pressed ? LV_INDEV_STATE_PRESSED :
                               LV_INDEV_STATE_RELEASED;
@@ -98,15 +107,17 @@ static void input_drain(FAR struct input_s *in)
 }
 
 /* A key for LVGL, pressed and released, and LVGL told of it; repeat, a
- * held key's repeat.  A key sent while LVGL handles input (from a key's
- * or a tap's handler) is queued, and delivered once that is over: LVGL's
- * input processing is not re-entrant.
+ * held key's repeat; injected, from the developer's shell.  Each queued
+ * key keeps its own marks.  A key sent while LVGL handles input (from a
+ * key's or a tap's handler) is queued, and delivered once that is over:
+ * LVGL's input processing is not re-entrant.
  */
 
 static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
-                       bool repeat)
+                       bool repeat, bool injected)
 {
   uint32_t key = action == UI_ACT_CHAR ? ch : UI_KEY(action);
+  FAR struct input_key_s *k;
   int i;
 
   if (in->keypad == NULL || in->count + 2 > INPUT_QUEUE)
@@ -116,9 +127,11 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
 
   for (i = 0; i < 2; i++)
     {
-      in->queue[(in->head + in->count) % INPUT_QUEUE].key     = key;
-      in->queue[(in->head + in->count) % INPUT_QUEUE].pressed = i == 0;
-      in->queue[(in->head + in->count) % INPUT_QUEUE].repeat  = repeat;
+      k = &in->queue[(in->head + in->count) % INPUT_QUEUE];
+      k->key      = key;
+      k->pressed  = i == 0;
+      k->repeat   = repeat;
+      k->injected = injected;
       in->count++;
     }
 
@@ -128,27 +141,41 @@ static void input_send(FAR struct input_s *in, uint8_t action, uint32_t ch,
       display_input(in->config.display);
       input_drain(in);
       in->repeated = false;
+      in->injected = false;
       in->sending = false;
     }
 }
 
-static void input_stop_repeat(FAR struct input_s *in)
+/* A source's held key let go, nothing sent for it; every source's */
+
+static void input_stop_repeat(FAR struct input_src_s *src)
 {
-  keyrepeat_release(&in->repeat);
-  if (in->timer != NULL)
+  keyrepeat_release(&src->repeat);
+  if (src->timer != NULL)
     {
-      pnut_timer_cancel(in->loop, in->timer);
-      in->timer = NULL;
+      pnut_timer_cancel(src->in->loop, src->timer);
+      src->timer = NULL;
+    }
+}
+
+static void input_stop_repeats(FAR struct input_s *in)
+{
+  int i;
+
+  for (i = 0; i < INPUT_SOURCES; i++)
+    {
+      input_stop_repeat(&in->src[i]);
     }
 }
 
 static void input_repeat(FAR struct pnut_loop_s *loop,
                          FAR struct pnut_timer_s *timer, FAR void *arg)
 {
-  FAR struct input_s *in = arg;
+  FAR struct input_src_s *src = arg;
+  FAR struct input_s *in = src->in;
   bool hold;
 
-  in->timer = NULL;
+  src->timer = NULL;
 
   /* The keys waiting on the keyboards first.  The loop may come to this
    * timer late, the key's release already waiting (keyboard events carry
@@ -163,34 +190,37 @@ static void input_repeat(FAR struct pnut_loop_s *loop,
       in->pending(in);
     }
 
-  /* A repeat, or a key's hold action, sent once: no repeat */
+  /* A repeat, or a key's hold action, sent once: no repeat.  Marked as
+   * its source's: no key is in hand here.
+   */
 
-  hold = in->repeat.hold != UI_ACT_NONE;
-  if (keyrepeat_fire(&in->repeat, glue_now()))
+  hold = src->repeat.hold != UI_ACT_NONE;
+  if (keyrepeat_fire(&src->repeat, glue_now()))
     {
-      input_send(in, in->repeat.action, in->repeat.ch, !hold);
+      input_send(in, src->repeat.action, src->repeat.ch, !hold,
+                 src->injected);
     }
 
-  input_arm(in);
+  input_arm(src);
 }
 
-/* The held key's next repeat */
+/* A source's held key's next repeat */
 
-static void input_arm(FAR struct input_s *in)
+static void input_arm(FAR struct input_src_s *src)
 {
   uint64_t now = glue_now();
 
-  if (in->timer != NULL)
+  if (src->timer != NULL)
     {
-      pnut_timer_cancel(in->loop, in->timer);
-      in->timer = NULL;
+      pnut_timer_cancel(src->in->loop, src->timer);
+      src->timer = NULL;
     }
 
-  if (in->repeat.held)
+  if (src->repeat.held)
     {
-      pnut_timer_start(in->loop, in->repeat.due > now ?
-                       (uint32_t)(in->repeat.due - now) : 0, 0,
-                       input_repeat, in, &in->timer);
+      pnut_timer_start(src->in->loop, src->repeat.due > now ?
+                       (uint32_t)(src->repeat.due - now) : 0, 0,
+                       input_repeat, src, &src->timer);
     }
 }
 
@@ -244,7 +274,7 @@ static void input_stop(FAR struct pnut_module_s *module,
 {
   FAR struct input_s *in = (FAR struct input_s *)module;
 
-  input_stop_repeat(in);
+  input_stop_repeats(in);
   input_dev_close(in);
   input_detach(in);
 }
@@ -255,17 +285,26 @@ static void input_stop(FAR struct pnut_module_s *module,
 
 void input_init(FAR struct input_s *in, FAR const struct input_config_s *c)
 {
+  int i;
+
   memset(in, 0, sizeof(*in));
   in->config       = *c;
   in->finger       = -1;
   in->module.name  = "input";
   in->module.start = input_start;
   in->module.stop  = input_stop;
+  for (i = 0; i < INPUT_SOURCES; i++)
+    {
+      in->src[i].in       = in;
+      in->src[i].injected = i == 1;
+    }
 }
 
-void input_key(FAR struct input_s *in, uint32_t code, bool special,
-               bool press)
+void input_key_from(FAR struct input_s *in, uint32_t code, bool special,
+                    bool press, bool injected)
 {
+  FAR struct input_src_s *src = &in->src[injected ? 1 : 0];
+  struct keymap_state_s state;
   struct keymap_result_s r;
   uint8_t owed;
 
@@ -278,58 +317,93 @@ void input_key(FAR struct input_s *in, uint32_t code, bool special,
       return;
     }
 
-  keymap_key(&in->state, code, special, press, &r);
+  /* The UI's state with this source's own modifiers: the shell's Find
+   * never makes the owner's E an Open, nor the owner's Shift the shell's
+   * Space a page back
+   */
+
+  state       = in->state;
+  state.shift = src->shift;
+  state.alt   = src->alt;
+  state.find  = src->find;
+  keymap_key(&state, code, special, press, &r);
+  src->shift  = state.shift;
+  src->alt    = state.alt;
+  src->find   = state.find;
+
   if (!press)
     {
-      /* A key with a hold action let go sooner: its short press now */
+      /* A key with a hold action let go sooner: its short press now.  A
+       * release of the other source's never ends it.
+       */
 
-      if (in->repeat.held && code == in->held &&
-          special == in->held_special)
+      if (src->repeat.held && code == src->held &&
+          special == src->held_special)
         {
-          owed = keyrepeat_release(&in->repeat);
-          input_stop_repeat(in);
+          owed = keyrepeat_release(&src->repeat);
+          input_stop_repeat(src);
           if (owed != UI_ACT_NONE)
             {
-              input_send(in, owed, 0, false);
+              input_send(in, owed, 0, false, src->injected);
             }
         }
 
       return;
     }
 
+  /* Any key the owner presses, a modifier or one that sends nothing
+   * included, ends what the shell holds or repeats, sending nothing for
+   * it: a key the shell left held never repeats over the owner's.  The
+   * shell's key never ends the owner's.
+   */
+
+  if (!injected)
+    {
+      input_stop_repeat(&in->src[1]);
+    }
+
   /* A character LVGL takes for one of its keys (Tab, Enter, Esc...) is
-   * never typed: the keyboard gives those as special keys
+   * never typed: the keyboard gives those as special keys.  Nor is a code
+   * past Unicode, which LVGL would hand out as one of the UI's actions
+   * (keymap.c refuses it already).
    */
 
   if (r.action == UI_ACT_NONE ||
-      (r.action == UI_ACT_CHAR && (r.ch < 0x20 || r.ch == 0x7f)))
+      (r.action == UI_ACT_CHAR &&
+       (r.ch < 0x20 || r.ch == 0x7f || r.ch >= UI_KEY(0))))
     {
       return;
     }
 
-  /* Another key ends a repeat; so does one a screen sends from a key's or
-   * a tap's handler, as a real key would.  A key with a hold action (Home)
-   * sends nothing yet: its hold, or its short press when let go; another
-   * key pressed meanwhile drops both, but Enter in a Readout's line: it
-   * was tapped, and is sent first (a sum's Enter typed over by the next
-   * key is not lost).
+  /* Another key of the source ends its repeat; so does one a screen sends
+   * from a key's or a tap's handler, as a real key would.  A key with a
+   * hold action (Home) sends nothing yet: its hold, or its short press
+   * when let go; another key pressed meanwhile drops both, but Enter in a
+   * Readout's line: it was tapped, and is sent first (a sum's Enter typed
+   * over by the next key is not lost).
    */
 
-  if (in->repeat.held && in->repeat.hold == UI_ACT_CONFIRM_HELD)
+  if (src->repeat.held && src->repeat.hold == UI_ACT_CONFIRM_HELD)
     {
-      owed = keyrepeat_release(&in->repeat);
-      input_stop_repeat(in);
-      input_send(in, owed, 0, false);
+      owed = keyrepeat_release(&src->repeat);
+      input_stop_repeat(src);
+      input_send(in, owed, 0, false, src->injected);
     }
 
-  keyrepeat_press(&in->repeat, glue_now(), &r);
-  in->held         = code;
-  in->held_special = special;
-  input_arm(in);
+  keyrepeat_press(&src->repeat, glue_now(), &r);
+  src->held         = code;
+  src->held_special = special;
+  input_arm(src);
   if (r.hold == UI_ACT_NONE)
     {
-      input_send(in, r.action, r.ch, false);
+      input_send(in, r.action, r.ch, false, injected);
     }
+}
+
+void input_key(FAR struct input_s *in, uint32_t code, bool special,
+               bool press)
+{
+  input_key_from(in, code, special, press, false);
 }
 
 void input_touch(FAR struct input_s *in, int16_t x, int16_t y, bool down)
@@ -349,6 +423,8 @@ void input_touch(FAR struct input_s *in, int16_t x, int16_t y, bool down)
   /* Keys a tap's handler sent */
 
   input_drain(in);
+  in->repeated = false;
+  in->injected = false;
   in->sending = false;
 }
 
@@ -389,7 +465,7 @@ void input_typing(FAR struct input_s *in, bool typing)
 
   if (in->state.typing != typing)
     {
-      input_stop_repeat(in);
+      input_stop_repeats(in);
       in->state.typing = typing;
       if (in->config.display != NULL)
         {
@@ -407,7 +483,7 @@ void input_holding(FAR struct input_s *in, bool holding)
 {
   if (in->state.holding != holding)
     {
-      input_stop_repeat(in);
+      input_stop_repeats(in);
       in->state.holding = holding;
     }
 }
@@ -415,6 +491,16 @@ void input_holding(FAR struct input_s *in, bool holding)
 bool input_repeated(FAR const struct input_s *in)
 {
   return in->repeated;
+}
+
+bool input_injected(FAR const struct input_s *in)
+{
+  return in->injected;
+}
+
+bool input_by_hand(FAR const struct input_s *in)
+{
+  return !in->injected && (in->sending || in->down);
 }
 
 int input_attach(FAR struct input_s *in)
