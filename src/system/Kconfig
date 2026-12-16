@@ -185,10 +185,24 @@ config PNUT_SETTINGS_CONNS
 		Every program holds one for all its settings (its modules' log
 		levels at least): eight so far.  The system UI holds one more
 		always, its call screen's watch of the call volume, and another
-		while a screen of settings is open; so does each settings command
-		typed in a shell.  One over the count is closed as it comes, and
-		its caller finds Settings unavailable.  A connection's buffers
-		(about 12 KB) are taken only while it is open.
+		while a screen of settings is open; Telephony one more for the
+		call volume; and each settings command typed in a shell one.  One
+		over the count is closed as it comes, and its caller finds
+		Settings unavailable.  A connection's buffers (about 12 KB) are
+		taken only while it is open.
+
+config PNUT_SETTINGS_PERCALLER
+	int "Connections one program holds to Settings"
+	default 4
+	range 1 255
+	---help---
+		One more from the same program is closed as soon as it is
+		accepted, and its caller finds Settings unavailable; other
+		services keep PNUT_LIB_PERCALLER.  The system UI holds three at
+		once: its log levels' link, its call screen's watch of the call
+		volume, and a settings screen's watch (Wi-Fi, Mobile network or
+		Focus).  One more lets a client reconnect before Settings has seen
+		its old connection close.  Telephony holds two.
 
 config PNUT_SETTINGS_OWNERS
 	int "Owners of settings"

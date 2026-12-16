@@ -418,6 +418,7 @@ int main(int argc, FAR char *argv[])
 #endif
   sconfig.delay           = CONFIG_PNUT_SETTINGS_DELAY;
   sconfig.conns           = CONFIG_PNUT_SETTINGS_CONNS;
+  sconfig.percaller       = CONFIG_PNUT_SETTINGS_PERCALLER;
   sconfig.who             = system_who;
   sconfig.runs            = system_runs;
   sconfig.identity        = states;

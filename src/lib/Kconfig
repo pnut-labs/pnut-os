@@ -98,7 +98,8 @@ config PNUT_LIB_PERCALLER
 		SO_PEERCRED, is closed as soon as it is accepted, so that one
 		program cannot take every connection (RFC 0023).  Two let a
 		client reconnect before the service has seen its old connection
-		close.
+		close.  A service may allow more (pnut_service_percaller()):
+		Settings does, PNUT_SETTINGS_PERCALLER.
 
 config PNUT_LIB_INFLIGHT
 	int "Calls a client has in flight at once"

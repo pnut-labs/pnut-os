@@ -158,7 +158,8 @@ struct pnut_method_s
  *   nmethods - How many.
  *   conns    - Connections at once; zero for CONFIG_PNUT_LIB_CONNS.  One
  *              more is closed as soon as it is accepted, and so is one
- *              more than CONFIG_PNUT_LIB_PERCALLER from one program.
+ *              more than CONFIG_PNUT_LIB_PERCALLER from one program, or
+ *              than pnut_service_percaller() allows.
  *   arg      - Passed to the handlers.
  *   servicep - Where to return the service.
  *
@@ -183,6 +184,21 @@ int pnut_service_open(FAR struct pnut_loop_s *loop, FAR const char *name,
  ****************************************************************************/
 
 void pnut_service_close(FAR struct pnut_service_s *service);
+
+/****************************************************************************
+ * Name: pnut_service_percaller
+ *
+ * Description:
+ *   Set how many of the service's connections one program may hold: one
+ *   more from it is closed as soon as it is accepted.  Zero for
+ *   CONFIG_PNUT_LIB_PERCALLER, which a service takes until it is told
+ *   otherwise; set it right after pnut_service_open(), before the loop
+ *   runs.  Connections already held stay.
+ *
+ ****************************************************************************/
+
+void pnut_service_percaller(FAR struct pnut_service_s *service,
+                            uint8_t percaller);
 
 /****************************************************************************
  * Name: pnut_reply
