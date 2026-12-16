@@ -49,6 +49,15 @@ service Audio {
   rpc SetMediaVolume (AudioVolumeRequest) returns (AudioVolumeReply) {
     option (pnut.method) = 4;
   }
+
+  // A call's audio (RFC 0032): with modem, the switch in front of the
+  // amplifier set to the modem and the amplifier held on, the modem's own
+  // microphone in use; what plays is muted, still read, and heard again
+  // once the route is given back.  Given back too if the caller's
+  // connection goes.  Only Telephony may
+  rpc Route (AudioRouteRequest) returns (AudioReply) {
+    option (pnut.method) = 5;
+  }
 }
 
 message AudioError {
@@ -105,6 +114,10 @@ enum AudioStreamReason {
   AUDIO_STREAM_REASON_NO_SPEAKER = 6;
 }
 
+message AudioRouteRequest {
+  bool modem = 1;                 // The speaker to the modem, or back
+}
+
 message AudioStopRequest {
   uint32 handle = 1;
 }
@@ -141,6 +154,8 @@ message AudioInfo {
   uint32 stream_underruns = 8;
 
   uint32 volume_media = 9;        // 0 to 10
+
+  bool routed = 10;               // The speaker is the modem's (Route)
 }
 
 message AudioSettings {

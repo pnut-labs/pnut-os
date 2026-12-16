@@ -7,13 +7,17 @@
  ****************************************************************************/
 
 /* telephony: the modem from the shell (RFC 0030), for developers.  A
- * command typed in the developer's shell may do what the system UI may:
- * hand the SIM its PIN, and pass an AT command through, for diagnosis;
+ * command typed in the developer's shell may do most of what the system
+ * UI may: hand the SIM its PIN, pass an AT command through, for
+ * diagnosis, and answer or hang up the call under way, so that a call's
+ * audio can be heard before there is a screen for calls.  It never dials.
  * Telephony passes only commands that read (AT+CSQ, AT+CREG?...).
  *   telephony                         the modem's and the network's state
  *   telephony pin <PIN>               the SIM's PIN
  *   telephony puk <PUK> <PIN>         its PUK, with a new PIN
  *   telephony at <command> [<ms>]     one AT command, and its answer
+ *   telephony answer                  answer the call ringing here
+ *   telephony hangup                  hang up, or decline, the call
  */
 
 /****************************************************************************
@@ -56,7 +60,9 @@ enum telephony_op_e
   TELEPHONY_STATUS = 0,
   TELEPHONY_PIN,
   TELEPHONY_PUK,
-  TELEPHONY_AT
+  TELEPHONY_AT,
+  TELEPHONY_ANSWER,
+  TELEPHONY_HANGUP
 };
 
 struct telephony_cmd_s
@@ -73,6 +79,7 @@ struct telephony_cmd_s
     pnut_telephony_pin_request_t pin;
     pnut_telephony_puk_request_t puk;
     pnut_telephony_command_request_t command;
+    pnut_telephony_call_request_t call;
   } in;
 };
 
@@ -136,7 +143,11 @@ static void telephony_usage(void)
           "usage: telephony                     the state\n"
           "       telephony pin <PIN>           the SIM's PIN\n"
           "       telephony puk <PUK> <PIN>     its PUK, and a new PIN\n"
-          "       telephony at <command> [<ms>] one AT command\n");
+          "       telephony at <command> [<ms>] one AT command\n"
+          "       telephony answer              answer the call ringing "
+          "here\n"
+          "       telephony hangup              hang up, or decline, the "
+          "call\n");
 }
 
 /****************************************************************************
@@ -241,6 +252,27 @@ static void telephony_pin_done(FAR struct pnut_telephony_client_s *client,
 }
 
 /****************************************************************************
+ * Name: telephony_call_done
+ ****************************************************************************/
+
+static void telephony_call_done(FAR struct pnut_telephony_client_s *client,
+                                int status,
+                                FAR const pnut_telephony_reply_t *out,
+                                FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct telephony_cmd_s *cmd = arg;
+
+  if (status != PNUT_STATUS_OK)
+    {
+      telephony_failed(cmd, status, err);
+      return;
+    }
+
+  printf("The modem took it: the call topic says what follows\n");
+  telephony_end(cmd, OK);
+}
+
+/****************************************************************************
  * Name: telephony_at_done
  ****************************************************************************/
 
@@ -282,6 +314,16 @@ static void telephony_ask(FAR struct telephony_cmd_s *cmd)
         ret = pnut_telephony_enter_puk(&cmd->client, &cmd->in.puk,
                                        TELEPHONY_PIN_MS, telephony_pin_done,
                                        cmd);
+        break;
+
+      case TELEPHONY_ANSWER:
+        ret = pnut_telephony_answer(&cmd->client, &cmd->in.call, 0,
+                                    telephony_call_done, cmd);
+        break;
+
+      case TELEPHONY_HANGUP:
+        ret = pnut_telephony_hang_up(&cmd->client, &cmd->in.call, 0,
+                                     telephony_call_done, cmd);
         break;
 
       case TELEPHONY_AT:
@@ -408,6 +450,20 @@ static int telephony_args(FAR struct telephony_cmd_s *cmd, int argc,
   if (argc == 1)
     {
       cmd->op = TELEPHONY_STATUS;
+      return OK;
+    }
+
+  /* The call under way (id 0): answered, or hung up */
+
+  if (argc == 2 && strcmp(argv[1], "answer") == 0)
+    {
+      cmd->op = TELEPHONY_ANSWER;
+      return OK;
+    }
+
+  if (argc == 2 && strcmp(argv[1], "hangup") == 0)
+    {
+      cmd->op = TELEPHONY_HANGUP;
       return OK;
     }
 

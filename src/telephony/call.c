@@ -194,6 +194,7 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->call.incoming = incoming;
   call->call.began    = (int64_t)time(NULL);
   strlcpy(call->number, number, sizeof(call->number));
+  call->call.number_known = call->number[0] != '\0';
 
   call->since    = call_now();
   call->dialled  = 0;
@@ -205,6 +206,9 @@ static void call_begin(FAR struct call_s *call, bool incoming,
   call->hup_ath  = false;
   call->lost     = false;
   call->waiting  = false;
+  call->others   = false;
+  call->second_at = 0;
+  call->holding  = false;
   call->tones[0] = '\0';
 
   call_timer(call, true);
@@ -306,6 +310,7 @@ static void call_end(FAR struct call_s *call, uint32_t reason)
   call->call.reason = reason;
   call->call.ended  = call_now();
   call->call.muted  = false;
+  call->call.held   = false;
   call->tones[0]    = '\0';
 
   call_timer(call, false);
@@ -353,17 +358,46 @@ static bool call_mine(FAR const struct call_s *call,
 }
 
 /****************************************************************************
+ * Name: call_number
+ *
+ * Description:
+ *   The other end's number came, after the call began: kept for CallInfo,
+ *   and said on the call topic (number_known), announced unless announce
+ *   is false (the caller announces).  The number is logged at debug only.
+ *
+ ****************************************************************************/
+
+static void call_number(FAR struct call_s *call, FAR const char *number,
+                        bool announce)
+{
+  strlcpy(call->number, number, sizeof(call->number));
+  call->call.number_known = true;
+  pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": its number came",
+           call->call.id);
+  pnut_log(call->module, PNUT_LOG_DEBUG, "Call %" PRIu32 ": %s",
+           call->call.id, call->number);
+  if (announce)
+    {
+      call_announce(call);
+    }
+}
+
+/****************************************************************************
  * Name: call_follow
  *
  * Description:
- *   The call under way, as AT+CLCC lists it: its state followed.
+ *   The call under way, as AT+CLCC lists it: its state followed, whether
+ *   it is on hold, and its number if it came only now; announced when
+ *   any of these changed.
  *
  ****************************************************************************/
 
 static void call_follow(FAR struct call_s *call,
                         FAR const struct tel_clcc_s *c)
 {
+  bool changed = false;            /* Besides the state */
   uint32_t state;
+  bool held;
 
   switch (c->stat)
     {
@@ -389,11 +423,26 @@ static void call_follow(FAR struct call_s *call,
   call->index = c->index;
   if (call->number[0] == '\0' && c->number[0] != '\0')
     {
-      strlcpy(call->number, c->number, sizeof(call->number));
+      call_number(call, c->number, false);
+      changed = true;
+    }
+
+  held = c->stat == TEL_CLCC_HELD;
+  if (held != call->call.held)
+    {
+      call->call.held = held;
+      pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+               call->call.id, held ? "on hold" : "off hold");
+      changed = true;
     }
 
   if (state == call->call.state)
     {
+      if (changed)
+        {
+          call_announce(call);
+        }
+
       return;
     }
 
@@ -520,6 +569,7 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
     }
 
   call->waiting = waits;
+  call->others  = call_busy(call) && (another || waits);
 
   if (call_busy(call))
     {
@@ -552,6 +602,7 @@ static void call_update(FAR struct call_s *call, FAR const char *reply)
     {
       call_begin(call, other.incoming, other.number);
       call_follow(call, &other);
+      call->others = false;       /* The next read tells */
     }
 }
 
@@ -797,6 +848,128 @@ static void call_toned(FAR void *arg, int result, FAR const char *reply)
 }
 
 /****************************************************************************
+ * Name: call_hold_told, call_hold_listed, call_held
+ *
+ * Description:
+ *   Hold's steps: the modem's list read afresh, since a second call that
+ *   began to wait after the last read would be answered by AT+CHLD=2 (the
+ *   modem tells of no call waiting unasked); AT+CHLD=2 sent from its
+ *   answer alone, when it lists no other call, none rang a moment ago,
+ *   the call is still answered and not as asked, and nothing else waits
+ *   on the AT channel (call_hold()).  AT+CHLD=2 answered: the calls read
+ *   again, which says whether the call is on hold.
+ *
+ ****************************************************************************/
+
+static bool call_crowded(FAR const struct call_s *call)
+{
+  return call->waiting || call->others ||
+         (call->second_at != 0 &&
+          call_now() - call->second_at < CALL_SECOND_MS);
+}
+
+static void call_hold_told(FAR struct call_s *call, int result)
+{
+  if (!call->hold_asked)
+    {
+      return;
+    }
+
+  call->hold_asked = false;
+  if (call->ops->held != NULL)
+    {
+      call->ops->held(call->arg, result);
+    }
+}
+
+static void call_held(FAR void *arg, int result, FAR const char *reply);
+
+static void call_hold_listed(FAR void *arg, int result,
+                             FAR const char *reply)
+{
+  FAR struct call_s *call = arg;
+  int ret;
+
+  if (result != OK)
+    {
+      call->holding = false;
+      call_hold_told(call, result == -ECANCELED ? -ENODEV : -EIO);
+      return;
+    }
+
+  call_update(call, reply);
+  if (!call_busy(call) || call->call.id != call->hold_for ||
+      call->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+    {
+      ret = -ENOENT;
+    }
+  else if (call_crowded(call))
+    {
+      ret = -EALREADY;
+    }
+  else if (call->call.held == call->hold_want)
+    {
+      ret = OK;
+    }
+  else if (call->ops->idle != NULL && !call->ops->idle(call->arg))
+    {
+      /* Other commands wait: AT+CHLD=2 would go after them, the list
+       * older by then.  Read again, behind them.
+       */
+
+      if (++call->hold_reads < CALL_HOLD_READS &&
+          call_send(call, "AT+CLCC", "+CLCC:", 0, call_hold_listed) >= 0)
+        {
+          return;
+        }
+
+      ret = -EAGAIN;
+    }
+  else if (call_send(call, "AT+CHLD=2", NULL, 0, call_held) < 0)
+    {
+      ret = -EAGAIN;
+    }
+  else
+    {
+      pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32 ": %s",
+               call->call.id, call->hold_want ? "holding" : "resuming");
+      call_hold_told(call, OK);
+      return;
+    }
+
+  if (ret == -EALREADY)
+    {
+      pnut_log(call->module, PNUT_LOG_INFO, "Call %" PRIu32
+               ": not held, another call is there", call->call.id);
+    }
+
+  call->holding = false;
+  call_hold_told(call, ret);
+}
+
+static void call_held(FAR void *arg, int result, FAR const char *reply)
+{
+  FAR struct call_s *call = arg;
+  char last[48];
+
+  call->holding = false;
+  if (result == -ECANCELED)
+    {
+      return;
+    }
+
+  if (result != OK)
+    {
+      call_last(reply, last, sizeof(last));
+      pnut_log(call->module, PNUT_LOG_WARNING, "Call %" PRIu32
+               ": AT+CHLD=2 failed: %s", call->call.id,
+               result == -EIO ? last : "no answer");
+    }
+
+  call_poll(call);
+}
+
+/****************************************************************************
  * Name: call_clip
  ****************************************************************************/
 
@@ -817,6 +990,32 @@ static void call_clip(FAR void *arg, int result, FAR const char *reply)
                "The caller's number not asked for yet: %s",
                result == -EIO ? last : "no answer");
     }
+}
+
+/****************************************************************************
+ * Name: call_second
+ *
+ * Description:
+ *   A RING or +CLIP while the call under way is not the one ringing here:
+ *   a second call, waiting from now, until AT+CLCC no longer lists one.
+ *
+ ****************************************************************************/
+
+static void call_second(FAR struct call_s *call)
+{
+  if (call->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
+    {
+      return;
+    }
+
+  if (!call->waiting)
+    {
+      pnut_log(call->module, PNUT_LOG_INFO,
+               "A second call rings: left alone, one call at a time");
+    }
+
+  call->waiting   = true;
+  call->second_at = call_now();
 }
 
 /****************************************************************************
@@ -860,6 +1059,8 @@ void call_ready(FAR struct call_s *call)
   call->muting  = false;
   call->toning  = false;
   call->hupping = false;
+  call->holding = false;
+  call_hold_told(call, -ENODEV);
   if (call->unmute)
     {
       call_unmute(call);
@@ -877,6 +1078,7 @@ void call_gone(FAR struct call_s *call)
   call->again    = false;
   call->toning   = false;
   call->hupping  = false;
+  call->holding  = false;
   call->clip     = false;
   call->clipping = false;
   if (call_busy(call))
@@ -915,11 +1117,18 @@ bool call_urc(FAR struct call_s *call, FAR const char *line)
 
   if (strcmp(line, "RING") == 0)
     {
-      /* The caller's number follows, or AT+CLCC lists it */
+      /* The caller's number follows, or AT+CLCC lists it.  With a call
+       * under way that is not the one ringing here, a second call: it
+       * waits, from now (Hold must not answer it)
+       */
 
       if (!call_busy(call))
         {
           call_poll(call);
+        }
+      else
+        {
+          call_second(call);
         }
 
       return true;
@@ -940,10 +1149,16 @@ bool call_urc(FAR struct call_s *call, FAR const char *line)
               call_poll(call);
             }
         }
-      else if (call_busy(call) && call->call.incoming &&
-               call->number[0] == '\0')
+      else if (call->call.state == PNUT_TELEPHONY_CALL_STATE_INCOMING)
         {
-          strlcpy(call->number, number, sizeof(call->number));
+          if (call->number[0] == '\0' && number[0] != '\0')
+            {
+              call_number(call, number, true);
+            }
+        }
+      else if (call_busy(call))
+        {
+          call_second(call);
         }
 
       return true;
@@ -1184,6 +1399,42 @@ int call_tones(FAR struct call_s *call, uint32_t id,
   call->tones[have + n] = '\0';
   call_tone_next(call);
   return OK;
+}
+
+int call_hold(FAR struct call_s *call, uint32_t id, bool held)
+{
+  if (!call_find(call, id) ||
+      call->call.state != PNUT_TELEPHONY_CALL_STATE_ACTIVE)
+    {
+      return -ENOENT;
+    }
+
+  if (call_crowded(call))
+    {
+      return -EALREADY;
+    }
+
+  if (call->holding)
+    {
+      return -EAGAIN;
+    }
+
+  if (call->call.held == held)
+    {
+      return OK;
+    }
+
+  if (call_send(call, "AT+CLCC", "+CLCC:", 0, call_hold_listed) < 0)
+    {
+      return -EAGAIN;
+    }
+
+  call->holding    = true;
+  call->hold_asked = true;
+  call->hold_reads = 0;
+  call->hold_want  = held;
+  call->hold_for   = call->call.id;
+  return -EINPROGRESS;
 }
 
 uint32_t call_info(FAR const struct call_s *call, FAR char *number,

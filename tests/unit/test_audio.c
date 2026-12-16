@@ -12,11 +12,14 @@
  * 127.0.0.1 serving silent MP3 frames: what the topic says of it,
  * replaced, stopped, refused; streams whose names are looked up for ever
  * (getaddrinfo() of the test's own, for one made-up host), stopped and
- * replaced without the loop waiting for them.  The test mixes itself,
- * calling audio_fill() as the output's thread would.  How a stream goes
- * in all its cases is test_stream's.  The stream's HTTP client, made for
- * public addresses only, is let reach 127.0.0.1 (the linker's --wrap, the
- * Makefile).
+ * replaced without the loop waiting for them; a call's route (Route),
+ * Telephony's alone as a fake Service states tells, its switches written
+ * to fake lines, given back when asked or when the caller's connection
+ * goes.  The test mixes itself, calling audio_fill() as the output's
+ * thread would, and audio_reserved() as it does around the driver.  How
+ * a stream goes in all its cases is test_stream's.  The stream's HTTP
+ * client, made for public addresses only, is let reach 127.0.0.1 (the
+ * linker's --wrap, the Makefile).
  */
 
 /****************************************************************************
@@ -52,6 +55,7 @@
 #include <pnut/module.h>
 #include <pnut/timer.h>
 
+#include "pnut/services.pnut.h"
 #include "pnut/settings.pnut.h"
 
 #include "audio.h"
@@ -113,6 +117,15 @@
 
 #define AUD_VOLUMES       8       /* The topic's media volumes kept */
 
+/* The call's switches, as fake lines; what they were written, in order */
+
+#define SEL               "/dev/fake_sel"
+#define AMP               "/dev/fake_amp"
+#define SEL_ON            SEL "=1;"
+#define SEL_OFF           SEL "=0;"
+#define AMP_ON            AMP "=1;"
+#define AMP_OFF           AMP "=0;"
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -129,6 +142,13 @@ struct aud_s
   struct audio_s audio;
   struct pnut_module_s module;
   struct pnut_audio_client_s client;
+  struct pnut_audio_client_s tel;   /* Route's caller, as Telephony */
+  bool tel_open;
+  bool tel_gone;                  /* Disconnected by the test */
+  struct pnut_services_server_s services;
+  FAR const char *who;            /* Who asks, as Service states says;
+                                   * NULL: the shell */
+  char lines[256];                /* The switches written */
   struct pnut_settings_client_s other;
   struct pnut_audio_info_reader_s reader;
   char dir[64];
@@ -156,6 +176,7 @@ struct aud_s
   int64_t setting;                /* Settings' Get's last answer */
   uint32_t version;               /* Settings' last change, as noted */
   int idle;                       /* Ticks settled */
+  uint64_t mark;                  /* A step's start, ms */
   bool open_fails;
   bool opened;
   int wakes;
@@ -269,6 +290,16 @@ static void dns_shut(void)
   dns_gate(false);
 }
 
+/* Milliseconds of the monotonic clock */
+
+static uint64_t aud_now(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* The fake output */
 
 static int fake_open(FAR void *arg, FAR const char *path,
@@ -296,11 +327,63 @@ static void fake_wake(FAR void *arg)
   t->wakes++;
 }
 
+/* The call's switches: written under Audio's lock, always */
+
+static int fake_line(FAR void *arg, FAR const char *path, bool high)
+{
+  FAR struct aud_s *t = arg;
+  char line[32];
+
+  assert_int_equal(pthread_mutex_trylock(&t->audio.lock), EBUSY);
+  snprintf(line, sizeof(line), "%s=%d;", path, high);
+  strlcat(t->lines, line, sizeof(t->lines));
+  return OK;
+}
+
 static const struct audio_output_ops_s g_fake =
 {
   fake_open,
   fake_close,
-  fake_wake
+  fake_wake,
+  fake_line
+};
+
+/* The output's thread reserving or releasing the codec's output */
+
+static void fake_reserved(FAR struct aud_s *t, bool reserved)
+{
+  pthread_mutex_lock(&t->audio.lock);
+  audio_reserved(&t->audio, reserved);
+  pthread_mutex_unlock(&t->audio.lock);
+}
+
+/* Service states' Who, as the test sets it */
+
+static void fake_who(FAR struct pnut_services_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_services_who_request_t *in,
+                     FAR void *arg)
+{
+  FAR struct aud_s *t = arg;
+  pnut_services_who_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  if (t->who == NULL)
+    {
+      out.shell = true;
+      strlcpy(out.name, "nsh", sizeof(out.name));
+    }
+  else
+    {
+      strlcpy(out.name, t->who, sizeof(out.name));
+    }
+
+  pnut_services_who_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_services_handlers_s g_fake_services =
+{
+  .who = fake_who,
 };
 
 /* A WAV file of n frames at 16 kHz, mono, 16 bits, every sample SAMPLE */
@@ -400,6 +483,16 @@ static void aud_play(FAR struct aud_s *t, FAR const char *name, int use,
   req.loop   = loop;
   t->waiting = true;
   assert_int_equal(pnut_audio_play(&t->client, &req, 0, aud_played, t), 0);
+}
+
+static void aud_route(FAR struct aud_s *t, bool modem)
+{
+  pnut_audio_route_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  req.modem  = modem;
+  t->waiting = true;
+  assert_int_equal(pnut_audio_route(&t->tel, &req, 0, aud_stopped, t), 0);
 }
 
 static void aud_stop(FAR struct aud_s *t, uint32_t handle)
@@ -1690,6 +1783,168 @@ static bool aud_media_no_settings(FAR struct aud_s *t)
 }
 
 /****************************************************************************
+ * Name: aud_routes
+ *
+ * Description:
+ *   At start the switch goes to the codec, the amplifier left alone.
+ *   Route, Telephony's alone: the system UI and the shell refused, nothing
+ *   switched.  Telephony's: the modem's audio and the amplifier on, the
+ *   topic says routed, every use silent, the alarm too, a sound asked
+ *   for meanwhile taken; the output's release (the board's driver then
+ *   switches the amplifier off) switches it on again at once.  Given
+ *   back: the codec's, the amplifier as the output holds it, what plays
+ *   heard again.  Routed again, given back once Telephony's connection
+ *   goes.
+ *
+ ****************************************************************************/
+
+static bool aud_routes(FAR struct aud_s *t)
+{
+  int16_t media = SAMPLE * 8231 / 32768;
+  int i;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->tel_open || t->infos == 0)
+          {
+            return false;
+          }
+
+        assert_false(t->info.routed);
+        aud_play(t, "long", USE_MEDIA, true);
+        break;
+
+      case 1:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        t->handles[0] = t->handle;
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], media);
+        t->who = "ui";
+        aud_route(t, true);
+        break;
+
+      case 2:
+        aud_expect(t, PNUT_STATUS_DENIED, PNUT_AUDIO_ERROR_CODE_NONE);
+        t->who = NULL;
+        aud_route(t, true);
+        break;
+
+      case 3:
+        aud_expect(t, PNUT_STATUS_DENIED, PNUT_AUDIO_ERROR_CODE_NONE);
+        assert_false(t->audio.routed);
+        assert_string_equal(t->lines, SEL_OFF);
+        t->lines[0] = '\0';
+        t->who = "telephony";
+        aud_route(t, true);
+        break;
+
+      case 4:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (!t->info.routed)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->lines, SEL_ON AMP_ON);
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], 0);
+        aud_play(t, "beep", USE_ALARM, false);
+        break;
+
+      case 5:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        assert_true(aud_fill(t, BEEP_FRAMES * 3));
+        for (i = 0; i < BEEP_FRAMES * 3 * MIXER_CHANNELS; i++)
+          {
+            assert_int_equal(t->out[i], 0);
+          }
+
+        assert_true(aud_fill(t, 4));      /* The beep over, media goes */
+        fake_reserved(t, true);
+        assert_string_equal(t->lines, SEL_ON AMP_ON);
+        fake_reserved(t, false);
+        assert_string_equal(t->lines, SEL_ON AMP_ON AMP_ON);
+        break;
+
+      case 6:
+
+        /* The output holds the codec's again as the route goes */
+
+        fake_reserved(t, true);
+        aud_route(t, false);
+        break;
+
+      case 7:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (t->info.routed)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->lines, SEL_ON AMP_ON AMP_ON SEL_OFF AMP_ON);
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], media);
+
+        /* Not routed: a release is the driver's alone */
+
+        fake_reserved(t, false);
+        t->mark = aud_now();
+        break;
+
+      case 8:
+        if (aud_now() - t->mark < 100)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->lines, SEL_ON AMP_ON AMP_ON SEL_OFF AMP_ON);
+        t->lines[0] = '\0';
+        aud_route(t, true);
+        break;
+
+      case 9:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        if (!t->info.routed)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->lines, SEL_ON AMP_ON);
+        pnut_audio_disconnect(&t->tel);
+        t->tel_open = false;
+        t->tel_gone = true;
+        t->mark     = aud_now();
+        break;
+
+      case 10:
+        if (t->info.routed)
+          {
+            return false;
+          }
+
+        assert_true(aud_now() - t->mark <= 5 * AUDIO_ROUTE_MS);
+        assert_false(t->audio.routed);
+        assert_string_equal(t->lines, SEL_ON AMP_ON SEL_OFF AMP_OFF);
+        assert_true(aud_fill(t, 8));
+        assert_int_equal(t->out[0], media);
+        aud_stop(t, t->handles[0]);
+        break;
+
+      case 11:
+        aud_expect(t, PNUT_STATUS_OK, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: aud_run
  ****************************************************************************/
 
@@ -1731,6 +1986,14 @@ static void aud_state(FAR struct pnut_audio_info_reader_s *reader,
     }
 }
 
+static void aud_tel_state(FAR struct pnut_audio_client_s *client,
+                          bool connected, FAR void *arg)
+{
+  FAR struct aud_s *t = arg;
+
+  t->tel_open = connected;
+}
+
 static int aud_start(FAR struct pnut_module_s *module,
                      FAR struct pnut_loop_s *loop)
 {
@@ -1743,6 +2006,11 @@ static int aud_start(FAR struct pnut_module_s *module,
                                       &t->client), 0);
   assert_int_equal(pnut_settings_connect(loop, SETTINGS_SERVICE, NULL, NULL,
                                          &t->other), 0);
+  assert_int_equal(pnut_services_serve(loop, "services", 0,
+                                       &g_fake_services, t, &t->services),
+                   0);
+  assert_int_equal(pnut_audio_connect(loop, AUDIO_SERVICE, aud_tel_state, t,
+                                      &t->tel), 0);
   assert_int_equal(pnut_timer_start(loop, 20, 20, aud_tick, t, NULL), 0);
   pnut_module_ready(module);
   return 0;
@@ -1756,7 +2024,13 @@ static void aud_stop_module(FAR struct pnut_module_s *module,
 
   pnut_audio_info_unsubscribe(&t->reader);
   pnut_audio_disconnect(&t->client);
+  if (!t->tel_gone)
+    {
+      pnut_audio_disconnect(&t->tel);
+    }
+
   pnut_settings_disconnect(&t->other);
+  pnut_services_close(&t->services);
 }
 
 static void aud_timeout(FAR struct pnut_loop_s *loop,
@@ -1798,6 +2072,7 @@ static void aud_run(aud_step_t steps, int last, int flags)
   assert_non_null(t);
   t->steps      = steps;
   t->last       = last;
+  t->who        = "telephony";
   t->open_fails = (flags & AUD_OPEN_FAILS) != 0;
   g_aud_deny    = false;
 
@@ -1843,6 +2118,9 @@ static void aud_run(aud_step_t steps, int last, int flags)
   aconfig.sounds   = t->sounds;
   aconfig.highpass = 0;           /* The samples exact */
   aconfig.stream_timeout_ms = 2000;
+  aconfig.services = "services";
+  aconfig.sel      = SEL;
+  aconfig.amp      = AMP;
   audio_init(&t->audio, &aconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->audio.module), 0);
 
@@ -1885,6 +2163,11 @@ static void test_audio_volumes(void **state)
 static void test_audio_no_speaker(void **state)
 {
   aud_run(aud_no_speaker, 1, AUD_OPEN_FAILS);
+}
+
+static void test_audio_route(void **state)
+{
+  aud_run(aud_routes, 11, 0);
 }
 
 static void test_audio_media_volume(void **state)
@@ -2166,6 +2449,7 @@ int main(void)
     cmocka_unit_test(test_audio_errors),
     cmocka_unit_test(test_audio_volumes),
     cmocka_unit_test(test_audio_no_speaker),
+    cmocka_unit_test(test_audio_route),
     cmocka_unit_test(test_audio_media_volume),
     cmocka_unit_test(test_audio_media_refused),
     cmocka_unit_test(test_audio_media_no_settings),

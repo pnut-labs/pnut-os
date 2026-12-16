@@ -125,6 +125,8 @@ struct mixer_s
 
   FAR struct mixer_stream_s *stream;
   uint8_t volume[MIXER_USES];     /* 0 to 10, each use's */
+  bool muted;                     /* Every use silent, the alarm too: a
+                                   * call has the speaker (Route) */
   bool hp;                        /* The high-pass on */
   struct mixer_hp_s filter;
 };
@@ -242,8 +244,8 @@ uint32_t mixer_uses(FAR const struct mixer_s *m);
  *   at MIXER_RATE, a stereo sound's two channels averaged into one.  Alarm
  *   and ring mute the lower uses while they play, a notification ducks
  *   them by 12 dB; each sound, and the stream, is scaled by its use's
- *   volume.  The sounds that end are freed, and their handles given in
- *   ended (up to MIXER_VOICES).
+ *   volume, and silent while muted.  The sounds that end are freed, and
+ *   their handles given in ended (up to MIXER_VOICES).
  *
  * Returned Value:
  *   How many ended.
