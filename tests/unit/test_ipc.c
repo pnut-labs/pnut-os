@@ -51,11 +51,10 @@
 #define NMETHODS      (sizeof(g_methods) / sizeof(g_methods[0]))
 
 /* Room for one more client than a program may hold connections to a
- * service: CONFIG_PNUT_LIB_PERCALLER, or 3 where a test raises it
+ * service: CONFIG_PNUT_LIB_PERCALLER, or one more where a test raises it
  */
 
-#define CALLERS       (CONFIG_PNUT_LIB_PERCALLER > 3 ? \
-                       CONFIG_PNUT_LIB_PERCALLER + 1 : 4)
+#define CALLERS       (CONFIG_PNUT_LIB_PERCALLER + 2)
 
 /****************************************************************************
  * Private Types
@@ -805,8 +804,9 @@ static void test_ipc_per_caller(void **state)
   per_caller(*state, "test", CONFIG_PNUT_LIB_PERCALLER);
 }
 
-/* A service may let a program hold more (Settings does): three here, the
- * fourth refused.  Zero is the library's limit again.
+/* A service may let a program hold more (Settings does): one more than
+ * the library's limit here, and the next refused.  Zero is the library's
+ * limit again.
  */
 
 static void test_ipc_per_caller_more(void **state)
@@ -817,8 +817,8 @@ static void test_ipc_per_caller_more(void **state)
 
   assert_int_equal(pnut_service_open(f->loop, "more", g_methods, NMETHODS,
                                      0, f, &more), 0);
-  pnut_service_percaller(more, 3);
-  per_caller(f, "more", 3);
+  pnut_service_percaller(more, CONFIG_PNUT_LIB_PERCALLER + 1);
+  per_caller(f, "more", CONFIG_PNUT_LIB_PERCALLER + 1);
   pnut_service_close(more);
 
   assert_int_equal(pnut_service_open(f->loop, "zero", g_methods, NMETHODS,

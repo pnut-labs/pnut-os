@@ -622,12 +622,12 @@ int pnut_service_open(FAR struct pnut_loop_s *loop, FAR const char *name,
       return -ENOMEM;
     }
 
-  service->loop     = loop;
-  service->fd       = -1;
-  service->methods  = methods;
-  service->nmethods = nmethods;
-  service->arg      = arg;
-  service->nconns   = conns > 0 ? conns : CONFIG_PNUT_LIB_CONNS;
+  service->loop      = loop;
+  service->fd        = -1;
+  service->methods   = methods;
+  service->nmethods  = nmethods;
+  service->arg       = arg;
+  service->nconns    = conns > 0 ? conns : CONFIG_PNUT_LIB_CONNS;
   service->percaller = CONFIG_PNUT_LIB_PERCALLER;
 
   service->addr.sun_family = AF_UNIX;

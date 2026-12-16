@@ -1816,8 +1816,11 @@ static void test_settings_service_held(void **state)
   struct pnut_loop_config_s config;
   struct settings_config_s sconfig;
   FAR struct service_s *s = calloc(1, sizeof(*s));
-  struct held_s held[3];
+  FAR struct held_s *held = calloc(3, sizeof(*held));
   int i;
+
+  assert_non_null(s);
+  assert_non_null(held);
 
   snprintf(s->dir, sizeof(s->dir), "/tmp/pnut-settings-%d", getpid());
   mkdir(s->dir, 0700);
@@ -1834,7 +1837,6 @@ static void test_settings_service_held(void **state)
   settings_init(&s->settings, &sconfig);
   assert_int_equal(pnut_module_add(s->loop, &s->settings.module), 0);
 
-  memset(held, 0, sizeof(held));
   for (i = 0; i < 3; i++)
     {
       assert_int_equal(pnut_settings_connect(s->loop, SETTINGS_SERVICE,
@@ -1858,6 +1860,7 @@ static void test_settings_service_held(void **state)
   pnut_loop_destroy(s->loop);
   settings_deinit(&s->settings);
   service_clean(s);
+  free(held);
   free(s);
 }
 

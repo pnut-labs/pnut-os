@@ -193,7 +193,7 @@ void pnut_service_close(FAR struct pnut_service_s *service);
  *   more from it is closed as soon as it is accepted.  Zero for
  *   CONFIG_PNUT_LIB_PERCALLER, which a service takes until it is told
  *   otherwise; set it right after pnut_service_open(), before the loop
- *   runs.  Connections already held stay.
+ *   accepts a connection.  Connections already held stay.
  *
  ****************************************************************************/
 
