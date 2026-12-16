@@ -351,6 +351,17 @@ void input_key_from(FAR struct input_s *in, uint32_t code, bool special,
       return;
     }
 
+  /* Any key the owner presses, a modifier or one that sends nothing
+   * included, ends what the shell holds or repeats, sending nothing for
+   * it: a key the shell left held never repeats over the owner's.  The
+   * shell's key never ends the owner's.
+   */
+
+  if (!injected)
+    {
+      input_stop_repeat(&in->src[1]);
+    }
+
   /* A character LVGL takes for one of its keys (Tab, Enter, Esc...) is
    * never typed: the keyboard gives those as special keys.  Nor is a code
    * past Unicode, which LVGL would hand out as one of the UI's actions
@@ -369,15 +380,8 @@ void input_key_from(FAR struct input_s *in, uint32_t code, bool special,
    * hold action (Home) sends nothing yet: its hold, or its short press
    * when let go; another key pressed meanwhile drops both, but Enter in a
    * Readout's line: it was tapped, and is sent first (a sum's Enter typed
-   * over by the next key is not lost).  The owner's key also ends what
-   * the shell holds, sending nothing for it (a key the shell left held
-   * never repeats over the owner's); the shell's never ends the owner's.
+   * over by the next key is not lost).
    */
-
-  if (!injected)
-    {
-      input_stop_repeat(&in->src[1]);
-    }
 
   if (src->repeat.held && src->repeat.hold == UI_ACT_CONFIRM_HELD)
     {

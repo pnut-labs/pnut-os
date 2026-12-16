@@ -1170,6 +1170,47 @@ static void test_input_hold_apart(void **state)
   run(steps, 12);
 }
 
+/* test_input_owner_modifier_ends: the owner's Shift alone, which sends
+ * nothing, ends a Space the shell left repeating, as any key of the
+ * owner's does
+ */
+
+static void modifier_ends(void)
+{
+  g_at = count(' ');
+  input_key(&g_input, KEYMAP_SHIFT, true, true);
+}
+
+static void modifier_ends_check(void)
+{
+  int i;
+
+  assert_true(g_at >= 2);
+  assert_int_equal(count(' '), g_at);
+  assert_int_equal(g_nkeys, g_at);
+  for (i = 0; i < g_nkeys; i++)
+    {
+      assert_true(g_injected[i]);
+    }
+
+  input_key(&g_input, KEYMAP_SHIFT, true, false);
+}
+
+static void test_input_owner_modifier_ends(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 10, setup },
+    { 20, line_on },                      /* Space is a character */
+    { 400, apart_space },                 /* Repeats from 900 */
+    { 1010, modifier_ends },
+    { 1400, modifier_ends_check },
+    { 1420, NULL },
+  };
+
+  run(steps, 6);
+}
+
 /* test_input_modifiers_apart: each source's Shift, Alt and Find are its
  * own.  Find left held by the shell: the owner's E types an e in a field
  * (never the primary action, Find and E), the shell's E is the primary
@@ -1457,6 +1498,7 @@ int main(void)
     cmocka_unit_test(test_input_injected_owed),
     cmocka_unit_test(test_input_hold_mixed_release),
     cmocka_unit_test(test_input_hold_apart),
+    cmocka_unit_test(test_input_owner_modifier_ends),
     cmocka_unit_test(test_input_modifiers_apart),
     cmocka_unit_test(test_input_past_unicode),
     cmocka_unit_test(test_input_by_hand),
