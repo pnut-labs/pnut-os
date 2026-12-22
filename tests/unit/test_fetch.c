@@ -95,6 +95,14 @@ static int g_held;
 static struct addrinfo g_ai;
 static struct sockaddr_in g_sa;
 
+/* The pieces the worker handed over, and when to fail one */
+
+static char g_pieces_got[4096];
+static size_t g_pieces_len;
+static int g_pieces;
+static int g_piece_fails;         /* This piece fails; 0: none */
+static pthread_t g_piece_thread;
+
 /* fsync() held this long, from the worker: a flush past the deadline */
 
 static int g_fsync_ms;
@@ -259,6 +267,25 @@ static void on_done(FAR struct pnut_loop_s *loop,
     }
 }
 
+/* A piece, on the worker */
+
+static int on_piece(FAR const uint8_t *data, size_t len, FAR void *arg)
+{
+  int n = __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
+
+  g_piece_thread = pthread_self();
+  if (n == g_piece_fails)
+    {
+      return -EILSEQ;
+    }
+
+  assert_true(len <= 512);
+  assert_true(g_pieces_len + len <= sizeof(g_pieces_got));
+  memcpy(g_pieces_got + g_pieces_len, data, len);
+  g_pieces_len += len;
+  return OK;
+}
+
 static void on_stop(FAR struct pnut_loop_s *loop,
                     FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -373,6 +400,9 @@ static int setup(void **state)
   g_connects = 0;
   g_held = 0;
   g_fsync_ms = 0;
+  g_pieces_len = 0;
+  g_pieces = 0;
+  g_piece_fails = 0;
   assert_int_equal(pipe(g_hold), 0);
   strcpy(g_dir, "/tmp/pnut-fetch-XXXXXX");
   assert_non_null(mkdtemp(g_dir));
@@ -1147,6 +1177,190 @@ static void test_fetch_dropped(void **state)
 }
 
 /****************************************************************************
+ * Name: test_fetch_headers
+ *
+ * Description:
+ *   The request's own headers, sent after the User-Agent; those refused:
+ *   one the client sets, one that changes how the body comes, a name
+ *   that is not a token, a line in a value, too many bytes; a User-Agent
+ *   with a line in it; a path and a piece handler both.
+ ****************************************************************************/
+
+static void test_fetch_headers(void **state)
+{
+  static const char *const good[] =
+  {
+    "X-Api-Key: made-up", "Accept-Language:pl"
+  };
+
+  static const char *const bad[] =
+  {
+    "Host: elsewhere.example.com", "host:x", "Accept-Encoding: gzip",
+    "Transfer-Encoding: chunked", "NoColon", ": empty", "X Y: z",
+    "X-A: b\r\nX-B: c", "X-A: b\n"
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  FAR const char *one[1];
+  char longer[PNUT_FETCH_HEADERS_MAX];
+  char url[128];
+  size_t i;
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  req.headers = good;
+  req.nheaders = 2;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_non_null(strstr(s->request[0], "User-Agent: " AGENT "\r\n"
+                         "X-Api-Key: made-up\r\nAccept-Language:pl\r\n"
+                         "Accept: */*\r\n"));
+
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      request(&req, url, sizeof(url), "api.example.com", "/h");
+      one[0] = bad[i];
+      req.headers = one;
+      req.nheaders = 1;
+      assert_int_equal(start(&req), -EINVAL);
+    }
+
+  /* Within the bytes, and past them with its CR LF */
+
+  memset(longer, 'v', sizeof(longer) - 3);
+  memcpy(longer, "X-Pad: ", 7);
+  longer[sizeof(longer) - 3] = '\0';
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  one[0] = longer;
+  req.headers = one;
+  req.nheaders = 1;
+  assert_int_equal(start(&req), 0);
+  pnut_fetch_cancel(g_fetch);
+  longer[sizeof(longer) - 3] = 'v';
+  longer[sizeof(longer) - 2] = '\0';
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  req.nheaders = 1;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  req.agent = "pnut-test\r\nX-Extra: 1";
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  req.path = "/tmp/pnut-never";
+  req.piece = on_piece;
+  assert_int_equal(start(&req), -EINVAL);
+
+  run(2, 300);
+  assert_int_equal(g_nanswers, 1);
+}
+
+/****************************************************************************
+ * Name: test_fetch_pieces
+ *
+ * Description:
+ *   The body in pieces, on the worker, in order, none kept: whole; ended
+ *   by a piece that fails; the cap over them all, with and without a
+ *   length; and none after a cancel.
+ ****************************************************************************/
+
+static void test_fetch_pieces(void **state)
+{
+  static const uint8_t block[] = "abcdefgh";
+  FAR struct fake_server_s *s = fake_server_new(5);
+  struct pnut_fetch_request_s req;
+  FAR struct pnut_timer_s *timer;
+  char body[2001];
+  char url[128];
+  int pieces;
+  int i;
+
+  for (i = 0; i < 2000; i++)
+    {
+      body[i] = 'a' + i % 26;
+    }
+
+  body[2000] = '\0';
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n"
+                    "\r\n%s", body);
+  fake_server_reply(s, 1, "HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n"
+                    "\r\n%s", body);
+  fake_server_reply(s, 2, "HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n"
+                    "\r\n%s", body);
+  fake_server_reply(s, 3, "HTTP/1.0 200 OK\r\n\r\n%s", body);
+  fake_server_reply(s, 4, "HTTP/1.1 200 OK\r\nContent-Length: 512\r\n"
+                    "\r\n");
+  fake_server_body(s, 4, block, 8, 64, 4);
+  fake_server_go(s);
+
+  /* Whole, in pieces of 512 bytes at most */
+
+  request(&req, url, sizeof(url), "api.example.com", "/p");
+  req.max_size = 4096;
+  req.piece = on_piece;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_false(g_answers[0].had_body);
+  assert_int_equal(g_answers[0].len, 2000);
+  assert_int_equal(g_pieces_len, 2000);
+  assert_memory_equal(g_pieces_got, body, 2000);
+  assert_true(g_pieces >= 4);
+  assert_false(pthread_equal(g_piece_thread, pthread_self()));
+
+  /* The second piece fails: its error, nothing more */
+
+  g_pieces = 0;
+  g_pieces_len = 0;
+  g_piece_fails = 2;
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  assert_int_equal(g_answers[1].ret, -EILSEQ);
+  assert_int_equal(g_pieces, 2);
+  g_piece_fails = 0;
+
+  /* The cap: a length over it, no piece; no length, pieces up to it */
+
+  g_pieces = 0;
+  g_pieces_len = 0;
+  req.max_size = 1000;
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  assert_int_equal(g_answers[2].ret, -EFBIG);
+  assert_int_equal(g_pieces, 0);
+  assert_int_equal(start(&req), 0);
+  run(4, 3000);
+  assert_int_equal(g_answers[3].ret, -EFBIG);
+  assert_int_equal(g_pieces_len, 1000);
+
+  /* Cancelled with pieces coming: none after the cancel returns */
+
+  g_pieces = 0;
+  g_pieces_len = 0;
+  req.max_size = 4096;
+  assert_int_equal(start(&req), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 150, 0, on_stop, NULL,
+                                    &timer), 0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+  assert_true(__atomic_load_n(&g_pieces, __ATOMIC_SEQ_CST) >= 1);
+  pnut_fetch_cancel(g_fetch);
+  pieces = __atomic_load_n(&g_pieces, __ATOMIC_SEQ_CST);
+  fake_server_open(s);
+  run(5, 300);
+  fake_server_end(s);
+  assert_int_equal(__atomic_load_n(&g_pieces, __ATOMIC_SEQ_CST), pieces);
+  assert_int_equal(g_nanswers, 4);
+}
+
+/****************************************************************************
  * Name: test_fetch_bad
  *
  * Description:
@@ -1286,6 +1500,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_file_late, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_dropped, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_headers, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_pieces, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_bad, setup, teardown),
   };
 

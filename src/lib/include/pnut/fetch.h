@@ -30,6 +30,8 @@
 #define PNUT_FETCH_HOST_MAX  64    /* A host as a manifest names it, with
                                     * its NUL */
 #define PNUT_FETCH_AGENT_MAX 64    /* A User-Agent, with its NUL */
+#define PNUT_FETCH_HEADERS_MAX 256 /* A request's own headers, each with
+                                    * its CR LF, and a NUL */
 #define PNUT_FETCH_PATH_MAX  128   /* A file's path, with its NUL and the
                                     * ".new" of the file written beside
                                     * it */
@@ -54,10 +56,25 @@ enum pnut_fetch_method_e
   PNUT_FETCH_GET = 0
 };
 
+/* The body in pieces, as it comes (RFC 0023): called on the worker, not
+ * on the loop, with the fetch's lock held, for each piece of up to 512
+ * bytes, in order, the cap counted over them all.  It reads the piece
+ * (a JSON reader, say) into memory of the app's that only it touches
+ * until the done callback, and returns at once: it calls none of the
+ * library's functions, and pnut_fetch_cancel() waits for a piece under
+ * way.  None comes once the fetch is cancelled or past its deadline, nor
+ * after the done callback.  It returns zero, or a negated errno value
+ * that ends the fetch, the done callback's answer.
+ */
+
+typedef CODE int (*pnut_fetch_piece_t)(FAR const uint8_t *data, size_t len,
+                                       FAR void *arg);
+
 /* What to fetch (RFC 0023), for a native app: shaped like the HTTP
- * requests Network carries for every app (RFC 0015), a method and a URL,
- * so that WebAssembly apps get the same calls through Network later.
- * Everything is copied: none of it need outlive pnut_fetch_start().
+ * requests Network carries for every app (RFC 0015), a method, a URL,
+ * headers, the body into memory, into a file or in pieces, so that
+ * WebAssembly apps get the same calls through Network later.  Everything
+ * is copied: none of it need outlive pnut_fetch_start().
  */
 
 struct pnut_fetch_request_s
@@ -66,7 +83,8 @@ struct pnut_fetch_request_s
   FAR const char *url;            /* http:// (pnut/http.h), up to
                                    * PNUT_HTTP_URL_MAX with its NUL */
   FAR const char *agent;          /* User-Agent, or NULL for none; up to
-                                   * PNUT_FETCH_AGENT_MAX with its NUL */
+                                   * PNUT_FETCH_AGENT_MAX with its NUL,
+                                   * no control character */
 
   /* The hosts the app's manifest names (RFC 0015): the URL's host and
    * every redirect's must be one of them (pnut_http_host_allowed()), or
@@ -90,6 +108,23 @@ struct pnut_fetch_request_s
    */
 
   FAR const char *path;
+
+  /* More of the request's headers, each "Name: value", nheaders of them,
+   * or NULL: up to PNUT_FETCH_HEADERS_MAX bytes in all with a CR LF
+   * after each.  A name is a token (RFC 9110), a value has no control
+   * character but a tab.  Not one the client sets, nor one that changes
+   * how the body comes: Host, User-Agent (agent, above), Connection,
+   * Content-Length, Transfer-Encoding, TE, Accept-Encoding, Upgrade.
+   */
+
+  FAR const char *const *headers;
+  size_t nheaders;
+
+  /* Or NULL: the body in pieces as it comes, to this, neither kept nor
+   * written (path NULL too); the done callback follows the last
+   */
+
+  pnut_fetch_piece_t piece;
 };
 
 /* A fetch's answer, for the done callback's time only */
@@ -103,8 +138,9 @@ struct pnut_fetch_answer_s
   int redirects;                  /* Redirects followed */
   FAR const char *type;           /* Content-Type, or "" */
   FAR const uint8_t *body;        /* Into memory: the body, a NUL after
-                                   * it; NULL for a file */
-  size_t len;                     /* The body's bytes, kept or written */
+                                   * it; NULL for a file or pieces */
+  size_t len;                     /* The body's bytes, kept, written or
+                                   * handed over in pieces */
 };
 
 struct pnut_fetch_s;
@@ -154,7 +190,7 @@ typedef CODE void
  *            at least.
  *   req    - What to fetch, copied.
  *   done   - Called on the loop with the answer, unless cancelled first.
- *   arg    - Passed to done.
+ *   arg    - Passed to done, and to the piece handler.
  *   fetchp - Where to return the fetch, for pnut_fetch_cancel(), or
  *            NULL.  It is the caller's until done returns or the fetch
  *            is cancelled, never after.
@@ -164,10 +200,12 @@ typedef CODE void
  *   Otherwise a negated errno value, and done is never called:
  *     -EINVAL           no request, no URL, another method, no deadline
  *                       or no cap, a loop whose workers' stacks are
- *                       smaller than PNUT_FETCH_STACK,
+ *                       smaller than PNUT_FETCH_STACK, a header refused
+ *                       or too long, a path and a piece handler both,
  *                       more than PNUT_FETCH_HOSTS hosts, a host longer
  *                       than PNUT_FETCH_HOST_MAX, or a User-Agent longer
- *                       than PNUT_FETCH_AGENT_MAX
+ *                       than PNUT_FETCH_AGENT_MAX or with a control
+ *                       character
  *     -EPROTONOSUPPORT, -ENAMETOOLONG  the URL, as pnut_http_parse_url();
  *                       -ENAMETOOLONG too for a path, or its name with
  *                       ".new", too long
@@ -182,7 +220,8 @@ typedef CODE void
  *     -EBADMSG          a status other than 2xx (answer->status): its body
  *                       is not kept, nor written
  *     pnut_http_get()'s and pnut_http_read()'s errors (-EPERM for a
- *     redirect to another host), or the file's (-ENOSPC, ...)
+ *     redirect to another host), the file's (-ENOSPC, ...), or the piece
+ *     handler's
  *
  ****************************************************************************/
 

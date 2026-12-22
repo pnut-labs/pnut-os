@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -85,6 +86,8 @@ struct pnut_fetch_s
 
   size_t max;
   bool file;                      /* Into path, not into memory */
+  pnut_fetch_piece_t piece;       /* Or in pieces, to this */
+  char headers[PNUT_FETCH_HEADERS_MAX];
   FAR const char *hostp[PNUT_FETCH_HOSTS];
   char hosts[PNUT_FETCH_HOSTS][PNUT_FETCH_HOST_MAX];
   char agent[PNUT_FETCH_AGENT_MAX];
@@ -159,6 +162,28 @@ static bool fetch_stop(FAR struct pnut_fetch_s *f)
   return stopped;
 }
 
+/* A piece to the app's handler, unless the loop has stopped the fetch
+ * or its deadline has passed: under the lock, so that once a cancel or
+ * the deadline's answer returns on the loop, no piece follows
+ */
+
+static int fetch_piece(FAR struct pnut_fetch_s *f, FAR const uint8_t *data,
+                       size_t len)
+{
+  int ret;
+
+  pthread_mutex_lock(&f->lock);
+  ret = f->stopped ? -ECANCELED : fetch_left(f);
+  if (ret == OK)
+    {
+      ret = f->piece(data, len, f->arg);
+      ret = ret < 0 ? ret : OK;
+    }
+
+  pthread_mutex_unlock(&f->lock);
+  return ret;
+}
+
 /* The body, as it comes: into memory, or into the file beside the old
  * one; -EFBIG at the cap's first byte more
  */
@@ -179,7 +204,7 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
           to = &probe;
           room = 1;
         }
-      else if (!f->file)
+      else if (f->body != NULL)
         {
           to = f->body + f->len;
         }
@@ -209,10 +234,15 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
       if (f->file)
         {
           ret = pnut_file_write(f->fd, to, n);
-          if (ret < 0)
-            {
-              return ret;
-            }
+        }
+      else if (f->piece != NULL)
+        {
+          ret = fetch_piece(f, to, n);
+        }
+
+      if (ret < 0)
+        {
+          return ret;
         }
 
       f->len += n;
@@ -312,7 +342,7 @@ static void fetch_run(FAR void *arg)
     {
       f->limit = !f->http.chunked && f->http.length >= 0 ?
                  (size_t)f->http.length : f->max;
-      if (f->file)
+      if (f->file || f->piece != NULL)
         {
           f->chunk = malloc(FETCH_CHUNK);
         }
@@ -363,7 +393,7 @@ static void fetch_answer(FAR struct pnut_fetch_s *f, int ret)
       answer.redirects = f->http.redirects;
       answer.type = f->http.type;
       answer.len = f->len;
-      if (!f->file && ret == OK)
+      if (f->body != NULL && ret == OK)
         {
           f->body[f->len] = '\0';
           answer.body = f->body;
@@ -421,6 +451,90 @@ static void fetch_expired(FAR struct pnut_loop_s *loop,
     }
 }
 
+/* Text with no control character, a tab allowed or not */
+
+static bool fetch_plain(FAR const char *text, bool tab)
+{
+  for (; *text != '\0'; text++)
+    {
+      if (((uint8_t)*text < 0x20 && !(tab && *text == '\t')) ||
+          *text == 0x7f)
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/* The request's own headers, checked, into f->headers: each line with
+ * its CR LF; -EINVAL for one refused or too many bytes
+ */
+
+static int fetch_headers(FAR struct pnut_fetch_s *f,
+                         FAR const struct pnut_fetch_request_s *req)
+{
+  static const char *const refused[] =
+  {
+    "host", "user-agent", "connection", "content-length",
+    "transfer-encoding", "te", "accept-encoding", "upgrade"
+  };
+
+  FAR const char *line;
+  FAR const char *colon;
+  size_t used = 0;
+  size_t name;
+  size_t i;
+  size_t j;
+  int n;
+
+  if (req->nheaders > 0 && req->headers == NULL)
+    {
+      return -EINVAL;
+    }
+
+  for (i = 0; i < req->nheaders; i++)
+    {
+      line = req->headers[i];
+      if (line == NULL)
+        {
+          return -EINVAL;
+        }
+
+      /* A name of a token's characters, a colon, a plain value */
+
+      name = strspn(line, "!#$%&'*+-.^_`|~0123456789"
+                          "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                          "abcdefghijklmnopqrstuvwxyz");
+      colon = line + name;
+      if (name == 0 || *colon != ':' || !fetch_plain(colon + 1, true))
+        {
+          return -EINVAL;
+        }
+
+      for (j = 0; j < sizeof(refused) / sizeof(refused[0]); j++)
+        {
+          if (strlen(refused[j]) == name &&
+              strncasecmp(line, refused[j], name) == 0)
+            {
+              return -EINVAL;
+            }
+        }
+
+      n = snprintf(f->headers + used, sizeof(f->headers) - used,
+                   "%s\r\n", line);
+      if (n < 0 || (size_t)n >= sizeof(f->headers) - used)
+        {
+          return -EINVAL;
+        }
+
+      used += n;
+    }
+
+  f->http.headers = used > 0 ? f->headers : NULL;
+  return OK;
+}
+
 /* The request checked and copied into a fetch */
 
 static int fetch_copy(FAR struct pnut_fetch_s *f,
@@ -432,7 +546,8 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
   int ret;
 
   if (req->agent != NULL &&
-      strlcpy(f->agent, req->agent, sizeof(f->agent)) >= sizeof(f->agent))
+      (strlcpy(f->agent, req->agent, sizeof(f->agent)) >=
+       sizeof(f->agent) || !fetch_plain(req->agent, false)))
     {
       return -EINVAL;
     }
@@ -442,10 +557,19 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
   if (req->url == NULL || req->method != PNUT_FETCH_GET ||
       req->deadline_ms == 0 || req->max_size == 0 ||
       req->max_size >= SIZE_MAX || req->nhosts > PNUT_FETCH_HOSTS ||
-      (req->nhosts > 0 && req->hosts == NULL))
+      (req->nhosts > 0 && req->hosts == NULL) ||
+      (req->path != NULL && req->piece != NULL))
     {
       return -EINVAL;
     }
+
+  ret = fetch_headers(f, req);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  f->piece = req->piece;
 
   for (i = 0; i < req->nhosts; i++)
     {
