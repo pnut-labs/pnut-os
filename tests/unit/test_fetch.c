@@ -46,6 +46,7 @@
 #include <pnut/timer.h>
 
 #include "fake_server.h"
+#include "pnut/manifest.pb.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -604,7 +605,6 @@ static void test_fetch_hosts(void **state)
   request(&req, url, sizeof(url), "badexample.com", "/");
   assert_int_equal(start(&req), -EPERM);
 
-  req.nhosts = 0;
   request(&req, url, sizeof(url), "api.example.com", "/");
   req.nhosts = 0;
   assert_int_equal(start(&req), -EPERM);
@@ -1367,7 +1367,7 @@ static void test_fetch_pieces(void **state)
  *   Requests refused before anything is done, never answered: none, a
  *   worker's stack too small, no URL,
  *   another method, no deadline, no cap, a User-Agent too long, too many
- *   hosts, a host too long, a URL past 768 bytes (767 is fetched), a path
+ *   hosts, a host too long, a URL past 768 bytes (767 is taken), a path
  *   too long with ".new", a path of no name.
  ****************************************************************************/
 
@@ -1385,7 +1385,14 @@ static void test_fetch_bad(void **state)
   char host[PNUT_FETCH_HOST_MAX + 1];
   FAR const char *one[1];
   char path[PNUT_FETCH_PATH_MAX + 8];
+  pnut_app_internet_t internet;
   size_t n;
+
+  /* The helper's limits are a manifest's: as many hosts, as long */
+
+  assert_int_equal(sizeof(internet.hosts) / sizeof(internet.hosts[0]),
+                   PNUT_FETCH_HOSTS);
+  assert_int_equal(sizeof(internet.hosts[0]), PNUT_FETCH_HOST_MAX);
 
   fake_server_reply(s, 0,
                     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");

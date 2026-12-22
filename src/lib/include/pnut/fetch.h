@@ -168,6 +168,11 @@ typedef CODE void
  *   cap when none is given (one byte more for a NUL); for one into a
  *   file, 512 bytes.
  *
+ *   A fetch takes one of the loop's timers until it is answered, and one
+ *   of its jobs until its worker is done: a fetch started again from the
+ *   done callback of one answered at its deadline needs a timer more, the
+ *   first one given back only once that callback returns.
+
  *   The deadline counts from now.  When it passes, the done callback is
  *   called at once with -ETIMEDOUT, without waiting for the worker, and
  *   the fetch stops at the worker's next step: it connects to nothing
@@ -235,7 +240,8 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
  *
  * Description:
  *   Cancel a fetch, on the loop: it returns at once, without waiting for
- *   the worker, and the done callback is not called.  The fetch stops at
+ *   the worker (but for a piece under way), and the done callback is not
+ *   called.  The fetch stops at
  *   the worker's next step, as at its deadline.  It may be called from
  *   the fetch's own done callback, where it does nothing.  A file the
  *   worker was already renaming is replaced.

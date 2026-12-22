@@ -64,11 +64,13 @@ PROTO = "pnut/manifest.proto"
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 ID_MAX = 63
 
-# A host: a domain's name in lowercase, labels of letters, digits and
-# hyphens, none starting or ending with a hyphen; or "any"
+# A host: a domain's name in lowercase, two labels at least (not a
+# top-level domain, nor "localhost"), of letters, digits and hyphens,
+# none starting or ending with a hyphen, the last not all digits (not an
+# address); or "any"
 
 HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-                  r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+                  r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 LABEL_MAX = 63
 
 # Scheduled runs, at most every 15 minutes (RFC 0008)
@@ -98,9 +100,12 @@ def check(toml):
                                                  "alone, or no \"any\"")
                 continue
             if not HOST.fullmatch(host) or \
+                    host.rsplit(".", 1)[1].isdigit() or \
                     any(len(label) > LABEL_MAX for label in host.split(".")):
                 raise board.DescriptionError(f"{where}: a domain's name, "
                                              "in lowercase, or \"any\"")
+            if host in hosts[:i]:
+                raise board.DescriptionError(f"{where}: named twice")
     location = toml.get("location")
     if isinstance(location, dict) and not location.get("approximate") and \
             not location.get("precise"):
