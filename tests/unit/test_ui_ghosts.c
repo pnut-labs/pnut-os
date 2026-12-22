@@ -369,6 +369,14 @@ static void answer_grid_gathered(void)
   app_send_update(&g_app, in);
 }
 
+/* The board as it is: a move into a wall */
+
+static void answer_grid_same(void)
+{
+  g_n--;
+  answer_grid();
+}
+
 /* A counter: drawn with whatever is drawn next */
 
 static void answer_grid_quiet(void)
@@ -772,10 +780,10 @@ static void cases_run(CODE void (*show)(void),
  *
  * Description:
  *   A move, a swipe, an option (by its letter, and chosen in the
- *   options), the primary action, an option answered by a sheet and the
- *   sheet confirmed: full.  The options opened, a step in them, a cell
- *   tapped, a sheet cancelled, Back answered in place, the app's own
- *   change: partial.
+ *   options), the primary action, a cell chosen, an option answered by a
+ *   sheet and the sheet confirmed: full.  The options opened, a step in
+ *   them, a sheet cancelled, Back answered in place, the app's own change:
+ *   partial.  A cell or a move that changes nothing: no refresh at all.
  ****************************************************************************/
 
 static void test_ghosts_grid(void **state)
@@ -789,7 +797,9 @@ static void test_ghosts_grid(void **state)
     { "a step in the options", key_s, NULL, TOOK_PARTIAL },
     { "an option chosen in them", key_enter, answer_grid, TOOK_FULL },
     { "the primary action", key_enter, answer_grid, TOOK_FULL },
-    { "a cell tapped", tap_cell, answer_grid, TOOK_PARTIAL },
+    { "a cell chosen", tap_cell, answer_grid, TOOK_FULL },
+    { "a cell, nothing changed", tap_cell, answer_grid_same, TOOK_NONE },
+    { "a move, nothing changed", key_d, answer_grid_same, TOOK_NONE },
     { "the app's own, now", NULL, answer_grid, TOOK_PARTIAL },
     { "a sheet for an option", key_n, show_sheet, TOOK_FULL },
     { "a sheet cancelled", key_right, answer_grid, TOOK_PARTIAL },
@@ -798,7 +808,7 @@ static void test_ghosts_grid(void **state)
     { "Back, the app staying", key_right, answer_grid, TOOK_PARTIAL },
   };
 
-  cases_run(show_grid, cases, 14);
+  cases_run(show_grid, cases, 16);
 }
 
 /****************************************************************************
