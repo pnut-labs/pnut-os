@@ -314,6 +314,12 @@ $(BUILD)/test_stream: TEST_CFLAGS := \
   -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
 $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
+# Chess's rules: a second move generator, the tests' own and made
+# another way, to count moves against
+
+$(BUILD)/test_chess: chess_ref.c chess_ref.h
+$(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
