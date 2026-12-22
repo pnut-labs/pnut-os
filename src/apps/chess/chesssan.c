@@ -94,28 +94,28 @@ static int chess_add(FAR struct spell_s *out, int n, bool open,
   return n + 1;
 }
 
-/* SAN's disambiguation of a move (chess_disambig()), the other pieces'
- * moves looked up in the legal moves when they are given, else found
+/* Whether other pieces like the one moving can go to its square, and
+ * whether one of them stands on its file, on its rank; their moves
+ * looked up in the legal moves when they are given, else found
  */
 
-static void chess_dis(FAR struct chess_pos_s *pos,
-                      FAR const struct chess_moves_s *legal,
-                      uint16_t move, FAR char *buf)
+static bool chess_rivals(FAR struct chess_pos_s *pos,
+                         FAR const struct chess_moves_s *legal,
+                         uint16_t move, FAR bool *file, FAR bool *rank)
 {
   int from = CHESS_FROM(move);
   int to = CHESS_TO(move);
   int type = CHESS_TYPE(chess_at(pos, from));
   bool other = false;
-  bool file = false;
-  bool rank = false;
   int n;
   int sq;
   int i;
 
-  buf[0] = '\0';
+  *file = false;
+  *rank = false;
   if (type == CHESS_PAWN || type == CHESS_KING)
     {
-      return;
+      return false;
     }
 
   n = legal != NULL ? legal->n : pos->count[pos->side];
@@ -142,10 +142,21 @@ static void chess_dis(FAR struct chess_pos_s *pos,
         }
 
       other = true;
-      file |= (sq & 7) == (from & 7);
-      rank |= (sq >> 3) == (from >> 3);
+      *file |= (sq & 7) == (from & 7);
+      *rank |= (sq >> 3) == (from >> 3);
     }
 
+  return other;
+}
+
+/* SAN's disambiguation of a move from square from (chess_disambig()),
+ * from what chess_rivals() says
+ */
+
+static void chess_dis(int from, bool other, bool file, bool rank,
+                      FAR char *buf)
+{
+  buf[0] = '\0';
   if (!other)
     {
       return;
@@ -181,6 +192,9 @@ static int chess_spell(FAR struct chess_pos_s *pos,
   char piece[2];
   char dis[3];
   bool capture = chess_captures(move);
+  bool other;
+  bool onfile;
+  bool onrank;
   int type = CHESS_TYPE(chess_at(pos, CHESS_FROM(move)));
   int kind = CHESS_KIND(move);
   int n = 0;
@@ -247,18 +261,26 @@ static int chess_spell(FAR struct chess_pos_s *pos,
       return n;
     }
 
-  /* A piece: its letter, then nothing, its file, its rank or its whole
-   * square (SAN's disambiguation is one of them); the deciding file or
-   * rank after the square; and its squares alone, as long algebraic
+  /* A piece: its letter, then nothing, its file or its rank (each only
+   * where it tells the piece from the others like it: SAN's
+   * disambiguation is one of them) or its whole square; the deciding
+   * file or rank after the square; and its squares alone, as long
+   * algebraic
    */
 
   piece[0] = g_letter[type];
   piece[1] = '\0';
   file[1] = '\0';
-  chess_dis(pos, legal, move, dis);
+  other = chess_rivals(pos, legal, move, &onfile, &onrank);
+  chess_dis(CHESS_FROM(move), other, onfile, onrank, dis);
   for (i = 0; i < 4; i++)
     {
       FAR const char *d = i == 0 ? "" : i == 3 ? from : file;
+
+      if ((i == 1 && onfile) || (i == 2 && onrank))
+        {
+          continue;
+        }
 
       file[0] = from[i == 1 ? 0 : 1];
       n = chess_add(out, n, false, piece, d, "", to);
@@ -395,7 +417,12 @@ static int chess_note(FAR uint16_t *list, int n, int max, uint16_t move)
 void chess_disambig(FAR struct chess_pos_s *pos, uint16_t move,
                     FAR char *buf)
 {
-  chess_dis(pos, NULL, move, buf);
+  bool other;
+  bool file;
+  bool rank;
+
+  other = chess_rivals(pos, NULL, move, &file, &rank);
+  chess_dis(CHESS_FROM(move), other, file, rank, buf);
 }
 
 int chess_san(FAR struct chess_pos_s *pos, uint16_t move, FAR char *buf)
@@ -600,8 +627,12 @@ void chess_input(FAR struct chess_pos_s *pos, FAR const char *typed,
    * the spelling writes it (a promotion's B, not the b that also works)
    */
 
+  /* None after a check mark: one goes before it, and the text with the
+   * mark is no move's start
+   */
+
   n = strlen(text);
-  if (nkept >= KEPT || n + 1 >= TYPED_MAX)
+  if (nkept >= KEPT || n + 1 >= TYPED_MAX || typed[n] != '\0')
     {
       return;
     }

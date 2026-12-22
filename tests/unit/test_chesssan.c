@@ -38,6 +38,7 @@
 #define A1 0
 #define B1 1
 #define D1 3
+#define F1 5
 #define E1 4
 #define G1 6
 #define D2 11
@@ -46,6 +47,7 @@
 #define C3 18
 #define F3 21
 #define H3 23
+#define A4 24
 #define E4 28
 #define A5 32
 #define D5 35
@@ -376,6 +378,32 @@ static void test_chesssan_ambiguous(FAR void **state)
   typed(&pos, "nfd2", CHESS_INPUT_MOVE, f);
   typed(&pos, "Nd2g", CHESS_INPUT_NONE, 0);
 
+  /* After a check mark nothing decides: the letter goes before it */
+
+  chess_input(&pos, "Nd2+", &in);
+  assert_int_equal(in.state, CHESS_INPUT_AMBIGUOUS);
+  assert_string_equal(in.decide, "");
+  typed(&pos, "Nd2+b", CHESS_INPUT_NONE, 0);
+
+  /* A file or rank that tells no piece from the others is no way of
+   * writing the move, which would leave nothing to decide it: two rooks
+   * on the first rank.  One that is not needed still names the piece.
+   */
+
+  fen(&pos, "4k3/8/8/8/8/8/8/R4RK1 w - - 0 1");
+  chess_input(&pos, "Rd1", &in);
+  assert_int_equal(in.state, CHESS_INPUT_AMBIGUOUS);
+  assert_string_equal(in.decide, "af");
+  typed(&pos, "R1", CHESS_INPUT_PARTIAL, 0);
+  typed(&pos, "R1d", CHESS_INPUT_NONE, 0);
+  typed(&pos, "R1d1", CHESS_INPUT_NONE, 0);
+  typed(&pos, "Rad1", CHESS_INPUT_MOVE, chess_find(&pos, A1, D1, 0));
+  typed(&pos, "Rf1d1", CHESS_INPUT_MOVE, chess_find(&pos, F1, D1, 0));
+  typed(&pos, "R1a4", CHESS_INPUT_MOVE, chess_find(&pos, A1, A4, 0));
+  chess_start(&pos);
+  typed(&pos, "Ngf3", CHESS_INPUT_MOVE, chess_find(&pos, G1, F3, 0));
+  typed(&pos, "N1f3", CHESS_INPUT_MOVE, chess_find(&pos, G1, F3, 0));
+
   /* Two rooks on a file: the rank decides */
 
   fen(&pos, "4k3/8/8/R7/8/8/8/R3K3 w - - 0 1");
@@ -384,6 +412,8 @@ static void test_chesssan_ambiguous(FAR void **state)
   assert_string_equal(in.decide, "15");
   typed(&pos, "Ra35", CHESS_INPUT_MOVE, chess_find(&pos, A5, A3, 0));
   typed(&pos, "R1a3", CHESS_INPUT_MOVE, chess_find(&pos, A1, A3, 0));
+  typed(&pos, "Raa3", CHESS_INPUT_NONE, 0);
+  typed(&pos, "Rab1", CHESS_INPUT_MOVE, chess_find(&pos, A1, B1, 0));
 }
 
 static void test_chesssan_promotion(FAR void **state)
@@ -418,6 +448,9 @@ static void test_chesssan_promotion(FAR void **state)
   assert_string_equal(in.decide, "QRBN");
   typed(&pos, "e7e8", CHESS_INPUT_PROMOTE, q);
   typed(&pos, "e8=", CHESS_INPUT_PROMOTE, q);
+  chess_input(&pos, "e8=+", &in);
+  assert_int_equal(in.state, CHESS_INPUT_PROMOTE);
+  assert_string_equal(in.decide, "");
   typed(&pos, "exd8", CHESS_INPUT_PROMOTE,
         chess_find(&pos, E7, D8, CHESS_QUEEN));
   typed(&pos, "e", CHESS_INPUT_PARTIAL, 0);

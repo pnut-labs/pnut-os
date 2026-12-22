@@ -384,7 +384,10 @@ uint16_t chess_parse(FAR struct chess_pos_s *pos, FAR const char *text);
  * castling's O may be o or 0, its dashes left out.  A capture's x may be
  * left out.  A move written so that several moves fit (Nd2) is decided
  * by its file or rank typed after it (Nd2b) as well as in SAN's place
- * (Nbd2).  A promotion typed without its piece (e8, e7e8) is PROMOTE.
+ * (Nbd2); a file or rank there that tells the piece from no other like
+ * it (R1d1 with rooks on a1 and f1) is no move.  A promotion typed
+ * without its piece (e8, e7e8) is PROMOTE.  After a check mark (Nd2+),
+ * decide is empty.
  */
 
 void chess_input(FAR struct chess_pos_s *pos, FAR const char *typed,
