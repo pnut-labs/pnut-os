@@ -778,6 +778,60 @@ static void test_http_urls(void **state)
   assert_int_equal(pnut_http_parse_url(longer, &parts), -ENAMETOOLONG);
 }
 
+/* A URL of len bytes, without its NUL, to the tests' server: its path
+ * filled with c
+ */
+
+static void long_url(FAR char *buf, size_t len, char c)
+{
+  size_t n;
+
+  url(buf, len + 1, "/");
+  n = strlen(buf);
+  memset(buf + n, c, len - n);
+  buf[len] = '\0';
+}
+
+/* The limit, 768 bytes with the NUL (RFC 0023): a URL of 767 is asked
+ * whole, of 768 or 769 refused before anything is sent; and one of 767
+ * whose path, escaped, passes the request's 1 KB, refused once connected,
+ * nothing sent
+ */
+
+static void test_http_url_limit(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(2);
+  char where[PNUT_HTTP_URL_MAX + 2];
+  char want[PNUT_HTTP_URL_MAX + 16];
+
+  assert_int_equal(PNUT_HTTP_URL_MAX, 768);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  long_url(where, PNUT_HTTP_URL_MAX - 1, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_string_equal(g_http.url, where);
+  snprintf(want, sizeof(want), "GET %s HTTP/1.1\r\n",
+           strchr(where + 7, '/'));
+  assert_non_null(strstr(s->request[0], want));
+
+  long_url(where, PNUT_HTTP_URL_MAX, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  long_url(where, PNUT_HTTP_URL_MAX + 1, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+
+  /* Each byte past ASCII is sent as three: 745 of them pass 1 KB */
+
+  long_url(where, PNUT_HTTP_URL_MAX - 1, (char)0xc3);
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  fake_server_end(s);
+  assert_string_equal(s->request[1], "");
+}
+
 /* Nobody listening */
 
 static void test_http_refused(void **state)
@@ -1442,6 +1496,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_icy, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_not_http, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_urls, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_url_limit, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_timeout, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),

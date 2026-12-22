@@ -24,7 +24,9 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define PNUT_HTTP_URL_MAX     512   /* A URL, with its NUL */
+#define PNUT_HTTP_URL_MAX     768   /* A URL, with its NUL (RFC 0023): a
+                                     * forecast's request, which names
+                                     * each field it wants, is 579 */
 #define PNUT_HTTP_HOST_MAX    128   /* A host's name, with its NUL */
 #define PNUT_HTTP_TYPE_MAX    64    /* Content-Type, cut short */
 #define PNUT_HTTP_NAME_MAX    64    /* icy-name, cut short */
@@ -64,7 +66,7 @@ struct pnut_http_url_s
  * or the phone itself: anyone can add a station to a directory.  A URL
  * the owner types may be local, and so may a local server's redirect.
  *
- * The caller allocates it (about 3 KB: on the heap) and keeps it from
+ * The caller allocates it (about 3.5 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
  * "The response" are the last response's, to read after pnut_http_get().
  */
