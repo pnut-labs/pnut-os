@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -72,6 +73,7 @@ struct pnut_fetch_s
   int ret;
   size_t len;
   int fd;                         /* The file beside the old one */
+  int64_t end;                    /* The deadline, CLOCK_MONOTONIC ms */
   struct pnut_http_s http;
 
   /* The request, copied */
@@ -80,6 +82,7 @@ struct pnut_fetch_s
   FAR uint8_t *body;              /* Into memory: max + 1 bytes */
   FAR const char *hostp[PNUT_FETCH_HOSTS];
   char hosts[PNUT_FETCH_HOSTS][PNUT_FETCH_HOST_MAX];
+  char agent[PNUT_FETCH_AGENT_MAX];
   char url[PNUT_HTTP_URL_MAX];
   char path[PNUT_FETCH_PATH_MAX];
   char temp[PNUT_FETCH_PATH_MAX];
@@ -89,6 +92,38 @@ struct pnut_fetch_s
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+static int64_t fetch_now(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* The worker's own hold on the deadline, for when the loop is not there
+ * to stop it (stopping, or destroyed): the client's next waits no longer
+ * than the time left; -ETIMEDOUT when none is
+ */
+
+static int fetch_left(FAR struct pnut_fetch_s *f)
+{
+  int64_t left = f->end - fetch_now();
+
+  if (left <= 0)
+    {
+      return -ETIMEDOUT;
+    }
+
+  if (left > INT_MAX)
+    {
+      left = INT_MAX;
+    }
+
+  f->http.connect_ms = (int)left;
+  f->http.read_ms = (int)left;
+  return OK;
+}
 
 /* Whether the loop stopped the fetch; once committed, it no longer can */
 
@@ -211,6 +246,12 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
           room = room < sizeof(f->chunk) ? room : sizeof(f->chunk);
         }
 
+      ret = fetch_left(f);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
       n = pnut_http_read(&f->http, to, room);
       if (n <= 0)
         {
@@ -295,7 +336,11 @@ static void fetch_run(FAR void *arg)
 
   if (!fetch_stopped(f))
     {
-      ret = pnut_http_get(&f->http, f->url);
+      ret = fetch_left(f);
+      if (ret == OK)
+        {
+          ret = pnut_http_get(&f->http, f->url);
+        }
     }
 
   if (ret == OK && (f->http.status < 200 || f->http.status > 299))
@@ -399,6 +444,14 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
   size_t i;
   int ret;
 
+  if (req->agent != NULL &&
+      strlcpy(f->agent, req->agent, sizeof(f->agent)) >= sizeof(f->agent))
+    {
+      return -EINVAL;
+    }
+
+  f->http.agent = req->agent != NULL ? f->agent : NULL;
+
   if (req->url == NULL || req->method != PNUT_FETCH_GET ||
       req->deadline_ms == 0 || req->max_size == 0 ||
       req->max_size >= SIZE_MAX || req->nhosts > PNUT_FETCH_HOSTS ||
@@ -494,11 +547,11 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
   pthread_mutex_init(&f->lock, NULL);
 
   /* The client made here, so that a cancel before the worker runs it
-   * finds it whole; its waits as long as the whole fetch may take
+   * finds it whole; its waits set by the worker, to the time left
    */
 
-  ret = pnut_http_init(&f->http, req->agent, (int)req->deadline_ms,
-                       (int)req->deadline_ms);
+  f->end = fetch_now() + req->deadline_ms;
+  ret = pnut_http_init(&f->http, NULL, 0, 0);
   if (ret < 0)
     {
       fetch_free(f);

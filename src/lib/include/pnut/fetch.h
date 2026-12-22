@@ -29,6 +29,7 @@
                                     * manifest's (pnut/manifest.proto) */
 #define PNUT_FETCH_HOST_MAX  64    /* A host as a manifest names it, with
                                     * its NUL */
+#define PNUT_FETCH_AGENT_MAX 64    /* A User-Agent, with its NUL */
 #define PNUT_FETCH_PATH_MAX  128   /* A file's path, with its NUL and the
                                     * ".new" of the file written beside
                                     * it */
@@ -55,7 +56,8 @@ struct pnut_fetch_request_s
   uint8_t method;                 /* PNUT_FETCH_GET */
   FAR const char *url;            /* http:// (pnut/http.h), up to
                                    * PNUT_HTTP_URL_MAX with its NUL */
-  FAR const char *agent;          /* User-Agent, or NULL for none */
+  FAR const char *agent;          /* User-Agent, or NULL for none; up to
+                                   * PNUT_FETCH_AGENT_MAX with its NUL */
 
   /* The hosts the app's manifest names (RFC 0015): the URL's host and
    * every redirect's must be one of them (pnut_http_host_allowed()), or
@@ -66,7 +68,9 @@ struct pnut_fetch_request_s
   size_t nhosts;                  /* PNUT_FETCH_HOSTS at most */
 
   uint32_t deadline_ms;           /* The whole fetch's, from its start,
-                                   * queued time included; not zero */
+                                   * queued time included; not zero.  The
+                                   * worker keeps to it too, each wait
+                                   * no longer than the time left */
   size_t max_size;                /* The body's bytes, at most; not zero:
                                    * a larger body fails with -EFBIG */
 
@@ -128,6 +132,11 @@ typedef CODE void
  *   It logs nothing: its URL may carry a position or a search's words,
  *   which the caller logs, at debug only (RFC 0026).
  *
+ *   A fetch still under way when the loop is destroyed is never freed
+ *   (pnut_loop_destroy() drops its job's done handler): an app cancels
+ *   its fetches when it stops, and the loop then waits for the worker,
+ *   at most until the deadline or a lookup's end.
+ *
  * Input Parameters:
  *   loop   - The loop, with a worker.
  *   req    - What to fetch, copied.
@@ -141,8 +150,9 @@ typedef CODE void
  *   Zero (OK): done will be called, unless the fetch is cancelled.
  *   Otherwise a negated errno value, and done is never called:
  *     -EINVAL           no URL, another method, no deadline or no cap,
- *                       more than PNUT_FETCH_HOSTS hosts, or a host
- *                       longer than PNUT_FETCH_HOST_MAX
+ *                       more than PNUT_FETCH_HOSTS hosts, a host longer
+ *                       than PNUT_FETCH_HOST_MAX, or a User-Agent longer
+ *                       than PNUT_FETCH_AGENT_MAX
  *     -EPROTONOSUPPORT, -ENAMETOOLONG  the URL, as pnut_http_parse_url();
  *                       -ENAMETOOLONG too for a path, or its name with
  *                       ".new", too long

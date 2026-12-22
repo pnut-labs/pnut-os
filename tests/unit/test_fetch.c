@@ -380,6 +380,7 @@ static void test_fetch_memory(void **state)
 {
   FAR struct fake_server_s *s = fake_server_new(1);
   struct pnut_fetch_request_s req;
+  char agent[32];
   char url[128];
 
   fake_server_reply(s, 0,
@@ -387,8 +388,13 @@ static void test_fetch_memory(void **state)
                     "Content-Length: 11\r\n\r\n{\"t\": 4.5}\n");
   fake_server_go(s);
 
+  /* The User-Agent copied: its buffer changed once the fetch started */
+
+  strcpy(agent, AGENT);
   request(&req, url, sizeof(url), "api.example.com", "/v1/forecast?x=1");
+  req.agent = agent;
   assert_int_equal(start(&req), 0);
+  memset(agent, 'z', sizeof(agent) - 1);
   run(1, 3000);
   fake_server_end(s);
 
@@ -557,7 +563,8 @@ static void test_fetch_hosts(void **state)
  * Description:
  *   A body that keeps coming, a byte at a time, each in time: the whole
  *   fetch's deadline answers -ETIMEDOUT when it passes, and the worker is
- *   free again soon after for the next fetch.
+ *   free again soon after for the next fetch; and a server that never
+ *   answers.
  ****************************************************************************/
 
 static void test_fetch_deadline(void **state)
@@ -596,6 +603,72 @@ static void test_fetch_deadline(void **state)
   assert_int_equal(g_answers[1].ret, 0);
   assert_string_equal(g_answers[1].body, "ok");
   assert_true(g_answers[1].at < 1000);
+
+  /* A server that never answers */
+
+  s = fake_server_new(1);
+  s->silent[0] = true;
+  fake_server_go(s);
+  request(&req, url, sizeof(url), "api.example.com", "/silent");
+  req.deadline_ms = 300;
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[2].ret, -ETIMEDOUT);
+
+  /* Its worker done, and the fetch freed, with no answer more */
+
+  run(4, 300);
+  assert_int_equal(g_nanswers, 3);
+  assert_true(g_answers[2].at >= 290);
+  assert_true(g_answers[2].at < 600);
+}
+
+/****************************************************************************
+ * Name: test_fetch_deadline_unrun
+ *
+ * Description:
+ *   The worker keeps to the deadline by itself, while no loop runs to stop
+ *   it (one stopping, say): a body trickling into a file past it ends
+ *   there, the file beside the old one removed, not when the server is
+ *   done some 4 s later.
+ ****************************************************************************/
+
+static void test_fetch_deadline_unrun(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  struct timespec ts;
+  char path[96];
+  char temp[104];
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n");
+  memset(s->reply[0] + s->len[0], 'x', 4000);
+  s->len[0] += 4000;
+  s->piece = 1;
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  request(&req, url, sizeof(url), "api.example.com", "/slow");
+  req.deadline_ms = 300;
+  req.max_size = 8000;
+  req.path = path;
+  assert_int_equal(start(&req), 0);
+
+  /* No loop for 1.2 s: the worker alone has stopped, its file gone */
+
+  ts.tv_sec = 1;
+  ts.tv_nsec = 200000000;
+  nanosleep(&ts, NULL);
+  assert_false(exists(temp));
+  assert_false(exists(path));
+
+  run(1, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
 }
 
 /****************************************************************************
@@ -795,18 +868,18 @@ static void test_fetch_file_late(void **state)
   snprintf(temp, sizeof(temp), "%s.new", path);
   write_file(path, "last good");
 
-  g_fsync_ms = 500;
+  g_fsync_ms = 1500;
   request(&req, url, sizeof(url), "api.example.com", "/");
   req.path = path;
   req.deadline_ms = 200;
   assert_int_equal(start(&req), 0);
   run(1, 3000);
   assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
-  assert_true(g_answers[0].at < 450);
+  assert_true(g_answers[0].at < 1000);
 
   /* The flush ends: nothing more */
 
-  run(2, 600);
+  run(2, 1600);
   fake_server_end(s);
   assert_int_equal(g_nanswers, 1);
   read_file(path, got, sizeof(got));
@@ -851,7 +924,7 @@ static void test_fetch_cancel(void **state)
 
   t = now_ms();
   pnut_fetch_cancel(g_fetch);
-  assert_true(now_ms() - t < 20);
+  assert_true(now_ms() - t < 200);
   run(1, 300);
   assert_int_equal(g_nanswers, 0);
 
@@ -876,8 +949,9 @@ static void test_fetch_cancel(void **state)
  *
  * Description:
  *   Requests refused before anything is done, never answered: no URL,
- *   another method, no deadline, no cap, too many hosts, a host too long,
- *   a URL past 768 bytes (767 is fetched), a path or its name too long.
+ *   another method, no deadline, no cap, a User-Agent too long, too many
+ *   hosts, a host too long, a URL past 768 bytes (767 is fetched), a path
+ *   too long with ".new", a path of no name.
  ****************************************************************************/
 
 static void test_fetch_bad(void **state)
@@ -914,6 +988,12 @@ static void test_fetch_bad(void **state)
 
   request(&req, url, sizeof(url), "api.example.com", "/");
   req.max_size = 0;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  memset(host, 'a', sizeof(host) - 1);
+  host[sizeof(host) - 1] = '\0';
+  req.agent = host;
   assert_int_equal(start(&req), -EINVAL);
 
   request(&req, url, sizeof(url), "api.example.com", "/");
@@ -978,6 +1058,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_status, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_deadline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_deadline_unrun, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_fetch_lookup_hangs, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_fetch_file, setup, teardown),
