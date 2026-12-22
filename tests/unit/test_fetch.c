@@ -37,6 +37,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
+#include <dirent.h>
+
 #include <cmocka.h>
 
 #include <pnut/fetch.h>
@@ -330,13 +332,38 @@ static bool exists(FAR const char *path)
   return stat(path, &st) == 0;
 }
 
-static int setup(void **state)
+/* Descriptors open: a fetch never freed keeps its client's eventfd */
+
+static int open_fds(void)
+{
+  FAR struct dirent *d;
+  FAR DIR *dir;
+  int n = 0;
+
+  dir = opendir("/proc/self/fd");
+  assert_non_null(dir);
+  while ((d = readdir(dir)) != NULL)
+    {
+      n += d->d_name[0] != '.';
+    }
+
+  closedir(dir);
+  return n;
+}
+
+static void make_loop(void)
 {
   struct pnut_loop_config_s config;
 
   pnut_loop_defaults(&config);
   config.workers = 1;
+  config.stacksize = PNUT_FETCH_STACK;
   assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+}
+
+static int setup(void **state)
+{
+  make_loop();
   memset(g_answers, 0, sizeof(g_answers));
   g_nanswers = 0;
   g_expect = 0;
@@ -945,10 +972,62 @@ static void test_fetch_cancel(void **state)
 }
 
 /****************************************************************************
+ * Name: test_fetch_dropped
+ *
+ * Description:
+ *   The loop destroyed with fetches not handed back, as when an app stops:
+ *   one cancelled while it waits for a server, one queued behind it.  Both
+ *   are freed, their clients' descriptors closed, and neither is answered.
+ ****************************************************************************/
+
+static void test_fetch_dropped(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  FAR struct pnut_timer_s *timer;
+  char url[128];
+  int fds;
+
+  /* A loop and a server of their own, the descriptors counted from
+   * before them
+   */
+
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  fds = open_fds();
+  make_loop();
+  s = fake_server_new(2);
+  s->silent[0] = true;
+  s->silent[1] = true;
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/silent");
+  assert_int_equal(start(&req), 0);
+  request(&req, url, sizeof(url), "api.example.com", "/queued");
+  assert_int_equal(pnut_fetch_start(g_loop, &req, on_done, NULL, NULL), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 100, 0, on_stop, NULL,
+                                    &timer), 0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+  assert_int_equal(__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST), 1);
+
+  pnut_fetch_cancel(g_fetch);
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  fake_server_end(s);
+  assert_int_equal(open_fds(), fds);
+  assert_int_equal(g_nanswers, 0);
+
+  /* Another loop, for the teardown */
+
+  make_loop();
+}
+
+/****************************************************************************
  * Name: test_fetch_bad
  *
  * Description:
- *   Requests refused before anything is done, never answered: no URL,
+ *   Requests refused before anything is done, never answered: none, a
+ *   worker's stack too small, no URL,
  *   another method, no deadline, no cap, a User-Agent too long, too many
  *   hosts, a host too long, a URL past 768 bytes (767 is fetched), a path
  *   too long with ".new", a path of no name.
@@ -973,6 +1052,20 @@ static void test_fetch_bad(void **state)
   fake_server_reply(s, 0,
                     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
   fake_server_go(s);
+
+  assert_int_equal(pnut_fetch_start(g_loop, NULL, on_done, NULL, NULL),
+                   -EINVAL);
+
+  /* A loop whose worker has the library's default stack, too small */
+
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  assert_int_equal(pnut_loop_create(NULL, &g_loop), 0);
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  assert_int_equal(start(&req), -EINVAL);
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  make_loop();
 
   request(&req, url, sizeof(url), "api.example.com", "/");
   req.url = NULL;
@@ -1066,6 +1159,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_file_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_file_late, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_cancel, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_dropped, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_bad, setup, teardown),
   };
 

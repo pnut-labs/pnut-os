@@ -40,6 +40,8 @@
 #include <pnut/timer.h>
 #include <pnut/worker.h>
 
+#include "pnut_internal.h"
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -418,6 +420,15 @@ static void fetch_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   fetch_free(f);
 }
 
+/* The loop destroyed before the fetch's done handler: freed, the app
+ * told nothing (pnut_job_submit_drop())
+ */
+
+static void fetch_drop(FAR void *arg)
+{
+  fetch_free(arg);
+}
+
 /* The deadline: the app answered now, the worker stopped at its next
  * step; unless the worker is done already, its answer on its way
  */
@@ -529,7 +540,8 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
   FAR struct pnut_fetch_s *f;
   int ret;
 
-  if (done == NULL)
+  if (loop == NULL || req == NULL || done == NULL ||
+      loop->config.stacksize < PNUT_FETCH_STACK)
     {
       return -EINVAL;
     }
@@ -576,7 +588,7 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
       return ret;
     }
 
-  ret = pnut_job_submit(loop, fetch_run, fetch_done, f);
+  ret = pnut_job_submit_drop(loop, fetch_run, fetch_done, fetch_drop, f);
   if (ret < 0)
     {
       pnut_timer_cancel(loop, f->timer);

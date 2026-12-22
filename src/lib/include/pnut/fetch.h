@@ -34,6 +34,15 @@
                                     * ".new" of the file written beside
                                     * it */
 
+/* The least stack the loop's workers need for a fetch, in bytes
+ * (pnut_loop_config_s's stacksize): a name's lookup and the socket's
+ * calls under it, as the Radio app's worker has for the same client, or
+ * the file system's writes; one at a time, never both.  Not yet measured
+ * on the phone.
+ */
+
+#define PNUT_FETCH_STACK     8192
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -132,13 +141,14 @@ typedef CODE void
  *   It logs nothing: its URL may carry a position or a search's words,
  *   which the caller logs, at debug only (RFC 0026).
  *
- *   A fetch still under way when the loop is destroyed is never freed
- *   (pnut_loop_destroy() drops its job's done handler): an app cancels
- *   its fetches when it stops, and the loop then waits for the worker,
- *   at most until the deadline or a lookup's end.
+ *   A fetch still queued or under way when the loop is destroyed is
+ *   freed then, its done callback not called: pnut_loop_destroy() waits
+ *   for the worker, at most until the deadline or a lookup's end, or less
+ *   once the fetch is cancelled.
  *
  * Input Parameters:
- *   loop   - The loop, with a worker.
+ *   loop   - The loop, with a worker of PNUT_FETCH_STACK bytes of stack
+ *            at least.
  *   req    - What to fetch, copied.
  *   done   - Called on the loop with the answer, unless cancelled first.
  *   arg    - Passed to done.
@@ -149,7 +159,9 @@ typedef CODE void
  * Returned Value:
  *   Zero (OK): done will be called, unless the fetch is cancelled.
  *   Otherwise a negated errno value, and done is never called:
- *     -EINVAL           no URL, another method, no deadline or no cap,
+ *     -EINVAL           no request, no URL, another method, no deadline
+ *                       or no cap, a loop whose workers' stacks are
+ *                       smaller than PNUT_FETCH_STACK,
  *                       more than PNUT_FETCH_HOSTS hosts, a host longer
  *                       than PNUT_FETCH_HOST_MAX, or a User-Agent longer
  *                       than PNUT_FETCH_AGENT_MAX
