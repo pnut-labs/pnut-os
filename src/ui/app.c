@@ -1767,9 +1767,12 @@ int app_text_chunk(FAR struct ui_s *ui,
 
 bool app_again(FAR struct screen_s *old, FAR struct screen_s *s)
 {
+  FAR struct host_app_s *app = host_app(&s->ui->host);
+
   return old->cls == &g_scr_app && s->cls == &g_scr_app &&
          app_state(old)->screen == app_state(s)->screen &&
-         app_state(old)->tpl == app_state(s)->tpl;
+         app_state(old)->tpl == app_state(s)->tpl &&
+         (app == NULL || !app->back);
 }
 
 /* A Readout's line and a Conversation's composer have the keys though

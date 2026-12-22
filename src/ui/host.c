@@ -490,6 +490,7 @@ static void host_unowe(FAR struct host_app_s *app)
 {
   FAR struct host_s *h = app->host;
 
+  app->back = false;
   if (app->owe != NULL)
     {
       pnut_timer_cancel(h->loop, app->owe);
@@ -2758,6 +2759,7 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
     {
       host_owe(app);
       app->paged |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG;
+      app->back  |= ev->which_kind == PNUT_UI_EVENT_INPUT_TAG;
     }
 
   host_flush(app);

@@ -118,38 +118,6 @@ static void test_redraw_full(void **state)
   assert_int_equal(redraw_take(&r, 1300), REDRAW_PARTIAL);
 }
 
-/* The app's screen drawn again, whole: of its own, changed in place, no
- * full refresh; in a key's window, another screen
- */
-
-static void test_redraw_again(void **state)
-{
-  struct redraw_s r;
-  uint64_t t;
-  int i;
-
-  redraw_init(&r);
-  for (i = 0; i < REDRAW_FULL_AFTER; i++)
-    {
-      redraw_changed(&r, i);
-      assert_int_equal(redraw_take(&r, i), REDRAW_PARTIAL);
-      redraw_done(&r, false);
-    }
-
-  t = 1000;
-  redraw_app(&r, t, REDRAW_APP_NOW, 1000, 2000);
-  redraw_again(&r);
-  assert_int_equal(redraw_take(&r, t), REDRAW_PARTIAL);
-  redraw_done(&r, false);
-
-  t = 2000;
-  redraw_input(&r, t);
-  redraw_app(&r, t + 30, REDRAW_APP_NOW, 1000, 2000);
-  redraw_again(&r);
-  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
-  redraw_done(&r, true);
-}
-
 static void test_redraw_nothing_drawn(void **state)
 {
   struct redraw_s r;
@@ -695,7 +663,6 @@ int main(void)
     cmocka_unit_test(test_redraw_gathers_input),
     cmocka_unit_test(test_redraw_change_at_once),
     cmocka_unit_test(test_redraw_full),
-    cmocka_unit_test(test_redraw_again),
     cmocka_unit_test(test_redraw_nothing_drawn),
     cmocka_unit_test(test_redraw_app_gathers),
     cmocka_unit_test(test_redraw_app_joins_key),

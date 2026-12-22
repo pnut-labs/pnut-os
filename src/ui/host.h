@@ -128,6 +128,7 @@ struct host_app_s
                                    * its first screen */
   bool paged;                     /* A page asked while a Show or Rows of
                                    * its was drawn: owed afresh */
+  bool back;                      /* Back's answer is among those owed */
   FAR struct pnut_timer_s *stall; /* Events waiting with no credit */
   uint8_t wait;                   /* What the UI's Busy says */
   bool closed;                    /* The owner closed it: its place is

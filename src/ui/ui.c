@@ -1460,11 +1460,7 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
   if (top && ui_index(ui, s) == ui->depth - 1)
     {
       ui_load(ui, s);
-      if (app_again(old, s))
-        {
-          display_again(&ui->display);
-        }
-      else
+      if (!app_again(old, s))
         {
           display_screen(&ui->display);
         }

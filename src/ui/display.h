@@ -121,12 +121,9 @@ void display_hooks(FAR struct display_s *d,
 
 void display_input(FAR struct display_s *d);
 
-/* The next draw shows another screen, or the app's own again
- * (redraw_again())
- */
+/* The next draw shows another screen */
 
 void display_screen(FAR struct display_s *d);
-void display_again(FAR struct display_s *d);
 
 /* A text field has the keys, or no longer */
 

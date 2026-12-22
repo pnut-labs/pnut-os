@@ -118,13 +118,9 @@ void redraw_input(FAR struct redraw_s *r, uint64_t now);
 
 void redraw_changed(FAR struct redraw_s *r, uint64_t now);
 
-/* The next draw shows another screen; or the app drew the one on top
- * again, whole: another to the owner when a key may have asked it, its
- * window open (a folder's parent), else changed in place (a message came)
- */
+/* The next draw shows another screen */
 
 void redraw_screen(FAR struct redraw_s *r);
-void redraw_again(FAR struct redraw_s *r);
 
 /* A text field has the keys, or no longer; whether it holds text being
  * typed, taken as so until told otherwise

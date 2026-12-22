@@ -674,6 +674,11 @@ static void show_own(void)
   assert_int_equal(ui_push(&g_ui, &g_scr_own, NULL), 0);
 }
 
+static void close_own(void)
+{
+  ui_pop(&g_ui);
+}
+
 /* The cases, one after the other on one screen */
 
 static void case_act(void)
@@ -1010,10 +1015,11 @@ static void test_ghosts_conversation(void **state)
  *
  * Description:
  *   The app shows the screen on top again, whole: of its own (a message
- *   that came), it is a change in place: partial.  In a key's window it is
- *   what the key asked, another screen to the owner (a folder's parent
- *   under the same id): full.  Of its own, but another screen, or the same
- *   in another template: a change of screen, full.
+ *   that came), it is a change in place: partial, in a step's redraw too,
+ *   and once the system UI's own screen over it is gone.  Answering Back,
+ *   it is another screen to the owner (a folder's parent under the same
+ *   id): full; so is the answer to an action.  Of its own, but another
+ *   screen, or the same in another template: a change of screen, full.
  ****************************************************************************/
 
 static void test_ghosts_shown_again(void **state)
@@ -1021,14 +1027,19 @@ static void test_ghosts_shown_again(void **state)
   static const struct case_s cases[] =
   {
     { "shown again of its own", NULL, show_again, TOOK_PARTIAL },
+    { "a step, shown again", key_s, show_again, TOOK_PARTIAL },
     { "Back, shown again", key_right, show_again, TOOK_FULL },
-    { "an option, shown again", key_enter, show_again, TOOK_FULL },
+    { "of its own, after Back", NULL, show_again, TOOK_PARTIAL },
+    { "an action, shown again", key_enter, show_again, TOOK_FULL },
+    { "covered by another", show_own, NULL, TOOK_FULL },
+    { "uncovered", close_own, NULL, TOOK_FULL },
+    { "shown again, told Shown", NULL, show_again, TOOK_PARTIAL },
     { "another screen", NULL, show_other, TOOK_FULL },
     { "the first again", NULL, show_again, TOOK_FULL },
     { "another template", NULL, show_empty, TOOK_FULL },
   };
 
-  cases_run(show_detail, cases, 6);
+  cases_run(show_detail, cases, 11);
 }
 
 /****************************************************************************
