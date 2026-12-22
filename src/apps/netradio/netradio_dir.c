@@ -40,20 +40,29 @@
  * Private Functions
  ****************************************************************************/
 
-/* Copy a value, its spaces at either end trimmed, cut short at a whole
- * UTF-8 character
+/* A space, or a control character, which is shown as one */
+
+static bool dir_blank(char c)
+{
+  return c == ' ' || (uint8_t)c < 0x20 || c == 0x7f;
+}
+
+/* Copy a value, its control characters as spaces, its spaces at either
+ * end trimmed, cut short at a whole UTF-8 character
  */
 
 static void dir_copy(FAR char *dst, size_t size, FAR const char *src,
                      size_t len)
 {
-  while (len > 0 && *src == ' ')
+  size_t i;
+
+  while (len > 0 && dir_blank(*src))
     {
       src++;
       len--;
     }
 
-  while (len > 0 && src[len - 1] == ' ')
+  while (len > 0 && dir_blank(src[len - 1]))
     {
       len--;
     }
@@ -67,7 +76,11 @@ static void dir_copy(FAR char *dst, size_t size, FAR const char *src,
         }
     }
 
-  memcpy(dst, src, len);
+  for (i = 0; i < len; i++)
+    {
+      dst[i] = dir_blank(src[i]) ? ' ' : src[i];
+    }
+
   dst[len] = '\0';
 }
 
@@ -118,11 +131,15 @@ static void dir_add_server(FAR struct netradio_dir_s *dir,
   dir->nservers++;
 }
 
-static void dir_field(FAR void *arg, FAR const char *key,
+/* A field of an object of the list: its key, and its value, a string
+ * decoded or a number, true, false or null as written.  cut: the key or
+ * the value was longer than the reader's buffer.
+ */
+
+static void dir_field(FAR struct netradio_dir_s *dir, FAR const char *key,
                       FAR const char *value, size_t len, bool string,
                       bool cut)
 {
-  FAR struct netradio_dir_s *dir = arg;
   FAR struct netradio_station_s *st = &dir->cur;
   FAR char *end;
   long n;
@@ -195,9 +212,8 @@ static void dir_field(FAR void *arg, FAR const char *key,
  * for
  */
 
-static void dir_end_object(FAR void *arg)
+static void dir_end_object(FAR struct netradio_dir_s *dir)
 {
-  FAR struct netradio_dir_s *dir = arg;
   FAR struct netradio_station_s *st = &dir->cur;
   struct pnut_http_url_s parts;
 
@@ -221,6 +237,48 @@ static void dir_end_object(FAR void *arg)
     }
 
   dir_reset(dir);
+}
+
+/* The reader's events.  The answer is a list: each member of an object of
+ * it is a field, each such object's end a station's; elements that are
+ * not objects, and values nested in a field, are passed over.
+ */
+
+static int dir_event(FAR void *arg, FAR const struct pnut_json_s *json,
+                     enum pnut_json_event_e event)
+{
+  FAR struct netradio_dir_s *dir = arg;
+
+  if (json->depth == 0)
+    {
+      return json->type == PNUT_JSON_ARRAY ? OK : -EPROTO;
+    }
+
+  if (event == PNUT_JSON_VALUE && pnut_json_match(json, "#/*"))
+    {
+      dir_field(dir, json->path[1].key, json->value, json->len,
+                json->type == PNUT_JSON_STRING,
+                json->path[1].cut || json->cut);
+    }
+  else if (event == PNUT_JSON_END && json->depth == 1 &&
+           json->type == PNUT_JSON_OBJECT)
+    {
+      dir_end_object(dir);
+    }
+
+  return OK;
+}
+
+/* Read the next bytes of an answer: 1 once the list has ended, 0 when
+ * more are wanted, -EPROTO when it is not a list, from then on
+ */
+
+static int dir_read(FAR struct netradio_dir_s *dir, FAR const char *data,
+                    size_t len)
+{
+  int ret = pnut_json_feed(&dir->json, data, len);
+
+  return ret < 0 ? -EPROTO : ret;
 }
 
 /* GET a URL of the directory, its answer fed to the reader */
@@ -250,7 +308,7 @@ static int dir_get(FAR struct netradio_dir_s *dir)
           return n < 0 ? (int)n : -EPROTO;
         }
 
-      ret = netradio_json_feed(&dir->json, dir->buf, n);
+      ret = dir_read(dir, dir->buf, n);
       if (ret != 0)
         {
           return ret < 0 ? ret : OK;
@@ -327,7 +385,7 @@ int netradio_dir_server(FAR struct netradio_dir_s *dir,
 
   dir->servers = true;
   dir->nservers = 0;
-  netradio_json_init(&dir->json, dir_field, dir_end_object, dir);
+  pnut_json_init(&dir->json, dir_event, dir);
 
   ret = snprintf(dir->url, sizeof(dir->url), "http://%s/json/servers",
                  lookup);
@@ -378,13 +436,13 @@ void netradio_dir_begin(FAR struct netradio_dir_s *dir,
   dir->dropped = 0;
   dir->truncated = false;
   dir_reset(dir);
-  netradio_json_init(&dir->json, dir_field, dir_end_object, dir);
+  pnut_json_init(&dir->json, dir_event, dir);
 }
 
 int netradio_dir_feed(FAR struct netradio_dir_s *dir,
                       FAR const char *data, size_t len)
 {
-  return netradio_json_feed(&dir->json, data, len);
+  return dir_read(dir, data, len);
 }
 
 int netradio_dir_end(FAR struct netradio_dir_s *dir, int ret)

@@ -19,8 +19,7 @@
 
 #include <pnut/compiler.h>
 #include <pnut/http.h>
-
-#include "netradio_json.h"
+#include <pnut/json.h>
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -83,7 +82,7 @@ struct netradio_station_s
 struct netradio_dir_s
 {
   struct pnut_http_s http;
-  struct netradio_json_s json;
+  struct pnut_json_s json;
   char server[NETRADIO_SERVER_MAX]; /* The server asked; "" for none yet */
 
   /* The last list's */
