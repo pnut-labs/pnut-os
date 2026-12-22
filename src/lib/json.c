@@ -97,13 +97,21 @@ static void json_fail(FAR struct pnut_json_s *json, int error)
     }
 }
 
-/* Give the callback an event; false when it stopped the reading */
+/* Give the callback an event, but for what is passed over; false when it
+ * stopped the reading
+ */
 
 static bool json_emit(FAR struct pnut_json_s *json,
                       enum pnut_json_event_e event)
 {
-  int ret = json->cb(json->arg, json, event);
+  int ret;
 
+  if (json->skip > 0)
+    {
+      return true;
+    }
+
+  ret = json->cb(json->arg, json, event);
   if (ret < 0)
     {
       json_fail(json, ret);
@@ -113,12 +121,31 @@ static bool json_emit(FAR struct pnut_json_s *json,
   return true;
 }
 
+/* A new value, but one passed over: its container's is kept */
+
 static void json_clear(FAR struct pnut_json_s *json, uint8_t type)
 {
+  if (json->skip > 0)
+    {
+      return;
+    }
+
   json->type = type;
   json->len = 0;
   json->cut = false;
   json->value[0] = '\0';
+}
+
+/* Whether the innermost object or array open is an array, passed over or
+ * of the path
+ */
+
+static bool json_in_array(FAR const struct pnut_json_s *json)
+{
+  int i = json->skip - 1;
+
+  return i < 0 ? json->path[json->depth - 1].array :
+                 (json->arrays[i / 8] & (1 << (i % 8))) != 0;
 }
 
 /* A value has ended: the top one, or a member or an element */
@@ -129,13 +156,19 @@ static void json_ended(FAR struct pnut_json_s *json)
 }
 
 /* Append bytes to the key or the value, whole or not at all: once they
- * do not fit, it is cut, and nothing more is added
+ * do not fit, it is cut, and nothing more is added.  One passed over is
+ * not kept.
  */
 
 static void json_put(FAR struct pnut_json_s *json, FAR const char *bytes,
                      size_t n)
 {
   FAR struct pnut_json_level_s *level;
+
+  if (json->skip > 0)
+    {
+      return;
+    }
 
   if (json->inkey)
     {
@@ -290,14 +323,14 @@ static void json_string_begin(FAR struct pnut_json_s *json, bool key)
 {
   FAR struct pnut_json_level_s *level;
 
-  if (key)
+  if (key && json->skip == 0)
     {
       level = &json->path[json->depth - 1];
       level->keylen = 0;
       level->cut = false;
       level->key[0] = '\0';
     }
-  else
+  else if (!key)
     {
       json_clear(json, PNUT_JSON_STRING);
     }
@@ -526,14 +559,15 @@ static bool json_number_whole(FAR struct pnut_json_s *json)
 }
 
 /* An object or an array begins: given with its own path, then a level
- * more
+ * more, of the path or, once that is full, passed over
  */
 
 static void json_open(FAR struct pnut_json_s *json, bool array)
 {
   FAR struct pnut_json_level_s *level;
+  uint8_t bit;
 
-  if (json->depth == PNUT_JSON_DEPTH)
+  if (json->skip == PNUT_JSON_SKIP)
     {
       json_fail(json, -E2BIG);
       return;
@@ -545,20 +579,50 @@ static void json_open(FAR struct pnut_json_s *json, bool array)
       return;
     }
 
+  json->state = array ? JSON_FIRST : JSON_KEY_FIRST;
+  if (json->depth == PNUT_JSON_DEPTH)
+    {
+      bit = 1 << (json->skip % 8);
+      if (array)
+        {
+          json->arrays[json->skip / 8] |= bit;
+        }
+      else
+        {
+          json->arrays[json->skip / 8] &= ~bit;
+        }
+
+      json->skip++;
+      return;
+    }
+
   level = &json->path[json->depth++];
   level->index = 0;
   level->array = array;
   level->cut = false;
   level->keylen = 0;
   level->key[0] = '\0';
-  json->state = array ? JSON_FIRST : JSON_KEY_FIRST;
 }
+
+/* One ends: given with its own path, if that has room for it */
 
 static void json_close(FAR struct pnut_json_s *json)
 {
-  json->depth--;
-  json_clear(json, json->path[json->depth].array ? PNUT_JSON_ARRAY :
-                                                   PNUT_JSON_OBJECT);
+  uint8_t type = json_in_array(json) ? PNUT_JSON_ARRAY : PNUT_JSON_OBJECT;
+  bool cut = false;
+
+  if (json->skip > 0)
+    {
+      json->skip--;
+      cut = json->cut;
+    }
+  else
+    {
+      json->depth--;
+    }
+
+  json_clear(json, type);
+  json->cut = cut;
   json_ended(json);
   json_emit(json, PNUT_JSON_END);
 }
@@ -568,6 +632,11 @@ static void json_close(FAR struct pnut_json_s *json)
 static void json_value(FAR struct pnut_json_s *json, uint8_t c)
 {
   int i;
+
+  if (json->skip > 0)
+    {
+      json->cut = true;           /* The object or array given last */
+    }
 
   if (c == '{' || c == '[')
     {
@@ -609,6 +678,7 @@ static void json_byte(FAR struct pnut_json_s *json, uint8_t c)
 {
   FAR struct pnut_json_level_s *level;
   FAR const char *word;
+  bool array;
 
   switch (json->state)
     {
@@ -684,12 +754,17 @@ static void json_byte(FAR struct pnut_json_s *json, uint8_t c)
         break;
 
       case JSON_NEXT:
+        array = json_in_array(json);
         level = &json->path[json->depth - 1];
         if (c == ',')
           {
-            if (!level->array)
+            if (!array)
               {
                 json->state = JSON_KEY;
+              }
+            else if (json->skip > 0)
+              {
+                json->state = JSON_VALUE;
               }
             else if (level->index == INT32_MAX)
               {
@@ -701,7 +776,7 @@ static void json_byte(FAR struct pnut_json_s *json, uint8_t c)
                 json->state = JSON_VALUE;
               }
           }
-        else if (c == (level->array ? ']' : '}'))
+        else if (c == (array ? ']' : '}'))
           {
             json_close(json);
           }

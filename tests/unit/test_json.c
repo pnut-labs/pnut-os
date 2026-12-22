@@ -8,10 +8,10 @@
 
 /* libpnut's JSON reader: every kind of value and its path, a document
  * split at every byte and into three at every pair of bytes, cut short
- * at every byte, malformed ones, nesting past its depth, keys and values
- * past their buffers, escapes, UTF-8 good and bad, numbers, and a
- * forecast's reply in Open-Meteo's shape (every value in it invented: a
- * place in the open sea, a made-up March)
+ * at every byte, malformed ones, parts nested deeper than a path (passed
+ * over, and checked), keys and values past their buffers, escapes, UTF-8
+ * good and bad, numbers, and a forecast's reply in Open-Meteo's shape
+ * (every value in it invented: a place in the open sea, a made-up March)
  */
 
 /****************************************************************************
@@ -151,6 +151,15 @@ static const char g_small[] =
   "true,false,null,\"\305\274\303\263\305\202\342\202\254\360\237\230\200\","
   "{}, [ 1 ,2]],\"n\" : {\"x\":[ ]}}";
 
+/* Parts nested deeper than a path before, between and after values at its
+ * last level, and a value after them all
+ */
+
+static const char g_deep[] =
+  "{\"a\":[{\"b\":[{\"c\":[{\"d\":[[{\"x\":\"]}\\\"\\ud83d\\udcfb\305\274\","
+  "\"y\":[-1.5e3,[ ]],\"z\":{}},\"s\" ,null],1,{\"k\":[true,{\"q\":[[0]]}]}"
+  ",\"two\",[ ],{\"f\":false}],\"e\":3}]}]}],\"n\":\"end\"}";
+
 static struct pnut_json_s g_json;
 static char g_trace[65536];
 static char g_want[65536];
@@ -281,9 +290,10 @@ static int record(FAR void *arg, FAR const struct pnut_json_s *json,
       assert_true(json->type == PNUT_JSON_OBJECT ||
                   json->type == PNUT_JSON_ARRAY);
       assert_int_equal(json->len, 0);
-      trace(" %c\n", json->type == PNUT_JSON_ARRAY ?
-                     (event == PNUT_JSON_BEGIN ? '[' : ']') :
-                     (event == PNUT_JSON_BEGIN ? '{' : '}'));
+      trace(" %c%s\n", json->type == PNUT_JSON_ARRAY ?
+                       (event == PNUT_JSON_BEGIN ? '[' : ']') :
+                       (event == PNUT_JSON_BEGIN ? '{' : '}'),
+            json->cut ? "~" : "");
     }
   else
     {
@@ -361,6 +371,46 @@ static int outcome(FAR const char *doc)
     }
 
   return fin;
+}
+
+/* A document split in two at every byte, in three at every pair: the
+ * events in g_want each time
+ */
+
+static void check_splits(FAR const char *doc, size_t len)
+{
+  size_t i;
+  size_t j;
+  int ret;
+
+  for (i = 1; i < len; i++)
+    {
+      for (j = i; j < len; j++)
+        {
+          g_tlen = 0;
+          g_trace[0] = '\0';
+          pnut_json_init(&g_json, record, NULL);
+          assert_int_equal(pnut_json_feed(&g_json, doc, i), 0);
+          ret = pnut_json_feed(&g_json, doc + i, j - i);
+          assert_int_equal(ret, 0);
+          ret = pnut_json_feed(&g_json, doc + j, len - j);
+          assert_int_equal(ret, 1);
+          assert_int_equal(pnut_json_finish(&g_json), OK);
+          assert_string_equal(g_trace, g_want);
+        }
+    }
+}
+
+/* In g_big, what is inside lists nested in one another: its length */
+
+static size_t nest(int depth, FAR const char *inside)
+{
+  size_t len = strlen(inside);
+
+  memset(g_big, '[', depth);
+  memcpy(g_big + depth, inside, len);
+  memset(g_big + depth + len, ']', depth);
+  return 2 * depth + len;
 }
 
 static void test_json_types(void **state)
@@ -445,10 +495,7 @@ static void test_json_paths(void **state)
 static void test_json_chunks(void **state)
 {
   size_t len = sizeof(g_small) - 1;
-  size_t i;
-  size_t j;
   int fin;
-  int ret;
 
   assert_int_equal(parse(g_small, len, len, &fin), 1);
   assert_int_equal(fin, OK);
@@ -481,22 +528,7 @@ static void test_json_chunks(void **state)
   assert_int_equal(parse(g_small, len, 1, &fin), 1);
   assert_string_equal(g_trace, g_want);
 
-  for (i = 1; i < len; i++)
-    {
-      for (j = i; j < len; j++)
-        {
-          g_tlen = 0;
-          g_trace[0] = '\0';
-          pnut_json_init(&g_json, record, NULL);
-          assert_int_equal(pnut_json_feed(&g_json, g_small, i), 0);
-          ret = pnut_json_feed(&g_json, g_small + i, j - i);
-          assert_int_equal(ret, 0);
-          ret = pnut_json_feed(&g_json, g_small + j, len - j);
-          assert_int_equal(ret, 1);
-          assert_int_equal(pnut_json_finish(&g_json), OK);
-          assert_string_equal(g_trace, g_want);
-        }
-    }
+  check_splits(g_small, len);
 }
 
 /* Cut short at every byte: more wanted, never an error, and the events
@@ -505,8 +537,8 @@ static void test_json_chunks(void **state)
 
 static void test_json_truncated(void **state)
 {
-  FAR const char *docs[2];
-  size_t lens[2];
+  FAR const char *docs[3];
+  size_t lens[3];
   size_t at;
   int fin;
   int d;
@@ -515,8 +547,10 @@ static void test_json_truncated(void **state)
   lens[0] = sizeof(g_small) - 1;
   docs[1] = g_forecast;
   lens[1] = sizeof(g_forecast) - 1;
+  docs[2] = g_deep;
+  lens[2] = sizeof(g_deep) - 1;
 
-  for (d = 0; d < 2; d++)
+  for (d = 0; d < 3; d++)
     {
       assert_int_equal(parse(docs[d], lens[d], lens[d], &fin), 1);
       strcpy(g_want, g_trace);
@@ -588,52 +622,218 @@ static void test_json_malformed(void **state)
   assert_string_equal(g_trace, " [\n/#0 s ok\n/#1 {\n");
 }
 
-/* PNUT_JSON_DEPTH levels and no more, whatever the depth sent */
+/* A path of PNUT_JSON_DEPTH levels, and an object or an array there given
+ * with nothing between its beginning and its end; below it,
+ * PNUT_JSON_SKIP levels and no more
+ */
 
 static void test_json_depth(void **state)
 {
   size_t len;
   int fin;
-  int i;
 
-  for (len = 0, i = 0; i < PNUT_JSON_DEPTH; i++)
-    {
-      g_big[len++] = '[';
-    }
-
-  g_big[len++] = '1';
-  for (i = 0; i < PNUT_JSON_DEPTH; i++)
-    {
-      g_big[len++] = ']';
-    }
-
+  len = nest(PNUT_JSON_DEPTH, "1");
   g_pattern = "#/#/#/#/#/#/#/#";
   assert_int_equal(parse(g_big, len, 3, &fin), 1);
   assert_int_equal(g_matches, 1);
-  g_pattern = NULL;
   assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 1);
 
-  /* One more */
+  /* One more: the deepest list's beginning and end, marked cut, and not
+   * the value in it
+   */
 
-  memmove(g_big + 1, g_big, len);
-  len++;
+  len = nest(PNUT_JSON_DEPTH + 1, "1");
+  assert_int_equal(parse(g_big, len, 3, &fin), 1);
+  assert_int_equal(fin, OK);
+  assert_int_equal(g_matches, 2);
+  assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 2);
+  assert_non_null(strstr(g_trace,
+                         "/#0/#0/#0/#0/#0/#0/#0/#0 [\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#0 ]~\n"
+                         "/#0/#0/#0/#0/#0/#0/#0 ]\n"));
+
+  /* With nothing in it, not marked; nor is one cut that a value cut
+   * comes before
+   */
+
+  len = nest(PNUT_JSON_DEPTH + 1, "");
+  assert_int_equal(parse(g_big, len, 3, &fin), 1);
+  assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 2);
+  assert_null(strstr(g_trace, "~"));
+
+  snprintf(g_want, sizeof(g_want), "\"%0300d\",{ },[[]],[\n]", 0);
+  len = nest(PNUT_JSON_DEPTH, g_want);
+  assert_int_equal(parse(g_big, len, 3, &fin), 1);
+  assert_non_null(strstr(g_trace,
+                         "0~\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#1 {\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#1 }\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#2 [\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#2 ]~\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#3 [\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/#3 ]\n"));
+  g_pattern = NULL;
+
+  /* As deep as it reads, and one more */
+
+  len = nest(PNUT_JSON_DEPTH + PNUT_JSON_SKIP, "1");
+  assert_int_equal(parse(g_big, len, 3, &fin), 1);
+  assert_int_equal(fin, OK);
+  assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 2);
+
+  len = nest(PNUT_JSON_DEPTH + PNUT_JSON_SKIP + 1, "1");
   assert_int_equal(parse(g_big, len, 3, &fin), -E2BIG);
   assert_int_equal(fin, -E2BIG);
-  assert_int_equal(g_events, PNUT_JSON_DEPTH);
+  assert_int_equal(g_events, PNUT_JSON_DEPTH + 1);
   assert_int_equal(g_json.depth, PNUT_JSON_DEPTH);
-
-  /* Objects, and far deeper */
-
-  for (len = 0, i = 0; i < PNUT_JSON_DEPTH; i++)
-    {
-      len += sprintf(g_big + len, "{\"a\":");
-    }
-
-  len += sprintf(g_big + len, "{}");
-  assert_int_equal(parse(g_big, len, 7, &fin), -E2BIG);
 
   memset(g_big, '[', 100000);
   assert_int_equal(parse(g_big, 100000, 4096, &fin), -E2BIG);
+}
+
+/* Parts deeper than a path before, between and after the values wanted:
+ * passed over, the rest whole, however the document is split
+ */
+
+static void test_json_skip(void **state)
+{
+  size_t len = sizeof(g_deep) - 1;
+  int fin;
+
+  assert_int_equal(parse(g_deep, len, len, &fin), 1);
+  assert_int_equal(fin, OK);
+  assert_string_equal(g_trace,
+                      " {\n"
+                      "/a [\n"
+                      "/a/#0 {\n"
+                      "/a/#0/b [\n"
+                      "/a/#0/b/#0 {\n"
+                      "/a/#0/b/#0/c [\n"
+                      "/a/#0/b/#0/c/#0 {\n"
+                      "/a/#0/b/#0/c/#0/d [\n"
+                      "/a/#0/b/#0/c/#0/d/#0 [\n"
+                      "/a/#0/b/#0/c/#0/d/#0 ]~\n"
+                      "/a/#0/b/#0/c/#0/d/#1 n 1\n"
+                      "/a/#0/b/#0/c/#0/d/#2 {\n"
+                      "/a/#0/b/#0/c/#0/d/#2 }~\n"
+                      "/a/#0/b/#0/c/#0/d/#3 s two\n"
+                      "/a/#0/b/#0/c/#0/d/#4 [\n"
+                      "/a/#0/b/#0/c/#0/d/#4 ]\n"
+                      "/a/#0/b/#0/c/#0/d/#5 {\n"
+                      "/a/#0/b/#0/c/#0/d/#5 }~\n"
+                      "/a/#0/b/#0/c/#0/d ]\n"
+                      "/a/#0/b/#0/c/#0/e n 3\n"
+                      "/a/#0/b/#0/c/#0 }\n"
+                      "/a/#0/b/#0/c ]\n"
+                      "/a/#0/b/#0 }\n"
+                      "/a/#0/b ]\n"
+                      "/a/#0 }\n"
+                      "/a ]\n"
+                      "/n s end\n"
+                      " }\n");
+  strcpy(g_want, g_trace);
+  assert_int_equal(parse(g_deep, len, 1, &fin), 1);
+  assert_string_equal(g_trace, g_want);
+  check_splits(g_deep, len);
+
+  /* A key and a string past their buffers there leave the path as it
+   * was
+   */
+
+  len = sprintf(g_big, "{\"k\":[[[[[[[{\"%040d\":\"%0300d\"}],\"in\"]]]]]],"
+                       "\"m\":\"out\"}", 0, 0);
+  assert_int_equal(parse(g_big, len, 7, &fin), 1);
+  assert_int_equal(g_nvalues, 2);
+  assert_non_null(strstr(g_trace,
+                         "/k/#0/#0/#0/#0/#0/#0/#0 {\n"
+                         "/k/#0/#0/#0/#0/#0/#0/#0 }~\n"
+                         "/k/#0/#0/#0/#0/#0/#0 ]\n"
+                         "/k/#0/#0/#0/#0/#0/#1 s in\n"));
+  assert_non_null(strstr(g_trace, "/m s out\n }\n"));
+
+  /* So do its keys when the path's last level is an object's member */
+
+  len = sprintf(g_big, "[[[[[[[{\"last\":{\"in\":{\"%040d\":1},\"b\":2},"
+                       "\"next\":3}]]]]]]]", 0);
+  assert_int_equal(parse(g_big, len, 7, &fin), 1);
+  assert_non_null(strstr(g_trace,
+                         "/#0/#0/#0/#0/#0/#0/#0/last {\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/last }~\n"
+                         "/#0/#0/#0/#0/#0/#0/#0/next n 3\n"));
+}
+
+/* What is passed over is checked as the rest is: every malformed value,
+ * and each bracket closed by the other kind's, at every level
+ */
+
+static void test_json_skip_malformed(void **state)
+{
+  static const char * const bad[] =
+  {
+    "[1 2]", "[1,]", "[,1]", "[1,,2]", "{\"a\" 1}", "{\"a\":1,}", "{1:2}",
+    "{\"a\"}", "{\"a\":}", "{\"a\",1}", "{\"a\":1 \"b\":2}", "{,\"a\":1}",
+    "[01]", "[1.]", "[-]", "[1e+]", "[12abc]", "[tru]", "[truex]",
+    "[\"\\x\"]", "[\"\\u12g4\"]", "[\"a\nb\"]", "{\"a\tb\":1}", "[1}",
+    "{\"a\":1]", "[}", "{]", "[{\"a\":[1}]]", "[:]", "['a']",
+    NULL
+  };
+
+  static const char * const good[] =
+  {
+    "[1,2]", "{\"a\":1,\"b\":2}", "[\"]\",\"}\",\"\\\"]\"]",
+    "{\"]}\":\"{[\"}",
+    "[-0.5E-3,true,false,null]", "[{},[],{\"\":[{}]}]", " [ ] , { } ",
+    "[\"\377\",\"\\ud800\"]", NULL
+  };
+
+  char kinds[PNUT_JSON_DEPTH + PNUT_JSON_SKIP];
+  size_t open;
+  size_t len;
+  int depth = sizeof(kinds);
+  int fin;
+  int i;
+
+  for (i = 0; bad[i] != NULL; i++)
+    {
+      len = nest(PNUT_JSON_DEPTH, bad[i]);
+      if (parse(g_big, len, 3, &fin) != -EPROTO || fin != -EPROTO)
+        {
+          fail_msg("not refused: %s", bad[i]);
+        }
+    }
+
+  for (i = 0; good[i] != NULL; i++)
+    {
+      len = nest(PNUT_JSON_DEPTH, good[i]);
+      if (parse(g_big, len, 3, &fin) != 1 || fin != OK)
+        {
+          fail_msg("refused: %s", good[i]);
+        }
+    }
+
+  /* As deep as it reads, objects and arrays in no regular order */
+
+  for (open = 0, i = 0; i < depth; i++)
+    {
+      kinds[i] = (i * i / 3 + i / 7) % 2 != 0 ? '[' : '{';
+      open += sprintf(g_big + open, "%s", kinds[i] == '[' ? "[" : "{\"a\":");
+    }
+
+  g_big[open++] = '0';
+  for (len = open, i = depth - 1; i >= 0; i--)
+    {
+      g_big[len++] = kinds[i] == '[' ? ']' : '}';
+    }
+
+  assert_int_equal(parse(g_big, len, 11, &fin), 1);
+  assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 2);
+
+  for (i = 0; i < depth; i++)
+    {
+      g_big[open + i] ^= ']' ^ '}';
+      assert_int_equal(parse(g_big, len, 11, &fin), -EPROTO);
+      g_big[open + i] ^= ']' ^ '}';
+    }
 }
 
 /* Keys and values past their buffers: cut at a whole character, marked,
@@ -1060,6 +1260,15 @@ static void test_json_stop(void **state)
                    -ECANCELED);
   assert_int_equal(g_events, 4);
 
+  /* At the beginning and the end of a list whose inside is passed over */
+
+  g_stop_at = PNUT_JSON_DEPTH + 1;
+  assert_int_equal(parse("[[[[[[[[[1]]]]]]]]]", 19, 1, &fin), -ECANCELED);
+  assert_int_equal(g_events, PNUT_JSON_DEPTH + 1);
+  g_stop_at = PNUT_JSON_DEPTH + 2;
+  assert_int_equal(parse("[[[[[[[[[1]]]]]]]]]", 19, 19, &fin), -ECANCELED);
+  assert_int_equal(g_events, PNUT_JSON_DEPTH + 2);
+
   /* At a number's end at the top, which pnut_json_finish() gives */
 
   g_stop_at = 1;
@@ -1287,6 +1496,8 @@ int main(void)
     cmocka_unit_test_setup(test_json_truncated, setup),
     cmocka_unit_test_setup(test_json_malformed, setup),
     cmocka_unit_test_setup(test_json_depth, setup),
+    cmocka_unit_test_setup(test_json_skip, setup),
+    cmocka_unit_test_setup(test_json_skip_malformed, setup),
     cmocka_unit_test_setup(test_json_long, setup),
     cmocka_unit_test_setup(test_json_escapes, setup),
     cmocka_unit_test_setup(test_json_utf8, setup),

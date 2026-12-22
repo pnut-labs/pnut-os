@@ -358,8 +358,9 @@ static void test_dir_broken(void **state)
 
 /* A field is a member of a station alone: one nested in it, under a
  * field's own name, is passed over.  Control characters at either end are
- * trimmed as spaces; lists nested deeper than the reader's path are no
- * list.
+ * trimmed as spaces.  What is nested deeper than the reader's path is
+ * passed over, and the stations around it are read; past all it reads,
+ * the answer is broken.
  */
 
 static void test_dir_fields(void **state)
@@ -373,6 +374,13 @@ static void test_dir_fields(void **state)
     "[{\"name\":\"Not a station\","
     "\"url_resolved\":\"http://no.example/\"}]]";
 
+  static const char deep[] =
+    "[{\"url_resolved\":\"http://one.example/\","
+    "\"extra\":[[[[[[[[{\"name\":\"wrong\"},2]]]]]]]],"
+    "\"name\":\"One FM\"},"
+    "[[[[[[[[[{\"url\":\"http://no.example/\"}]]]]]]]]],"
+    "{\"url_resolved\":\"http://two.example/\"}]";
+
   assert_int_equal(parse(nested, sizeof(nested) - 1, 3, g_got, 5), 1);
   assert_int_equal(g_dir.dropped, 0);
   assert_string_equal(g_got[0].name, "Kiwi Bay FM");
@@ -380,7 +388,18 @@ static void test_dir_fields(void **state)
   assert_string_equal(g_got[0].tags, "");
   assert_int_equal(g_got[0].bitrate, 0);
 
-  assert_int_equal(parse_text("[[[[[[[[[1]]]]]]]]]"), -EPROTO);
+  assert_int_equal(parse_text("[[[[[[[[[1]]]]]]]]]"), 0);
+  assert_false(g_dir.truncated);
+  assert_int_equal(parse(deep, sizeof(deep) - 1, 3, g_got, 5), 2);
+  assert_false(g_dir.truncated);
+  assert_int_equal(g_dir.dropped, 0);
+  assert_string_equal(g_got[0].url, "http://one.example/");
+  assert_string_equal(g_got[0].name, "One FM");
+  assert_string_equal(g_got[1].url, "http://two.example/");
+
+  memset(g_big, '[', PNUT_JSON_DEPTH + PNUT_JSON_SKIP + 1);
+  assert_int_equal(parse(g_big, PNUT_JSON_DEPTH + PNUT_JSON_SKIP + 1, 64,
+                         g_got, 5), -EPROTO);
   assert_true(g_dir.truncated);
 }
 

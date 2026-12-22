@@ -29,7 +29,8 @@
 
 #define PNUT_JSON_KEY_MAX     32    /* A key, with its NUL; longer ones cut */
 #define PNUT_JSON_VALUE_MAX   256   /* A value, with its NUL; likewise */
-#define PNUT_JSON_DEPTH       8     /* Objects and arrays one in another */
+#define PNUT_JSON_DEPTH       8     /* Levels of a path */
+#define PNUT_JSON_SKIP        255   /* Levels passed over below them */
 
 /****************************************************************************
  * Public Types
@@ -89,7 +90,7 @@ struct pnut_json_level_s
 /* A reader of JSON (RFC 8259) fed as the bytes come, in pieces of any
  * size, so that a reply is never held whole (RFC 0023).  It holds the
  * path, a key at each level, and one value: its memory is fixed however
- * long the reply.  The caller allocates it (about 600 bytes: on the heap
+ * long the reply.  The caller allocates it (about 640 bytes: on the heap
  * or in a larger struct of its own) and needs nothing freed.
  *
  * It names each value by its path: the members and elements, from the
@@ -101,9 +102,19 @@ struct pnut_json_level_s
  * and \u0000, each as U+FFFD.  A number, true, false and null are given
  * as written.
  *
- * Malformed JSON, a control character inside a string, or objects and
- * arrays nested more than PNUT_JSON_DEPTH deep stop it with an error:
- * what it read before was given.
+ * What lies deeper than a path reaches is passed over, and the rest read.
+ * A value whose path has PNUT_JSON_DEPTH levels is the deepest given; an
+ * object or an array there is given too, its BEGIN and its END, with
+ * nothing between them.  Its END is marked cut if anything was in it, so
+ * that it is told from an empty one.  What is passed over is still read
+ * as JSON, its brackets matched and its strings and numbers checked: an
+ * error in it stops the reader as one anywhere does.
+ *
+ * Malformed JSON or a control character inside a string stops it with an
+ * error, and so do objects and arrays nested more than PNUT_JSON_SKIP
+ * deep in what is passed over (PNUT_JSON_DEPTH + PNUT_JSON_SKIP, 263, in
+ * all): it keeps a bit for each, to match its bracket.  What it read
+ * before was given.
  */
 
 struct pnut_json_s
@@ -117,7 +128,8 @@ struct pnut_json_s
 
   uint8_t type;                   /* enum pnut_json_type_e */
   uint8_t depth;
-  bool cut;                       /* The value was cut */
+  bool cut;                       /* The value was cut; an END: what was in
+                                   * it was passed over */
   uint16_t len;                   /* Of value, without its NUL */
 
   /* A string decoded, or the value as written */
@@ -139,6 +151,11 @@ struct pnut_json_s
   uint16_t unit;                  /* \u's code unit */
   uint16_t high;                  /* A high surrogate, its low one next */
   uint32_t code;                  /* The character read */
+  uint8_t skip;                   /* Levels open below the path's */
+
+  /* A bit for each of them: an array, not an object */
+
+  uint8_t arrays[(PNUT_JSON_SKIP + 7) / 8];
 };
 
 /****************************************************************************
@@ -155,7 +172,8 @@ void pnut_json_init(FAR struct pnut_json_s *json, pnut_json_cb_t cb,
  *
  * Description:
  *   Read the next bytes of the reply, calling the callback for each value,
- *   object and array as it is read.
+ *   object and array as it is read, down to PNUT_JSON_DEPTH levels; what
+ *   is deeper is passed over.
  *
  * Returned Value:
  *   1 once the top value has ended (the bytes after it are not read, so
@@ -163,8 +181,8 @@ void pnut_json_init(FAR struct pnut_json_s *json, pnut_json_cb_t cb,
  *   "12abc" is 12, while "[12abc]" is an error); 0 when more are
  *   wanted; else a negated errno value, from then on:
  *   -EPROTO for what is not JSON, -E2BIG for objects and arrays nested
- *   deeper than PNUT_JSON_DEPTH (or an array of more than INT32_MAX
- *   elements), or the callback's.
+ *   more than PNUT_JSON_SKIP levels below the deepest path (or an array
+ *   given of more than INT32_MAX elements), or the callback's.
  *
  ****************************************************************************/
 
