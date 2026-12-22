@@ -365,6 +365,7 @@ static void test_dir_broken(void **state)
 
 static void test_dir_fields(void **state)
 {
+  size_t all = PNUT_JSON_DEPTH + PNUT_JSON_SKIP;
   static const char nested[] =
     "[{\"name\":\"\\u0009 Kiwi\\u000aBay FM \\u001f\177\","
     "\"url\":\"http://right.example/live\","
@@ -397,9 +398,16 @@ static void test_dir_fields(void **state)
   assert_string_equal(g_got[0].name, "One FM");
   assert_string_equal(g_got[1].url, "http://two.example/");
 
-  memset(g_big, '[', PNUT_JSON_DEPTH + PNUT_JSON_SKIP + 1);
-  assert_int_equal(parse(g_big, PNUT_JSON_DEPTH + PNUT_JSON_SKIP + 1, 64,
-                         g_got, 5), -EPROTO);
+  /* As deep as the reader goes, every bracket closed, then one deeper */
+
+  memset(g_big, '[', all);
+  memset(g_big + all, ']', all);
+  assert_int_equal(parse(g_big, 2 * all, 64, g_got, 5), 0);
+  assert_false(g_dir.truncated);
+
+  memset(g_big, '[', all + 1);
+  memset(g_big + all + 1, ']', all + 1);
+  assert_int_equal(parse(g_big, 2 * (all + 1), 64, g_got, 5), -EPROTO);
   assert_true(g_dir.truncated);
 }
 

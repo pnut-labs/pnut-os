@@ -1165,6 +1165,8 @@ static void test_json_match(void **state)
   assert_int_equal(matches("hourly/temperature_2m/#"), 2);
   assert_int_equal(matches("hourly/time/1"), 1);
   assert_int_equal(matches("hourly/time/01"), 1);
+  assert_int_equal(matches("hourly/time/0000000001"), 1);
+  assert_int_equal(matches("hourly/time/00000000001"), 0);
   assert_int_equal(matches("hourly/time/2"), 0);
   assert_int_equal(matches("hourly/time/x"), 0);
   assert_int_equal(matches("hourly/time/99999999999"), 0);
@@ -1189,6 +1191,18 @@ static void test_json_match(void **state)
   assert_int_equal(g_matches, 1);
   g_pattern = "/";
   parse("{\"\":1}", 6, 1, &fin);
+  assert_int_equal(g_matches, 0);
+  g_pattern = "/b";
+  assert_int_equal(parse("{\"\":{\"b\":1}}", 12, 1, &fin), 1);
+  assert_int_equal(g_matches, 1);
+
+  /* The keys "*" and "#" themselves: only "*" names them */
+
+  g_pattern = "*";
+  assert_int_equal(parse("{\"*\":4,\"#\":5}", 13, 1, &fin), 1);
+  assert_int_equal(g_matches, 2);
+  g_pattern = "#";
+  assert_int_equal(parse("{\"*\":4,\"#\":5}", 13, 1, &fin), 1);
   assert_int_equal(g_matches, 0);
   g_pattern = NULL;
 }

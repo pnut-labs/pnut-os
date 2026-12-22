@@ -25,6 +25,12 @@
 
 #define JSON_REPLACEMENT  0xfffd    /* U+FFFD, for what cannot be read */
 
+/* The reader counts both in a uint8_t */
+
+#if PNUT_JSON_DEPTH > 255 || PNUT_JSON_SKIP > 255
+#  error "PNUT_JSON_DEPTH and PNUT_JSON_SKIP are at most 255"
+#endif
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/

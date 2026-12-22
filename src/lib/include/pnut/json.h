@@ -30,7 +30,7 @@
 #define PNUT_JSON_KEY_MAX     32    /* A key, with its NUL; longer ones cut */
 #define PNUT_JSON_VALUE_MAX   256   /* A value, with its NUL; likewise */
 #define PNUT_JSON_DEPTH       8     /* Levels of a path */
-#define PNUT_JSON_SKIP        255   /* Levels passed over below them */
+#define PNUT_JSON_SKIP        255   /* Levels more, passed over */
 
 /****************************************************************************
  * Public Types
@@ -111,10 +111,9 @@ struct pnut_json_level_s
  * error in it stops the reader as one anywhere does.
  *
  * Malformed JSON or a control character inside a string stops it with an
- * error, and so do objects and arrays nested more than PNUT_JSON_SKIP
- * deep in what is passed over (PNUT_JSON_DEPTH + PNUT_JSON_SKIP, 263, in
- * all): it keeps a bit for each, to match its bracket.  What it read
- * before was given.
+ * error, and so do objects and arrays nested more than PNUT_JSON_DEPTH +
+ * PNUT_JSON_SKIP, 263, deep in all: it keeps a bit for each past the
+ * path's levels, to match its bracket.  What it read before was given.
  */
 
 struct pnut_json_s
@@ -181,8 +180,8 @@ void pnut_json_init(FAR struct pnut_json_s *json, pnut_json_cb_t cb,
  *   "12abc" is 12, while "[12abc]" is an error); 0 when more are
  *   wanted; else a negated errno value, from then on:
  *   -EPROTO for what is not JSON, -E2BIG for objects and arrays nested
- *   more than PNUT_JSON_SKIP levels below the deepest path (or an array
- *   given of more than INT32_MAX elements), or the callback's.
+ *   more than PNUT_JSON_DEPTH + PNUT_JSON_SKIP deep (or an array given of
+ *   more than INT32_MAX elements), or the callback's.
  *
  ****************************************************************************/
 
@@ -211,10 +210,11 @@ int pnut_json_finish(FAR struct pnut_json_s *json);
  * Description:
  *   Whether the path of the value given is the pattern: its levels from
  *   the top, separated by '/'.  A level is a key, matched whole ("*" for
- *   any key), or an element's index ("#" for any; digits, leading zeros
- *   allowed).  "" is the top value.  A key cut, one with a '/', and the
- *   keys "*" and "#" match only "*"; so does an empty key at the top, as
- *   "" is the top value.  pnut_json_key() gives each of them.  For example
+ *   any key), or an element's index ("#" for any; up to 10 digits, leading
+ *   zeros allowed).  "" is the top value.  A key cut, one with a '/', and
+ *   the keys "*" and "#" match only "*"; so does an empty key at the top
+ *   when it is the whole path, as "" is the top value.  pnut_json_key()
+ *   gives each of them.  For example
  *   "hourly/temperature_2m/#" matches each element of that array, and
  *   "#/name" the member "name" of each object of an array at the top.
  *
