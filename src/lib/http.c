@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 
 #include <pnut/http.h>
@@ -178,6 +179,30 @@ static bool http_public6(FAR const uint8_t *a)
    */
 
   return (a[0] & 0xe0) == 0x20;
+}
+
+/* A name's length without a final dot */
+
+static size_t http_name_len(FAR const char *name)
+{
+  size_t n = strlen(name);
+
+  if (n > 0 && name[n - 1] == '.')
+    {
+      n--;
+    }
+
+  return n;
+}
+
+/* Whether a host is an IPv4 or IPv6 address, not a name */
+
+static bool http_is_address(FAR const char *host)
+{
+  uint8_t addr[16];
+
+  return inet_pton(AF_INET, host, addr) == 1 ||
+         inet_pton(AF_INET6, host, addr) == 1;
 }
 
 static void http_close(FAR struct pnut_http_s *http)
@@ -1039,6 +1064,49 @@ bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
   return false;
 }
 
+bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
+                            FAR const char *host)
+{
+  bool address = http_is_address(host);
+  size_t hlen = http_name_len(host);
+  size_t dlen;
+  size_t i;
+
+  for (i = 0; i < nhosts; i++)
+    {
+      if (strcmp(hosts[i], "any") == 0)
+        {
+          return true;
+        }
+
+      if (address || http_is_address(hosts[i]))
+        {
+          if (strcasecmp(hosts[i], host) == 0)
+            {
+              return true;
+            }
+
+          continue;
+        }
+
+      /* The domain itself, or a name under it: the domain after a dot */
+
+      dlen = http_name_len(hosts[i]);
+      if (dlen == 0 || dlen > hlen)
+        {
+          continue;
+        }
+
+      if (strncasecmp(host + hlen - dlen, hosts[i], dlen) == 0 &&
+          (dlen == hlen || host[hlen - dlen - 1] == '.'))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
 {
   struct pnut_http_url_s parts;
@@ -1074,6 +1142,16 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
       if (ret < 0)
         {
           return ret;
+        }
+
+      /* Only the caller's hosts, a redirect's too: nothing looked up or
+       * sent elsewhere
+       */
+
+      if (http->hosts != NULL &&
+          !pnut_http_host_allowed(http->hosts, http->nhosts, parts.host))
+        {
+          return -EPERM;
         }
 
       ret = http_connect(http, &parts, local, &public);

@@ -107,6 +107,10 @@ static struct addrinfo g_lookup_ai[LOOKUP_MAX];
 static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
 static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
 
+/* LOOKUP_HOST's lookups, all told */
+
+static int g_lookups;
+
 /* Each range's first and last address, and those just outside it; the
  * IPv6 forms that carry an IPv4 address with a public one and a local
  * one, so that wrong bytes or a wrong prefix show
@@ -832,6 +836,109 @@ static void test_http_url_limit(void **state)
   assert_string_equal(s->request[1], "");
 }
 
+/* Which hosts a list covers: a domain itself and the names under it, an
+ * address only itself, "any" every one
+ */
+
+static void test_http_host_allowed(void **state)
+{
+  static const char *const hosts[] =
+  {
+    "example.com", "api.example.org.", "203.0.113.7", "2001:db8::1"
+  };
+
+  static const char *const any[] =
+  {
+    "example.net", "any"
+  };
+
+  assert_true(pnut_http_host_allowed(hosts, 4, "example.com"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "api.example.com"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "a.b.Example.COM"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "example.com."));
+  assert_true(pnut_http_host_allowed(hosts, 4, "api.example.org"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "v1.api.example.org"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "203.0.113.7"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "2001:DB8::1"));
+
+  assert_false(pnut_http_host_allowed(hosts, 4, "badexample.com"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "example.com.evil.test"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "com"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "example.org"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "www.example.org"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "1.203.0.113.7"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "203.0.113.70"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "2001:db8::2"));
+  assert_false(pnut_http_host_allowed(hosts, 0, "example.com"));
+
+  assert_true(pnut_http_host_allowed(any, 2, "example.com"));
+  assert_true(pnut_http_host_allowed(any, 2, "198.51.100.1"));
+}
+
+/* A client kept to its hosts: a URL elsewhere fails before its lookup,
+ * and so does a redirect elsewhere, nothing sent to it
+ */
+
+static void test_http_hosts(void **state)
+{
+  static const char *const server[] =
+  {
+    "127.0.0.1"
+  };
+
+  static const char *const other[] =
+  {
+    "example.com"
+  };
+
+  static const struct lookup_s never[] =
+  {
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(2);
+  char where[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" LOOKUP_HOST ":%u/next\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  /* Elsewhere: not looked up, not connected to */
+
+  g_http.hosts = other;
+  g_http.nhosts = 1;
+  url(where, sizeof(where), "/first");
+  assert_int_equal(pnut_http_get(&g_http, where), -EPERM);
+
+  /* Its own host, then a redirect elsewhere: LOOKUP_HOST is never looked
+   * up, and the server asked once
+   */
+
+  g_http.hosts = server;
+  g_lookup = never;
+  g_nlookup = 1;
+  g_lookups = 0;
+  assert_int_equal(pnut_http_get(&g_http, where), -EPERM);
+  assert_int_equal(g_lookups, 0);
+  assert_non_null(strstr(s->request[0], "GET /first "));
+  g_lookup = NULL;
+  g_nlookup = 0;
+
+  /* The client of no list, as Radio's, goes anywhere */
+
+  g_http.hosts = NULL;
+  g_http.nhosts = 0;
+  url(where, sizeof(where), "/again");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[1], "GET /again "));
+}
+
 /* Nobody listening */
 
 static void test_http_refused(void **state)
@@ -1425,6 +1532,7 @@ int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
       return __real_getaddrinfo(host, service, hints, res);
     }
 
+  g_lookups++;
   if (g_lookup == NULL || g_nlookup == 0)
     {
       return EAI_NONAME;
@@ -1497,6 +1605,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_not_http, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_urls, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_url_limit, setup, teardown),
+    cmocka_unit_test(test_http_host_allowed),
+    cmocka_unit_test_setup_teardown(test_http_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_timeout, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),

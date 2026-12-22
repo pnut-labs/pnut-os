@@ -66,6 +66,10 @@ struct pnut_http_url_s
  * or the phone itself: anyone can add a station to a directory.  A URL
  * the owner types may be local, and so may a local server's redirect.
  *
+ * It may be kept to a list of hosts, an app's manifest's (RFC 0015): set
+ * hosts and nhosts after pnut_http_init(), and a URL or a redirect to any
+ * other host fails with -EPERM before its name is looked up.
+ *
  * The caller allocates it (about 3.5 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
  * "The response" are the last response's, to read after pnut_http_get().
@@ -79,6 +83,10 @@ struct pnut_http_s
   bool local;                     /* A local address too: the URL's,
                                    * a local server's redirect's; false
                                    * unless the caller sets it */
+  FAR const char *const *hosts;   /* The hosts it may reach, kept by the
+                                   * caller (pnut_http_host_allowed());
+                                   * NULL for any */
+  size_t nhosts;
   int fd;                         /* The connection; -1 for none */
   int wake;                       /* An eventfd: pnut_http_cancel() */
   volatile bool cancelled;
@@ -146,8 +154,9 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *   response's status and headers, following up to PNUT_HTTP_REDIRECTS
  *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative),
  *   each host's addresses checked as the URL's; a redirect's local only
- *   with http->local and from a server at a local address.  The body is
- *   read with pnut_http_read() next.
+ *   with http->local and from a server at a local address.  With
+ *   http->hosts, the URL's host and each redirect's must be one of them.
+ *   The body is read with pnut_http_read() next.
  *
  * Returned Value:
  *   Zero (OK) with a response, whatever its status (http->status);
@@ -159,6 +168,8 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *     -EACCES           the host has no public address, and http->local
  *                       is not set or the host is a redirect's from a
  *                       public server: nothing was sent to it
+ *     -EPERM            the host, the URL's or a redirect's, is not in
+ *                       http->hosts: it was not looked up
  *     -ETIMEDOUT        no connection, or no byte, in time
  *     -ECANCELED        pnut_http_cancel() was called
  *     -EPROTO           the answer is not HTTP, or its headers too long
@@ -246,5 +257,28 @@ int pnut_http_parse_url(FAR const char *url,
  ****************************************************************************/
 
 bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len);
+
+/****************************************************************************
+ * Name: pnut_http_host_allowed
+ *
+ * Description:
+ *   Whether a URL's host is one of a list's, as an app's manifest names
+ *   them (RFC 0015): each a domain, which covers itself and the names
+ *   under it ("example.com" covers "api.example.com", not
+ *   "badexample.com"), or "any", which covers every host.  Names are
+ *   compared without regard to case, and without a final dot.  An
+ *   address, IPv4 or IPv6, in the list or as the host, covers and is
+ *   covered only by the same address, written the same; "any" covers it
+ *   too.
+ *
+ * Input Parameters:
+ *   hosts  - The list.
+ *   nhosts - Its length; none covers nothing.
+ *   host   - The host, as pnut_http_parse_url() gives it.
+ *
+ ****************************************************************************/
+
+bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
+                            FAR const char *host);
 
 #endif /* __PNUT_OS_LIB_PNUT_HTTP_H */
