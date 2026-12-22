@@ -207,7 +207,7 @@ static int chess_spell(FAR struct chess_pos_s *pos,
        * piece is to ask), "=Q" and "Q".
        */
 
-      static FAR const char *seps[5] =
+      static FAR const char * const seps[5] =
       {
         "x", "", "x", "", "-"
       };

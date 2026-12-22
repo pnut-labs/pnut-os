@@ -309,6 +309,16 @@ static void test_chessgame_repetition(FAR void **state)
   assert_int_equal(chess_game_repetitions(&g_game), 1);
   play(&g_game, "Ke2 Ke7 Ke1 Ke8");
   assert_int_equal(chess_game_repetitions(&g_game), 2);
+
+  /* A pawn passed that could be taken en passant: not the position the
+   * kings come back to
+   */
+
+  game_fen(&g_game, "4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1");
+  play(&g_game, "d5 Ke2 Ke7 Ke1 Ke8");
+  assert_int_equal(chess_game_repetitions(&g_game), 1);
+  play(&g_game, "Ke2 Ke7 Ke1 Ke8");
+  assert_int_equal(chess_game_repetitions(&g_game), 2);
 }
 
 static void test_chessgame_fifty(FAR void **state)
@@ -335,6 +345,14 @@ static void test_chessgame_fifty(FAR void **state)
   assert_int_equal(g_game.result, CHESS_DRAWN);
   assert_int_equal(g_game.end, CHESS_END_SEVENTYFIVE);
   round_trip(&g_game);
+
+  /* No claim with a move that mates: the mate stands */
+
+  game_fen(&g_game, "7k/8/5KQ1/8/8/8/8/8 w - - 99 80");
+  ra2 = chess_parse(&g_game.pos, "Qg7");
+  assert_int_equal(chess_game_claim_with(&g_game, ra2), CHESS_CLAIM_NONE);
+  assert_int_equal(chess_game_claim(&g_game, ra2), -EPERM);
+  assert_int_equal(g_game.plies, 0);
   game_fen(&g_game, "k7/8/1K6/8/8/8/8/7R w - - 149 100");
   play(&g_game, "Rh8#");
   assert_int_equal(g_game.result, CHESS_WHITE_WINS);
@@ -397,6 +415,18 @@ static void test_chessgame_word(FAR void **state)
   assert_int_equal(g_game.end, CHESS_END_TIME_DRAWN);
   round_trip(&g_game);
   assert_int_equal(chess_game_time_out(&g_game, CHESS_WHITE), -EPERM);
+
+  /* A knight cannot mate against a queen alone, but can against a rook */
+
+  game_fen(&g_game, "3qk3/8/8/8/8/8/8/4KN2 w - - 0 1");
+  assert_int_equal(chess_game_time_out(&g_game, CHESS_BLACK), 0);
+  assert_int_equal(g_game.result, CHESS_DRAWN);
+  assert_int_equal(g_game.end, CHESS_END_TIME_DRAWN);
+  round_trip(&g_game);
+  game_fen(&g_game, "3rk3/8/8/8/8/8/8/4KN2 w - - 0 1");
+  assert_int_equal(chess_game_time_out(&g_game, CHESS_BLACK), 0);
+  assert_int_equal(g_game.result, CHESS_WHITE_WINS);
+  assert_int_equal(g_game.end, CHESS_END_TIME);
 
   /* A draw offered: kept through the offerer's move, lapsing with the
    * other side's
@@ -583,6 +613,41 @@ static void test_chessgame_refused(FAR void **state)
   g_game.end = CHESS_END_NONE;
   n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
   assert_int_equal(chess_game_load(&g_back, g_buf, n), -EINVAL);
+
+  /* The mate won by the other side */
+
+  game_start(&g_game);
+  play(&g_game, "f3 e5 g4 Qh4#");
+  n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
+  assert_int_equal(chess_game_load(&g_back, g_buf, n), 0);
+  memcpy(g_bad, g_buf, n);
+  g_bad[8] = CHESS_WHITE_WINS;
+  crc_fix(g_bad, n);
+  assert_int_equal(chess_game_load(&g_back, g_bad, n), -EINVAL);
+
+  /* Won on time by a side that could never mate: a bare king, a knight
+   * against a queen
+   */
+
+  game_fen(&g_game, "4k3/8/8/8/8/8/8/R3K3 b - - 0 1");
+  chess_game_time_out(&g_game, CHESS_WHITE);
+  n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
+  memcpy(g_bad, g_buf, n);
+  g_bad[8] = CHESS_BLACK_WINS;
+  g_bad[9] = CHESS_END_TIME;
+  crc_fix(g_bad, n);
+  assert_int_equal(chess_game_load(&g_back, g_bad, n), -EINVAL);
+  game_fen(&g_game, "3qk3/8/8/8/8/8/8/4KN2 w - - 0 1");
+  chess_game_time_out(&g_game, CHESS_BLACK);
+  n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
+  memcpy(g_bad, g_buf, n);
+  g_bad[8] = CHESS_WHITE_WINS;
+  g_bad[9] = CHESS_END_TIME;
+  crc_fix(g_bad, n);
+  assert_int_equal(chess_game_load(&g_back, g_bad, n), -EINVAL);
+  g_bad[8] = CHESS_BLACK_WINS;
+  crc_fix(g_bad, n);
+  assert_int_equal(chess_game_load(&g_back, g_bad, n), 0);
 
   /* Nonsense */
 

@@ -74,6 +74,12 @@
 
 #define PIECE_MOVES       32
 
+/* A side's pawns, rooks and queens, as chess_material() gives them */
+
+#define MATERIAL_PAWN     1
+#define MATERIAL_ROOK     2
+#define MATERIAL_QUEEN    4
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
@@ -499,14 +505,15 @@ static int chess_piece_moves(FAR struct chess_pos_s *pos, int from,
   return k;
 }
 
-/* Bishops' square colours of side, bits 1 and 2; its knights; whether it
- * has a pawn, rook or queen
+/* What side has besides its king: the colours of its bishops' squares
+ * (bits 0 and 1), its knights, and as the value its pawns, rooks and
+ * queens (MATERIAL_ bits; 0 for none)
  */
 
-static bool chess_material(FAR const struct chess_pos_s *pos, int side,
-                           FAR int *bishops, FAR int *knights)
+static int chess_material(FAR const struct chess_pos_s *pos, int side,
+                          FAR int *bishops, FAR int *knights)
 {
-  bool heavy = false;
+  int heavy = 0;
   int q;
   int i;
 
@@ -525,8 +532,16 @@ static bool chess_material(FAR const struct chess_pos_s *pos, int side,
             (*knights)++;
             break;
 
+          case CHESS_PAWN:
+            heavy |= MATERIAL_PAWN;
+            break;
+
+          case CHESS_ROOK:
+            heavy |= MATERIAL_ROOK;
+            break;
+
           default:
-            heavy = true;
+            heavy |= MATERIAL_QUEEN;
             break;
         }
     }
@@ -631,6 +646,15 @@ int chess_setup(FAR struct chess_pos_s *pos)
         }
     }
 
+  /* The side not to move not in check (on the board alone, so that a
+   * position refused is left as it was)
+   */
+
+  if (chess_hit(pos, kings[pos->side ^ 1], pos->side))
+    {
+      return -EINVAL;
+    }
+
   /* The lists, kings first, and the hash, from the board */
 
   memcpy(board, pos->board, sizeof(board));
@@ -648,11 +672,6 @@ int chess_setup(FAR struct chess_pos_s *pos)
         {
           chess_put(pos, q, board[q]);
         }
-    }
-
-  if (chess_hit(pos, kings[pos->side ^ 1], pos->side))
-    {
-      return -EINVAL;
     }
 
   pos->epkey = pos->ep != NOSQ && chess_ep_legal(pos, pos->ep, pos->side);
@@ -698,7 +717,7 @@ int chess_king(FAR const struct chess_pos_s *pos, int side)
 
 bool chess_attacked(FAR const struct chess_pos_s *pos, int sq, int side)
 {
-  return chess_hit(pos, SQ88(sq), side);
+  return sq >= 0 && sq < 64 && chess_hit(pos, SQ88(sq), side);
 }
 
 bool chess_in_check(FAR const struct chess_pos_s *pos)
@@ -1011,8 +1030,8 @@ bool chess_dead(FAR const struct chess_pos_s *pos)
   int bishops[2];
   int knights[2];
 
-  if (chess_material(pos, CHESS_WHITE, &bishops[0], &knights[0]) ||
-      chess_material(pos, CHESS_BLACK, &bishops[1], &knights[1]))
+  if (chess_material(pos, CHESS_WHITE, &bishops[0], &knights[0]) != 0 ||
+      chess_material(pos, CHESS_BLACK, &bishops[1], &knights[1]) != 0)
     {
       return false;
     }
@@ -1033,11 +1052,11 @@ bool chess_can_mate(FAR const struct chess_pos_s *pos, int side)
 {
   int bishops[2];
   int knights[2];
-  bool heavy[2];
+  int heavy[2];
 
   heavy[0] = chess_material(pos, side, &bishops[0], &knights[0]);
   heavy[1] = chess_material(pos, side ^ 1, &bishops[1], &knights[1]);
-  if (heavy[0] || knights[0] >= 2 || bishops[0] == 3 ||
+  if (heavy[0] != 0 || knights[0] >= 2 || bishops[0] == 3 ||
       (knights[0] == 1 && bishops[0] != 0))
     {
       return true;
@@ -1048,22 +1067,21 @@ bool chess_can_mate(FAR const struct chess_pos_s *pos, int side)
       return false;
     }
 
-  /* One minor piece, or bishops of one colour: a mate needs the other
-   * side's own pieces to hem its king in; bishops of the same colour as
-   * ours never can
+  /* One knight alone, or bishops all on one colour: a mate needs the
+   * other side's own pieces to hem its king in, and ones that cannot
+   * take the checker or come between.  A queen always can, against a
+   * knight; against bishops a rook or a queen always can, and so can a
+   * bishop on our bishops' colour.
    */
-
-  if (heavy[1] || knights[1] != 0)
-    {
-      return true;
-    }
 
   if (knights[0] != 0)
     {
-      return bishops[1] != 0;
+      return (heavy[1] & (MATERIAL_PAWN | MATERIAL_ROOK)) != 0 ||
+             knights[1] != 0 || bishops[1] != 0;
     }
 
-  return (bishops[1] & ~bishops[0]) != 0;
+  return (heavy[1] & MATERIAL_PAWN) != 0 || knights[1] != 0 ||
+         (bishops[1] & ~bishops[0]) != 0;
 }
 
 uint64_t chess_hash(FAR const struct chess_pos_s *pos)

@@ -220,7 +220,7 @@ void chess_start(FAR struct chess_pos_s *pos);
 
 /* A position set up from its board, side, castle, ep, halfmove and
  * fullmove alone (the rest is made): its lists and hash made, checked as
- * chess_fen_read() says.  0, or -EINVAL.
+ * chess_fen_read() says.  0, or -EINVAL with pos as it was.
  */
 
 int chess_setup(FAR struct chess_pos_s *pos);
@@ -233,7 +233,9 @@ uint8_t chess_at(FAR const struct chess_pos_s *pos, int sq);
 
 int chess_king(FAR const struct chess_pos_s *pos, int side);
 
-/* Whether square sq (0 to 63) is attacked by side's pieces */
+/* Whether square sq (0 to 63; false for any other) is attacked by side's
+ * pieces
+ */
 
 bool chess_attacked(FAR const struct chess_pos_s *pos, int sq, int side);
 
@@ -241,7 +243,10 @@ bool chess_attacked(FAR const struct chess_pos_s *pos, int sq, int side);
 
 bool chess_in_check(FAR const struct chess_pos_s *pos);
 
-/* The legal moves into moves: their number */
+/* The legal moves into moves: their number.  At most CHESS_MOVES_MAX are
+ * kept; no position a game can reach has more than 218, but one set up
+ * by hand with many queens could.
+ */
 
 int chess_legal(FAR struct chess_pos_s *pos,
                 FAR struct chess_moves_s *moves);
@@ -294,8 +299,11 @@ enum chess_state_e chess_state(FAR struct chess_pos_s *pos);
 
 bool chess_dead(FAR const struct chess_pos_s *pos);
 
-/* Whether side has more than a bare king, and enough to mate at all:
- * for a flag fallen, a side that cannot mate by any moves does not win
+/* Whether side could mate by some series of legal moves, however
+ * unlikely, for a flag fallen (a side that cannot does not win): never
+ * with a bare king; with one knight alone only if the other side has a
+ * pawn, rook, knight or bishop; with bishops all on one colour only if
+ * the other side has a pawn, a knight or a bishop on the other colour
  */
 
 bool chess_can_mate(FAR const struct chess_pos_s *pos, int side);

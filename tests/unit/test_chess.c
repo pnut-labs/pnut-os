@@ -638,6 +638,7 @@ static void test_chess_en_passant(FAR void **state)
 static void test_chess_state(FAR void **state)
 {
   struct chess_pos_s pos;
+  struct chess_pos_s again;
 
   /* The fool's mate */
 
@@ -659,7 +660,26 @@ static void test_chess_state(FAR void **state)
   assert_int_equal(chess_state(&pos), CHESS_PLAYING);
   assert_true(chess_attacked(&pos, 4, CHESS_BLACK));
   assert_false(chess_attacked(&pos, 4, CHESS_WHITE));
+  assert_false(chess_attacked(&pos, -1, CHESS_BLACK));
+  assert_false(chess_attacked(&pos, 64, CHESS_BLACK));
+  assert_false(chess_attacked(&pos, 140, CHESS_BLACK));
+
+  /* Set up with the side not to move in check: refused, the position
+   * left as it was
+   */
+
+  pos.side = CHESS_BLACK;
+  again = pos;
+  assert_int_equal(chess_setup(&pos), -EINVAL);
+  assert_memory_equal(&pos, &again, sizeof(pos));
 }
+
+/* Dead positions, and who could mate.  A lone knight cannot against
+ * queens alone, nor a bishop against rooks or queens alone, or against
+ * bishops of its colour and a rook: the other side's pieces can always
+ * take the checker or come between.  A rook, a pawn or a bishop of the
+ * other colour can hem a king in.
+ */
 
 static void test_chess_dead(FAR void **state)
 {
@@ -698,6 +718,32 @@ static void test_chess_dead(FAR void **state)
     {
       "4k3/8/8/8/8/8/8/R3K3 w - - 0 1", false, true, false
     },
+
+    {
+      "3qk3/8/8/8/8/8/8/4KN2 w - - 0 1", false, false, true
+    },
+    {
+      "3rk3/8/8/8/8/8/8/4KB2 w - - 0 1", false, false, true
+    },
+    {
+      "3qk3/8/8/8/8/8/8/4KB2 w - - 0 1", false, false, true
+    },
+    {
+      "2brk3/8/8/8/8/8/8/4KB2 w - - 0 1", false, false, true
+    },
+
+    {
+      "3rk3/8/8/8/8/8/8/4KN2 w - - 0 1", false, true, true
+    },
+    {
+      "3qk3/7p/8/8/8/8/8/4KN2 w - - 0 1", false, true, true
+    },
+    {
+      "1b1rk3/8/8/8/8/8/8/4KB2 w - - 0 1", false, true, true
+    },
+    {
+      "4k3/7p/8/8/8/8/8/4KB2 w - - 0 1", false, true, true
+    },
   };
 
   struct chess_pos_s pos;
@@ -709,8 +755,15 @@ static void test_chess_dead(FAR void **state)
       assert_int_equal(chess_dead(&pos), cases[i].dead);
       assert_int_equal(chess_can_mate(&pos, CHESS_WHITE), cases[i].white);
       assert_int_equal(chess_can_mate(&pos, CHESS_BLACK), cases[i].black);
+      assert_int_equal(cases[i].dead, !cases[i].white && !cases[i].black);
     }
 }
+
+/* FEN: refused (among them castling rights without their king or rook
+ * at home, one of each, and an en passant square on the rank of the
+ * side to move's own pawns, all else as if a pawn had passed it), and
+ * read and written back
+ */
 
 static void test_chess_fen(FAR void **state)
 {
@@ -743,6 +796,18 @@ static void test_chess_fen(FAR void **state)
     "4k3/8/8/4p3/8/8/8/4K3 w - e4 0 1",
     "4k3/8/8/4p3/8/8/8/4K3 w - i6 0 1",
     "4k3/4p3/8/4p3/8/8/8/4K3 w - e6 0 1",
+
+    "4k3/8/8/8/8/8/8/3K3R w K - 0 1",
+    "4k3/8/8/8/8/8/8/R2K4 w Q - 0 1",
+    "4k3/8/8/8/8/8/8/4K3 w Q - 0 1",
+    "3k3r/8/8/8/8/8/8/4K3 w k - 0 1",
+    "r2k4/8/8/8/8/8/8/4K3 w q - 0 1",
+    "4k3/8/8/8/8/8/8/4K3 w k - 0 1",
+    "4k3/8/8/8/8/8/8/4K3 w q - 0 1",
+    "4k3/8/8/8/8/8/8/4K2r w K - 0 1",
+
+    "4k3/8/8/8/8/8/4p3/4K3 w - e3 0 1",
+    "4k3/4P3/8/8/8/8/8/4K3 b - e6 0 1",
     "rnbqkbnr/pppppppp/n7/8/8/8/8/4K3 w - - 0 1",
     "4k3/8/8/8/8/8/8/4K3 w - - 0 1\n",
   };
