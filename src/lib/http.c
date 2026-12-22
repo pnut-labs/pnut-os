@@ -1462,3 +1462,45 @@ ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
         }
     }
 }
+
+int pnut_http_escape(FAR char *dst, size_t size, FAR const char *words)
+{
+  static const char hex[] = "0123456789ABCDEF";
+  size_t n = 0;
+  uint8_t c;
+
+  for (; *words != '\0'; words++)
+    {
+      c = (uint8_t)*words;
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
+          c == '~')
+        {
+          if (n + 1 >= size)
+            {
+              return -ENAMETOOLONG;
+            }
+
+          dst[n++] = (char)c;
+        }
+      else
+        {
+          if (n + 3 >= size)
+            {
+              return -ENAMETOOLONG;
+            }
+
+          dst[n++] = '%';
+          dst[n++] = hex[c >> 4];
+          dst[n++] = hex[c & 0xf];
+        }
+    }
+
+  if (size == 0)
+    {
+      return -ENAMETOOLONG;
+    }
+
+  dst[n] = '\0';
+  return (int)n;
+}

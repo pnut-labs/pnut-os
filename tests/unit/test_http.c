@@ -1822,6 +1822,30 @@ static void test_http_public(void **state)
 }
 
 /****************************************************************************
+ * Name: test_http_escape
+ *
+ * Description:
+ *   Words escaped for a URL's query: only the unreserved characters as
+ *   they are; a buffer they just fit, and one a byte too small.
+ ****************************************************************************/
+
+static void test_http_escape(void **state)
+{
+  char buf[64];
+
+  assert_int_equal(pnut_http_escape(buf, sizeof(buf),
+                                    "Jazz & Blues/\xc3\xbc~a-b_c.d"),
+                   35);
+  assert_string_equal(buf, "Jazz%20%26%20Blues%2F%C3%BC~a-b_c.d");
+  assert_int_equal(pnut_http_escape(buf, 4, "abc"), 3);
+  assert_int_equal(pnut_http_escape(buf, 3, "abc"), -ENAMETOOLONG);
+  assert_int_equal(pnut_http_escape(buf, 3, " "), -ENAMETOOLONG);
+  assert_int_equal(pnut_http_escape(buf, 4, " "), 3);
+  assert_int_equal(pnut_http_escape(buf, 1, ""), 0);
+  assert_int_equal(pnut_http_escape(buf, 0, ""), -ENAMETOOLONG);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2006,6 +2030,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_redirect_trust, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_http_public, setup, teardown),
+    cmocka_unit_test(test_http_escape),
   };
 
   return cmocka_run_group_tests_name("http", tests, NULL, NULL);
