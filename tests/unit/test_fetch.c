@@ -573,12 +573,19 @@ static void test_fetch_status(void **state)
  * Description:
  *   A URL to a host the manifest does not name is refused at once, nothing
  *   looked up; a redirect to one fails with -EPERM, nothing sent to it; a
- *   redirect to a name under a named domain is followed; https://, the
- *   URL's or a redirect's, is refused (plain HTTP until apps have TLS).
+ *   redirect to a name under a named domain is followed, without the
+ *   request's own headers, another host being another origin; https://,
+ *   the URL's or a redirect's, is refused (plain HTTP until apps have
+ *   TLS).
  ****************************************************************************/
 
 static void test_fetch_hosts(void **state)
 {
+  static const char *const key[] =
+  {
+    "X-Key: made-up"
+  };
+
   FAR struct fake_server_s *s = fake_server_new(4);
   struct pnut_fetch_request_s req;
   char url[128];
@@ -619,6 +626,8 @@ static void test_fetch_hosts(void **state)
   assert_int_equal(g_connects, 1);
 
   request(&req, url, sizeof(url), "api.example.com", "/b");
+  req.headers = key;
+  req.nheaders = 1;
   assert_int_equal(start(&req), 0);
   run(2, 3000);
   assert_int_equal(g_answers[1].ret, 0);
@@ -633,7 +642,9 @@ static void test_fetch_hosts(void **state)
 
   assert_non_null(strstr(s->request[0], "GET /a "));
   assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_non_null(strstr(s->request[1], "X-Key: made-up\r\n"));
   assert_non_null(strstr(s->request[2], "GET /y "));
+  assert_null(strstr(s->request[2], "X-Key"));
   assert_non_null(strstr(s->request[2], "Host: cdn.example.com:"));
   assert_non_null(strstr(s->request[3], "GET /c "));
 

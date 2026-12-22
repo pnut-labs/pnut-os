@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <netdb.h>
@@ -106,6 +107,12 @@ static size_t g_nlookup;
 static struct addrinfo g_lookup_ai[LOOKUP_MAX];
 static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
 static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
+
+/* A port of 127.0.0.1's connect() takes to the server's, so that the one
+ * server answers at two ports; 0: none
+ */
+
+static uint16_t g_other_port;
 
 /* LOOKUP_HOST's lookups, all told */
 
@@ -377,6 +384,7 @@ static int teardown(void **state)
 {
   g_lookup = NULL;
   g_nlookup = 0;
+  g_other_port = 0;
   pnut_http_deinit(&g_http);
   return 0;
 }
@@ -874,6 +882,119 @@ static void test_http_headers(void **state)
   assert_int_equal(g_connects, 0);
   g_http.headers = NULL;
   fake_server_end(s);
+}
+
+/* The caller's own headers go to the URL's origin alone, its host and its
+ * port: a redirect within it carries them, however the host's case is
+ * written; one to another host the client may reach, or to another port,
+ * does not, nor does any after it, one back to the origin included.  The
+ * User-Agent goes to all, and the next get starts afresh.
+ */
+
+static void test_http_redirect_headers(void **state)
+{
+  static const char *const hosts[] =
+  {
+    "127.0.0.1", LOOKUP_HOST
+  };
+
+  static const struct lookup_s list[] =
+  {
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  int i;
+
+  g_http.headers = "X-Key: made-up\r\n";
+  g_http.hosts = hosts;
+  g_http.nhosts = 2;
+  g_lookup = list;
+  g_nlookup = 1;
+
+  /* The same origin: a path, then a whole URL in other letters */
+
+  s = fake_server_new(3);
+  fake_server_reply(s, 0, "HTTP/1.1 302 Found\r\nLocation: /b\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://Several.TEST:%u/c\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/a", s->port);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  for (i = 0; i < 3; i++)
+    {
+      assert_non_null(strstr(s->request[i], "\r\nX-Key: made-up\r\n"));
+    }
+
+  /* Another host, though at the same address and port, a path of its
+   * own, then back; the next get, of the first URL again, sends them
+   */
+
+  s = fake_server_new(5);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1, "HTTP/1.1 302 Found\r\nLocation: /c\r\n\r\n");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" LOOKUP_HOST ":%u/d\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 3,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_reply(s, 4,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/a", s->port);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.redirects, 3);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[0], "X-Key"));
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_null(strstr(s->request[1], "X-Key"));
+  assert_non_null(strstr(s->request[1], "User-Agent: " AGENT "\r\n"));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  assert_null(strstr(s->request[2], "X-Key"));
+  assert_non_null(strstr(s->request[3], "GET /d "));
+  assert_null(strstr(s->request[3], "X-Key"));
+  assert_non_null(strstr(s->request[4], "X-Key"));
+
+  /* Another port of the same host, then back */
+
+  g_lookup = NULL;
+  g_nlookup = 0;
+  s = fake_server_new(3);
+  g_other_port = s->port == 65535 ? 65534 : s->port + 1;
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 307 Temporary\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n",
+                    g_other_port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 307 Temporary\r\n"
+                    "Location: http://127.0.0.1:%u/c\r\n\r\n", s->port);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.redirects, 2);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[0], "X-Key"));
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_null(strstr(s->request[1], "X-Key"));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  assert_null(strstr(s->request[2], "X-Key"));
 }
 
 /* Which hosts a list covers: a domain itself and the names under it, an
@@ -1591,7 +1712,7 @@ static void test_http_public(void **state)
  * on the Internet; the loopback's addresses connect as they are, and any
  * other is unreachable: nothing leaves the computer.  While LOOKUP_HOST
  * has a list, each address is noted in g_tried, and one of the list's
- * gets its error.
+ * gets its error.  g_other_port of 127.0.0.1 is the server's port.
  */
 
 int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
@@ -1631,7 +1752,13 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
       if ((ntohl(in.sin_addr.s_addr) >> 24) == 127)
         {
-          return __real_connect(fd, addr, len);
+          if (g_other_port != 0 && ntohs(in.sin_port) == g_other_port)
+            {
+              in.sin_port = htons(fake_server()->port);
+            }
+
+          return __real_connect(fd, (FAR struct sockaddr *)&in,
+                                sizeof(in));
         }
     }
   else if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
@@ -1662,7 +1789,7 @@ int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
   uint16_t port;
   size_t i;
 
-  if (host == NULL || strcmp(host, LOOKUP_HOST) != 0)
+  if (host == NULL || strcasecmp(host, LOOKUP_HOST) != 0)
     {
       return __real_getaddrinfo(host, service, hints, res);
     }
@@ -1741,6 +1868,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_urls, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_url_limit, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_headers, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_redirect_headers, setup,
+                                    teardown),
     cmocka_unit_test(test_http_host_allowed),
     cmocka_unit_test_setup_teardown(test_http_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),

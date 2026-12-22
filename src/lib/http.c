@@ -651,12 +651,14 @@ static void http_hostport(FAR const struct pnut_http_url_s *parts,
     }
 }
 
-/* The request, built in http->buf before anything is looked up, so that
- * one too long for it fails before the network is used: its length
+/* The request, headers its caller's own (NULL for none), built in
+ * http->buf before anything is looked up, so that one too long for it
+ * fails before the network is used: its length
  */
 
 static int http_request(FAR struct pnut_http_s *http,
-                        FAR const struct pnut_http_url_s *parts)
+                        FAR const struct pnut_http_url_s *parts,
+                        FAR const char *headers)
 {
   static const char hex[] = "0123456789ABCDEF";
   FAR const char *p;
@@ -703,7 +705,7 @@ static int http_request(FAR struct pnut_http_s *http,
                  http->line, http->agent != NULL ? "User-Agent: " : "",
                  http->agent != NULL ? http->agent : "",
                  http->agent != NULL ? "\r\n" : "",
-                 http->headers != NULL ? http->headers : "");
+                 headers != NULL ? headers : "");
   if (ret < 0 || (size_t)ret >= size - n)
     {
       return -ENAMETOOLONG;
@@ -891,6 +893,21 @@ static int http_follow(FAR struct pnut_http_s *http,
 
   strcpy(http->url, http->line);
   return OK;
+}
+
+/* Whether a redirect's URL, in http->url, has the origin of the one
+ * redirected: its host, whatever the case, and its port.  A name written
+ * otherwise, with a final dot say, is another; so is a URL that cannot be
+ * taken apart, which the get then refuses.
+ */
+
+static bool http_same_origin(FAR const struct pnut_http_s *http,
+                             FAR const struct pnut_http_url_s *from)
+{
+  struct pnut_http_url_s to;
+
+  return pnut_http_parse_url(http->url, &to) == OK &&
+         to.port == from->port && strcasecmp(to.host, from->host) == 0;
 }
 
 /* Copy out what the read-ahead holds, or receive into buf */
@@ -1172,6 +1189,7 @@ bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
 {
   struct pnut_http_url_s parts;
+  FAR const char *headers = http->headers;
   bool local = http->local;
   bool public = true;
   int len;
@@ -1224,7 +1242,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return -ETIMEDOUT;
         }
 
-      len = http_request(http, &parts);
+      len = http_request(http, &parts, headers);
       if (len < 0)
         {
           return len;
@@ -1266,6 +1284,17 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
       if (ret < 0)
         {
           return ret;
+        }
+
+      /* The caller's headers are for its URL's origin: a key in one is
+       * not another server's to read.  Dropped at the first redirect that
+       * leaves it, for the rest of the chain: where one back leads was
+       * chosen by the other server.
+       */
+
+      if (!http_same_origin(http, &parts))
+        {
+          headers = NULL;
         }
 
       /* The caller's local addresses are for its URL.  A redirect may

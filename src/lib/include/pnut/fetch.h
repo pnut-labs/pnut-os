@@ -115,6 +115,12 @@ struct pnut_fetch_request_s
    * character but a tab.  Not one the client sets, nor one that changes
    * how the body comes: Host, User-Agent (agent, above), Connection,
    * Content-Length, Transfer-Encoding, TE, Accept-Encoding, Upgrade.
+   *
+   * They go only to the URL's own host and port, so that a key in one
+   * is not another server's to read: a redirect to another host, one of
+   * hosts too ("api.example.com" to "cdn.example.com"), or to another
+   * port is followed without them, and so is every one after it, one
+   * back to the URL's host included.
    */
 
   FAR const char *const *headers;
@@ -172,7 +178,7 @@ typedef CODE void
  *   of its jobs until its worker is done: a fetch started again from the
  *   done callback of one answered at its deadline needs a timer more, the
  *   first one given back only once that callback returns.
-
+ *
  *   The deadline counts from now.  When it passes, the done callback is
  *   called at once with -ETIMEDOUT, without waiting for the worker, and
  *   the fetch stops at the worker's next step: it connects to nothing

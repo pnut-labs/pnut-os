@@ -70,6 +70,13 @@ struct pnut_http_url_s
  * hosts and nhosts after pnut_http_init(), and a URL or a redirect to any
  * other host fails with -EPERM before its name is looked up.
  *
+ * It may send headers of its caller's own, an API's key say: set headers
+ * after pnut_http_init().  They go only to the origin of the URL the
+ * caller gives, its host (compared without regard to case) and its port.
+ * A redirect to another host, one in hosts too, or to another port is
+ * followed without them, and so is every redirect after it, one back to
+ * the first origin included.  The User-Agent is sent to all.
+ *
  * It may be given a deadline (pnut_http_deadline()): every wait then ends
  * by it, each address's connect, each byte, each redirect's, and a call
  * that finds it passed fails with -ETIMEDOUT.  A name's lookup cannot be
@@ -86,7 +93,9 @@ struct pnut_http_s
   FAR const char *headers;        /* More of the request's headers, the
                                    * caller's, each "Name: value\r\n";
                                    * NULL for none.  The caller checks
-                                   * them: they are sent as they are */
+                                   * them: they are sent as they are, to
+                                   * the URL's host and port alone, never
+                                   * to a redirect's other one */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
   bool local;                     /* A local address too: the URL's,
@@ -168,6 +177,8 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *   each host's addresses checked as the URL's; a redirect's local only
  *   with http->local and from a server at a local address.  With
  *   http->hosts, the URL's host and each redirect's must be one of them.
+ *   http->headers are sent until a redirect leaves the URL's host and
+ *   port, and not after.
  *   The body is read with pnut_http_read() next.
  *
  * Returned Value:
