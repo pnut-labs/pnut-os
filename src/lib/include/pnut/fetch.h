@@ -98,8 +98,10 @@ struct pnut_fetch_request_s
    * UI's Ask gave it (pnut/ui.proto, RFC 0015): until it is true, the
    * fetch is refused with -EACCES, before anything else is looked at.
    * Asked before the app's first request, and never by the app's own
-   * prompt.  For a native app this guards against a mistake (a request
-   * before the owner was asked), not against intent (RFC 0002).
+   * prompt: an app takes it from appperm_allowed(), which asks and keeps
+   * the answer (src/apps/common/appperm.h).  For a native app this guards
+   * against a mistake (a request before the owner was asked), not against
+   * intent (RFC 0002).
    */
 
   bool allowed;
