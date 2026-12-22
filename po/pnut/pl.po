@@ -288,3 +288,73 @@ msgstr "listopada"
 msgctxt "month-in-date"
 msgid "December"
 msgstr "grudnia"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "°C"
+msgstr "°C"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "°F"
+msgstr "°F"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "m/s"
+msgstr "m/s"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "km/h"
+msgstr "km/h"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "mph"
+msgstr "mph"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "kn"
+msgstr "w."
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "mm"
+msgstr "mm"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "cm"
+msgstr "cm"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "m"
+msgstr "m"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "in"
+msgstr "in"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "ft"
+msgstr "ft"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "hPa"
+msgstr "hPa"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "mmHg"
+msgstr "mmHg"
+
+#: src/lib/units.c
+msgctxt "unit"
+msgid "inHg"
+msgstr "inHg"

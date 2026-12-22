@@ -280,6 +280,14 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The units' names (pnut/units.h), the same way
+
+$(BUILD)/test_units: fake_gettext.c
+$(BUILD)/test_units: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_units: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-units\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
 # for the rest, after the computer's.  Only where the nuttx submodule is

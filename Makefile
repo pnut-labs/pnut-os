@@ -435,7 +435,7 @@ I18N_DOMAINS := pnut-ui:src/ui \
                 org.pnut.clock:src/apps/clock,src/system/alarms_post.c \
                 org.pnut.notes:src/apps/notes \
                 org.pnut.files:src/apps/files
-I18N_DOMAINS += pnut:src/lib/daynames.c
+I18N_DOMAINS += pnut:src/lib/daynames.c,src/lib/units.c
 I18N_DOMAINS += org.pnut.reminders:src/apps/reminders
 I18N_DOMAINS += org.pnut.calculator:src/apps/calculator
 I18N_DOMAINS += org.pnut.netradio:src/apps/netradio
