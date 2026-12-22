@@ -10,7 +10,10 @@
  * (Set-Notif): the apps with a manifest, as Notifications' Apps gives
  * them, each its name, its channels' names and the owner's answer.  An
  * app (Set-Notif-App): its permission (Allow, Allow quietly, Don't allow,
- * as the sheet asks), then its channels, each its name, description and
+ * as the sheet asks); the internet and approximate location, for a
+ * manifest that names them, as their sheets ask (perm.c: until the
+ * apps' own screen in Settings is built, the one place an app's
+ * permissions are); then its channels, each its name, description and
  * importance.  A channel (Set-Notif-Channel): its importance, one of the
  * four, as RFC 0020 describes them.  Focus modes (Set-Focus): Do not
  * disturb, a switch, the setting notifications.dnd; schedules, places and
@@ -54,6 +57,8 @@
 #define NSET_ID_PERM    1         /* An app's: its permission */
 #define NSET_ID_CHAN    2         /* ... its first channel */
 #define NSET_ID_DND     1         /* Focus modes': Do not disturb */
+#define NSET_ID_NET     100       /* An app's: the internet (perm.c) */
+#define NSET_ID_LOC     101       /* ... approximate location */
 
 #define NSET_SILENT     PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_SILENT
 #define NSET_URGENT     PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_URGENT
@@ -92,6 +97,7 @@ struct nset_scr_s
   uint32_t asking;
   bool stale;
   bool not_saved;                 /* The owner's last change refused */
+  uint8_t kind;                   /* The permission whose options are up */
 
   /* Focus modes: Do not disturb's setting */
 
@@ -156,6 +162,14 @@ static FAR const char *nset_answer(int answer, bool whole)
       default:
         return UI_T_ANSWER_ASK;
     }
+}
+
+/* A permission of the system's other sheets, as perm.c keeps it */
+
+static FAR const char *nset_perm(int answer)
+{
+  return answer == PERM_ALLOWED ? UI_T_ANSWER_ALLOWED :
+         answer == PERM_DENIED ? UI_T_ANSWER_DENIED : UI_T_ANSWER_ASK;
 }
 
 static FAR const pnut_notification_app_t *nset_find(FAR struct screen_s *s)
@@ -299,6 +313,29 @@ static void nset_fill_app(FAR struct screen_s *s)
                     nset_answer(a->answer, true), NULL, false,
                     BLOCK_TRAILER_CHEVRON);
   nset_not_saved(s);
+
+  /* The system's other sheets' answers, for a permission the manifest
+   * names (perm.c), changed here as the notifications' is
+   */
+
+  if (s->ui->perm_open && perm_named(s->ui, a->app, PERM_INTERNET))
+    {
+      row = block_app_row(st->list.box, NSET_ID_NET);
+      block_app_row_set(row, NULL, false, UI_T_INTERNET,
+                        nset_perm(perm_answer(&s->ui->perm, a->app,
+                                              PERM_INTERNET)),
+                        NULL, false, BLOCK_TRAILER_CHEVRON);
+    }
+
+  if (s->ui->perm_open && perm_named(s->ui, a->app, PERM_LOCATION))
+    {
+      row = block_app_row(st->list.box, NSET_ID_LOC);
+      block_app_row_set(row, NULL, false, UI_T_LOCATION,
+                        nset_perm(perm_answer(&s->ui->perm, a->app,
+                                              PERM_LOCATION)),
+                        NULL, false, BLOCK_TRAILER_CHEVRON);
+    }
+
   block_heading(st->list.box, UI_T_CHANNELS);
 
   m = nset_manifest(s, a->app);
@@ -565,6 +602,27 @@ static void nset_answered(FAR struct screen_s *s, int index)
                                          (FAR void *)(uintptr_t)s->serial));
 }
 
+/* The internet or location chosen (as their sheets ask): kept at once,
+ * the app told if it runs
+ */
+
+static void nset_perm_chosen(FAR struct screen_s *s, int index)
+{
+  FAR struct nset_scr_s *st = s->state;
+  int ret;
+
+  ret = perm_set(&s->ui->perm, st->arg.app, st->kind,
+                 index == 0 ? PERM_ALLOWED : PERM_DENIED);
+  if (ret < 0)
+    {
+      pnut_log(&s->ui->module, PNUT_LOG_WARNING, "Permission not kept: %d",
+               ret);
+    }
+
+  st->not_saved = ret < 0;
+  nset_fill(s);
+}
+
 /* A channel's level set, or (reset) the app's own again */
 
 static void nset_set_level(FAR struct screen_s *s, int level, bool reset)
@@ -617,6 +675,14 @@ static void nset_open(FAR struct screen_s *s)
       items[1] = UI_T_ALLOW_QUIETLY;
       items[2] = UI_T_DONT_ALLOW;
       ui_options_lettered(s, items, "yun", 3, nset_answered);
+    }
+  else if (s->cls == &g_scr_notif_app &&
+           (id == NSET_ID_NET || id == NSET_ID_LOC))
+    {
+      st->kind = id == NSET_ID_NET ? PERM_INTERNET : PERM_LOCATION;
+      items[0] = UI_T_ALLOW;
+      items[1] = UI_T_DONT_ALLOW;
+      ui_options_lettered(s, items, "yn", 2, nset_perm_chosen);
     }
   else if (s->cls == &g_scr_notif_app && (a = nset_find(s)) != NULL &&
            id - NSET_ID_CHAN < a->channels_count)

@@ -173,6 +173,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_radio
 SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
+SCREEN_TESTS += $(BUILD)/test_ui_perm
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

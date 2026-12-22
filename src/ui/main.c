@@ -72,11 +72,11 @@
  * answer owed, events waiting); the call screen's 11 (its Telephony,
  * Contacts, Audio and Haptics clients', its Settings watch's client and
  * retry, the name's wait, the minute's tick and the ring's, both
- * periodic, Call ended's, Telephony's first reach) and one to spare;
- * from the heap
+ * periodic, Call ended's, Telephony's first reach), the permission
+ * sheets' one (perm.c) and one to spare; from the heap
  */
 
-#define UI_TIMERS     60
+#define UI_TIMERS     61
 
 /* Descriptors, 29 beside the apps' connections: the log levels' Settings
  * link (2), the input devices (4: Board's three and the shell's virtual
@@ -163,6 +163,7 @@ int main(int argc, FAR char *argv[])
 #endif
   uconfig.apps        = UI_APPS;
   uconfig.font        = UI_FONT;
+  uconfig.perms       = PERM_FILE;
   uconfig.notifications = "notifications";
   uconfig.alarms      = UI_ALARMS;
   uconfig.calls       = UI_CALLS;

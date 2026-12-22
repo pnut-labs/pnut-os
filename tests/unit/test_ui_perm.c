@@ -1,0 +1,950 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_ui_perm.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The system UI's own permission sheets (perm.c; RFC 0019, RFC 0015, RFC
+ * 0035): an app asks with Ask, the sheet comes over its screen, the
+ * owner's answer comes back as Permission and is kept in a file; Back
+ * keeps nothing; an answer kept is given at once; a permission the
+ * manifest does not name is refused; an app not open is not asked; a
+ * sheet waits for the app's own options; the hosts cut to what fits.  A
+ * fake app and a fake Service states on one loop with the ui module.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+
+#include <cmocka.h>
+
+#include "fake_app.h"
+
+#include "blocks.h"
+#include "keymap.h"
+#include "perm.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define NOTES      FAKE_NOTES
+#define INBOX      1
+
+#define ASK        PNUT_UI_ANSWER_UI_ANSWER_ASK
+#define ALLOWED    PNUT_UI_ANSWER_UI_ANSWER_ALLOWED
+#define DENIED     PNUT_UI_ANSWER_UI_ANSWER_DENIED
+#define INTERNET   PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET
+#define LOCATION   PNUT_UI_PERMISSION_KIND_UI_PERMISSION_LOCATION
+
+/* A question takes no input before (ms): the glass's time beside it */
+
+#define ARMED      50
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* Ask's answers: how many, the last one's status, error code and answer */
+
+static int g_asks;
+static int g_ask_status;
+static uint32_t g_ask_code;
+static int g_ask_answer;
+
+/* The permissions' file of a run */
+
+static char g_file[128];
+
+/* What a step saw */
+
+static bool g_sheet_seen;
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/* The app's manifest: hosts of hostlen characters (0: two short ones),
+ * approximate location or not
+ */
+
+static void manifest_perms(int nhosts, int hostlen, bool location,
+                           FAR const char *any)
+{
+  static pnut_app_manifest_t m;
+  static uint8_t buf[PNUT_APP_MANIFEST_SIZE];
+  pb_ostream_t out = pb_ostream_from_buffer(buf, sizeof(buf));
+  char path[160];
+  FILE *f;
+  int i;
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.icon, "notes");
+  strcpy(m.name, "Notes");
+  m.templates_count = 1;
+  m.templates[0] = PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST;
+  if (nhosts > 0)
+    {
+      m.has_internet = true;
+      strcpy(m.internet.reason, "Syncs your notes.");
+      m.internet.hosts_count = nhosts;
+      for (i = 0; i < nhosts; i++)
+        {
+          if (hostlen == 0)
+            {
+              strcpy(m.internet.hosts[i], i == 0 ? "sync.example.com" :
+                                                   "files.example.org");
+            }
+          else
+            {
+              /* "a1aaaa...aaa.example.com", hostlen long */
+
+              memset(m.internet.hosts[i], 'a', hostlen - 12);
+              m.internet.hosts[i][1] = '1' + i;
+              strcpy(&m.internet.hosts[i][hostlen - 12], ".example.com");
+            }
+        }
+
+      if (any != NULL)
+        {
+          strcpy(m.internet.hosts[nhosts - 1], any);
+        }
+    }
+
+  if (location)
+    {
+      m.has_location = true;
+      strcpy(m.location.approximate, "Notes where you wrote them.");
+    }
+
+  assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
+  snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, NOTES);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(buf, 1, out.bytes_written, f),
+                   out.bytes_written);
+  fclose(f);
+}
+
+static void connect_app(void)
+{
+  app_connect(&g_app);
+}
+
+static void open_app(void)
+{
+  app_open(&g_app, NULL, 8);
+}
+
+static void show_inbox(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  strcpy(in.title, "Inbox");
+  in.options_count = 1;
+  in.options[0].id = 1;
+  strcpy(in.options[0].label, "Sync now");
+  strcpy(in.options[0].letter, "x");
+  in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+  in.content.list.count = 1;
+  in.content.list.rows_count = 1;
+  in.content.list.rows[0].id = 1;
+  strcpy(in.content.list.rows[0].title, "Shopping");
+  app_send_show(&g_app, &in);
+}
+
+static void asked(FAR struct pnut_ui_client_s *client, int status,
+                  FAR const pnut_ui_ask_reply_t *out,
+                  FAR const pnut_error_t *err, FAR void *arg)
+{
+  g_asks++;
+  g_ask_status = status;
+  g_ask_code = err != NULL ? err->code : 0;
+  g_ask_answer = out != NULL ? (int)out->answer : -1;
+}
+
+static void ask(int kind)
+{
+  pnut_ui_ask_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.kind = kind;
+  assert_int_equal(pnut_ui_ask(&g_app.client, &in, 3000, asked, NULL), 0);
+}
+
+static void ask_internet(void)
+{
+  ask(INTERNET);
+}
+
+static void ask_location(void)
+{
+  ask(LOCATION);
+}
+
+static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
+{
+  uint32_t i;
+
+  if (obj == NULL || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+    {
+      return false;
+    }
+
+  if (lv_obj_check_type(obj, &lv_label_class) &&
+      strcmp(lv_label_get_text(obj), text) == 0)
+    {
+      return true;
+    }
+
+  for (i = 0; i < lv_obj_get_child_count(obj); i++)
+    {
+      if (shown_in(lv_obj_get_child(obj, i), text))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+static bool sheet(FAR const char *title)
+{
+  return ui_options_open(&g_ui) && shown_in(g_ui.options.box, title);
+}
+
+/* The app's Permission events: how many, the last one */
+
+static int permissions(FAR const pnut_ui_permission_t **last)
+{
+  int n = 0;
+  int i;
+
+  *last = NULL;
+  for (i = 0; i < g_app.nevents; i++)
+    {
+      if (g_app.events[i].which_kind == PNUT_UI_EVENT_PERMISSION_TAG)
+        {
+          *last = &g_app.events[i].kind.permission;
+          n++;
+        }
+    }
+
+  return n;
+}
+
+static void read_file(FAR char *buf, size_t size)
+{
+  FILE *f = fopen(g_file, "r");
+  size_t n;
+
+  buf[0] = '\0';
+  if (f != NULL)
+    {
+      n = fread(buf, 1, size - 1, f);
+      buf[n] = '\0';
+      fclose(f);
+    }
+}
+
+static int setup(void **state)
+{
+  fake_setup(state);
+  snprintf(g_file, sizeof(g_file), "%s/lib/permissions", g_dir);
+  g_perms = g_file;
+  g_question_armed = ARMED;
+  g_asks = 0;
+  g_ask_status = -1;
+  g_ask_code = 0;
+  g_ask_answer = -1;
+  g_sheet_seen = false;
+  manifest_perms(2, 0, true, NULL);
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  return fake_teardown(state);
+}
+
+/****************************************************************************
+ * Name: test_perm_internet_allowed
+ *
+ * Description:
+ *   Not asked yet: Ask answers ASK, and the Internet sheet comes over the
+ *   app's screen, laid out as the notifications' is: PERMISSION, "Notes
+ *   wants the internet", the app's reason, its hosts, the notice that the
+ *   connection is not encrypted, Allow (Y) and Don't allow (N).  Y: the
+ *   app is told ALLOWED, the answer kept and written; asked again,
+ *   ALLOWED at once, no sheet, nothing more told.
+ ****************************************************************************/
+
+static void net_asked(void)
+{
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_ask_status, PNUT_STATUS_OK);
+  assert_int_equal(g_ask_answer, ASK);
+}
+
+static void net_sheet(void)
+{
+  assert_true(sheet("Notes wants the internet"));
+  assert_true(shown_in(g_ui.options.box, "PERMISSION"));
+  assert_true(shown_in(g_ui.options.box,
+                       "Syncs your notes.\n"
+                       "Only sync.example.com, files.example.org.\n"
+                       "Not encrypted: your network can see it."));
+  assert_int_equal(g_ui.options.count, 2);
+  assert_true(shown_in(g_ui.options.rows[0], "Allow"));
+  assert_true(shown_in(g_ui.options.rows[0], "Y"));
+  assert_true(shown_in(g_ui.options.rows[1], "Don\xe2\x80\x99t allow"));
+  assert_true(shown_in(g_ui.options.rows[1], "N"));
+  save("perm-internet");
+}
+
+static void key_y(void)
+{
+  key('y', false);
+}
+
+static void key_n(void)
+{
+  key('n', false);
+}
+
+static void key_back(void)
+{
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void net_allowed(void)
+{
+  FAR const pnut_ui_permission_t *p;
+  char buf[128];
+
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(permissions(&p), 1);
+  assert_int_equal(p->kind, INTERNET);
+  assert_int_equal(p->answer, ALLOWED);
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ALLOWED);
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, LOCATION), ASK);
+  read_file(buf, sizeof(buf));
+  assert_string_equal(buf, NOTES " y-\n");
+  ask(INTERNET);
+}
+
+static void net_again(void)
+{
+  FAR const pnut_ui_permission_t *p;
+
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_ask_answer, ALLOWED);
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(permissions(&p), 1);
+}
+
+static void test_perm_internet_allowed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 500, net_asked },
+    { 600, net_sheet },
+    { 3000, key_y },
+    { 3200, net_allowed },
+    { 3400, net_again },
+    { 3500, NULL },
+  };
+
+  run(steps, 10);
+}
+
+/****************************************************************************
+ * Name: test_perm_location_denied
+ *
+ * Description:
+ *   The rough-location sheet: "Notes wants your rough location", the
+ *   app's reason and how rough.  N: DENIED told and kept; asked again,
+ *   DENIED at once with no sheet: never asked again until Settings.  The
+ *   Internet's answer untouched.
+ ****************************************************************************/
+
+static void loc_sheet(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_true(sheet("Notes wants your rough location"));
+  assert_true(shown_in(g_ui.options.box,
+                       "Notes where you wrote them.\n"
+                       "To a few km, with no height, only while it is "
+                       "open."));
+  save("perm-location");
+}
+
+static void loc_denied(void)
+{
+  FAR const pnut_ui_permission_t *p;
+  char buf[128];
+
+  assert_int_equal(permissions(&p), 1);
+  assert_int_equal(p->kind, LOCATION);
+  assert_int_equal(p->answer, DENIED);
+  read_file(buf, sizeof(buf));
+  assert_string_equal(buf, NOTES " -n\n");
+  ask(LOCATION);
+}
+
+static void loc_again(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_ask_answer, DENIED);
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ASK);
+}
+
+static void loc_still_none(void)
+{
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void test_perm_location_denied(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_location },
+    { 600, loc_sheet },
+    { 3000, key_n },
+    { 3200, loc_denied },
+    { 3400, loc_again },
+    { 4000, loc_still_none },
+    { 4100, NULL },
+  };
+
+  run(steps, 10);
+}
+
+/****************************************************************************
+ * Name: test_perm_back
+ *
+ * Description:
+ *   Back on the sheet keeps nothing: the app is told ASK, the file not
+ *   written, no sheet comes back by itself; the app's next Ask is ASK
+ *   again, and the sheet with it.
+ ****************************************************************************/
+
+static void back_told(void)
+{
+  FAR const pnut_ui_permission_t *p;
+  char buf[128];
+
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(permissions(&p), 1);
+  assert_int_equal(p->kind, INTERNET);
+  assert_int_equal(p->answer, ASK);
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ASK);
+  read_file(buf, sizeof(buf));
+  assert_string_equal(buf, "");
+}
+
+static void back_none(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  ask(INTERNET);
+}
+
+static void back_asked_again(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_true(sheet("Notes wants the internet"));
+}
+
+static void test_perm_back(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 3000, key_back },
+    { 3200, back_told },
+    { 4000, back_none },
+    { 6000, back_asked_again },
+    { 6100, NULL },
+  };
+
+  run(steps, 9);
+}
+
+/****************************************************************************
+ * Name: test_perm_refused
+ *
+ * Description:
+ *   A permission the manifest does not name: denied, NOT_LISTED, no
+ *   sheet; none at all: invalid, MALFORMED.
+ ****************************************************************************/
+
+static void ask_none(void)
+{
+  ask(0);
+}
+
+static void refused_not_listed(void)
+{
+  assert_int_equal(g_ask_status, PNUT_STATUS_DENIED);
+  assert_int_equal(g_ask_code, PNUT_UI_ERROR_CODE_NOT_LISTED);
+  assert_false(ui_options_open(&g_ui));
+  ask_none();
+}
+
+static void refused_malformed(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_ask_status, PNUT_STATUS_INVALID);
+  assert_int_equal(g_ask_code, PNUT_UI_ERROR_CODE_MALFORMED);
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void test_perm_refused(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_location },
+    { 500, refused_not_listed },
+    { 700, refused_malformed },
+    { 800, NULL },
+  };
+
+  manifest_perms(2, 0, false, NULL);
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_perm_kept
+ *
+ * Description:
+ *   Answers in the file from an earlier run are given at once, with no
+ *   sheet; lines that are not one of ours are dropped.
+ ****************************************************************************/
+
+static void kept_internet(void)
+{
+  assert_int_equal(g_ask_answer, ALLOWED);
+  ask(LOCATION);
+}
+
+static void kept_location(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_ask_answer, DENIED);
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void test_perm_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 500, kept_internet },
+    { 700, kept_location },
+    { 800, NULL },
+  };
+
+  char dir[160];
+  FILE *f;
+
+  snprintf(dir, sizeof(dir), "%s/lib", g_dir);
+  assert_int_equal(mkdir(dir, 0700), 0);
+  f = fopen(g_file, "w");
+  assert_non_null(f);
+  fputs("not an app\n"
+        "org.example.other yy\n"
+        "Bad.Id yy\n"
+        NOTES " yn\n", f);
+  fclose(f);
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_perm_not_open
+ *
+ * Description:
+ *   An app behind (Home) that asks is answered ASK and not asked: no
+ *   sheet then, nor once it is on top again.
+ ****************************************************************************/
+
+static void go_home(void)
+{
+  ui_home(&g_ui);
+}
+
+static void bring_back(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_false(ui_options_open(&g_ui));
+  host_start(&g_ui.host, NOTES);
+}
+
+static void none_on_top(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ASK);
+}
+
+static void test_perm_not_open(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, go_home },
+    { 500, ask_internet },
+    { 700, bring_back },
+    { 900, show_inbox },
+    { 1500, none_on_top },
+    { 1600, NULL },
+  };
+
+  run(steps, 9);
+}
+
+/****************************************************************************
+ * Name: test_perm_before_screen
+ *
+ * Description:
+ *   Asked as the app opens, before its first screen: the sheet waits for
+ *   that screen, then comes over it.
+ ****************************************************************************/
+
+static void early_none(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void early_sheet(void)
+{
+  assert_true(sheet("Notes wants the internet"));
+}
+
+static void test_perm_before_screen(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 60, ask_internet },
+    { 150, early_none },
+    { 200, show_inbox },
+    { 500, early_sheet },
+    { 600, NULL },
+  };
+
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_perm_waits_for_options
+ *
+ * Description:
+ *   One question over the screen at a time: asked while the app's own
+ *   options are open, the sheet comes once they close.  Asked twice, one
+ *   sheet.
+ ****************************************************************************/
+
+static void options_key(void)
+{
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  key(KEYMAP_ENTER, true);
+  input_key(&g_input, KEYMAP_ALT, true, false);
+}
+
+static void options_then_ask(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  ask(INTERNET);
+  ask(INTERNET);
+}
+
+static void options_still(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_true(ui_options_open(&g_ui));
+  assert_false(sheet("Notes wants the internet"));
+  key_back();
+}
+
+static void options_sheet(void)
+{
+  assert_true(sheet("Notes wants the internet"));
+  assert_int_equal(g_ui.perm.npending, 0);        /* The one, shown */
+  assert_string_equal(g_ui.perm.asking.app, NOTES);
+}
+
+static void test_perm_waits_for_options(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 1500, options_key },
+    { 1700, options_then_ask },
+    { 1900, options_still },
+    { 2300, options_sheet },
+    { 2400, NULL },
+  };
+
+  run(steps, 8);
+}
+
+/****************************************************************************
+ * Name: test_perm_typing
+ *
+ * Description:
+ *   Never while the owner types: the sheet waits until the keys go back.
+ ****************************************************************************/
+
+static void typing_ask(void)
+{
+  ui_typing(ui_top(&g_ui), true);
+  ask(INTERNET);
+}
+
+static void typing_none(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  ui_typing(ui_top(&g_ui), false);
+}
+
+static void test_perm_typing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, typing_ask },
+    { 500, typing_none },
+    { 700, early_sheet },
+    { 800, NULL },
+  };
+
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_perm_app_leaves
+ *
+ * Description:
+ *   The app leaves with its sheet up: the sheet goes with its screen,
+ *   nothing kept; started again, it is not asked until it asks.
+ ****************************************************************************/
+
+static void leave_now(void)
+{
+  assert_true(sheet("Notes wants the internet"));
+  app_leave(&g_app);
+}
+
+static void left(void)
+{
+  g_sheet_seen = ui_options_open(&g_ui);
+  assert_false(g_sheet_seen);
+  assert_int_equal(g_ui.perm.npending, 0);
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ASK);
+  pnut_ui_disconnect(&g_app.client);
+}
+
+static void restarted_none(void)
+{
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void test_perm_app_leaves(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 600, leave_now },
+    { 800, left },
+    { 1000, connect_app },
+    { 1100, open_app },
+    { 1200, show_inbox },
+    { 1600, restarted_none },
+    { 1700, NULL },
+  };
+
+  run(steps, 11);
+}
+
+/****************************************************************************
+ * Name: test_perm_settings_tells
+ *
+ * Description:
+ *   An answer changed in Settings (perm_set()) while the app runs: it is
+ *   told with Permission, and its next Ask gets the new answer.
+ ****************************************************************************/
+
+static void settings_deny(void)
+{
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED), 0);
+}
+
+static void settings_told(void)
+{
+  FAR const pnut_ui_permission_t *p;
+
+  assert_int_equal(permissions(&p), 1);
+  assert_int_equal(p->kind, INTERNET);
+  assert_int_equal(p->answer, DENIED);
+  ask(INTERNET);
+}
+
+static void settings_asked(void)
+{
+  assert_int_equal(g_ask_answer, DENIED);
+  assert_false(ui_options_open(&g_ui));
+}
+
+static void test_perm_settings_tells(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, settings_deny },
+    { 500, settings_told },
+    { 700, settings_asked },
+    { 800, NULL },
+  };
+
+  run(steps, 7);
+}
+
+/****************************************************************************
+ * Name: test_perm_many_hosts
+ *
+ * Description:
+ *   Eight hosts of 63 characters cannot all be named: as many as fit,
+ *   measured as drawn, the rest counted ("and 7 more"); the notice and
+ *   the answers whole, the sheet below the screen's header.  "any"
+ *   alone: every site, no host named.
+ ****************************************************************************/
+
+static void many_sheet(void)
+{
+  FAR const char *text = g_ui.perm.text;
+
+  assert_true(sheet("Notes wants the internet"));
+  assert_non_null(strstr(text, " more.\n"));
+  assert_non_null(strstr(text, "Not encrypted: your network can see it."));
+  assert_non_null(strstr(text, "a1aaaa"));
+  assert_null(strstr(text, "a8aaaa"));
+  assert_true(ui_options_asked_fits("PERMISSION", g_ui.perm.title, text,
+                                    2));
+  assert_true(lv_obj_get_y(g_ui.options.box) >= BLOCK_HEADER_H);
+  assert_int_equal(g_ui.options.count, 2);
+  save("perm-internet-many");
+}
+
+static void test_perm_many_hosts(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 600, many_sheet },
+    { 700, NULL },
+  };
+
+  manifest_perms(8, 63, false, NULL);
+  run(steps, 6);
+}
+
+static void test_perm_sheet_text(void **state)
+{
+  static pnut_app_manifest_t m;
+  char title[PERM_TITLE_MAX];
+  char text[PERM_TEXT_MAX];
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.name, "Maps");
+  assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                   text, sizeof(text)), -ENOENT);
+  assert_int_equal(perm_sheet_text(&m, LOCATION, title, sizeof(title),
+                                   text, sizeof(text)), -ENOENT);
+
+  m.has_internet = true;
+  m.internet.hosts_count = 2;
+  strcpy(m.internet.hosts[0], "tiles.example.com");
+  strcpy(m.internet.hosts[1], "any");
+  assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                   text, sizeof(text)), 0);
+  assert_string_equal(title, "Maps wants the internet");
+  assert_string_equal(text, "Any site on the internet.\n"
+                            "Not encrypted: your network can see it.");
+
+  m.internet.hosts_count = 1;
+  assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                   text, sizeof(text)), 0);
+  assert_string_equal(text, "Only tiles.example.com.\n"
+                            "Not encrypted: your network can see it.");
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test_setup_teardown(test_perm_internet_allowed, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_perm_location_denied, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_perm_back, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_not_open, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_before_screen, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_perm_waits_for_options, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_perm_typing, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_app_leaves, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_settings_tells, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_perm_many_hosts, setup, teardown),
+    cmocka_unit_test(test_perm_sheet_text),
+  };
+
+  return cmocka_run_group_tests_name("ui_perm", tests, NULL, NULL);
+}

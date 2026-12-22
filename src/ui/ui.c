@@ -116,6 +116,11 @@ static void ui_input_typing(FAR struct ui_s *ui, bool typing)
     {
       notif_typing(&ui->notif, typing);
     }
+
+  if (ui->perm_open && !typing)
+    {
+      perm_later(&ui->perm);
+    }
 }
 
 void ui_notes_changed(FAR struct ui_s *ui, bool full)
@@ -291,6 +296,11 @@ static void ui_options_end(FAR struct ui_s *ui, bool now)
       if (ui->notif_open)
         {
           notif_options_closed(&ui->notif);
+        }
+
+      if (ui->perm_open)
+        {
+          perm_later(&ui->perm);
         }
     }
 }
@@ -1065,6 +1075,22 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
+  /* Apps' permissions: asked by apps hosted, shown in Settings */
+
+  if (ui->config.apps != NULL)
+    {
+      ret = perm_start(&ui->perm, ui, ui->config.perms);
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_ERROR, "No permission sheets: %d",
+                   ret);
+        }
+      else
+        {
+          ui->perm_open = true;
+        }
+    }
+
   if (ui->config.notifications != NULL)
     {
       ret = notif_start(&ui->notif, ui, ui->config.notifications);
@@ -1138,6 +1164,12 @@ static void ui_stop(FAR struct pnut_module_s *module,
     {
       notif_stop(&ui->notif);
       ui->notif_open = false;
+    }
+
+  if (ui->perm_open)
+    {
+      perm_stop(&ui->perm);
+      ui->perm_open = false;
     }
 
   if (ui->ring_open)
@@ -1357,6 +1389,11 @@ void ui_pop(FAR struct ui_s *ui)
   if (over && !ui_over(ui) && ui->notif_open)
     {
       notif_options_closed(&ui->notif);
+    }
+
+  if (over && !ui_over(ui) && ui->perm_open)
+    {
+      perm_later(&ui->perm);
     }
 }
 
@@ -1713,6 +1750,31 @@ int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
 {
   return ui_options_make(s, heading, title, text, items, letters, count,
                          chosen, closed);
+}
+
+bool ui_options_asked_fits(FAR const char *heading, FAR const char *title,
+                           FAR const char *text, uint8_t count)
+{
+  int32_t width = UI_OPTIONS_W - 4 - 2 * 8;
+  lv_point_t size;
+  int32_t top;
+
+  /* As ui_options_make() lays them out: the padding, the heading, the
+   * title and the text with the rows' gaps between them
+   */
+
+  top = 2 * 8 + 2 * 3;
+  lv_text_get_size(&size, heading, &g_ui_small, THEME_CAPS_SPACE, 0,
+                   LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  top += size.y;
+  lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width,
+                   LV_TEXT_FLAG_NONE);
+  top += size.y;
+  lv_text_get_size(&size, text, &g_ui_text, 0, 0, width,
+                   LV_TEXT_FLAG_NONE);
+  top += size.y;
+  return 320 - UI_OPTIONS_FOOT -
+         (2 + top + count * UI_OPTIONS_ROW + 2) >= BLOCK_HEADER_H;
 }
 
 bool ui_options_open(FAR struct ui_s *ui)

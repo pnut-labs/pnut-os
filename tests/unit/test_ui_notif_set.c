@@ -114,6 +114,7 @@ static FAR struct pnut_publisher_s *g_time;
 static FAR struct pnut_publisher_s *g_info;
 static FAR struct pnut_loop_s *g_loop;
 static char g_apps[64];
+static char g_perms[64];                  /* The permissions' file */
 
 /* Notifications' topic: its version, the apps waiting for an answer */
 
@@ -357,6 +358,20 @@ static void manifest(FAR const char *app, FAR const char *name,
   memset(&m, 0, sizeof(m));
   strcpy(m.icon, "messages");
   strcpy(m.name, name);
+
+  /* Podcasts asks for the internet and approximate location too */
+
+  if (strcmp(app, POD) == 0)
+    {
+      m.has_internet = true;
+      strcpy(m.internet.reason, "Gets new episodes.");
+      m.internet.hosts_count = 2;
+      strcpy(m.internet.hosts[0], "feeds.example.com");
+      strcpy(m.internet.hosts[1], "cdn.example.org");
+      m.has_location = true;
+      strcpy(m.location.approximate, "Finds shows near you.");
+    }
+
   m.channels_count = nchannels;
   for (i = 0; i < nchannels; i++)
     {
@@ -563,6 +578,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
 
   assert_non_null(mkdtemp(dir));
   snprintf(g_apps, sizeof(g_apps), "%s/apps", dir);
+  snprintf(g_perms, sizeof(g_perms), "%s/ui/permissions", dir);
   assert_int_equal(mkdir(g_apps, 0700), 0);
   apps();
 
@@ -614,6 +630,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.input         = &g_input;
   uconfig.now           = fixed_now;
   uconfig.apps          = g_apps;
+  uconfig.perms         = g_perms;
   uconfig.notifications = "notifications";
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(loop, &g_ui.module), 0);
@@ -739,6 +756,125 @@ static void test_set_answer_changed(void **state)
   };
 
   run(steps, 7);
+}
+
+/* An app whose manifest names the internet and approximate location:
+ * their rows under the notifications' permission, "Not asked"; each
+ * changed as its sheet asks (Allow, Don't allow), kept and written, the
+ * other untouched
+ */
+
+static void pod_open(void)
+{
+  down();                                 /* Meshcore */
+  down();                                 /* Notes */
+  down();                                 /* Calendar */
+  down();                                 /* Podcasts */
+  enter();
+}
+
+static void pod_shown(void)
+{
+  assert_string_equal(top(), "notif-app");
+  look();
+  assert_string_equal(g_rows,
+                      "Permission|Allowed|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "Internet|Not asked|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "Location|Not asked|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "CHANNELS\n"
+                      "Episodes|New episodes|Normal|"
+                      UI_ICON_CHEVRON_RIGHT "\n");
+  save("notif-app-perms");
+  down();                                 /* Internet */
+  enter();
+}
+
+static void pod_allow(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key('y', false);                        /* Allow */
+}
+
+static void pod_allowed(void)
+{
+  char buf[64];
+  FILE *f;
+
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_INTERNET),
+                   PERM_ALLOWED);
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_LOCATION), PERM_ASK);
+  look();
+  assert_non_null(strstr(g_rows, "Internet|Allowed|"));
+  assert_non_null(strstr(g_rows, "Location|Not asked|"));
+  f = fopen(g_perms, "r");
+  assert_non_null(f);
+  assert_non_null(fgets(buf, sizeof(buf), f));
+  fclose(f);
+  assert_string_equal(buf, POD " y-\n");
+  down();                                 /* Location */
+  enter();
+  key('n', false);                        /* Don't allow */
+}
+
+static void pod_denied(void)
+{
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_LOCATION),
+                   PERM_DENIED);
+  look();
+  assert_non_null(strstr(g_rows, "Location|Not allowed|"));
+  enter();                                /* Location again, focused */
+  key('y', false);
+}
+
+static void pod_location_back(void)
+{
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_LOCATION),
+                   PERM_ALLOWED);
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_INTERNET),
+                   PERM_ALLOWED);
+  assert_int_equal(perm_answer(&g_ui.perm, CHAT, PERM_INTERNET), PERM_ASK);
+}
+
+static void test_set_permissions(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, pod_open },
+    { 600, pod_shown },
+    { 700, pod_allow },
+    { 900, pod_allowed },
+    { 1100, pod_denied },
+    { 1300, pod_location_back },
+    { 1400, NULL },
+  };
+
+  run(steps, 9);
+}
+
+/* The chat app's manifest names neither: no rows for them */
+
+static void chat_no_perms(void)
+{
+  look();
+  assert_null(strstr(g_rows, "Internet|"));
+  assert_null(strstr(g_rows, "Location|"));
+}
+
+static void test_set_no_permissions(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, enter },
+    { 600, chat_no_perms },
+    { 700, NULL },
+  };
+
+  run(steps, 5);
 }
 
 /* A permission Settings does not take: "Not saved", the old one shown;
@@ -1297,6 +1433,8 @@ int main(void)
     cmocka_unit_test(test_set_read_back_on_top),
     cmocka_unit_test(test_set_open_while_reading),
     cmocka_unit_test(test_focus_dnd_switch),
+    cmocka_unit_test(test_set_permissions),
+    cmocka_unit_test(test_set_no_permissions),
   };
 
   return cmocka_run_group_tests_name("ui_notif_set", tests, NULL, NULL);

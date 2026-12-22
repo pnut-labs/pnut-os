@@ -280,6 +280,11 @@ static void host_forget(FAR struct host_app_s *app)
       pnut_stream_end(&app->stream, PNUT_STATUS_UNAVAILABLE);
     }
 
+  if (h->ui->perm_open)
+    {
+      perm_gone(&h->ui->perm, app->id);
+    }
+
   app_opening_gone(h->ui, app);
   memset(app, 0, sizeof(*app));
   app->host  = h;
@@ -407,6 +412,11 @@ static void host_end(FAR struct host_app_s *app)
   if (open)
     {
       app_gone(h->ui, true);
+    }
+
+  if (h->ui->perm_open)
+    {
+      perm_gone(&h->ui->perm, app->id);   /* Its asks with its connection */
     }
 }
 
@@ -1543,6 +1553,13 @@ static void host_show(FAR struct pnut_ui_server_s *server,
         }
 
       host_opened(app, UI_OPENED_SHOWN);
+
+      /* Its screen up: a permission it asked is asked now */
+
+      if (h->ui->perm_open)
+        {
+          perm_later(&h->ui->perm);
+        }
     }
 
   host_answer(server, req, pnut_ui_show_reply, ret);
@@ -1754,8 +1771,49 @@ static void host_read_text(FAR struct pnut_ui_server_s *server,
   explicit_bzero(out->text.bytes, n);
 }
 
+/* A permission its manifest names (perm.c): the answer kept, or ASK and
+ * the sheet to come over its screen, the open app's only
+ */
+
+static void host_ask(FAR struct pnut_ui_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_ui_ask_request_t *in, FAR void *arg)
+{
+  FAR struct host_s *h = arg;
+  FAR struct host_app_s *app = host_from(h, req);
+  pnut_ui_ask_reply_t out;
+
+  if (app == NULL || !h->ui->perm_open)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
+                   PNUT_UI_ERROR_CODE_NOT_OPEN, "not an app's");
+      return;
+    }
+
+  if (in->kind != PERM_INTERNET && in->kind != PERM_LOCATION)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_INVALID,
+                   PNUT_UI_ERROR_CODE_MALFORMED, "no such permission");
+      return;
+    }
+
+  if (app->shell || !perm_named(h->ui, app->id, in->kind))
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
+                   PNUT_UI_ERROR_CODE_NOT_LISTED,
+                   "a permission its manifest does not name");
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  out.answer = perm_ask(&h->ui->perm, app->id, in->kind,
+                        app->state == HOST_OPEN);
+  pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
 static const struct pnut_ui_handlers_s g_host_handlers =
 {
+  .ask     = host_ask,
   .open    = host_open_app,
   .show    = host_show,
   .update  = host_update,
@@ -2662,6 +2720,10 @@ void host_top(FAR struct host_s *h)
   ev.which_kind = app->hidden ? PNUT_UI_EVENT_HIDDEN_TAG :
                                 PNUT_UI_EVENT_SHOWN_TAG;
   host_event_to(app, &ev);
+  if (!app->hidden && h->ui->perm_open)
+    {
+      perm_later(&h->ui->perm);
+    }
 }
 
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
@@ -2765,6 +2827,28 @@ int host_edited(FAR struct host_app_s *app, FAR const pnut_ui_edited_t *ev,
   out.kind.edited = *ev;
   out.kind.edited.serial = app->text_serial;
   return host_event_to(app, &out);
+}
+
+int host_permitted(FAR struct host_s *h, FAR const char *id, int kind,
+                   int answer)
+{
+  pnut_ui_event_t ev;
+  int i;
+
+  for (i = 0; i < HOST_APPS; i++)
+    {
+      if (h->slots[i].state != HOST_FREE && h->slots[i].connected &&
+          strcmp(h->slots[i].id, id) == 0)
+        {
+          memset(&ev, 0, sizeof(ev));
+          ev.which_kind = PNUT_UI_EVENT_PERMISSION_TAG;
+          ev.kind.permission.kind = kind;
+          ev.kind.permission.answer = answer;
+          return host_event_to(&h->slots[i], &ev);
+        }
+    }
+
+  return -ENOTCONN;
 }
 
 FAR struct host_app_s *host_app(FAR struct host_s *h)

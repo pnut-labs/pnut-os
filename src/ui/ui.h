@@ -35,6 +35,7 @@
 #include "host.h"
 #include "input.h"
 #include "notif.h"
+#include "perm.h"
 #include "ring.h"
 #include "status.h"
 
@@ -197,6 +198,12 @@ struct ui_config_s
   FAR const char *notifications;
   uint32_t notif_gather;
 
+  /* The owner's answers to apps' permissions, the sheets' (perm.c): their
+   * file, or NULL: kept for the run
+   */
+
+  FAR const char *perms;
+
   /* Time's alarms' service (pnut/alarms.proto), whose topic rings the
    * ringing screen; NULL: none
    */
@@ -296,6 +303,8 @@ struct ui_s
   struct host_s host;             /* Apps' connections */
   struct notif_s notif;           /* Notifications' banner, indicator */
   bool notif_open;
+  struct perm_s perm;             /* The permission sheets */
+  bool perm_open;
   struct ring_s ring;             /* Time's alarms, the ringing screen */
   bool ring_open;
   struct callscr_s calls;         /* Telephony's calls, the call screen */
@@ -487,6 +496,14 @@ int ui_options_lettered(FAR struct screen_s *s,
                         CODE void (*chosen)(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
+
+/* Whether a question laid out as ui_options_asked() lays it out, with
+ * count options, keeps below the screen's header, measured in the
+ * system's fonts: what a sheet's text is cut to (perm.c)
+ */
+
+bool ui_options_asked_fits(FAR const char *heading, FAR const char *title,
+                           FAR const char *text, uint8_t count);
 
 /* A question over the screen (Proto-Perm-Notif): the options, lettered,
  * under a heading in capitals, a title and a text; closed is told when

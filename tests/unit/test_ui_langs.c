@@ -44,12 +44,15 @@
 #include "pnut/time.topics.h"
 #include "pnut/wifi.topics.h"
 
+#include "blocks.h"
 #include "callscr.h"
 #include "describe.h"
 #include "full.h"
 #include "input.h"
 #include "keymap.h"
+#include "perm.h"
 #include "text.h"
+#include "theme.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -577,6 +580,131 @@ static void test_langs_call(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_perm
+ *
+ * Description:
+ *   The Internet and rough-location sheets in Polish and in French (perm.c),
+ *   drawn over Home: each fits below the screen's header as measured in
+ *   the system's fonts, its answers on one line beside their letters;
+ *   eight long hosts cut to what fits, the notice whole.  The app and its
+ *   hosts are made up.
+ ****************************************************************************/
+
+static void perm_manifest(FAR pnut_app_manifest_t *m, int nhosts)
+{
+  int i;
+
+  memset(m, 0, sizeof(*m));
+  strcpy(m->name, "Notes");
+  m->has_internet = true;
+  strcpy(m->internet.reason, "Syncs your notes.");
+  m->internet.hosts_count = nhosts;
+  for (i = 0; i < nhosts; i++)
+    {
+      if (nhosts <= 2)
+        {
+          strcpy(m->internet.hosts[i], i == 0 ? "sync.example.com" :
+                                                "files.example.org");
+        }
+      else
+        {
+          memset(m->internet.hosts[i], 'a', 51);
+          strcpy(&m->internet.hosts[i][51], ".example.com");
+        }
+    }
+
+  m->has_location = true;
+  strcpy(m->location.approximate, "Notes where you wrote them.");
+}
+
+static void perm_sheet(FAR const pnut_app_manifest_t *m, int kind,
+                       FAR const char *name)
+{
+  FAR const char *answers[2];
+  char title[PERM_TITLE_MAX];
+  char text[PERM_TEXT_MAX];
+  lv_point_t size;
+  int i;
+
+  assert_int_equal(perm_sheet_text(m, kind, title, sizeof(title), text,
+                                   sizeof(text)), 0);
+  assert_true(ui_options_asked_fits(UI_T_PERMISSION_HEAD, title, text, 2));
+  answers[0] = UI_T_ALLOW;
+  answers[1] = UI_T_DONT_ALLOW;
+  for (i = 0; i < 2; i++)
+    {
+      /* The row is 224 px less its frame; the letter takes the last 20 */
+
+      lv_text_get_size(&size, answers[i], &g_ui_text, 0, 0, LV_COORD_MAX,
+                       LV_TEXT_FLAG_NONE);
+      assert_true(6 + size.x < 220 - 24);
+    }
+
+  assert_int_equal(ui_options_asked(ui_top(&g_ui), UI_T_PERMISSION_HEAD,
+                                    title, text, answers, "yn", 2, NULL,
+                                    NULL), 0);
+  assert_true(lv_obj_get_y(g_ui.options.box) >= BLOCK_HEADER_H);
+  if (name != NULL)
+    {
+      save(name);
+    }
+
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void img_perm(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 2);
+  perm_sheet(&m, PERM_INTERNET, "perm-internet");
+}
+
+static void img_perm_location(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 2);
+  perm_sheet(&m, PERM_LOCATION, "perm-location");
+}
+
+static void img_perm_many(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 8);
+  perm_sheet(&m, PERM_INTERNET, NULL);
+}
+
+static void test_langs_perm(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_perm },
+    { 1600, img_perm_location },
+    { 2400, img_perm_many },
+    { 3200, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 5);
+    }
+
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -684,6 +812,7 @@ int main(void)
     cmocka_unit_test(test_langs_french),
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
+    cmocka_unit_test(test_langs_perm),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

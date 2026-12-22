@@ -801,6 +801,37 @@ msgid "Don’t allow"
 msgstr "Nie zezwalaj"
 
 #: src/ui/text.h
+msgid "%s wants the internet"
+msgstr "%s chce dostępu do internetu"
+
+#: src/ui/text.h
+msgid "Only %s."
+msgstr "Tylko %s."
+
+#: src/ui/text.h
+msgid "Only %s and %u more."
+msgid_plural "Only %s and %u more."
+msgstr[0] "Tylko %s i %u inny."
+msgstr[1] "Tylko %s i %u inne."
+msgstr[2] "Tylko %s i %u innych."
+
+#: src/ui/text.h
+msgid "Any site on the internet."
+msgstr "Dowolna strona w internecie."
+
+#: src/ui/text.h
+msgid "Not encrypted: your network can see it."
+msgstr "Bez szyfrowania: twoja sieć to widzi."
+
+#: src/ui/text.h
+msgid "%s wants your rough location"
+msgstr "%s chce znać twoją przybliżoną lokalizację"
+
+#: src/ui/text.h
+msgid "To a few km, with no height, only while it is open."
+msgstr "Z dokładnością do kilku km, bez wysokości, tylko gdy aplikacja jest otwarta."
+
+#: src/ui/text.h
 msgid "Permission"
 msgstr "Uprawnienie"
 
@@ -828,6 +859,18 @@ msgstr "Po cichu"
 #: src/ui/text.h
 msgid "Not asked"
 msgstr "Nie zapytano"
+
+#: src/ui/text.h
+msgid "Not allowed"
+msgstr "Nie zezwolono"
+
+#: src/ui/text.h
+msgid "Internet"
+msgstr "Internet"
+
+#: src/ui/text.h
+msgid "Location"
+msgstr "Lokalizacja"
 
 #: src/ui/text.h
 msgid "Reset to the app’s level"
