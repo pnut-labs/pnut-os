@@ -1057,6 +1057,7 @@ static void host_welcome_fill(FAR pnut_ui_event_t *ev)
   memset(ev, 0, sizeof(*ev));
   ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
   ev->kind.welcome.level = HOST_LEVEL;
+  ev->kind.welcome.icon_set = HOST_ICON_SET;
   ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
   ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
   ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;

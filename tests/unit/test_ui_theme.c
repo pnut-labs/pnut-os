@@ -32,6 +32,7 @@
 
 #include <lvgl/lvgl.h>
 #include "apptpl.h"
+#include "host.h"
 #include "theme.h"
 #include "icons.h"
 
@@ -89,10 +90,12 @@ static const struct icon_s g_icon_table[] =
   UI_ICON_TABLE
 };
 
-/* The set's size: the icons before the weather conditions, and with them */
+/* The set's size at each number of it (ui.proto's UiWelcome.icon_set):
+ * an icon added raises HOST_ICON_SET, and gets a line here
+ */
 
-#define ICONS_BEFORE    50
-#define ICONS_SET_1     64
+#define ICONS_BEFORE    50        /* The set before the number, 0 */
+#define ICONS_SET_1     64        /* 1: the weather conditions */
 
 /* The weather conditions (set 1), by the names apps use (RFC 0037) */
 
@@ -549,7 +552,8 @@ static uint32_t icon_cp(const char *glyph)
 
 /* Every icon of the table, the weather conditions among them, found by
  * its name and drawn at every size, 44 px included: a glyph with ink,
- * a whole cell wide; and its name fits an app's 16 bytes
+ * a whole cell wide; its name fits an app's 16 bytes; and the set's size
+ * is its number's, so an icon added without raising the number fails
  */
 
 static void test_theme_icon_names(void **state)
@@ -560,6 +564,7 @@ static void test_theme_icon_names(void **state)
   size_t j;
   uint32_t cp;
 
+  assert_int_equal(HOST_ICON_SET, 1);
   assert_int_equal(n, ICONS_SET_1);
   assert_true(ICONS_BEFORE + sizeof(g_weather) / sizeof(g_weather[0]) ==
               ICONS_SET_1);

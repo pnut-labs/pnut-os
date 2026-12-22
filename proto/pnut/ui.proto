@@ -184,6 +184,17 @@ message UiWelcome {
   }
 
   uint32 level = 1;               // The system UI's catalogue level
+
+  // The number of the system's icon set (RFC 0037).  An icon added to
+  // the set raises no catalogue level, but raises this: an app checks it
+  // before it names a newer icon, which a system UI that does not know
+  // the name draws nothing for.  0 from a system UI older than the
+  // number; 1 adds the weather conditions, wx-clear-day, wx-clear-night,
+  // wx-partly-day, wx-partly-night, wx-cloudy, wx-fog, wx-drizzle,
+  // wx-rain, wx-showers-day, wx-showers-night, wx-freezing, wx-snow,
+  // wx-thunder and wx-unknown, and a 44 px size of every icon
+  uint32 icon_set = 14;
+
   Display display = 2;
   uint32 rows_per_page = 3;       // Rows a page needed asks for
   uint32 rows_kept = 4;           // Rows the system UI keeps per screen
@@ -208,7 +219,7 @@ message UiWelcome {
   // none, and for NOTIFIED.  A warm app brought back by such a tile is
   // sent Welcome again, with only this and the fields above reason, just
   // before Shown: its screen is then that view's, unless leaving the one
-  // it is on would lose the owner's changes.  14 is free.
+  // it is on would lose the owner's changes.  15 is free.
   string view = 13 [(nanopb).max_size = 17];
 }
 

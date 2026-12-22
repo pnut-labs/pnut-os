@@ -1378,6 +1378,133 @@ static void test_empty(void **state)
 }
 
 /****************************************************************************
+ * Name: test_icons
+ *
+ * Description:
+ *   An icon named by an app (RFC 0037): Welcome gives the set's number; a
+ *   name the set lacks draws nothing, the screen as with no icon, on an
+ *   Empty, a List row's lead and a Detail item; the longest weather name,
+ *   16 bytes, decoded from a Show and drawn.
+ ****************************************************************************/
+
+#define ICONS      32
+
+enum icons_e
+{
+  ICONS_EMPTY,
+  ICONS_LIST,
+  ICONS_DETAIL,
+  ICONS_KINDS
+};
+
+/* Each kind of screen drawn with no icon, an unknown one, a known one */
+
+static uint8_t g_icon_frames[ICONS_KINDS][3][FAKE_STRIDE * FAKE_HEIGHT];
+static const char *const g_icon_names[3] =
+{
+  "", "wx-hail", "wx-showers-night"
+};
+
+/* The screens in turn: each kind with each name, the step's */
+
+static int g_icon_step;
+
+static void show_icons(void)
+{
+  static pnut_ui_show_request_t in;
+  int kind = g_icon_step / 3;
+  const char *icon = g_icon_names[g_icon_step % 3];
+
+  memset(&in, 0, sizeof(in));
+  in.screen = ICONS;
+  strcpy(in.title, "Kiwi Bay");
+  switch (kind)
+    {
+      case ICONS_EMPTY:
+        in.which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
+        strcpy(in.content.empty.heading, "No forecast yet");
+        strcpy(in.content.empty.text, "It comes when the phone is online.");
+        strcpy(in.content.empty.icon, icon);
+        break;
+
+      case ICONS_LIST:
+        in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+        in.content.list.count = 1;
+        in.content.list.rows_count = 1;
+        in.content.list.rows[0].id = 1;
+        strcpy(in.content.list.rows[0].lead, icon);
+        strcpy(in.content.list.rows[0].title, "Kiwi Bay");
+        strcpy(in.content.list.rows[0].detail, "Showers at 16:00");
+        break;
+
+      default:
+        in.which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
+        in.content.detail.items_count = 1;
+        in.content.detail.items[0].id = 1;
+        strcpy(in.content.detail.items[0].label, "TONIGHT");
+        in.content.detail.items[0].which_value = PNUT_UI_ITEM_TEXT_TAG;
+        strcpy(in.content.detail.items[0].value.text, "Showers, 9 deg");
+        strcpy(in.content.detail.items[0].icon, icon);
+        break;
+    }
+
+  app_send_show(&g_app, &in);
+}
+
+static void grab_icons(void)
+{
+  display_draw_now(&g_ui.display);
+  memcpy(g_icon_frames[g_icon_step / 3][g_icon_step % 3], g_frame,
+         sizeof(g_frame));
+  g_icon_step++;
+}
+
+static void test_icons(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_icons },
+    { 300, grab_icons },
+    { 400, show_icons },
+    { 500, grab_icons },
+    { 600, show_icons },
+    { 700, grab_icons },
+    { 800, show_icons },
+    { 900, grab_icons },
+    { 1000, show_icons },
+    { 1100, grab_icons },
+    { 1200, show_icons },
+    { 1300, grab_icons },
+    { 1400, show_icons },
+    { 1500, grab_icons },
+    { 1600, show_icons },
+    { 1700, grab_icons },
+    { 1800, show_icons },
+    { 1900, grab_icons },
+    { 2000, NULL },
+  };
+
+  int k;
+
+  g_icon_step = 0;
+  write_manifest(FAKE_NOTES, "weather", 5, g_all);
+  run(steps, 21);
+  assert_int_equal(g_icon_step, 3 * ICONS_KINDS);
+  assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
+  assert_int_equal(g_app.events[0].kind.welcome.icon_set, HOST_ICON_SET);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  for (k = 0; k < ICONS_KINDS; k++)
+    {
+      assert_memory_equal(g_icon_frames[k][1], g_icon_frames[k][0],
+                          sizeof(g_frame));
+      assert_memory_not_equal(g_icon_frames[k][2], g_icon_frames[k][0],
+                              sizeof(g_frame));
+    }
+}
+
+/****************************************************************************
  * Name: test_confirm
  *
  * Description:
@@ -1880,6 +2007,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_detail_scrolls, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_empty, fake_setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_icons, fake_setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_confirm, fake_setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_confirm_invalid, fake_setup,
                                     fake_teardown),
