@@ -699,6 +699,103 @@ static void test_fetch_deadline_unrun(void **state)
 }
 
 /****************************************************************************
+ * Name: test_fetch_deadline_alone
+ *
+ * Description:
+ *   The worker keeps to the deadline through the whole get, with no loop
+ *   to stop it: the loop destroyed at once waits no longer than the
+ *   deadline for headers that come a byte a millisecond, each in time,
+ *   nor for a chain of redirects, each in time; and a flush that ends
+ *   past the deadline renames nothing.
+ ****************************************************************************/
+
+static void destroy_timed(int64_t most)
+{
+  int64_t t;
+
+  /* The worker has the fetch: it has connected (from 0) */
+
+  while (__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST) < 1)
+    {
+      usleep(1000);
+    }
+
+  t = now_ms();
+
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  t = now_ms() - t;
+  assert_true(t < most);
+  make_loop();
+}
+
+static void test_fetch_deadline_alone(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  char pad[3001];
+  char path[96];
+  char temp[104];
+  char url[128];
+  int i;
+
+  /* Some 3 s of headers */
+
+  memset(pad, 'p', 3000);
+  pad[3000] = '\0';
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nX-Pad: %s\r\n"
+                    "Content-Length: 2\r\n\r\nok", pad);
+  s->piece = 1;
+  fake_server_go(s);
+  request(&req, url, sizeof(url), "api.example.com", "/slow");
+  req.deadline_ms = 300;
+  __atomic_store_n(&g_connects, 0, __ATOMIC_SEQ_CST);
+  assert_int_equal(start(&req), 0);
+  destroy_timed(1000);
+  fake_server_end(s);
+
+  /* Four answers of some 400 ms each, redirected in turn */
+
+  s = fake_server_new(4);
+  for (i = 0; i < 4; i++)
+    {
+      fake_server_reply(s, i, "HTTP/1.1 302 Found\r\nLocation: /%d\r\n"
+                        "X-Pad: %s\r\nContent-Length: 0\r\n\r\n",
+                        i + 1, pad + 3000 - 400);
+    }
+
+  s->piece = 1;
+  fake_server_go(s);
+  request(&req, url, sizeof(url), "api.example.com", "/0");
+  req.deadline_ms = 600;
+  __atomic_store_n(&g_connects, 0, __ATOMIC_SEQ_CST);
+  assert_int_equal(start(&req), 0);
+  destroy_timed(1300);
+  fake_server_end(s);
+
+  /* A flush of 600 ms past a deadline of 300 */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"
+                    "ok");
+  fake_server_go(s);
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  request(&req, url, sizeof(url), "api.example.com", "/flush");
+  req.deadline_ms = 300;
+  req.path = path;
+  __atomic_store_n(&g_fsync_ms, 600, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&g_connects, 0, __ATOMIC_SEQ_CST);
+  assert_int_equal(start(&req), 0);
+  destroy_timed(1500);
+  fake_server_end(s);
+  assert_false(exists(path));
+  assert_false(exists(temp));
+  assert_int_equal(g_nanswers, 0);
+}
+
+/****************************************************************************
  * Name: test_fetch_lookup_hangs
  *
  * Description:
@@ -1152,6 +1249,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_deadline, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_deadline_unrun, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_deadline_alone, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_fetch_lookup_hangs, setup,
                                     teardown),

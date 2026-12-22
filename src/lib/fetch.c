@@ -75,7 +75,6 @@ struct pnut_fetch_s
   int ret;
   size_t len;
   int fd;                         /* The file beside the old one */
-  int64_t end;                    /* The deadline, CLOCK_MONOTONIC ms */
   struct pnut_http_s http;
 
   /* The request, copied */
@@ -95,36 +94,22 @@ struct pnut_fetch_s
  * Private Functions
  ****************************************************************************/
 
-static int64_t fetch_now(void)
+static uint64_t fetch_now(void)
 {
   struct timespec ts;
 
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+  return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
 /* The worker's own hold on the deadline, for when the loop is not there
- * to stop it (stopping, or destroyed): the client's next waits no longer
- * than the time left; -ETIMEDOUT when none is
+ * to stop it (stopping, or destroyed); the client's waits keep to it
+ * too (pnut_http_deadline()): -ETIMEDOUT once it has passed
  */
 
 static int fetch_left(FAR struct pnut_fetch_s *f)
 {
-  int64_t left = f->end - fetch_now();
-
-  if (left <= 0)
-    {
-      return -ETIMEDOUT;
-    }
-
-  if (left > INT_MAX)
-    {
-      left = INT_MAX;
-    }
-
-  f->http.connect_ms = (int)left;
-  f->http.read_ms = (int)left;
-  return OK;
+  return fetch_now() >= f->http.end ? -ETIMEDOUT : OK;
 }
 
 /* Whether the loop stopped the fetch; once committed, it no longer can */
@@ -309,6 +294,16 @@ static int fetch_file(FAR struct pnut_fetch_s *f)
 
   close(f->fd);
   f->fd = -1;
+
+  /* A flush that ended past the deadline renames nothing, the loop
+   * there to stop it or not
+   */
+
+  if (ret == OK)
+    {
+      ret = fetch_left(f);
+    }
+
   if (ret == OK && !fetch_commit(f))
     {
       ret = -ECANCELED;
@@ -538,6 +533,7 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
                      FAR struct pnut_fetch_s **fetchp)
 {
   FAR struct pnut_fetch_s *f;
+  int wait;
   int ret;
 
   if (loop == NULL || req == NULL || done == NULL ||
@@ -559,16 +555,18 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
   pthread_mutex_init(&f->lock, NULL);
 
   /* The client made here, so that a cancel before the worker runs it
-   * finds it whole; its waits set by the worker, to the time left
+   * finds it whole; each of its waits ends by the deadline
    */
 
-  f->end = fetch_now() + req->deadline_ms;
-  ret = pnut_http_init(&f->http, NULL, 0, 0);
+  wait = req->deadline_ms > INT_MAX ? INT_MAX : (int)req->deadline_ms;
+  ret = pnut_http_init(&f->http, NULL, wait, wait);
   if (ret < 0)
     {
       fetch_free(f);
       return ret;
     }
+
+  pnut_http_deadline(&f->http, req->deadline_ms);
 
   ret = fetch_copy(f, req);
   if (ret < 0)

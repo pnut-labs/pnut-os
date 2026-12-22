@@ -70,6 +70,11 @@ struct pnut_http_url_s
  * hosts and nhosts after pnut_http_init(), and a URL or a redirect to any
  * other host fails with -EPERM before its name is looked up.
  *
+ * It may be given a deadline (pnut_http_deadline()): every wait then ends
+ * by it, each address's connect, each byte, each redirect's, and a call
+ * that finds it passed fails with -ETIMEDOUT.  A name's lookup cannot be
+ * cut short: it is checked once the lookup returns.
+ *
  * The caller allocates it (about 3.5 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
  * "The response" are the last response's, to read after pnut_http_get().
@@ -87,6 +92,9 @@ struct pnut_http_s
                                    * caller (pnut_http_host_allowed());
                                    * NULL for any */
   size_t nhosts;
+  uint64_t end;                   /* When every wait ends, whatever its
+                                   * own time: CLOCK_MONOTONIC, in ms
+                                   * (pnut_http_deadline()); 0 for none */
   int fd;                         /* The connection; -1 for none */
   int wake;                       /* An eventfd: pnut_http_cancel() */
   volatile bool cancelled;
@@ -198,6 +206,19 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
 
 ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
                        size_t len);
+
+/****************************************************************************
+ * Name: pnut_http_deadline
+ *
+ * Description:
+ *   Set when the client's calls end, ms from now: each wait no longer than
+ *   the time left, whatever connect_ms and read_ms say, and -ETIMEDOUT
+ *   once it has passed, until another deadline is set; 0 for none.  Call
+ *   it from the client's thread, or before handing the client to it.
+ *
+ ****************************************************************************/
+
+void pnut_http_deadline(FAR struct pnut_http_s *http, uint32_t ms);
 
 /****************************************************************************
  * Name: pnut_http_cancel

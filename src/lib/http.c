@@ -21,12 +21,14 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -218,11 +220,49 @@ static void http_close(FAR struct pnut_http_s *http)
   http->len = 0;
 }
 
-/* Wait for the socket, the cancel or the time to pass */
+static uint64_t http_now(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+/* The time left to the deadline, in ms, at most ms (negative for no
+ * limit): ms when there is none; -ETIMEDOUT when it has passed
+ */
+
+static int http_left(FAR struct pnut_http_s *http, int ms)
+{
+  uint64_t now;
+
+  if (http->end == 0)
+    {
+      return ms;
+    }
+
+  now = http_now();
+  if (now >= http->end)
+    {
+      return -ETIMEDOUT;
+    }
+
+  if (ms < 0 || http->end - now < (uint64_t)ms)
+    {
+      ms = http->end - now > INT_MAX ? INT_MAX : (int)(http->end - now);
+    }
+
+  return ms;
+}
+
+/* Wait for the socket, the cancel or the time to pass: ms, or the
+ * deadline's time left if less
+ */
 
 static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
 {
   struct pollfd fds[2];
+  int wait;
   int ret;
 
   for (; ; )
@@ -232,6 +272,12 @@ static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
           return -ECANCELED;
         }
 
+      wait = http_left(http, ms);
+      if (wait == -ETIMEDOUT)
+        {
+          return wait;
+        }
+
       fds[0].fd = http->fd;
       fds[0].events = events;
       fds[0].revents = 0;
@@ -239,7 +285,7 @@ static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
       fds[1].events = POLLIN;
       fds[1].revents = 0;
 
-      ret = poll(fds, 2, ms);
+      ret = poll(fds, 2, wait);
       if (ret < 0)
         {
           if (errno == EINTR)
@@ -687,6 +733,12 @@ static int http_connect(FAR struct pnut_http_s *http,
   snprintf(port, sizeof(port), "%u", parts->port);
 
   ret = getaddrinfo(parts->host, port, &hints, &res);
+  if (ret == 0 && http_left(http, 0) == -ETIMEDOUT)
+    {
+      freeaddrinfo(res);
+      return -ETIMEDOUT;
+    }
+
   if (http->cancelled)
     {
       if (ret == 0)
@@ -932,6 +984,11 @@ void pnut_http_deinit(FAR struct pnut_http_s *http)
     }
 }
 
+void pnut_http_deadline(FAR struct pnut_http_s *http, uint32_t ms)
+{
+  http->end = ms == 0 ? 0 : http_now() + ms;
+}
+
 void pnut_http_cancel(FAR struct pnut_http_s *http)
 {
   uint64_t one = 1;
@@ -1152,6 +1209,13 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           !pnut_http_host_allowed(http->hosts, http->nhosts, parts.host))
         {
           return -EPERM;
+        }
+
+      /* Past the deadline: nothing more looked up, a redirect's name */
+
+      if (http_left(http, 0) == -ETIMEDOUT)
+        {
+          return -ETIMEDOUT;
         }
 
       ret = http_connect(http, &parts, local, &public);

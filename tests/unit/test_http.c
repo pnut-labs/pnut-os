@@ -999,6 +999,83 @@ static FAR void *canceller(FAR void *arg)
   return NULL;
 }
 
+/* A deadline over the whole of a get: headers that come a byte a
+ * millisecond, each in time, end at it, and so does a chain of redirects
+ * each in time; one passed already connects to nothing
+ */
+
+static void test_http_deadline(void **state)
+{
+  FAR struct fake_server_s *s;
+  char pad[2001];
+  char where[128];
+  int64_t t;
+  int i;
+
+  /* Some 2 s of headers */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  memset(pad, 'p', 2000);
+  pad[2000] = '\0';
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nX-Pad: %s\r\n"
+                    "Content-Length: 0\r\n\r\n", pad);
+  s->piece = 1;
+  fake_server_go(s);
+  url(where, sizeof(where), "/slow");
+  pnut_http_deadline(&g_http, 300);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 250 && t < 900);
+  fake_server_end(s);
+
+  /* Four answers of some 400 ms each, redirected in turn */
+
+  client(2000, 2000);
+  s = fake_server_new(4);
+  for (i = 0; i < 4; i++)
+    {
+      fake_server_reply(s, i, "HTTP/1.1 302 Found\r\nLocation: /%d\r\n"
+                        "X-Pad: %s\r\nContent-Length: 0\r\n\r\n",
+                        i + 1, pad + 2000 - 400);
+    }
+
+  s->piece = 1;
+  fake_server_go(s);
+  url(where, sizeof(where), "/0");
+  pnut_http_deadline(&g_http, 600);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 550 && t < 1200);
+  assert_true(g_http.redirects >= 1);
+  fake_server_end(s);
+
+  /* Passed before the get: nothing connected */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/late");
+  pnut_http_deadline(&g_http, 1);
+  usleep(5000);
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  assert_false(pending(s));
+  fake_server_end(s);
+
+  /* None again: it is fetched */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/late");
+  pnut_http_deadline(&g_http, 0);
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+}
+
 /* Cancelled from another thread: a reader waiting for the body, and a
  * caller waiting for the headers, return at once, and every call after
  */
@@ -1609,6 +1686,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_timeout, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_deadline, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel_headers, setup,
                                     teardown),
