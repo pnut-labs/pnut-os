@@ -413,6 +413,18 @@ static size_t nest(int depth, FAR const char *inside)
   return 2 * depth + len;
 }
 
+/* So many zeros: NuttX's printf() never ends a number padded past 255 */
+
+static FAR const char *zeros(size_t n)
+{
+  static char buf[301];
+
+  assert_true(n < sizeof(buf));
+  memset(buf, '0', n);
+  buf[n] = '\0';
+  return buf;
+}
+
 static void test_json_types(void **state)
 {
   static const char doc[] =
@@ -661,7 +673,7 @@ static void test_json_depth(void **state)
   assert_int_equal(g_events, 2 * PNUT_JSON_DEPTH + 2);
   assert_null(strstr(g_trace, "~"));
 
-  snprintf(g_want, sizeof(g_want), "\"%0300d\",{ },[[]],[\n]", 0);
+  snprintf(g_want, sizeof(g_want), "\"%s\",{ },[[]],[\n]", zeros(300));
   len = nest(PNUT_JSON_DEPTH, g_want);
   assert_int_equal(parse(g_big, len, 3, &fin), 1);
   assert_non_null(strstr(g_trace,
@@ -740,8 +752,8 @@ static void test_json_skip(void **state)
    * was
    */
 
-  len = sprintf(g_big, "{\"k\":[[[[[[[{\"%040d\":\"%0300d\"}],\"in\"]]]]]],"
-                       "\"m\":\"out\"}", 0, 0);
+  len = sprintf(g_big, "{\"k\":[[[[[[[{\"%040d\":\"%s\"}],\"in\"]]]]]],"
+                       "\"m\":\"out\"}", 0, zeros(300));
   assert_int_equal(parse(g_big, len, 7, &fin), 1);
   assert_int_equal(g_nvalues, 2);
   assert_non_null(strstr(g_trace,
