@@ -5993,6 +5993,7 @@ static void test_view_warm(void **state)
                    PNUT_UI_WELCOME_REASON_OPENED);
   assert_int_equal(g_app.events[2].kind.welcome.token.size, 0);
   assert_int_equal(g_app.events[2].kind.welcome.level, HOST_LEVEL);
+  assert_int_equal(g_app.events[2].kind.welcome.icon_set, HOST_ICON_SET);
   assert_int_equal(g_app.events[3].which_kind, PNUT_UI_EVENT_SHOWN_TAG);
   assert_int_equal(g_states[0], HOST_OPEN);
 }

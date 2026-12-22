@@ -6,10 +6,12 @@
     mkicons.py OUTDIR ICON.svg...
 
 The icons are the design's 24x24 SVGs (square caps, mitred joins), drawn
-without anti-aliasing by PyMuPDF at each size the UI uses, with the
-design's stroke for that size unless an SVG gives its own.  As fonts they
-take the colour of the text around them, so an icon on an inverted row
-inverts with it.  The icons get code points from U+E000 in the order of
+without anti-aliasing by PyMuPDF at each size the UI uses: the small
+sizes of rows and headers, and 44 px, a headline's (RFC 0037), at about
+3 px.  Each size has the design's stroke unless the SVG's root element
+gives its own; a stroke on an inner element is kept as it is at every
+size.  As fonts they take the colour of the text around them, so an icon
+on an inverted row inverts with it.  The icons get code points from U+E000 in the order of
 their file names; OUTDIR/icons.h names them, UI_ICON_<NAME> as a UTF-8
 string for a label, and lists them by their file names in UI_ICON_TABLE,
 for apps, which name an icon of the set (RFC 0037).  OUTDIR gets
@@ -24,10 +26,13 @@ import pymupdf
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkfont import box, write  # noqa: E402
 
-# Size and the design's stroke at that size
+# Size and the design's stroke at that size: at 44 px, 1.64 of the 24
+# units, about 3 px
 
-SIZES = [(11, 2.4), (12, 2.4), (14, 2.4), (16, 2.2), (18, 2.0), (20, 2.0)]
+SIZES = [(11, 2.4), (12, 2.4), (14, 2.4), (16, 2.2), (18, 2.0), (20, 2.0),
+         (44, 1.64)]
 BASE = 0xE000
+NAME_MAX = 16
 
 
 def render(svg, size, stroke):
@@ -53,6 +58,13 @@ def main():
     svgs = sorted(sys.argv[2:], key=os.path.basename)
     names = [os.path.basename(p)[:-4].upper().replace("-", "_")
              for p in svgs]
+
+    # An app names an icon in 16 bytes (ui.proto's and manifest.proto's
+    # icon fields): a longer name could never be drawn
+    for p in svgs:
+        if len(os.path.basename(p)[:-4].encode()) > NAME_MAX:
+            sys.exit("mkicons.py: %s: a name of more than %d bytes"
+                     % (p, NAME_MAX))
     texts = [open(p).read() for p in svgs]
 
     pymupdf.TOOLS.set_aa_level(0)
