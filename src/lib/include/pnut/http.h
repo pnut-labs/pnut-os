@@ -83,6 +83,10 @@ struct pnut_http_url_s
 struct pnut_http_s
 {
   FAR const char *agent;          /* User-Agent, the caller's */
+  FAR const char *headers;        /* More of the request's headers, the
+                                   * caller's, each "Name: value\r\n";
+                                   * NULL for none.  The caller checks
+                                   * them: they are sent as they are */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
   bool local;                     /* A local address too: the URL's,

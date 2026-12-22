@@ -111,6 +111,10 @@ static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
 
 static int g_lookups;
 
+/* connect()'s calls, all told */
+
+static int g_connects;
+
 /* Each range's first and last address, and those just outside it; the
  * IPv6 forms that carry an IPv4 address with a public one and a local
  * one, so that wrong bytes or a wrong prefix show
@@ -828,12 +832,48 @@ static void test_http_url_limit(void **state)
   long_url(where, PNUT_HTTP_URL_MAX + 1, 'p');
   assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
 
-  /* Each byte past ASCII is sent as three: 745 of them pass 1 KB */
+  /* Each byte past ASCII is sent as three: 745 of them pass 1 KB, found
+   * before anything is connected
+   */
 
   long_url(where, PNUT_HTTP_URL_MAX - 1, (char)0xc3);
+  g_connects = 0;
   assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  assert_int_equal(g_connects, 0);
   fake_server_end(s);
   assert_string_equal(s->request[1], "");
+}
+
+/* The caller's own headers, sent after the User-Agent; a request they
+ * take past 1 KB refused before anything is connected
+ */
+
+static void test_http_headers(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  char where[128];
+  char many[1024];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  url(where, sizeof(where), "/h");
+  g_http.headers = "X-Key: made-up\r\nAccept-Language: pl\r\n";
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_non_null(strstr(s->request[0], "User-Agent: " AGENT "\r\n"
+                         "X-Key: made-up\r\nAccept-Language: pl\r\n"
+                         "Accept: */*\r\n"));
+
+  memset(many, 'x', sizeof(many) - 3);
+  memcpy(many, "X-Pad: ", 7);
+  strcpy(many + sizeof(many) - 3, "\r\n");
+  g_http.headers = many;
+  g_connects = 0;
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  assert_int_equal(g_connects, 0);
+  g_http.headers = NULL;
+  fake_server_end(s);
 }
 
 /* Which hosts a list covers: a domain itself and the names under it, an
@@ -1545,6 +1585,7 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
   size_t used;
   size_t i;
 
+  g_connects++;
   if (g_lookup != NULL)
     {
       addr_text(addr, len, text, sizeof(text));
@@ -1682,6 +1723,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_not_http, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_urls, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_url_limit, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_headers, setup, teardown),
     cmocka_unit_test(test_http_host_allowed),
     cmocka_unit_test_setup_teardown(test_http_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),

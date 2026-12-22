@@ -651,6 +651,10 @@ static void http_hostport(FAR const struct pnut_http_url_s *parts,
     }
 }
 
+/* The request, built in http->buf before anything is looked up, so that
+ * one too long for it fails before the network is used: its length
+ */
+
 static int http_request(FAR struct pnut_http_s *http,
                         FAR const struct pnut_http_url_s *parts)
 {
@@ -694,17 +698,18 @@ static int http_request(FAR struct pnut_http_s *http,
 
   http_hostport(parts, http->line, sizeof(http->line));
   ret = snprintf(http->buf + n, size - n,
-                 " HTTP/1.1\r\nHost: %s\r\n%s%s%sAccept: */*\r\n"
+                 " HTTP/1.1\r\nHost: %s\r\n%s%s%s%sAccept: */*\r\n"
                  "Connection: close\r\n\r\n",
                  http->line, http->agent != NULL ? "User-Agent: " : "",
                  http->agent != NULL ? http->agent : "",
-                 http->agent != NULL ? "\r\n" : "");
+                 http->agent != NULL ? "\r\n" : "",
+                 http->headers != NULL ? http->headers : "");
   if (ret < 0 || (size_t)ret >= size - n)
     {
       return -ENAMETOOLONG;
     }
 
-  return http_send(http, http->buf, n + ret);
+  return n + ret;
 }
 
 /* Connect to one of the host's addresses, a local one only when local is
@@ -1169,6 +1174,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
   struct pnut_http_url_s parts;
   bool local = http->local;
   bool public = true;
+  int len;
   int ret;
 
   http_close(http);
@@ -1218,6 +1224,12 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return -ETIMEDOUT;
         }
 
+      len = http_request(http, &parts);
+      if (len < 0)
+        {
+          return len;
+        }
+
       ret = http_connect(http, &parts, local, &public);
       if (ret < 0)
         {
@@ -1225,7 +1237,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
         }
 
       http->location[0] = '\0';
-      ret = http_request(http, &parts);
+      ret = http_send(http, http->buf, len);
       if (ret == OK)
         {
           ret = http_response(http);
