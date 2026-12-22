@@ -7,7 +7,8 @@
 ############################################################################
 
 """tools/app-manifest: a built-in app's manifest, from TOML to the
-encoded pnut.AppManifest, its notification channels with it (RFC 0020)."""
+encoded pnut.AppManifest, its notification channels with it (RFC 0020),
+its hosts, location and scheduled runs (RFC 0008, RFC 0015, RFC 0035)."""
 
 import os
 import subprocess
@@ -21,7 +22,103 @@ GEN = os.environ.get("PNUT_GEN", os.path.join(ROOT, "build", "gen"))
 DESCRIPTORS = os.path.join(GEN, "descriptors.pb")
 
 
+TOOL = os.path.join(ROOT, "tools", "app-manifest")
+
+# A manifest of a made-up app, with every entry of the network's
+
+NETWORKED = """\
+id = "org.example.forecast"
+icon = "netradio"
+name = "Forecast"
+templates = ["ui_template_detail"]
+
+[internet]
+reason = "Fetches the forecast"
+hosts = ["api.example.com", "example.org"]
+
+[location]
+approximate = "Forecasts for where you are"
+precise = "Forecasts for your height"
+
+[schedule]
+every = 180
+needs_link = true
+reason = "Keeps the forecast fresh"
+"""
+
+
+def encode(toml):
+    """The tool run on a manifest's text: its exit status, its errors and
+    the message it wrote, decoded into protoc's text format."""
+    with tempfile.TemporaryDirectory() as out:
+        source = os.path.join(out, "manifest.toml")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write(toml)
+        run = subprocess.run([sys.executable, TOOL, DESCRIPTORS, source, out],
+                             capture_output=True, check=False,
+                             env=dict(os.environ,
+                                      PYTHONPATH=os.path.join(GEN, "py")))
+        text = ""
+        path = os.path.join(out, "org.example.forecast.manifest")
+        if run.returncode == 0:
+            with open(path, "rb") as f:
+                text = subprocess.run(
+                    ["protoc", f"--descriptor_set_in={DESCRIPTORS}",
+                     "--decode=pnut.AppManifest", "pnut/manifest.proto"],
+                    input=f.read(), capture_output=True,
+                    check=True).stdout.decode()
+        return run.returncode, run.stderr.decode(), text
+
+
 class TestAppManifest(unittest.TestCase):
+    def test_networked(self):
+        status, err, text = encode(NETWORKED)
+        self.assertEqual(status, 0, err)
+        self.assertIn('reason: "Fetches the forecast"', text)
+        self.assertIn('hosts: "api.example.com"', text)
+        self.assertIn('hosts: "example.org"', text)
+        self.assertIn('approximate: "Forecasts for where you are"', text)
+        self.assertIn('precise: "Forecasts for your height"', text)
+        self.assertIn("every: 180", text)
+        self.assertIn("needs_link: true", text)
+
+    def test_any_host(self):
+        status, err, text = encode(NETWORKED.replace(
+            '["api.example.com", "example.org"]', '["any"]'))
+        self.assertEqual(status, 0, err)
+        self.assertIn('hosts: "any"', text)
+
+    def test_bad_entries(self):
+        cases = [
+            ('["api.example.com", "example.org"]', '["any", "example.org"]',
+             "any"),
+            ('["api.example.com", "example.org"]', '["API.example.com"]',
+             "internet.hosts[0]"),
+            ('["api.example.com", "example.org"]', '["http://example.com"]',
+             "internet.hosts[0]"),
+            ('["api.example.com", "example.org"]', '["-a.example.com"]',
+             "internet.hosts[0]"),
+            ('["api.example.com", "example.org"]', '["example..com"]',
+             "internet.hosts[0]"),
+            ('["api.example.com", "example.org"]', "[]", "internet.hosts"),
+            ('["api.example.com", "example.org"]',
+             '["' + "a" * 64 + '.example"]', "internet.hosts[0]"),
+            ('reason = "Fetches the forecast"\n', "", "internet.reason"),
+            ("every = 180", "every = 14", "schedule.every"),
+            ("every = 180", 'every = "180"', "schedule.every"),
+            ('reason = "Keeps the forecast fresh"\n', "",
+             "schedule.reason"),
+            ('approximate = "Forecasts for where you are"\n'
+             'precise = "Forecasts for your height"\n', "", "location"),
+            ("needs_link = true", "needs_link = 1", "schedule.needs_link"),
+        ]
+        for old, new, where in cases:
+            with self.subTest(new=new):
+                self.assertIn(old, NETWORKED)
+                status, err, _ = encode(NETWORKED.replace(old, new))
+                self.assertNotEqual(status, 0)
+                self.assertIn(where, err)
+
     def test_messages_channels(self):
         with tempfile.TemporaryDirectory() as out:
             subprocess.run([sys.executable,
