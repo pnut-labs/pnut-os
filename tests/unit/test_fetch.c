@@ -322,6 +322,7 @@ static void request(FAR struct pnut_fetch_request_s *req,
   req->nhosts = 1;
   req->deadline_ms = 3000;
   req->max_size = 64;
+  req->allowed = true;
 }
 
 static int start(FAR const struct pnut_fetch_request_s *req)
@@ -639,6 +640,47 @@ static void test_fetch_hosts(void **state)
 
   req.url = "https://api.example.com/";
   assert_int_equal(start(&req), -EPROTONOSUPPORT);
+}
+
+/****************************************************************************
+ * Name: test_fetch_not_allowed
+ *
+ * Description:
+ *   Until the owner allowed the app the internet (RFC 0015), a fetch is
+ *   refused with -EACCES at once: no lookup, no connection, nothing sent,
+ *   whatever else the request says (a host not listed, a bad deadline).
+ *   Allowed, the same request goes out.
+ ****************************************************************************/
+
+static void test_fetch_not_allowed(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/a");
+  req.allowed = false;
+  assert_int_equal(start(&req), -EACCES);
+  req.nhosts = 0;
+  assert_int_equal(start(&req), -EACCES);
+  req.deadline_ms = 0;
+  assert_int_equal(start(&req), -EACCES);
+  assert_int_equal(g_lookups, 0);
+  assert_int_equal(g_connects, 0);
+  assert_int_equal(g_nanswers, 0);
+
+  request(&req, url, sizeof(url), "api.example.com", "/a");
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_string_equal(g_answers[0].body, "ok");
+  assert_int_equal(g_lookups, 1);
+  assert_non_null(strstr(s->request[0], "GET /a "));
 }
 
 /****************************************************************************
@@ -1499,6 +1541,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_cap, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_status, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_hosts, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_not_allowed, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_fetch_deadline, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_deadline_unrun, setup,
                                     teardown),

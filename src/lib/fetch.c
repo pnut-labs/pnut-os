@@ -639,6 +639,13 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
       return -EINVAL;
     }
 
+  /* Nothing goes out before the owner said yes (RFC 0015) */
+
+  if (!req->allowed)
+    {
+      return -EACCES;
+    }
+
   f = calloc(1, sizeof(*f));
   if (f == NULL)
     {
