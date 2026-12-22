@@ -73,6 +73,7 @@ void redraw_filled(FAR struct redraw_s *r, bool filled)
 
 void redraw_action(FAR struct redraw_s *r, uint64_t now)
 {
+  r->acted     = true;
   r->answer_by = now + REDRAW_ANSWER_MS;
   if (r->window && r->due > r->answer_by)
     {
@@ -80,13 +81,24 @@ void redraw_action(FAR struct redraw_s *r, uint64_t now)
     }
 }
 
-void redraw_answer(FAR struct redraw_s *r, uint64_t now)
+bool redraw_request(FAR struct redraw_s *r, uint64_t now)
+{
+  if (now >= r->answer_by)
+    {
+      return false;
+    }
+
+  r->acted = false;
+  return true;
+}
+
+void redraw_answer(FAR struct redraw_s *r)
 {
   /* An answer that changed nothing, with nothing due to draw, is not kept
    * for a redraw that comes later
    */
 
-  if (now < r->answer_by && redraw_next(r) != UINT64_MAX)
+  if (redraw_next(r) != UINT64_MAX)
     {
       r->answered = true;
     }
@@ -172,13 +184,16 @@ int redraw_take(FAR struct redraw_s *r, uint64_t now)
   r->quiet   = false;
 
   /* Answered: what the app draws after this redraw is its own (the other
-   * side's reply)
+   * side's reply), unless the owner acted again after the answer
    */
 
   if (answered)
     {
-      r->answered  = false;
-      r->answer_by = 0;
+      r->answered = false;
+      if (!r->acted)
+        {
+          r->answer_by = 0;
+        }
     }
 
   /* The switch's even in a text field, once, before anything is typed

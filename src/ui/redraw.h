@@ -99,6 +99,8 @@ struct redraw_s
   bool answered;                  /* The redraw due answers the action */
   uint64_t answer_by;             /* The app's answer to it, in time
                                    * before this; 0: none awaited */
+  bool acted;                     /* An action since a request that came
+                                   * in time: its answer is to come */
   uint8_t partials;               /* Partial refreshes since a full one */
 };
 
@@ -131,15 +133,25 @@ void redraw_again(FAR struct redraw_s *r);
 void redraw_typing(FAR struct redraw_s *r, bool typing);
 void redraw_filled(FAR struct redraw_s *r, bool filled);
 
-/* The owner's own action at now (a move, an option, a value submitted;
- * never a step of the focus, a cursor or a level); and what answers it: a
- * request of the app's handled at now, or the system UI itself, for its
- * own screens.  With no action before it, or too late after it, it answers
- * nothing.
+/* The owner's own action at now: a move, an option, a value submitted;
+ * never a step of the focus, a cursor or a level
  */
 
 void redraw_action(FAR struct redraw_s *r, uint64_t now);
-void redraw_answer(FAR struct redraw_s *r, uint64_t now);
+
+/* A request of the app's begins at now: whether it comes in time to answer
+ * the owner's action.  Asked as it begins, not once it is handled: that
+ * may tell the app the next action (a move that waited for this answer),
+ * whose time is its own.  With no action before it, it is in time for none.
+ */
+
+bool redraw_request(FAR struct redraw_s *r, uint64_t now);
+
+/* What answers the action is drawn: a request that came in time, or the
+ * system UI's own change, on its own screens
+ */
+
+void redraw_answer(FAR struct redraw_s *r);
 
 /* An app's change at now, nobody's key's: in a key's window, or with a
  * change due at once, it joins that redraw; otherwise gathered for gather

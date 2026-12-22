@@ -2671,6 +2671,10 @@ void host_top(FAR struct host_s *h)
  * several times in a row (a day focused, a level or a switch changed, a
  * cell tapped), nor Back, nor a sheet cancelled, nor an echo.  An input
  * the catalogue gains is none until it is named here.
+ *
+ * Only the open app is told these (host_event()).  One may be told as a
+ * request of the app's is handled (a Grid's waiting move): it is the
+ * owner's all the same, though by_hand is false then, so that is not asked.
  */
 
 static bool host_action(FAR const pnut_ui_event_t *ev)
@@ -2738,7 +2742,7 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
     }
 
   app->count++;
-  if (app->state == HOST_OPEN && host_action(q))
+  if (host_action(q))
     {
       display_action(&app->host->ui->display);
     }

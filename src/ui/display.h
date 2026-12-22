@@ -95,6 +95,8 @@ struct display_s
   uint8_t how;                    /* A redraw_app_e */
   uint32_t gather;                /* ... gathered this long */
   uint32_t spacing;               /* ... the app's screen spaced so */
+  bool answers;                   /* ... in time after the owner's action:
+                                   * its answer */
   struct display_hooks_s hooks;
 };
 
@@ -139,9 +141,10 @@ void display_answer(FAR struct display_s *d);
 
 /* What changes between display_app() and display_app_end() is an app's,
  * nobody's key's: drawn as how says (redraw_app(), RFC 0037 E-paper),
- * LVGL's layout done before the end so all of it is counted.  In time
- * after the owner's action, it is the app's answer to it, but a quiet one,
- * which the app asks no redraw for.
+ * LVGL's layout done before the end so all of it is counted.  Begun in
+ * time after the owner's action, it is the app's answer to it
+ * (redraw_request()).  A quiet change is no answer: the app asks no redraw
+ * for it.
  */
 
 void display_app(FAR struct display_s *d, int how, uint32_t gather,

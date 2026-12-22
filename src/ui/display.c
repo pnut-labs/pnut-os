@@ -348,12 +348,19 @@ void display_action(FAR struct display_s *d)
 
 void display_answer(FAR struct display_s *d)
 {
-  redraw_answer(&d->redraw, glue_now());
+  if (redraw_request(&d->redraw, glue_now()))
+    {
+      redraw_answer(&d->redraw);
+    }
 }
 
 void display_app(FAR struct display_s *d, int how, uint32_t gather,
                  uint32_t spacing)
 {
+  /* A quiet change is no answer: the app asks no redraw for it */
+
+  d->answers = how != REDRAW_APP_QUIET &&
+               redraw_request(&d->redraw, glue_now());
   d->app     = true;
   d->how     = how;
   d->gather  = gather;
@@ -373,9 +380,9 @@ void display_app_end(FAR struct display_s *d)
    * not tell of a change within an area it is to draw already
    */
 
-  if (d->how != REDRAW_APP_QUIET)
+  if (d->answers)
     {
-      display_answer(d);
+      redraw_answer(&d->redraw);
     }
 }
 

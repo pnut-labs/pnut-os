@@ -82,7 +82,12 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_READOUT,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_MONTH,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONVERSATION,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EDITOR,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_DATE,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_NUMBER,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
 };
 
@@ -190,6 +195,13 @@ static void tap_cell(void)
   tap(40, 100);
 }
 
+/* The title, which opens the views' menu */
+
+static void tap_title(void)
+{
+  tap(60, 28);
+}
+
 /* A Show of SCREEN, with its two options */
 
 static FAR pnut_ui_show_request_t *show_begin(pb_size_t content)
@@ -222,18 +234,78 @@ static FAR pnut_ui_update_request_t *update_begin(pb_size_t change)
   return in;
 }
 
-/* A Confirm over the screen, in answer to an option */
+/* A sheet over the screen */
 
-static void show_sheet(void)
+static FAR pnut_ui_show_request_t *sheet_begin(pb_size_t content)
 {
   FAR pnut_ui_show_request_t *in = &g_show;
 
   memset(in, 0, sizeof(*in));
   in->screen = SHEET;
   in->sheet = true;
-  in->which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  in->now = true;
+  strcpy(in->title, "Example");
+  in->which_content = content;
+  return in;
+}
+
+/* A Confirm, in answer to an option */
+
+static void show_sheet(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    sheet_begin(PNUT_UI_SHOW_REQUEST_CONFIRM_TAG);
+
   strcpy(in->content.confirm.question, "New game?");
   strcpy(in->content.confirm.confirm, "New");
+  app_send_show(&g_app, in);
+}
+
+/* The pickers: each has a value, which Enter gives */
+
+static void show_choice(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    sheet_begin(PNUT_UI_SHOW_REQUEST_CHOICE_TAG);
+
+  in->content.choice.items_count = 2;
+  in->content.choice.items[0].id = 1;
+  strcpy(in->content.choice.items[0].title, "Four");
+  in->content.choice.items[1].id = 2;
+  strcpy(in->content.choice.items[1].title, "Five");
+  in->content.choice.chosen = 1;
+  app_send_show(&g_app, in);
+}
+
+static void show_date(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    sheet_begin(PNUT_UI_SHOW_REQUEST_DATE_TAG);
+
+  in->content.date.has_day = true;
+  in->content.date.day.year = 2026;
+  in->content.date.day.month = 9;
+  in->content.date.day.day = 10;
+  app_send_show(&g_app, in);
+}
+
+static void show_time(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    sheet_begin(PNUT_UI_SHOW_REQUEST_TIME_TAG);
+
+  in->content.time.minutes = 7 * 60 + 30;
+  app_send_show(&g_app, in);
+}
+
+static void show_number(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    sheet_begin(PNUT_UI_SHOW_REQUEST_NUMBER_TAG);
+
+  in->content.number.value = 14;
+  in->content.number.min = 1;
+  in->content.number.max = 22;
   app_send_show(&g_app, in);
 }
 
@@ -257,6 +329,24 @@ static void show_grid(void)
     show_begin(PNUT_UI_SHOW_REQUEST_GRID_TAG);
 
   grid(&in->content.grid);
+  app_send_show(&g_app, in);
+}
+
+/* ... with two views */
+
+static void show_grid_views(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_GRID_TAG);
+
+  grid(&in->content.grid);
+  in->has_views = true;
+  in->views.views_count = 2;
+  in->views.views[0].id = 1;
+  strcpy(in->views.views[0].label, "Board");
+  in->views.views[1].id = 2;
+  strcpy(in->views.views[1].label, "Scores");
+  in->views.view = 1;
   app_send_show(&g_app, in);
 }
 
@@ -440,6 +530,16 @@ static void answer_month(void)
 
   month(&in->change.month, m->date.month, m->date.day);
   app_send_update(&g_app, in);
+}
+
+/* An Editor, empty, with the keys */
+
+static void show_editor(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_EDITOR_TAG);
+
+  app_send_show(&g_app, in);
 }
 
 /* A Conversation: the thread again, one more bubble, an empty composer */
@@ -724,6 +824,62 @@ static void test_ghosts_late(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_waiting
+ *
+ * Description:
+ *   A move made while another is not answered waits, and is told with the
+ *   answer to it, within the same request.  That answer, late, is late all
+ *   the same: partial, though a move has just been told.  The move told
+ *   then has a time of its own: answered in it, full; late, partial.
+ ****************************************************************************/
+
+static void test_ghosts_waiting(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a move not answered", key_d, NULL, TOOK_NONE },
+    { "a second, waiting", key_a, NULL, TOOK_NONE },
+    { "the first's answer, late", NULL, answer_grid, TOOK_PARTIAL },
+    { "the second's answer, late", NULL, answer_grid, TOOK_PARTIAL },
+    { "a move not answered", key_d, NULL, TOOK_NONE },
+    { "a second, waiting", key_a, NULL, TOOK_NONE },
+    { "the first's late, the second's in time", answer_grid, answer_grid,
+      TOOK_FULL },
+  };
+
+  cases_run(show_grid, cases, 7);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_picked
+ *
+ * Description:
+ *   A value chosen in each of the pickers' sheets, a view in the views'
+ *   menu: full.  The sheet or the menu opened, a step in it: partial.
+ ****************************************************************************/
+
+static void test_ghosts_picked(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a Choice, the app's own", NULL, show_choice, TOOK_PARTIAL },
+    { "a step in it", key_s, NULL, TOOK_PARTIAL },
+    { "its item chosen", key_enter, answer_grid, TOOK_FULL },
+    { "a Date, the app's own", NULL, show_date, TOOK_PARTIAL },
+    { "its day chosen", key_enter, answer_grid, TOOK_FULL },
+    { "a Time, the app's own", NULL, show_time, TOOK_PARTIAL },
+    { "it set", key_enter, answer_grid, TOOK_FULL },
+    { "a Number, the app's own", NULL, show_number, TOOK_PARTIAL },
+    { "it set", key_enter, answer_grid, TOOK_FULL },
+    { "the views' menu", tap_title, NULL, TOOK_PARTIAL },
+    { "a step in it", key_s, NULL, TOOK_PARTIAL },
+    { "a view chosen", key_enter, answer_grid, TOOK_FULL },
+  };
+
+  cases_run(show_grid_views, cases, 12);
+}
+
+/****************************************************************************
  * Name: test_ghosts_detail
  *
  * Description:
@@ -757,7 +913,8 @@ static void test_ghosts_detail(void **state)
  *   result is carried on into the line; partial when the next sum is
  *   begun before that is drawn.  An option while the line holds what was
  *   typed: partial; so is the line cleared, and its echo answered; an
- *   option, the line empty: full.
+ *   option, the line empty: full; but partial when a sheet with a field
+ *   of its own answers it.
  ****************************************************************************/
 
 static void test_ghosts_readout(void **state)
@@ -774,16 +931,39 @@ static void test_ghosts_readout(void **state)
     { "the line cleared", key_clear, answer_echo, TOOK_PARTIAL },
     { "the options opened again", key_options, NULL, TOOK_PARTIAL },
     { "an option, the line empty", key_u, answer_readout, TOOK_FULL },
+    { "the options opened once more", key_options, NULL, TOOK_PARTIAL },
+    { "an option, a field's sheet", key_u, show_number, TOOK_PARTIAL },
   };
 
-  cases_run(show_readout, cases, 9);
+  cases_run(show_readout, cases, 11);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_editor
+ *
+ * Description:
+ *   An Editor has the keys to be typed in: an option there never brings a
+ *   full refresh, its answer in time.
+ ****************************************************************************/
+
+static void test_ghosts_editor(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter typed", key_a, NULL, TOOK_PARTIAL },
+    { "the options opened", key_options, NULL, TOOK_PARTIAL },
+    { "an option, text typed", key_enter, answer_title, TOOK_PARTIAL },
+  };
+
+  cases_run(show_editor, cases, 3);
 }
 
 /****************************************************************************
  * Name: test_ghosts_month
  *
  * Description:
- *   A day's step and a month's, each answered: partial.  An option: full.
+ *   A day's step and a month's, each answered: partial.  The day chosen,
+ *   an option: full.
  ****************************************************************************/
 
 static void test_ghosts_month(void **state)
@@ -792,11 +972,12 @@ static void test_ghosts_month(void **state)
   {
     { "a day on", key_d, answer_month, TOOK_PARTIAL },
     { "a month on", key_space, answer_month, TOOK_PARTIAL },
+    { "the day chosen", key_enter, answer_month, TOOK_FULL },
     { "the options opened", key_options, NULL, TOOK_PARTIAL },
     { "an option", key_u, answer_month, TOOK_FULL },
   };
 
-  cases_run(show_month, cases, 4);
+  cases_run(show_month, cases, 5);
 }
 
 /****************************************************************************
@@ -884,9 +1065,15 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_late, fake_setup,
                                     fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_waiting, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_picked, fake_setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_detail, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_readout, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_editor, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_month, fake_setup,
                                     fake_teardown),

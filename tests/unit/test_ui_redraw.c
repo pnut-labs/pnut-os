@@ -372,6 +372,16 @@ static uint64_t redraw_make_due(FAR struct redraw_s *r)
   return now;
 }
 
+/* A request of the app's, begun and handled at now */
+
+static void answer(FAR struct redraw_s *r, uint64_t now)
+{
+  if (redraw_request(r, now))
+    {
+      redraw_answer(r);
+    }
+}
+
 /* The screen changed in place (RFC 0019, Clearing ghosts on e-paper): a
  * full refresh due comes with the redraw that holds the app's answer to
  * the owner's action, once; with none when none is due
@@ -385,7 +395,7 @@ static void test_redraw_answer(void **state)
   redraw_input(&r, t);
   redraw_action(&r, t);
   redraw_app(&r, t + 30, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
   redraw_done(&r, true);
 
@@ -394,7 +404,7 @@ static void test_redraw_answer(void **state)
   t += 1000;
   redraw_input(&r, t);
   redraw_action(&r, t);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
 }
 
@@ -412,7 +422,7 @@ static void test_redraw_no_action(void **state)
 
   redraw_input(&r, t);
   redraw_app(&r, t + 30, REDRAW_APP_GATHER, 1000, 2000);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
   redraw_done(&r, false);
 
@@ -420,7 +430,7 @@ static void test_redraw_no_action(void **state)
 
   t += 5000;
   redraw_app(&r, t, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t);
+  answer(&r, t);
   assert_int_equal(redraw_take(&r, t), REDRAW_PARTIAL);
   redraw_done(&r, false);
 
@@ -431,13 +441,13 @@ static void test_redraw_no_action(void **state)
   t += 5000;
   redraw_input(&r, t);
   redraw_action(&r, t + 400);
-  redraw_answer(&r, t + 410);
+  answer(&r, t + 410);
   r.partials = 0;                 /* Not due: a partial one */
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
   redraw_done(&r, false);
   r.partials = REDRAW_FULL_AFTER;
   redraw_app(&r, t + 520, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t + 520);
+  answer(&r, t + 520);
   assert_int_equal(redraw_take(&r, t + 520), REDRAW_PARTIAL);
 }
 
@@ -463,7 +473,7 @@ static void test_redraw_answer_late(void **state)
   /* Late: its redraw partial, and a step's that it joins */
 
   redraw_app(&r, t + 700, REDRAW_APP_GATHER, 1000, 2000);
-  redraw_answer(&r, t + 700);
+  answer(&r, t + 700);
   redraw_input(&r, t + 900);
   assert_int_equal(redraw_take(&r, t + 900 + REDRAW_GATHER_MS),
                    REDRAW_PARTIAL);
@@ -475,7 +485,7 @@ static void test_redraw_answer_late(void **state)
   redraw_input(&r, t);
   redraw_action(&r, t);
   redraw_app(&r, t + 400, REDRAW_APP_GATHER, 1000, 2000);
-  redraw_answer(&r, t + 400);
+  answer(&r, t + 400);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
   redraw_done(&r, true);
   r.partials = REDRAW_FULL_AFTER;
@@ -490,7 +500,7 @@ static void test_redraw_answer_late(void **state)
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
   redraw_done(&r, false);
   redraw_app(&r, t + 600, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t + 600);
+  answer(&r, t + 600);
   assert_int_equal(redraw_take(&r, t + 600), REDRAW_FULL);
   redraw_done(&r, true);
 }
@@ -507,10 +517,61 @@ static void test_redraw_answer_nothing(void **state)
   redraw_input(&r, t);
   redraw_action(&r, t + 450);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
-  redraw_answer(&r, t + 600);     /* No redraw_app(): nothing changed */
+  answer(&r, t + 600);     /* No redraw_app(): nothing changed */
   redraw_app(&r, t + 5000, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t + 5000);
+  answer(&r, t + 5000);
   assert_int_equal(redraw_take(&r, t + 5000), REDRAW_PARTIAL);
+}
+
+/* A request that tells the app the next action as it is handled (a Grid's
+ * waiting move): late for the first, it is not in time by the second's.
+ * The second's answer then is, by its own.
+ */
+
+static void test_redraw_answer_waiting(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  redraw_action(&r, t);
+  t += 1600;
+  assert_false(redraw_request(&r, t));
+  redraw_app(&r, t, REDRAW_APP_NOW, 1000, 2000);
+  redraw_action(&r, t);
+  assert_int_equal(redraw_take(&r, t), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  redraw_app(&r, t + 60, REDRAW_APP_NOW, 1000, 2000);
+  answer(&r, t + 60);
+  assert_int_equal(redraw_take(&r, t + 60), REDRAW_FULL);
+}
+
+/* An action after the answer to the last, both in one window: its own
+ * answer, just after that redraw, is one too.  What comes after it is not.
+ */
+
+static void test_redraw_answer_again(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  r.partials--;                   /* Due with the window's redraw */
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  answer(&r, t + 30);
+  redraw_action(&r, t + 450);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  redraw_app(&r, t + 560, REDRAW_APP_NOW, 1000, 2000);
+  answer(&r, t + 560);
+  assert_int_equal(redraw_take(&r, t + 560), REDRAW_FULL);
+  redraw_done(&r, true);
+
+  r.partials = REDRAW_FULL_AFTER;
+  redraw_app(&r, t + 600, REDRAW_APP_NOW, 1000, 2000);
+  answer(&r, t + 600);
+  assert_int_equal(redraw_take(&r, t + 600), REDRAW_PARTIAL);
 }
 
 /* The app's own change between the key and the answer: one redraw, which
@@ -523,13 +584,13 @@ static void test_redraw_answer_between(void **state)
   uint64_t t = redraw_make_due(&r);
 
   redraw_app(&r, t, REDRAW_APP_GATHER, 1000, 2000);
-  redraw_answer(&r, t);
+  answer(&r, t);
   redraw_input(&r, t + 100);
   redraw_action(&r, t + 100);
   redraw_app(&r, t + 110, REDRAW_APP_GATHER, 1000, 2000);
-  redraw_answer(&r, t + 110);
+  answer(&r, t + 110);
   redraw_app(&r, t + 200, REDRAW_APP_NOW, 1000, 2000);
-  redraw_answer(&r, t + 200);
+  answer(&r, t + 200);
   assert_int_equal(redraw_next(&r), t + 100 + REDRAW_GATHER_MS);
   assert_int_equal(redraw_take(&r, t + 100 + REDRAW_GATHER_MS),
                    REDRAW_FULL);
@@ -550,7 +611,7 @@ static void test_redraw_answer_typing(void **state)
   redraw_typing(&r, true);
   redraw_input(&r, t);
   redraw_action(&r, t);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
   redraw_done(&r, false);
 
@@ -560,7 +621,7 @@ static void test_redraw_answer_typing(void **state)
   redraw_input(&r, t);
   redraw_filled(&r, false);
   redraw_action(&r, t);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   redraw_filled(&r, true);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
   redraw_done(&r, false);
@@ -569,7 +630,7 @@ static void test_redraw_answer_typing(void **state)
   redraw_input(&r, t);
   redraw_filled(&r, false);
   redraw_action(&r, t);
-  redraw_answer(&r, t + 30);
+  answer(&r, t + 30);
   assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
   redraw_done(&r, true);
 }
@@ -596,7 +657,7 @@ static void test_redraw_answer_burst(void **state)
           redraw_input(&r, now);
           redraw_action(&r, now);
           redraw_app(&r, now, REDRAW_APP_NOW, 1000, 2000);
-          redraw_answer(&r, now);
+          answer(&r, now);
           assert_true(redraw_next(&r) <= now + REDRAW_GATHER_MS);
           next += 300;
         }
@@ -646,6 +707,8 @@ int main(void)
     cmocka_unit_test(test_redraw_no_action),
     cmocka_unit_test(test_redraw_answer_late),
     cmocka_unit_test(test_redraw_answer_nothing),
+    cmocka_unit_test(test_redraw_answer_waiting),
+    cmocka_unit_test(test_redraw_answer_again),
     cmocka_unit_test(test_redraw_answer_between),
     cmocka_unit_test(test_redraw_answer_typing),
     cmocka_unit_test(test_redraw_answer_burst),
