@@ -244,7 +244,8 @@ int32_t pnut_json_index(FAR const struct pnut_json_s *json, int level);
  *   nearest whole number (half away from zero), without floating point:
  *   "12.35" with 1 decimal is 124, "-3e2" with 0 is -300.  Digits past the
  *   18th that counts are ignored.  A result past an int32_t (an id, a time
- *   in milliseconds) is read from the value's text instead.
+ *   in milliseconds) is refused; the callback has the number's text in
+ *   json->value.
  *
  * Input Parameters:
  *   json     - The reader, in its callback, a number given.
