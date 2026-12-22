@@ -331,6 +331,11 @@ void display_screen(FAR struct display_s *d)
   redraw_screen(&d->redraw);
 }
 
+void display_again(FAR struct display_s *d)
+{
+  redraw_again(&d->redraw);
+}
+
 void display_typing(FAR struct display_s *d, bool typing)
 {
   redraw_typing(&d->redraw, typing);

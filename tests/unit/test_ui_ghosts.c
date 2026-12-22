@@ -38,6 +38,7 @@
 
 #define SCREEN        7           /* The app's screen, and its sheet */
 #define SHEET         8
+#define OTHER         9           /* Another screen of the app */
 #define OPT_FIRST     1           /* Its options, lettered u and n */
 #define OPT_SECOND    2
 #define ROW_FIRST     11          /* A Detail's items */
@@ -81,7 +82,8 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_READOUT,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_MONTH,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONVERSATION,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
 };
 
 static FAR const struct case_s *g_cases;
@@ -473,6 +475,45 @@ static void show_message(void)
   thread(true);
 }
 
+/* The Detail shown again, whole, at once: the same screen, or another */
+
+static void show_again(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+
+  g_n++;
+  in->now = true;
+  in->content.detail.items_count = 1;
+  item(&in->content.detail.items[0], ROW_FIRST);
+  app_send_show(&g_app, in);
+}
+
+static void show_other(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+
+  g_n++;
+  in->screen = OTHER;
+  in->now = true;
+  in->content.detail.items_count = 1;
+  item(&in->content.detail.items[0], ROW_FIRST);
+  app_send_show(&g_app, in);
+}
+
+/* The same screen id in another template: nothing in it any more */
+
+static void show_empty(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+
+  in->now = true;
+  strcpy(in->content.empty.heading, "Nothing here");
+  app_send_show(&g_app, in);
+}
+
 /* The title, which every template has */
 
 static void answer_title(void)
@@ -601,7 +642,8 @@ static void cases_run(CODE void (*show)(void),
 
   step_add(&steps[n++], CASE_FIRST + ncases * CASE_MS, NULL);
 
-  write_manifest(FAKE_NOTES, "calendar", 6, g_templates);
+  write_manifest(FAKE_NOTES, "calendar",
+                 sizeof(g_templates) / sizeof(g_templates[0]), g_templates);
   g_cases = cases;
   g_case = 0;
   g_n = 1;
@@ -783,6 +825,32 @@ static void test_ghosts_conversation(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_shown_again
+ *
+ * Description:
+ *   The app shows the screen on top again, whole: of its own (a message
+ *   that came), it is a change in place: partial.  In a key's window it is
+ *   what the key asked, another screen to the owner (a folder's parent
+ *   under the same id): full.  Of its own, but another screen, or the same
+ *   in another template: a change of screen, full.
+ ****************************************************************************/
+
+static void test_ghosts_shown_again(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "shown again of its own", NULL, show_again, TOOK_PARTIAL },
+    { "Back, shown again", key_right, show_again, TOOK_FULL },
+    { "an option, shown again", key_enter, show_again, TOOK_FULL },
+    { "another screen", NULL, show_other, TOOK_FULL },
+    { "the first again", NULL, show_again, TOOK_FULL },
+    { "another template", NULL, show_empty, TOOK_FULL },
+  };
+
+  cases_run(show_detail, cases, 6);
+}
+
+/****************************************************************************
  * Name: test_ghosts_own
  *
  * Description:
@@ -823,6 +891,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_month, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_conversation, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_shown_again, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_own, fake_setup,
                                     fake_teardown),

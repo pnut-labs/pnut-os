@@ -52,6 +52,14 @@ void redraw_screen(FAR struct redraw_s *r)
   r->screen = true;
 }
 
+void redraw_again(FAR struct redraw_s *r)
+{
+  if (r->window)
+    {
+      r->screen = true;
+    }
+}
+
 void redraw_typing(FAR struct redraw_s *r, bool typing)
 {
   r->typing = typing;

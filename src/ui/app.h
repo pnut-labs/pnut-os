@@ -47,6 +47,12 @@ int app_bubbles(FAR struct ui_s *ui,
 int app_text_chunk(FAR struct ui_s *ui,
                    FAR const pnut_ui_text_request_t *in);
 
+/* Whether s, which took old's place, is the app's same screen shown again:
+ * of the same id, in the same template
+ */
+
+bool app_again(FAR struct screen_s *old, FAR struct screen_s *s);
+
 /* Whether the field with the keys, on the app's screen s, holds text being
  * typed (RFC 0019: no full refresh then)
  */

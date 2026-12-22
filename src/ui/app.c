@@ -1765,6 +1765,13 @@ int app_text_chunk(FAR struct ui_s *ui,
   return ret;
 }
 
+bool app_again(FAR struct screen_s *old, FAR struct screen_s *s)
+{
+  return old->cls == &g_scr_app && s->cls == &g_scr_app &&
+         app_state(old)->screen == app_state(s)->screen &&
+         app_state(old)->tpl == app_state(s)->tpl;
+}
+
 /* A Readout's line and a Conversation's composer have the keys though
  * nothing is typed in them; a sheet's field, a Form's row and an Editor's
  * text have them to be typed in

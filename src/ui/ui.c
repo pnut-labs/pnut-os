@@ -610,7 +610,7 @@ static void ui_block_event(FAR lv_event_t *e)
 }
 
 /* Show a screen of the stack: loaded, with the keys, its header as the
- * device is
+ * device is; the display is told by the caller which change it is
  */
 
 static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
@@ -629,7 +629,6 @@ static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
   lv_group_focus_obj(s->root);
   lv_screen_load(s->root);
   lv_obj_update_layout(s->root);
-  display_screen(&ui->display);
 }
 
 /* Let go of the framebuffer */
@@ -1295,6 +1294,7 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
   if (ui_index(ui, s) == ui->depth - 1)
     {
       ui_load(ui, s);
+      display_screen(&ui->display);
     }
 
   host_top(&ui->host);            /* The open app covered (R36) */
@@ -1360,6 +1360,7 @@ void ui_pop(FAR struct ui_s *ui)
   ui_options_close(ui);
   below = ui->stack[ui->depth - 2];
   ui_load(ui, below);
+  display_screen(&ui->display);
   ui_drop(ui, true);
   ui_input_typing(ui, below->typing);
   if (ui->config.input != NULL)
@@ -1459,6 +1460,14 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
   if (top && ui_index(ui, s) == ui->depth - 1)
     {
       ui_load(ui, s);
+      if (app_again(old, s))
+        {
+          display_again(&ui->display);
+        }
+      else
+        {
+          display_screen(&ui->display);
+        }
     }
 
   ui_drop_screen(ui, old, true);
