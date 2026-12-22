@@ -158,6 +158,14 @@ static int64_t now_ms(void)
   return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int64_t real_ms(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static bool made_up(FAR const char *host)
 {
   size_t n = strlen(host);
@@ -1771,9 +1779,13 @@ static void test_fetch_file_check_stopped(void **state)
       usleep(1000);
     }
 
-  t = now_ms();
+  /* By the computer's clock: the tests' (fake_clock.c) takes the loop's
+   * thread held on the fetch's lock for a pause, and leaves it out
+   */
+
+  t = real_ms();
   pnut_fetch_cancel(g_fetch);
-  assert_true(now_ms() - t >= 200);
+  assert_true(real_ms() - t >= 200);
   assert_string_equal(g_check_new, "{}");
   run(2, 600);
   assert_int_equal(g_nanswers, 1);
