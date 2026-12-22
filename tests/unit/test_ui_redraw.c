@@ -8,7 +8,8 @@
 
 /* When the system UI draws on its e-paper screen (redraw.c): key presses
  * gathered for half a second into one redraw, other changes at once, and a
- * full refresh after five partial ones, at a change of screen, never while
+ * full refresh after five partial ones, at a change of screen, or with the
+ * answer to the owner's action on a screen changed in place, never while
  * typing.
  */
 
@@ -321,6 +322,275 @@ static void test_redraw_typing_count(void **state)
   assert_int_equal(redraw_take(&r, 20000), REDRAW_FULL);
 }
 
+/* Five partial refreshes, from now on every 1 s: a full one is due */
+
+static uint64_t redraw_make_due(FAR struct redraw_s *r)
+{
+  uint64_t now = 0;
+  int i;
+
+  redraw_init(r);
+  for (i = 0; i < REDRAW_FULL_AFTER; i++, now += 1000)
+    {
+      redraw_changed(r, now);
+      assert_int_equal(redraw_take(r, now), REDRAW_PARTIAL);
+      redraw_done(r, false);
+    }
+
+  return now;
+}
+
+/* The screen changed in place (RFC 0019, Clearing ghosts on e-paper): a
+ * full refresh due comes with the redraw that holds the app's answer to
+ * the owner's action, once; with none when none is due
+ */
+
+static void test_redraw_answer(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  redraw_app(&r, t + 30, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t + 30);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
+  redraw_done(&r, true);
+
+  /* The next action: not due */
+
+  t += 1000;
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  redraw_answer(&r, t + 30);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+}
+
+/* Due, and never taken: a key that is no action (a cursor's step), what
+ * the app draws of its own, now or gathered, before the action or after
+ * its answer, joined to a step's redraw too
+ */
+
+static void test_redraw_no_action(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  /* A step, answered in its window */
+
+  redraw_input(&r, t);
+  redraw_app(&r, t + 30, REDRAW_APP_GATHER, 1000, 2000);
+  redraw_answer(&r, t + 30);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  /* The app's own, no key pressed */
+
+  t += 5000;
+  redraw_app(&r, t, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t);
+  assert_int_equal(redraw_take(&r, t), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  /* An action answered takes it; the reply that comes 100 ms after that
+   * redraw does not take another, however long none was
+   */
+
+  t += 5000;
+  redraw_input(&r, t);
+  redraw_action(&r, t + 400);
+  redraw_answer(&r, t + 410);
+  r.partials = 0;                 /* Not due: a partial one */
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+  r.partials = REDRAW_FULL_AFTER;
+  redraw_app(&r, t + 520, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t + 520);
+  assert_int_equal(redraw_take(&r, t + 520), REDRAW_PARTIAL);
+}
+
+/* An app that answers late, or never: the full refresh stays due, and what
+ * the app draws later takes none.  In time is within the key's window, or
+ * 200 ms after the action, whichever is later.
+ */
+
+static void test_redraw_answer_late(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  /* Never answered: the redraw shows what the system UI drew (the
+   * options closed)
+   */
+
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  /* Late: its redraw partial, and a step's that it joins */
+
+  redraw_app(&r, t + 700, REDRAW_APP_GATHER, 1000, 2000);
+  redraw_answer(&r, t + 700);
+  redraw_input(&r, t + 900);
+  assert_int_equal(redraw_take(&r, t + 900 + REDRAW_GATHER_MS),
+                   REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  /* Slow, but in the key's window: in time */
+
+  t += 5000;
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  redraw_app(&r, t + 400, REDRAW_APP_GATHER, 1000, 2000);
+  redraw_answer(&r, t + 400);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
+  redraw_done(&r, true);
+  r.partials = REDRAW_FULL_AFTER;
+
+  /* The window's last key an action: answered 150 ms after it, the
+   * window closed, it is in time
+   */
+
+  t += 5000;
+  redraw_input(&r, t);
+  redraw_action(&r, t + 450);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+  redraw_app(&r, t + 600, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t + 600);
+  assert_int_equal(redraw_take(&r, t + 600), REDRAW_FULL);
+  redraw_done(&r, true);
+}
+
+/* An answer that changes nothing, with no redraw due, is not kept for a
+ * later one nobody's action caused
+ */
+
+static void test_redraw_answer_nothing(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  redraw_input(&r, t);
+  redraw_action(&r, t + 450);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_answer(&r, t + 600);     /* No redraw_app(): nothing changed */
+  redraw_app(&r, t + 5000, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t + 5000);
+  assert_int_equal(redraw_take(&r, t + 5000), REDRAW_PARTIAL);
+}
+
+/* The app's own change between the key and the answer: one redraw, which
+ * holds the answer
+ */
+
+static void test_redraw_answer_between(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  redraw_app(&r, t, REDRAW_APP_GATHER, 1000, 2000);
+  redraw_answer(&r, t);
+  redraw_input(&r, t + 100);
+  redraw_action(&r, t + 100);
+  redraw_app(&r, t + 110, REDRAW_APP_GATHER, 1000, 2000);
+  redraw_answer(&r, t + 110);
+  redraw_app(&r, t + 200, REDRAW_APP_NOW, 1000, 2000);
+  redraw_answer(&r, t + 200);
+  assert_int_equal(redraw_next(&r), t + 100 + REDRAW_GATHER_MS);
+  assert_int_equal(redraw_take(&r, t + 100 + REDRAW_GATHER_MS),
+                   REDRAW_FULL);
+  redraw_done(&r, true);
+  assert_true(redraw_next(&r) == UINT64_MAX);
+}
+
+/* While a field holds text: never, the full refresh due until an action
+ * with none.  A field given the keys holds text until told otherwise; one
+ * that holds none (an empty composer) is not typed into.
+ */
+
+static void test_redraw_answer_typing(void **state)
+{
+  struct redraw_s r;
+  uint64_t t = redraw_make_due(&r);
+
+  redraw_typing(&r, true);
+  redraw_input(&r, t);
+  redraw_action(&r, t);
+  redraw_answer(&r, t + 30);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  /* Submitted, then typed into again before the redraw */
+
+  t += 1000;
+  redraw_input(&r, t);
+  redraw_filled(&r, false);
+  redraw_action(&r, t);
+  redraw_answer(&r, t + 30);
+  redraw_filled(&r, true);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_PARTIAL);
+  redraw_done(&r, false);
+
+  t += 1000;
+  redraw_input(&r, t);
+  redraw_filled(&r, false);
+  redraw_action(&r, t);
+  redraw_answer(&r, t + 30);
+  assert_int_equal(redraw_take(&r, t + REDRAW_GATHER_MS), REDRAW_FULL);
+  redraw_done(&r, true);
+}
+
+/* Fast steering: moves 300 ms apart, each answered at once.  Every move is
+ * drawn within half a second of its key; the full refreshes come with
+ * their redraws, five partial ones between two of them, no redraw added
+ */
+
+static void test_redraw_answer_burst(void **state)
+{
+  struct redraw_s r;
+  uint64_t next = 0;
+  uint64_t now;
+  int partials = 0;
+  int fulls = 0;
+  int kind;
+
+  redraw_init(&r);
+  for (now = 0; now < 12000; now += 10)
+    {
+      if (now == next && now < 11000)
+        {
+          redraw_input(&r, now);
+          redraw_action(&r, now);
+          redraw_app(&r, now, REDRAW_APP_NOW, 1000, 2000);
+          redraw_answer(&r, now);
+          assert_true(redraw_next(&r) <= now + REDRAW_GATHER_MS);
+          next += 300;
+        }
+
+      kind = redraw_take(&r, now);
+      if (kind == REDRAW_FULL)
+        {
+          assert_int_equal(partials, REDRAW_FULL_AFTER);
+          partials = 0;
+          fulls++;
+        }
+      else if (kind == REDRAW_PARTIAL)
+        {
+          partials++;
+        }
+
+      if (kind != REDRAW_NONE)
+        {
+          redraw_done(&r, kind == REDRAW_FULL);
+        }
+    }
+
+  assert_true(redraw_next(&r) == UINT64_MAX);
+  assert_int_equal(fulls, 3);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -339,6 +609,13 @@ int main(void)
     cmocka_unit_test(test_redraw_switch),
     cmocka_unit_test(test_redraw_flash),
     cmocka_unit_test(test_redraw_typing_count),
+    cmocka_unit_test(test_redraw_answer),
+    cmocka_unit_test(test_redraw_no_action),
+    cmocka_unit_test(test_redraw_answer_late),
+    cmocka_unit_test(test_redraw_answer_nothing),
+    cmocka_unit_test(test_redraw_answer_between),
+    cmocka_unit_test(test_redraw_answer_typing),
+    cmocka_unit_test(test_redraw_answer_burst),
   };
 
   return cmocka_run_group_tests_name("ui_redraw", tests, NULL, NULL);

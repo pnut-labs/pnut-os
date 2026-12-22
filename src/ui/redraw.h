@@ -32,6 +32,12 @@
 
 #define REDRAW_FULL_AFTER  5
 
+/* An app answers the owner's action within this long (RFC 0037, the apps'
+ * contract), or within the key's window, if that ends later
+ */
+
+#define REDRAW_ANSWER_MS   200
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -61,7 +67,17 @@ enum redraw_app_e
  * app's screen, Home).  The switch's is taken even when a text field has
  * the keys on that screen, once; the one after partial ones never while
  * typing.  An Urgent banner's is taken at the next draw, the screen the
- * same, never while typing.  Times are in ms.
+ * same, never while typing.
+ *
+ * Where the owner stays on a screen changed in place, the one after
+ * partial ones also comes with the redraw that holds the answer to the
+ * owner's own action (a move, an option, a value submitted), unless the
+ * field with the keys holds text (RFC 0019, Clearing ghosts on e-paper).
+ * An action told to an app is answered by what the app next draws, in
+ * time: within the key's window, or REDRAW_ANSWER_MS.  Late, or never, the
+ * full one stays due: nothing says what a later change answers.
+ *
+ * Times are in ms.
  */
 
 struct redraw_s
@@ -71,6 +87,7 @@ struct redraw_s
   bool pending;                   /* A change to draw at once */
   bool screen;                    /* The next draw changes the screen */
   bool typing;                    /* A text field has the keys */
+  bool filled;                    /* ... and holds text being typed */
   bool app;                       /* An app's change being gathered */
   bool quiet;                     /* An app's change waiting quietly */
   bool switched;                  /* Apps switched, or Home: a full one
@@ -79,6 +96,9 @@ struct redraw_s
                                    * screen the same: an Urgent banner */
   bool app_drawn;                 /* app_last holds a draw */
   uint64_t app_last;              /* When the app's gathered change was */
+  bool answered;                  /* The redraw due answers the action */
+  uint64_t answer_by;             /* The app's answer to it, in time
+                                   * before this; 0: none awaited */
   uint8_t partials;               /* Partial refreshes since a full one */
 };
 
@@ -100,7 +120,22 @@ void redraw_changed(FAR struct redraw_s *r, uint64_t now);
 
 void redraw_screen(FAR struct redraw_s *r);
 
+/* A text field has the keys, or no longer; whether it holds text being
+ * typed, taken as so until told otherwise
+ */
+
 void redraw_typing(FAR struct redraw_s *r, bool typing);
+void redraw_filled(FAR struct redraw_s *r, bool filled);
+
+/* The owner's own action at now (a move, an option, a value submitted;
+ * never a step of the focus, a cursor or a level); and what answers it: a
+ * request of the app's handled at now, or the system UI itself, for its
+ * own screens.  With no action before it, or too late after it, it answers
+ * nothing.
+ */
+
+void redraw_action(FAR struct redraw_s *r, uint64_t now);
+void redraw_answer(FAR struct redraw_s *r, uint64_t now);
 
 /* An app's change at now, nobody's key's: in a key's window, or with a
  * change due at once, it joins that redraw; otherwise gathered for gather

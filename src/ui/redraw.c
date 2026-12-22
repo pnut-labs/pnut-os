@@ -55,6 +55,33 @@ void redraw_screen(FAR struct redraw_s *r)
 void redraw_typing(FAR struct redraw_s *r, bool typing)
 {
   r->typing = typing;
+  r->filled = typing;
+}
+
+void redraw_filled(FAR struct redraw_s *r, bool filled)
+{
+  r->filled = filled;
+}
+
+void redraw_action(FAR struct redraw_s *r, uint64_t now)
+{
+  r->answer_by = now + REDRAW_ANSWER_MS;
+  if (r->window && r->due > r->answer_by)
+    {
+      r->answer_by = r->due;
+    }
+}
+
+void redraw_answer(FAR struct redraw_s *r, uint64_t now)
+{
+  /* An answer that changed nothing, with nothing due to draw, is not kept
+   * for a redraw that comes later
+   */
+
+  if (now < r->answer_by && redraw_next(r) != UINT64_MAX)
+    {
+      r->answered = true;
+    }
 }
 
 void redraw_app(FAR struct redraw_s *r, uint64_t now, int how,
@@ -117,6 +144,9 @@ uint64_t redraw_next(FAR const struct redraw_s *r)
 
 int redraw_take(FAR struct redraw_s *r, uint64_t now)
 {
+  bool due = r->partials >= REDRAW_FULL_AFTER;
+  bool answered = r->answered;
+
   if (!(r->window || r->pending || r->app) || now < r->due)
     {
       return REDRAW_NONE;
@@ -133,14 +163,24 @@ int redraw_take(FAR struct redraw_s *r, uint64_t now)
   r->app     = false;
   r->quiet   = false;
 
+  /* Answered: what the app draws after this redraw is its own (the other
+   * side's reply)
+   */
+
+  if (answered)
+    {
+      r->answered  = false;
+      r->answer_by = 0;
+    }
+
   /* The switch's even in a text field, once, before anything is typed
-   * (the owner, 2026-11-22); the ghosting's never while typing; an Urgent
+   * (the owner, 2026-11-22); the ghosting's never while typing, at a
+   * change of screen or with the answer to the owner's action; an Urgent
    * banner's at once, the screen the same, never while typing
    */
 
-  return (r->screen &&
-          (r->switched ||
-           (!r->typing && r->partials >= REDRAW_FULL_AFTER))) ||
+  return (r->screen && (r->switched || (due && !r->typing))) ||
+         (due && answered && !r->filled) ||
          (r->flash && !r->typing) ? REDRAW_FULL : REDRAW_PARTIAL;
 }
 
