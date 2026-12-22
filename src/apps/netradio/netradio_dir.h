@@ -73,7 +73,7 @@ struct netradio_station_s
 };
 
 /* A client of the directory, for a worker thread (its calls block, as
- * pnut/http.h's): about 7 KB, on the heap.  It connects to public
+ * pnut/http.h's): about 6 KB, on the heap.  It connects to public
  * addresses only, as pnut/http.h's client does unless told: the names of
  * the directory's servers come from the network.  A station's URL, which
  * anyone can add to the directory, is for a client that does the same.

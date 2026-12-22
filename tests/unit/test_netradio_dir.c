@@ -356,6 +356,34 @@ static void test_dir_broken(void **state)
                       "c     d\xef\xbf\xbd");
 }
 
+/* A field is a member of a station alone: one nested in it, under a
+ * field's own name, is passed over.  Control characters at either end are
+ * trimmed as spaces; lists nested deeper than the reader's path are no
+ * list.
+ */
+
+static void test_dir_fields(void **state)
+{
+  static const char nested[] =
+    "[{\"name\":\"\\u0009 Kiwi\\u000aBay FM \\u001f\177\","
+    "\"url\":\"http://right.example/live\","
+    "\"url_resolved\":[\"http://wrong.example/\"],"
+    "\"tags\":{\"tags\":\"wrong\"},\"codec\":\"MP3\","
+    "\"extra\":{\"bitrate\":64}},"
+    "[{\"name\":\"Not a station\","
+    "\"url_resolved\":\"http://no.example/\"}]]";
+
+  assert_int_equal(parse(nested, sizeof(nested) - 1, 3, g_got, 5), 1);
+  assert_int_equal(g_dir.dropped, 0);
+  assert_string_equal(g_got[0].name, "Kiwi Bay FM");
+  assert_string_equal(g_got[0].url, "http://right.example/live");
+  assert_string_equal(g_got[0].tags, "");
+  assert_int_equal(g_got[0].bitrate, 0);
+
+  assert_int_equal(parse_text("[[[[[[[[[1]]]]]]]]]"), -EPROTO);
+  assert_true(g_dir.truncated);
+}
+
 static void test_dir_escape(void **state)
 {
   char buf[64];
@@ -499,6 +527,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_dir_long, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_max, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_broken, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_dir_fields, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_escape, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_requests, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_failures, setup, teardown),
