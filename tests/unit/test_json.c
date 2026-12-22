@@ -956,6 +956,8 @@ static int matches(FAR const char *pattern)
 
 static void test_json_match(void **state)
 {
+  int fin;
+
   assert_int_equal(matches(""), 2);
   assert_int_equal(matches("hourly"), 2);
   assert_int_equal(matches("hourly/*"), 4);
@@ -979,6 +981,16 @@ static void test_json_match(void **state)
   assert_int_equal(matches("a/b"), 0);
   assert_int_equal(matches("hourl"), 0);
   assert_int_equal(matches("hourlyx"), 0);
+
+  /* An empty key at the top: "" is the top value, so only "*" names it */
+
+  g_pattern = "*";
+  assert_int_equal(parse("{\"\":1}", 6, 1, &fin), 1);
+  assert_int_equal(g_matches, 1);
+  g_pattern = "/";
+  parse("{\"\":1}", 6, 1, &fin);
+  assert_int_equal(g_matches, 0);
+  g_pattern = NULL;
 }
 
 /* The levels one by one, at a value in an array in an object */
@@ -1039,10 +1051,10 @@ static void test_json_stop(void **state)
 
   /* At an array's end, and an object's: nothing after it read */
 
-  g_stop_at = 3;
+  g_stop_at = 4;
   assert_int_equal(parse("[[1],2]", 7, 7, &fin), -ECANCELED);
   assert_int_equal(fin, -ECANCELED);
-  assert_int_equal(g_events, 3);
+  assert_int_equal(g_events, 4);
   g_stop_at = 4;
   assert_int_equal(parse("{\"a\":{\"b\":1},\"c\":2}", 19, 1, &fin),
                    -ECANCELED);

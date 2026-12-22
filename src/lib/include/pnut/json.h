@@ -195,8 +195,8 @@ int pnut_json_finish(FAR struct pnut_json_s *json);
  *   the top, separated by '/'.  A level is a key, matched whole ("*" for
  *   any key), or an element's index ("#" for any; digits, leading zeros
  *   allowed).  "" is the top value.  A key cut, one with a '/', and the
- *   keys "*" and "#" match only "*"; an empty key at the top matches no
- *   pattern.  pnut_json_key() gives each of them.  For example
+ *   keys "*" and "#" match only "*"; so does an empty key at the top, as
+ *   "" is the top value.  pnut_json_key() gives each of them.  For example
  *   "hourly/temperature_2m/#" matches each element of that array, and
  *   "#/name" the member "name" of each object of an array at the top.
  *
