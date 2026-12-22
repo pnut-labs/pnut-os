@@ -1418,6 +1418,7 @@ static void show_icons(void)
   memset(&in, 0, sizeof(in));
   in.screen = ICONS;
   strcpy(in.title, "Kiwi Bay");
+  g_app.status = -1;                    /* Until the answer comes */
   switch (kind)
     {
       case ICONS_EMPTY:
@@ -1453,6 +1454,9 @@ static void show_icons(void)
 
 static void grab_icons(void)
 {
+  /* The Show was taken, so the frame is its, not the one before */
+
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
   display_draw_now(&g_ui.display);
   memcpy(g_icon_frames[g_icon_step / 3][g_icon_step % 3], g_frame,
          sizeof(g_frame));

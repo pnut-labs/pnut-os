@@ -6,12 +6,12 @@
     mkicons.py OUTDIR ICON.svg...
 
 The icons are the design's 24x24 SVGs (square caps, mitred joins), drawn
-without anti-aliasing by PyMuPDF at each size the UI uses, with the
-design's stroke for that size unless an SVG gives its own: the small
+without anti-aliasing by PyMuPDF at each size the UI uses: the small
 sizes of rows and headers, and 44 px, a headline's (RFC 0037), at about
-3 px.  As fonts they
-take the colour of the text around them, so an icon on an inverted row
-inverts with it.  The icons get code points from U+E000 in the order of
+3 px.  Each size has the design's stroke unless the SVG's root element
+gives its own; a stroke on an inner element is kept as it is at every
+size.  As fonts they take the colour of the text around them, so an icon
+on an inverted row inverts with it.  The icons get code points from U+E000 in the order of
 their file names; OUTDIR/icons.h names them, UI_ICON_<NAME> as a UTF-8
 string for a label, and lists them by their file names in UI_ICON_TABLE,
 for apps, which name an icon of the set (RFC 0037).  OUTDIR gets
@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkfont import box, write  # noqa: E402
 
 # Size and the design's stroke at that size: at 44 px, 1.64 of the 24
-# units, about 3 px (the weather design's sheet, 2026-12-18)
+# units, about 3 px
 
 SIZES = [(11, 2.4), (12, 2.4), (14, 2.4), (16, 2.2), (18, 2.0), (20, 2.0),
          (44, 1.64)]

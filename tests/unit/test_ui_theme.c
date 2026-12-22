@@ -572,8 +572,8 @@ static void test_theme_icon_names(void **state)
   for (i = 0; i < n; i++)
     {
       assert_true(strlen(g_icon_table[i].name) <= 16);
-      assert_ptr_equal(app_icon(g_icon_table[i].name),
-                       g_icon_table[i].glyph);
+      assert_string_equal(app_icon(g_icon_table[i].name),
+                          g_icon_table[i].glyph);
       cp = icon_cp(g_icon_table[i].glyph);
       for (j = 0; j < sizeof(g_icons) / sizeof(g_icons[0]); j++)
         {
