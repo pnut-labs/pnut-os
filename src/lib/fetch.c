@@ -188,9 +188,9 @@ static int fetch_piece(FAR struct pnut_fetch_s *f, FAR const uint8_t *data,
 
 /* The body, as it comes: into memory, or into the file beside the old
  * one, each piece first to the app's handler, if any, so that one it
- * refuses is not written; -EFBIG at the cap's first byte more.  At its
- * end the handler has its say on the whole, before the file is flushed
- * and renamed.
+ * refuses is not written; -EFBIG at the cap's first byte more, -ENODATA
+ * for a body of none.  At its end the handler has its say on the whole,
+ * before the file is flushed and renamed.
  */
 
 static int fetch_body(FAR struct pnut_fetch_s *f)
@@ -233,6 +233,11 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
 
       if (n == 0)
         {
+          if (f->len == 0)
+            {
+              return -ENODATA;
+            }
+
           return f->piece != NULL ? fetch_piece(f, NULL, 0) : OK;
         }
 

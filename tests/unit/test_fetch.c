@@ -1440,6 +1440,146 @@ static void test_fetch_pieces(void **state)
 }
 
 /****************************************************************************
+ * Name: test_fetch_empty
+ *
+ * Description:
+ *   A 2xx answer with no body is never an answer: -ENODATA, its status
+ *   given, into memory, into a file (the last good one kept, nothing
+ *   beside it) and in pieces (none, and no last call); whether its length
+ *   is 0, its only chunk the last, the server closes at once, or it is a
+ *   204.  An empty error page is still its status's -EBADMSG.
+ ****************************************************************************/
+
+static void test_fetch_empty(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+  int way;
+  int i;
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  for (way = 0; way < 3; way++)
+    {
+      s = fake_server_new(5);
+      fake_server_reply(s, 0,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      fake_server_reply(s, 1,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n0\r\n\r\n");
+      fake_server_reply(s, 2, "HTTP/1.0 200 OK\r\n\r\n");
+      fake_server_reply(s, 3, "HTTP/1.1 204 No Content\r\n\r\n");
+      fake_server_reply(s, 4,
+                        "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+      fake_server_go(s);
+
+      request(&req, url, sizeof(url), "api.example.com", "/empty");
+      req.path = way == 1 ? path : NULL;
+      req.piece = way == 2 ? on_piece : NULL;
+      g_nanswers = 0;
+      for (i = 0; i < 5; i++)
+        {
+          assert_int_equal(start(&req), 0);
+          run(i + 1, 3000);
+          assert_int_equal(g_answers[i].ret, i < 4 ? -ENODATA : -EBADMSG);
+          assert_int_equal(g_answers[i].len, 0);
+          assert_false(g_answers[i].had_body);
+          assert_false(exists(temp));
+        }
+
+      fake_server_end(s);
+      assert_int_equal(g_answers[2].status, 200);
+      assert_int_equal(g_answers[3].status, 204);
+      assert_int_equal(g_answers[4].status, 503);
+    }
+
+  assert_int_equal(g_pieces, 0);
+  assert_int_equal(g_ends, 0);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+}
+
+/****************************************************************************
+ * Name: test_fetch_cut
+ *
+ * Description:
+ *   A body that can be told was cut short fails with -EIO, into memory,
+ *   into a file (the last good one kept, nothing beside it) and in pieces
+ *   (no last call): fewer bytes than its length, none of them (not an
+ *   empty body, which was said to be so), and chunks without the last,
+ *   cut in one or after it.  One with neither, ended by the server's
+ *   close, cannot be told: answered as whole.
+ ****************************************************************************/
+
+static void test_fetch_cut(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+  int way;
+  int i;
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  for (way = 0; way < 3; way++)
+    {
+      s = fake_server_new(5);
+      fake_server_reply(s, 0,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n"
+                        "{\"half\":");
+      fake_server_reply(s, 1,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n");
+      fake_server_reply(s, 2,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n14\r\n{\"half\":");
+      fake_server_reply(s, 3,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n8\r\n{\"half\":\r\n");
+      fake_server_reply(s, 4, "HTTP/1.0 200 OK\r\n\r\n{\"half\":");
+      fake_server_go(s);
+
+      request(&req, url, sizeof(url), "api.example.com", "/cut");
+      req.path = way == 1 ? path : NULL;
+      req.piece = way == 2 ? on_piece : NULL;
+      g_nanswers = 0;
+      for (i = 0; i < 4; i++)
+        {
+          assert_int_equal(start(&req), 0);
+          run(i + 1, 3000);
+          assert_int_equal(g_answers[i].ret, -EIO);
+          assert_int_equal(g_answers[i].status, 200);
+          assert_false(g_answers[i].had_body);
+          assert_false(exists(temp));
+          assert_int_equal(g_ends, 0);
+        }
+
+      read_file(path, got, sizeof(got));
+      assert_string_equal(got, "last good");
+
+      assert_int_equal(start(&req), 0);
+      run(5, 3000);
+      fake_server_end(s);
+      assert_int_equal(g_answers[4].ret, 0);
+      assert_int_equal(g_answers[4].len, 8);
+      assert_int_equal(g_ends, way == 2 ? 1 : 0);
+      read_file(path, got, sizeof(got));
+      assert_string_equal(got, way == 1 ? "{\"half\":" : "last good");
+      write_file(path, "last good");
+    }
+}
+
+/****************************************************************************
  * Name: test_fetch_file_checked
  *
  * Description:
@@ -1768,6 +1908,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_dropped, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_headers, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_pieces, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_empty, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_cut, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_file_checked, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_fetch_file_check_stopped, setup,

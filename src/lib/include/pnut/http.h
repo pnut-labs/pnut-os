@@ -215,11 +215,11 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
  *
  * Returned Value:
  *   The bytes read; 0 at the body's end (its length, its last chunk, or
- *   the server closing, for a body of neither); or a negated errno value,
- *   as pnut_http_get()'s: -EIO when the connection ends before its
- *   length or its last chunk, -EPROTO when a chunk's size is not one, or
- *   the lines after the last chunk (the trailer, read and dropped) are
- *   longer than PNUT_HTTP_HEADERS in all.
+ *   the server closing, for a body of neither: whole or cut short there,
+ *   it cannot tell); or a negated errno value, as pnut_http_get()'s: -EIO
+ *   when the connection ends before its length or its last chunk, -EPROTO
+ *   when a chunk's size is not one, or the lines after the last chunk (the
+ *   trailer, read and dropped) are longer than PNUT_HTTP_HEADERS in all.
  *
  ****************************************************************************/
 

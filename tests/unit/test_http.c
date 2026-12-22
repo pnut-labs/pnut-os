@@ -612,6 +612,46 @@ static void test_http_length_short(void **state)
   fake_server_end(s);
 }
 
+/* A body cut short wherever its framing can tell: after a chunk's bytes,
+ * after a whole chunk, in the last chunk's line, before the first byte of
+ * a length.  With neither length nor chunks, it cannot: the end
+ */
+
+static void test_http_cut(void **state)
+{
+  static const char *const cut[] =
+  {
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf",
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n",
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n0",
+    "Content-Length: 40\r\n\r\n",
+    "\r\nhalf"
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(5);
+  char where[128];
+  char body[64];
+  size_t got;
+  int i;
+
+  for (i = 0; i < 5; i++)
+    {
+      fake_server_reply(s, i, "HTTP/1.1 200 OK\r\n%s", cut[i]);
+    }
+
+  fake_server_go(s);
+  url(where, sizeof(where), "/");
+  for (i = 0; i < 5; i++)
+    {
+      assert_int_equal(pnut_http_get(&g_http, where), 0);
+      assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
+                       i < 4 ? -EIO : 0);
+      assert_string_equal(body, i == 3 ? "" : "half");
+    }
+
+  fake_server_end(s);
+}
+
 /* 302 to a path, 301 to a URL, then 200, read until the server closes */
 
 static void test_http_redirects(void **state)
@@ -1922,6 +1962,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_http_length_short, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_http_cut, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_redirects, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_redirect_relative, setup,
                                     teardown),

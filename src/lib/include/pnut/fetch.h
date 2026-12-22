@@ -59,13 +59,14 @@ enum pnut_fetch_method_e
 /* The body in pieces, as it comes (RFC 0023): called on the worker, not
  * on the loop, with the fetch's lock held, for each piece of up to 512
  * bytes, in order, the cap counted over them all; then once more, data
- * NULL and len 0, when the body has ended whole.  It reads the piece
- * (a JSON reader, say) into memory of the app's that only it touches
- * until the done callback, and returns at once: it calls no function of
- * the loop's or the fetch's, and pnut_fetch_cancel() waits for a call
- * under way.  None comes once the fetch is cancelled or past its
- * deadline, nor after the done callback.  It returns zero, or a negated
- * errno value that ends the fetch, the done callback's answer.
+ * NULL and len 0, when the body has ended whole (not one that is empty,
+ * or known to be cut short: the done callback alone tells of those).  It
+ * reads the piece (a JSON reader, say) into memory of the app's that only
+ * it touches until the done callback, and returns at once: it calls no
+ * function of the loop's or the fetch's, and pnut_fetch_cancel() waits
+ * for a call under way.  None comes once the fetch is cancelled or past
+ * its deadline, nor after the done callback.  It returns zero, or a
+ * negated errno value that ends the fetch, the done callback's answer.
  *
  * With a path it is also the app's check of what goes into the file: a
  * piece it refuses is not written, and the new file is renamed over the
@@ -152,10 +153,10 @@ struct pnut_fetch_request_s
 
 struct pnut_fetch_answer_s
 {
-  /* Zero (OK): a 2xx status and its whole body; or a negated errno value
-   * (pnut_fetch_start()).  Whole as far as can be told: a body with
-   * neither a Content-Length nor chunks ends where the server closes, and
-   * one the server cut short there looks the same.
+  /* Zero (OK): a 2xx status and its whole body, never an empty one; or a
+   * negated errno value (pnut_fetch_start()).  Whole as far as can be
+   * told: a body with neither a Content-Length nor chunks ends where the
+   * server closes, and one the server cut short there looks the same.
    */
 
   int ret;
@@ -248,6 +249,10 @@ typedef CODE void
  *     -ENOMEM           no memory for the body
  *     -EBADMSG          a status other than 2xx (answer->status): its body
  *                       is not kept, nor written
+ *     -ENODATA          a 2xx status, a 204 among them, with an empty
+ *                       body: never taken as an answer
+ *     -EIO              the body cut short: fewer bytes than its
+ *                       Content-Length, or chunks without the last
  *     pnut_http_get()'s and pnut_http_read()'s errors (-EPERM for a
  *     redirect to another host), the file's (-ENOSPC, ...), or the piece
  *     handler's
