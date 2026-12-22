@@ -285,6 +285,10 @@ $(BUILD)/test_fetch: TEST_SRCS := fake_server.c
 $(BUILD)/test_fetch: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync
 
+# Safe file writes': their fsync() the test's, to fail as a disk does
+
+$(BUILD)/test_file: TEST_CFLAGS := -Wl,--wrap=fsync
+
 # The Radio app's: its directory a server of the tests' own too; its
 # fake system UI takes a List as the system UI does (applist.c); its
 # getaddrinfo() the test's, a lookup held as a cancel does not end one

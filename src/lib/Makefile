@@ -13,7 +13,7 @@ include $(APPDIR)/Make.defs
 CSRCS  = client.c clock.c conn.c language.c log.c loop.c module.c msg.c
 CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
-CSRCS += daynames.c
+CSRCS += daynames.c file.c
 
 # A client of plain HTTP, for worker threads (pnut/http.h), and the fetch
 # helper on it, for native apps (pnut/fetch.h)

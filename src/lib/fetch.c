@@ -26,7 +26,6 @@
  ****************************************************************************/
 
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -34,9 +33,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <sys/stat.h>
 
 #include <pnut/fetch.h>
+#include <pnut/file.h>
 #include <pnut/timer.h>
 #include <pnut/worker.h>
 
@@ -46,7 +45,6 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define FETCH_TEMP   ".new"       /* The file written beside the old one */
 #define FETCH_CHUNK  512          /* Bytes read at a time into a file */
 
 /****************************************************************************
@@ -161,52 +159,6 @@ static bool fetch_stop(FAR struct pnut_fetch_s *f)
   return stopped;
 }
 
-/* The folders above a file, made as needed */
-
-static int fetch_mkdirs(FAR const char *path)
-{
-  char dir[PNUT_FETCH_PATH_MAX];
-  FAR char *p;
-
-  strlcpy(dir, path, sizeof(dir));
-  for (p = dir + 1; (p = strchr(p, '/')) != NULL; p++)
-    {
-      *p = '\0';
-      if (mkdir(dir, 0700) < 0 && errno != EEXIST)
-        {
-          return -errno;
-        }
-
-      *p = '/';
-    }
-
-  return OK;
-}
-
-static int fetch_write(int fd, FAR const uint8_t *data, size_t len)
-{
-  ssize_t n;
-
-  while (len > 0)
-    {
-      n = write(fd, data, len);
-      if (n < 0 && errno == EINTR)
-        {
-          continue;
-        }
-
-      if (n < 0)
-        {
-          return -errno;
-        }
-
-      data += n;
-      len  -= n;
-    }
-
-  return OK;
-}
-
 /* The body, as it comes: into memory, or into the file beside the old
  * one; -EFBIG at the cap's first byte more
  */
@@ -256,7 +208,7 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
 
       if (f->file)
         {
-          ret = fetch_write(f->fd, to, n);
+          ret = pnut_file_write(f->fd, to, n);
           if (ret < 0)
             {
               return ret;
@@ -275,28 +227,22 @@ static int fetch_file(FAR struct pnut_fetch_s *f)
 {
   int ret;
 
-  ret = fetch_mkdirs(f->path);
-  if (ret < 0)
-    {
-      return ret;
-    }
-
-  f->fd = open(f->temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  f->fd = pnut_file_open_new(f->path, f->temp, sizeof(f->temp));
   if (f->fd < 0)
     {
-      return -errno;
+      return f->fd;
     }
 
   ret = fetch_body(f);
-
-  /* A file system without sync has nothing to flush */
-
-  if (ret == OK && fsync(f->fd) < 0 && errno != EINVAL && errno != ENOSYS)
+  if (ret == OK)
     {
-      ret = -errno;
+      ret = pnut_file_close_new(f->fd);
+    }
+  else
+    {
+      close(f->fd);
     }
 
-  close(f->fd);
   f->fd = -1;
 
   /* A flush that ended past the deadline renames nothing, the loop
@@ -536,15 +482,13 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
           return -EINVAL;
         }
 
-      if (strlen(req->path) + sizeof(FETCH_TEMP) > sizeof(f->path) ||
-          strlen(name) + sizeof(FETCH_TEMP) - 1 > NAME_MAX)
+      if (strlen(req->path) + sizeof(PNUT_FILE_NEW) > sizeof(f->path) ||
+          strlen(name) + sizeof(PNUT_FILE_NEW) - 1 > NAME_MAX)
         {
           return -ENAMETOOLONG;
         }
 
       strlcpy(f->path, req->path, sizeof(f->path));
-      strlcpy(f->temp, req->path, sizeof(f->temp));
-      strlcat(f->temp, FETCH_TEMP, sizeof(f->temp));
       f->file = true;
     }
 
