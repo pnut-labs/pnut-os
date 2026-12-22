@@ -369,7 +369,7 @@ static int http_send(FAR struct pnut_http_s *http, FAR const char *data,
 
 /* Read a line into http->line, without its CR LF, cut short if longer
  * (*cut), the rest of it read and dropped; more than max bytes in all is
- * not HTTP
+ * not HTTP.  *used is what was read of it, on an error too.
  */
 
 static int http_line(FAR struct pnut_http_s *http, size_t max,
@@ -380,7 +380,8 @@ static int http_line(FAR struct pnut_http_s *http, size_t max,
   ssize_t got;
   char c;
 
-  *cut = false;
+  *cut  = false;
+  *used = 0;
   for (; ; )
     {
       if (http->pos >= http->len)
@@ -396,7 +397,8 @@ static int http_line(FAR struct pnut_http_s *http, size_t max,
         }
 
       c = http->buf[http->pos++];
-      if (++total > max)
+      *used = ++total;
+      if (total > max)
         {
           return -EPROTO;
         }
@@ -422,7 +424,6 @@ static int http_line(FAR struct pnut_http_s *http, size_t max,
     }
 
   http->line[n] = '\0';
-  *used = total;
   return OK;
 }
 
@@ -1434,13 +1435,21 @@ ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
             break;
 
           case HTTP_TRAILER:
+            if (http->left == 0)
+              {
+                return -EPROTO;   /* Past it, called again after or not */
+              }
+
+            /* What a line that fails took counts too */
+
             ret = http_line(http, (size_t)http->left, &used, &cut);
+            http->left -= (int64_t)used < http->left ? (int64_t)used :
+                                                       http->left;
             if (ret < 0)
               {
                 return ret;
               }
 
-            http->left -= used;
             if (http->line[0] == '\0')
               {
                 http->state = HTTP_DONE;
