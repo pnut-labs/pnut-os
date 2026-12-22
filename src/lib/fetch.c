@@ -74,20 +74,24 @@ struct pnut_fetch_s
 
   int ret;
   size_t len;
+  size_t limit;                   /* The body's bytes, at most: its
+                                   * Content-Length, or else the cap */
+  FAR uint8_t *body;              /* Into memory: limit + 1 bytes, taken
+                                   * once the headers have come */
+  FAR uint8_t *chunk;             /* Into a file: FETCH_CHUNK bytes, the
+                                   * same */
   int fd;                         /* The file beside the old one */
   struct pnut_http_s http;
 
   /* The request, copied */
 
   size_t max;
-  FAR uint8_t *body;              /* Into memory: max + 1 bytes */
+  bool file;                      /* Into path, not into memory */
   FAR const char *hostp[PNUT_FETCH_HOSTS];
   char hosts[PNUT_FETCH_HOSTS][PNUT_FETCH_HOST_MAX];
   char agent[PNUT_FETCH_AGENT_MAX];
-  char url[PNUT_HTTP_URL_MAX];
   char path[PNUT_FETCH_PATH_MAX];
   char temp[PNUT_FETCH_PATH_MAX];
-  uint8_t chunk[FETCH_CHUNK];
 };
 
 /****************************************************************************
@@ -217,20 +221,20 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
 
   for (; ; )
     {
-      room = f->max - f->len;
+      room = f->limit - f->len;
       if (room == 0)
         {
           to = &probe;
           room = 1;
         }
-      else if (f->body != NULL)
+      else if (!f->file)
         {
           to = f->body + f->len;
         }
       else
         {
           to = f->chunk;
-          room = room < sizeof(f->chunk) ? room : sizeof(f->chunk);
+          room = room < FETCH_CHUNK ? room : FETCH_CHUNK;
         }
 
       ret = fetch_left(f);
@@ -250,7 +254,7 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
           return -EFBIG;
         }
 
-      if (f->body == NULL)
+      if (f->file)
         {
           ret = fetch_write(f->fd, to, n);
           if (ret < 0)
@@ -336,7 +340,7 @@ static void fetch_run(FAR void *arg)
       ret = fetch_left(f);
       if (ret == OK)
         {
-          ret = pnut_http_get(&f->http, f->url);
+          ret = pnut_http_get(&f->http, f->http.url);
         }
     }
 
@@ -345,15 +349,45 @@ static void fetch_run(FAR void *arg)
       ret = -EBADMSG;
     }
 
-  if (ret == OK && f->http.length > (int64_t)f->max)
+  /* A length over the cap fails before the body is read; a chunked
+   * body's length, if one is given too, means nothing (RFC 9112)
+   */
+
+  if (ret == OK && !f->http.chunked && f->http.length > (int64_t)f->max)
     {
       ret = -EFBIG;
     }
 
+  /* The body's memory taken now, not while the fetch was queued: what
+   * its length says, or else the cap
+   */
+
   if (ret == OK)
     {
-      ret = f->body != NULL ? fetch_body(f) : fetch_file(f);
+      f->limit = !f->http.chunked && f->http.length >= 0 ?
+                 (size_t)f->http.length : f->max;
+      if (f->file)
+        {
+          f->chunk = malloc(FETCH_CHUNK);
+        }
+      else
+        {
+          f->body = malloc(f->limit + 1);
+        }
+
+      if (f->chunk == NULL && f->body == NULL)
+        {
+          ret = -ENOMEM;
+        }
     }
+
+  if (ret == OK)
+    {
+      ret = f->file ? fetch_file(f) : fetch_body(f);
+    }
+
+  free(f->chunk);
+  f->chunk = NULL;
 
   f->ret = ret;
   pthread_mutex_lock(&f->lock);
@@ -366,6 +400,7 @@ static void fetch_free(FAR struct pnut_fetch_s *f)
   pnut_http_deinit(&f->http);
   pthread_mutex_destroy(&f->lock);
   free(f->body);
+  free(f->chunk);
   free(f);
 }
 
@@ -382,7 +417,7 @@ static void fetch_answer(FAR struct pnut_fetch_s *f, int ret)
       answer.redirects = f->http.redirects;
       answer.type = f->http.type;
       answer.len = f->len;
-      if (f->body != NULL && ret == OK)
+      if (!f->file && ret == OK)
         {
           f->body[f->len] = '\0';
           answer.body = f->body;
@@ -489,7 +524,7 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
       return -EPERM;
     }
 
-  strlcpy(f->url, req->url, sizeof(f->url));
+  strlcpy(f->http.url, req->url, sizeof(f->http.url));
   f->max = req->max_size;
 
   if (req->path != NULL)
@@ -510,14 +545,7 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
       strlcpy(f->path, req->path, sizeof(f->path));
       strlcpy(f->temp, req->path, sizeof(f->temp));
       strlcat(f->temp, FETCH_TEMP, sizeof(f->temp));
-    }
-  else
-    {
-      f->body = malloc(f->max + 1);
-      if (f->body == NULL)
-        {
-          return -ENOMEM;
-        }
+      f->file = true;
     }
 
   return OK;

@@ -54,7 +54,7 @@
 #define AGENT        "pnut-test/0.1"
 #define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7, TEST-NET-3 */
 #define HANG_HOST    "hang.example.com"
-#define ANSWERS_MAX  4
+#define ANSWERS_MAX  8
 
 /****************************************************************************
  * Private Types
@@ -478,6 +478,33 @@ static void test_fetch_cap(void **state)
   assert_int_equal(g_answers[1].len, 0);
   assert_int_equal(g_answers[2].ret, -EFBIG);
   assert_false(g_answers[2].had_body);
+
+  /* Chunked, with a Content-Length too, which means nothing: one smaller
+   * than the body (the body's memory is not sized by it), one over the
+   * cap
+   */
+
+  s = fake_server_new(2);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                    "Content-Length: 2\r\n\r\n"
+                    "4\r\n1234\r\n3\r\n567\r\n0\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                    "Content-Length: 999\r\n\r\n2\r\nok\r\n0\r\n\r\n");
+  fake_server_go(s);
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.max_size = 8;
+  assert_int_equal(start(&req), 0);
+  run(4, 3000);
+  assert_int_equal(start(&req), 0);
+  run(5, 3000);
+  fake_server_end(s);
+
+  assert_int_equal(g_answers[3].ret, 0);
+  assert_string_equal(g_answers[3].body, "1234567");
+  assert_int_equal(g_answers[4].ret, 0);
+  assert_string_equal(g_answers[4].body, "ok");
 }
 
 /****************************************************************************

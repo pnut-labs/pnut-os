@@ -126,8 +126,11 @@ typedef CODE void
  * Description:
  *   Fetch a URL on one of the loop's workers, never on the loop, and
  *   answer on the loop (RFC 0023).  The fetch holds its own copy of the
- *   request and its own memory, about 6 KB of heap and the body's cap
- *   for one into memory, until its worker is done with it.
+ *   request and its own memory, about 4.6 KB of heap, until its worker is
+ *   done with it.  Once the headers have come, the worker takes the
+ *   body's memory too: for one into memory, its Content-Length, or the
+ *   cap when none is given (one byte more for a NUL); for one into a
+ *   file, 512 bytes.
  *
  *   The deadline counts from now.  When it passes, the done callback is
  *   called at once with -ETIMEDOUT, without waiting for the worker, and
@@ -175,6 +178,7 @@ typedef CODE void
  *   The done callback's answer is zero, or:
  *     -ETIMEDOUT        the deadline passed
  *     -EFBIG            the body is larger than the cap
+ *     -ENOMEM           no memory for the body
  *     -EBADMSG          a status other than 2xx (answer->status): its body
  *                       is not kept, nor written
  *     pnut_http_get()'s and pnut_http_read()'s errors (-EPERM for a
