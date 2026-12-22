@@ -275,6 +275,16 @@ $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 $(BUILD)/test_http: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo
 
+# The fetch helper's: the same server, on a loop with a worker; its
+# connect() and getaddrinfo() the test's, for made-up names and a lookup
+# held as a cancel does not end one; its fsync() too, for a flush that
+# ends past the deadline
+
+$(BUILD)/test_fetch: fake_server.c fake_server.h
+$(BUILD)/test_fetch: TEST_SRCS := fake_server.c
+$(BUILD)/test_fetch: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync
+
 # The Radio app's: its directory a server of the tests' own too; its
 # fake system UI takes a List as the system UI does (applist.c); its
 # getaddrinfo() the test's, a lookup held as a cancel does not end one

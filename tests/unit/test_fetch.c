@@ -1,0 +1,991 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_fetch.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* libpnut's fetch helper (pnut/fetch.h) on a real loop with one worker,
+ * against a server of the test's own on 127.0.0.1: nothing leaves the
+ * computer.  The names under example.com and example.net are the test's
+ * (__wrap_getaddrinfo()): each is PUBLIC_HOST, a documentation address
+ * that connect() takes to the server (__wrap_connect()); HANG_HOST's
+ * lookup is held until the test lets it go, as a lookup no cancel ends.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+
+#include <cmocka.h>
+
+#include <pnut/fetch.h>
+#include <pnut/loop.h>
+#include <pnut/timer.h>
+
+#include "fake_server.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define AGENT        "pnut-test/0.1"
+#define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7, TEST-NET-3 */
+#define HANG_HOST    "hang.example.com"
+#define ANSWERS_MAX  4
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* An answer, as the done callback had it */
+
+struct answer_s
+{
+  int ret;
+  int status;
+  int redirects;
+  size_t len;
+  char type[32];
+  char body[256];
+  bool had_body;
+  int64_t at;                     /* ms after the fetch's start */
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static FAR struct pnut_loop_s *g_loop;
+static struct answer_s g_answers[ANSWERS_MAX];
+static int g_nanswers;
+static int g_expect;              /* Answers that stop the loop */
+static int64_t g_start;
+static FAR struct pnut_fetch_s *g_fetch;
+static bool g_cancel_in_done;
+
+/* The test's lookups and connections, from the worker */
+
+static int g_lookups;
+static int g_connects;
+static int g_hold[2];
+static int g_held;
+static struct addrinfo g_ai;
+static struct sockaddr_in g_sa;
+
+/* fsync() held this long, from the worker: a flush past the deadline */
+
+static int g_fsync_ms;
+
+/* The hosts the made-up app's manifest names */
+
+static const char *const g_hosts[] =
+{
+  "example.com"
+};
+
+static char g_dir[] = "/tmp/pnut-fetch-XXXXXX";
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+int __real_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __real_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+void __real_freeaddrinfo(FAR struct addrinfo *res);
+void __wrap_freeaddrinfo(FAR struct addrinfo *res);
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static int64_t now_ms(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool made_up(FAR const char *host)
+{
+  size_t n = strlen(host);
+
+  return (n >= 11 && strcmp(host + n - 11, "example.com") == 0) ||
+         (n >= 11 && strcmp(host + n - 11, "example.net") == 0);
+}
+
+/* The made-up names' lookup: PUBLIC_HOST; HANG_HOST's held first */
+
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res)
+{
+  struct pollfd pfd;
+
+  if (host == NULL || !made_up(host))
+    {
+      return __real_getaddrinfo(host, service, hints, res);
+    }
+
+  __atomic_add_fetch(&g_lookups, 1, __ATOMIC_SEQ_CST);
+  if (strcmp(host, HANG_HOST) == 0)
+    {
+      __atomic_store_n(&g_held, 1, __ATOMIC_SEQ_CST);
+      pfd.fd = g_hold[0];
+      pfd.events = POLLIN;
+      poll(&pfd, 1, 5000);
+    }
+
+  memset(&g_ai, 0, sizeof(g_ai));
+  memset(&g_sa, 0, sizeof(g_sa));
+  g_sa.sin_family = AF_INET;
+  g_sa.sin_port = htons(atoi(service));
+  g_sa.sin_addr.s_addr = htonl(PUBLIC_ADDR);
+  g_ai.ai_family = AF_INET;
+  g_ai.ai_socktype = SOCK_STREAM;
+  g_ai.ai_addr = (FAR struct sockaddr *)&g_sa;
+  g_ai.ai_addrlen = sizeof(g_sa);
+  *res = &g_ai;
+  return 0;
+}
+
+void __wrap_freeaddrinfo(FAR struct addrinfo *res)
+{
+  if (res != &g_ai)
+    {
+      __real_freeaddrinfo(res);
+    }
+}
+
+/* PUBLIC_HOST is the server's, on 127.0.0.1; nothing else is reached */
+
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
+{
+  struct sockaddr_in in;
+
+  if (addr->sa_family == AF_INET && len >= sizeof(in))
+    {
+      memcpy(&in, addr, sizeof(in));
+      if (ntohl(in.sin_addr.s_addr) == PUBLIC_ADDR)
+        {
+          __atomic_add_fetch(&g_connects, 1, __ATOMIC_SEQ_CST);
+          in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+          return __real_connect(fd, (FAR struct sockaddr *)&in,
+                                sizeof(in));
+        }
+    }
+
+  errno = ENETUNREACH;
+  return -1;
+}
+
+int __wrap_fsync(int fd)
+{
+  struct timespec ts;
+  int ms = __atomic_load_n(&g_fsync_ms, __ATOMIC_SEQ_CST);
+
+  if (ms > 0)
+    {
+      ts.tv_sec = ms / 1000;
+      ts.tv_nsec = (ms % 1000) * 1000000L;
+      nanosleep(&ts, NULL);
+    }
+
+  return __real_fsync(fd);
+}
+
+static void on_done(FAR struct pnut_loop_s *loop,
+                    FAR const struct pnut_fetch_answer_s *answer,
+                    FAR void *arg)
+{
+  FAR struct answer_s *a;
+
+  assert_true(g_nanswers < ANSWERS_MAX);
+  a = &g_answers[g_nanswers++];
+  a->ret = answer->ret;
+  a->status = answer->status;
+  a->redirects = answer->redirects;
+  a->len = answer->len;
+  a->at = now_ms() - g_start;
+  strlcpy(a->type, answer->type, sizeof(a->type));
+  a->had_body = answer->body != NULL;
+  if (answer->body != NULL)
+    {
+      assert_int_equal(answer->body[answer->len], '\0');
+      strlcpy(a->body, (FAR const char *)answer->body, sizeof(a->body));
+    }
+
+  /* Cancelled from its own callback: nothing happens */
+
+  if (g_cancel_in_done)
+    {
+      pnut_fetch_cancel(g_fetch);
+    }
+
+  if (g_nanswers == g_expect)
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
+static void on_stop(FAR struct pnut_loop_s *loop,
+                    FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  pnut_loop_stop(loop, 0);
+}
+
+/* Run the loop until expect answers have come, or ms pass */
+
+static void run(int expect, uint32_t ms)
+{
+  FAR struct pnut_timer_s *timer;
+
+  g_expect = expect;
+  assert_int_equal(pnut_timer_start(g_loop, ms, 0, on_stop, NULL, &timer),
+                   0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+  if (g_nanswers == expect)
+    {
+      pnut_timer_cancel(g_loop, timer);
+    }
+}
+
+static void request(FAR struct pnut_fetch_request_s *req,
+                    FAR char *url, size_t size, FAR const char *host,
+                    FAR const char *path)
+{
+  snprintf(url, size, "http://%s:%u%s", host, fake_server()->port, path);
+  memset(req, 0, sizeof(*req));
+  req->method = PNUT_FETCH_GET;
+  req->url = url;
+  req->agent = AGENT;
+  req->hosts = g_hosts;
+  req->nhosts = 1;
+  req->deadline_ms = 3000;
+  req->max_size = 64;
+}
+
+static int start(FAR const struct pnut_fetch_request_s *req)
+{
+  g_start = now_ms();
+  return pnut_fetch_start(g_loop, req, on_done, NULL, &g_fetch);
+}
+
+static void read_file(FAR const char *path, FAR char *buf, size_t size)
+{
+  ssize_t n;
+  int fd;
+
+  fd = open(path, O_RDONLY);
+  assert_true(fd >= 0);
+  n = read(fd, buf, size - 1);
+  assert_true(n >= 0);
+  buf[n] = '\0';
+  close(fd);
+}
+
+static void write_file(FAR const char *path, FAR const char *text)
+{
+  int fd;
+
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  assert_true(fd >= 0);
+  assert_int_equal(write(fd, text, strlen(text)), (ssize_t)strlen(text));
+  close(fd);
+}
+
+static bool exists(FAR const char *path)
+{
+  struct stat st;
+
+  return stat(path, &st) == 0;
+}
+
+static int setup(void **state)
+{
+  struct pnut_loop_config_s config;
+
+  pnut_loop_defaults(&config);
+  config.workers = 1;
+  assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+  memset(g_answers, 0, sizeof(g_answers));
+  g_nanswers = 0;
+  g_expect = 0;
+  g_fetch = NULL;
+  g_cancel_in_done = false;
+  g_lookups = 0;
+  g_connects = 0;
+  g_held = 0;
+  g_fsync_ms = 0;
+  assert_int_equal(pipe(g_hold), 0);
+  strcpy(g_dir, "/tmp/pnut-fetch-XXXXXX");
+  assert_non_null(mkdtemp(g_dir));
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  char cmd[64];
+  char c = 0;
+
+  /* A lookup still held lets the worker go first */
+
+  assert_int_equal(write(g_hold[1], &c, 1), 1);
+  pnut_loop_destroy(g_loop);
+  close(g_hold[0]);
+  close(g_hold[1]);
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", g_dir);
+  assert_int_equal(system(cmd), 0);
+  return 0;
+}
+
+/****************************************************************************
+ * Name: test_fetch_memory
+ *
+ * Description:
+ *   A body into memory, handed over with a NUL after it; the request as
+ *   the client sends it, the User-Agent the app's.
+ ****************************************************************************/
+
+static void test_fetch_memory(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    "Content-Length: 11\r\n\r\n{\"t\": 4.5}\n");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/v1/forecast?x=1");
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_int_equal(g_answers[0].status, 200);
+  assert_int_equal(g_answers[0].len, 11);
+  assert_true(g_answers[0].had_body);
+  assert_string_equal(g_answers[0].body, "{\"t\": 4.5}\n");
+  assert_string_equal(g_answers[0].type, "application/json");
+  assert_non_null(strstr(s->request[0], "GET /v1/forecast?x=1 HTTP/1.1"));
+  assert_non_null(strstr(s->request[0], "User-Agent: " AGENT "\r\n"));
+}
+
+/****************************************************************************
+ * Name: test_fetch_cap
+ *
+ * Description:
+ *   A body of exactly the cap is kept; one byte more fails with -EFBIG,
+ *   whether its length is given (refused before its body is read) or not
+ *   (chunked: found as it comes).
+ ****************************************************************************/
+
+static void test_fetch_cap(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(3);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n12345678");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "5\r\n12345\r\n4\r\n6789\r\n0\r\n\r\n");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.max_size = 8;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  fake_server_end(s);
+
+  assert_int_equal(g_nanswers, 3);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_string_equal(g_answers[0].body, "12345678");
+  assert_int_equal(g_answers[1].ret, -EFBIG);
+  assert_false(g_answers[1].had_body);
+  assert_int_equal(g_answers[1].len, 0);
+  assert_int_equal(g_answers[2].ret, -EFBIG);
+  assert_false(g_answers[2].had_body);
+}
+
+/****************************************************************************
+ * Name: test_fetch_status
+ *
+ * Description:
+ *   A status other than 2xx fails with -EBADMSG, its status given, its
+ *   body not kept.
+ ****************************************************************************/
+
+static void test_fetch_status(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\n"
+                    "gone");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/none");
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+
+  assert_int_equal(g_answers[0].ret, -EBADMSG);
+  assert_int_equal(g_answers[0].status, 404);
+  assert_false(g_answers[0].had_body);
+}
+
+/****************************************************************************
+ * Name: test_fetch_hosts
+ *
+ * Description:
+ *   A URL to a host the manifest does not name is refused at once, nothing
+ *   looked up; a redirect to one fails with -EPERM, nothing sent to it; a
+ *   redirect to a name under a named domain is followed; https://, the
+ *   URL's or a redirect's, is refused (plain HTTP until apps have TLS).
+ ****************************************************************************/
+
+static void test_fetch_hosts(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(4);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://other.example.net:%u/x\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 301 Moved\r\n"
+                    "Location: http://cdn.example.com:%u/y\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_reply(s, 3,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: https://api.example.com/z\r\n\r\n");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "other.example.net", "/");
+  assert_int_equal(start(&req), -EPERM);
+  assert_int_equal(g_lookups, 0);
+
+  request(&req, url, sizeof(url), "badexample.com", "/");
+  assert_int_equal(start(&req), -EPERM);
+
+  req.nhosts = 0;
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.nhosts = 0;
+  assert_int_equal(start(&req), -EPERM);
+
+  /* The redirect elsewhere: one lookup, one request */
+
+  request(&req, url, sizeof(url), "api.example.com", "/a");
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -EPERM);
+  assert_int_equal(g_lookups, 1);
+  assert_int_equal(g_connects, 1);
+
+  request(&req, url, sizeof(url), "api.example.com", "/b");
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  assert_int_equal(g_answers[1].ret, 0);
+  assert_int_equal(g_answers[1].redirects, 1);
+  assert_string_equal(g_answers[1].body, "ok");
+
+  request(&req, url, sizeof(url), "api.example.com", "/c");
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  assert_int_equal(g_answers[2].ret, -EPROTONOSUPPORT);
+  fake_server_end(s);
+
+  assert_non_null(strstr(s->request[0], "GET /a "));
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_non_null(strstr(s->request[2], "GET /y "));
+  assert_non_null(strstr(s->request[2], "Host: cdn.example.com:"));
+  assert_non_null(strstr(s->request[3], "GET /c "));
+
+  req.url = "https://api.example.com/";
+  assert_int_equal(start(&req), -EPROTONOSUPPORT);
+}
+
+/****************************************************************************
+ * Name: test_fetch_deadline
+ *
+ * Description:
+ *   A body that keeps coming, a byte at a time, each in time: the whole
+ *   fetch's deadline answers -ETIMEDOUT when it passes, and the worker is
+ *   free again soon after for the next fetch.
+ ****************************************************************************/
+
+static void test_fetch_deadline(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(2);
+  struct pnut_fetch_request_s req;
+  char url[128];
+
+  /* Written a byte a millisecond: some 4 s in all */
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n");
+  memset(s->reply[0] + s->len[0], 'x', 4000);
+  s->len[0] += 4000;
+  s->piece = 1;
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/slow");
+  req.deadline_ms = 300;
+  req.max_size = 8000;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
+  assert_true(g_answers[0].at >= 290);
+  assert_true(g_answers[0].at < 600);
+  assert_false(g_answers[0].had_body);
+
+  /* The next fetch, queued behind the stopped one */
+
+  request(&req, url, sizeof(url), "api.example.com", "/next");
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[1].ret, 0);
+  assert_string_equal(g_answers[1].body, "ok");
+  assert_true(g_answers[1].at < 1000);
+}
+
+/****************************************************************************
+ * Name: test_fetch_lookup_hangs
+ *
+ * Description:
+ *   A lookup that hangs: the fetch is answered -ETIMEDOUT at its deadline
+ *   all the same, and so is a fetch queued behind it, which never ran.
+ *   Once the lookup returns, the stopped fetch connects to nothing, and
+ *   neither is answered again; the worker then takes the next fetch.
+ ****************************************************************************/
+
+static void test_fetch_lookup_hangs(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char url[128];
+  char c = 0;
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), HANG_HOST, "/");
+  req.deadline_ms = 300;
+  assert_int_equal(start(&req), 0);
+  request(&req, url, sizeof(url), "api.example.com", "/queued");
+  req.deadline_ms = 400;
+  assert_int_equal(pnut_fetch_start(g_loop, &req, on_done, NULL, NULL), 0);
+  run(2, 3000);
+
+  assert_int_equal(g_nanswers, 2);
+  assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
+  assert_true(g_answers[0].at >= 290 && g_answers[0].at < 600);
+  assert_int_equal(g_answers[1].ret, -ETIMEDOUT);
+  assert_true(g_answers[1].at >= 390 && g_answers[1].at < 700);
+  assert_int_equal(__atomic_load_n(&g_held, __ATOMIC_SEQ_CST), 1);
+
+  /* The lookup returns: nothing connected, nothing answered */
+
+  assert_int_equal(write(g_hold[1], &c, 1), 1);
+  run(3, 500);
+  assert_int_equal(g_nanswers, 2);
+  assert_int_equal(__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST), 0);
+  assert_int_equal(__atomic_load_n(&g_lookups, __ATOMIC_SEQ_CST), 1);
+
+  request(&req, url, sizeof(url), "api.example.com", "/after");
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[2].ret, 0);
+  assert_non_null(strstr(s->request[0], "GET /after "));
+}
+
+/****************************************************************************
+ * Name: test_fetch_file
+ *
+ * Description:
+ *   A body into a file: its folders made, the old file replaced whole,
+ *   nothing left beside it.
+ ****************************************************************************/
+
+static void test_fetch_file(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "3\r\nnew\r\n5\r\n data\r\n0\r\n\r\n");
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/app/data/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.path = path;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_int_equal(g_answers[0].len, 8);
+  assert_false(g_answers[0].had_body);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "new data");
+  assert_false(exists(temp));
+}
+
+/****************************************************************************
+ * Name: test_fetch_file_kept
+ *
+ * Description:
+ *   A fetch into a file that fails leaves the last good file as it was,
+ *   and nothing beside it: a body cut short, one over the cap, a status
+ *   not 2xx, the deadline passing mid-body, a cancel mid-body.
+ ****************************************************************************/
+
+static void test_fetch_file_kept(void **state)
+{
+  static const uint8_t block[] = "partial ";
+  FAR struct fake_server_s *s = fake_server_new(5);
+  struct pnut_fetch_request_s req;
+  FAR struct pnut_timer_s *timer;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nshort");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "40\r\n");
+  fake_server_body(s, 1, block, 8, 8, 0);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 500 Oops\r\nContent-Length: 4\r\n\r\nfail");
+  fake_server_reply(s, 3,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n");
+  fake_server_body(s, 3, block, 8, 8, 2);
+  fake_server_reply(s, 4,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n");
+  fake_server_body(s, 4, block, 8, 8, 2);
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.path = path;
+  req.max_size = 32;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -EIO);
+
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  assert_int_equal(g_answers[1].ret, -EFBIG);
+
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  assert_int_equal(g_answers[2].ret, -EBADMSG);
+  assert_int_equal(g_answers[2].status, 500);
+
+  /* Two blocks come, then nothing until the client goes */
+
+  req.max_size = 64;
+  req.deadline_ms = 300;
+  assert_int_equal(start(&req), 0);
+  run(4, 3000);
+  assert_int_equal(g_answers[3].ret, -ETIMEDOUT);
+
+  /* The same, cancelled at 100 ms: never answered */
+
+  req.deadline_ms = 3000;
+  assert_int_equal(start(&req), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 100, 0, on_stop, NULL,
+                                    &timer), 0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+  pnut_fetch_cancel(g_fetch);
+  run(5, 500);
+  assert_int_equal(g_nanswers, 4);
+  fake_server_end(s);
+
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+  assert_false(exists(temp));
+}
+
+/****************************************************************************
+ * Name: test_fetch_file_late
+ *
+ * Description:
+ *   A body read whole, but its flush ending past the deadline: the app is
+ *   answered -ETIMEDOUT at the deadline, and the worker then renames
+ *   nothing over the last good file, nor answers again.
+ ****************************************************************************/
+
+static void test_fetch_file_late(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnew");
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  g_fsync_ms = 500;
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.path = path;
+  req.deadline_ms = 200;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
+  assert_true(g_answers[0].at < 450);
+
+  /* The flush ends: nothing more */
+
+  run(2, 600);
+  fake_server_end(s);
+  assert_int_equal(g_nanswers, 1);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+  assert_false(exists(temp));
+}
+
+/****************************************************************************
+ * Name: test_fetch_cancel
+ *
+ * Description:
+ *   A cancel returns at once, the fetch is never answered, and the worker
+ *   is free soon after; a cancel from the fetch's own callback does
+ *   nothing.
+ ****************************************************************************/
+
+static void test_fetch_cancel(void **state)
+{
+  static const uint8_t block[] = "partial ";
+  FAR struct fake_server_s *s = fake_server_new(2);
+  struct pnut_fetch_request_s req;
+  FAR struct pnut_timer_s *timer;
+  char url[128];
+  int64_t t;
+
+  /* A block of the body, then nothing until the client goes; then the
+   * next connection's answer
+   */
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n");
+  fake_server_body(s, 0, block, 8, 8, 1);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/first");
+  assert_int_equal(start(&req), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 100, 0, on_stop, NULL,
+                                    &timer), 0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+
+  t = now_ms();
+  pnut_fetch_cancel(g_fetch);
+  assert_true(now_ms() - t < 20);
+  run(1, 300);
+  assert_int_equal(g_nanswers, 0);
+
+  /* The next, cancelled in its own callback once answered: the worker
+   * was free for it, the cancelled fetch's wait stopped at once
+   */
+
+  request(&req, url, sizeof(url), "api.example.com", "/next");
+  g_cancel_in_done = true;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_nanswers, 1);
+  assert_int_equal(g_answers[0].ret, 0);
+  assert_string_equal(g_answers[0].body, "ok");
+  assert_true(g_answers[0].at < 1000);
+  assert_non_null(strstr(s->request[1], "GET /next "));
+}
+
+/****************************************************************************
+ * Name: test_fetch_bad
+ *
+ * Description:
+ *   Requests refused before anything is done, never answered: no URL,
+ *   another method, no deadline, no cap, too many hosts, a host too long,
+ *   a URL past 768 bytes (767 is fetched), a path or its name too long.
+ ****************************************************************************/
+
+static void test_fetch_bad(void **state)
+{
+  static const char *const many[PNUT_FETCH_HOSTS + 1] =
+  {
+    "example.com", "a.example", "b.example", "c.example", "d.example",
+    "e.example", "f.example", "g.example", "h.example"
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(1);
+  struct pnut_fetch_request_s req;
+  char url[PNUT_HTTP_URL_MAX + 2];
+  char host[PNUT_FETCH_HOST_MAX + 1];
+  FAR const char *one[1];
+  char path[PNUT_FETCH_PATH_MAX + 8];
+  size_t n;
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.url = NULL;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.method = 1;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.deadline_ms = 0;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.max_size = 0;
+  assert_int_equal(start(&req), -EINVAL);
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.hosts = many;
+  req.nhosts = PNUT_FETCH_HOSTS + 1;
+  assert_int_equal(start(&req), -EINVAL);
+  req.nhosts = PNUT_FETCH_HOSTS;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, 0);
+
+  memset(host, 'h', sizeof(host) - 1);
+  host[sizeof(host) - 1] = '\0';
+  one[0] = host;
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  req.hosts = one;
+  assert_int_equal(start(&req), -EINVAL);
+
+  /* The URL limit: 768 and 769 refused; 767 is asked, as test_http's */
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  n = strlen(url);
+  memset(url + n, 'q', PNUT_HTTP_URL_MAX - n);
+  url[PNUT_HTTP_URL_MAX] = '\0';
+  assert_int_equal(start(&req), -ENAMETOOLONG);
+  url[PNUT_HTTP_URL_MAX] = 'q';
+  url[PNUT_HTTP_URL_MAX + 1] = '\0';
+  assert_int_equal(start(&req), -ENAMETOOLONG);
+  url[PNUT_HTTP_URL_MAX - 1] = '\0';
+  assert_int_equal(start(&req), 0);
+  pnut_fetch_cancel(g_fetch);
+
+  /* A path too long with ".new" (a name too long with it, past NAME_MAX,
+   * is the device's 64 bytes, never reached here); a path of no name
+   */
+
+  request(&req, url, sizeof(url), "api.example.com", "/");
+  memset(path, 'p', sizeof(path) - 1);
+  path[0] = '/';
+  path[PNUT_FETCH_PATH_MAX - 4] = '\0';
+  path[40] = '/';
+  req.path = path;
+  assert_int_equal(start(&req), -ENAMETOOLONG);
+  req.path = "/tmp/";
+  assert_int_equal(start(&req), -EINVAL);
+
+  run(2, 300);
+  fake_server_end(s);
+  assert_int_equal(g_nanswers, 1);
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test_setup_teardown(test_fetch_memory, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_cap, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_status, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_hosts, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_deadline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_lookup_hangs, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_file, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_file_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_file_late, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_cancel, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_bad, setup, teardown),
+  };
+
+  return cmocka_run_group_tests_name("fetch", tests, NULL, NULL);
+}

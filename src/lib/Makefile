@@ -15,10 +15,11 @@ CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
 CSRCS += daynames.c
 
-# A client of plain HTTP, for worker threads (pnut/http.h)
+# A client of plain HTTP, for worker threads (pnut/http.h), and the fetch
+# helper on it, for native apps (pnut/fetch.h)
 
 ifeq ($(CONFIG_NET_TCP)$(CONFIG_LIBC_NETDB),yy)
-CSRCS += http.c
+CSRCS += http.c fetch.c
 endif
 
 # An MP3 decoder (pnut/mp3.h): minimp3, which the top-level Makefile

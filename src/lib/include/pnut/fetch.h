@@ -1,0 +1,182 @@
+/****************************************************************************
+ * pnut-os/src/lib/include/pnut/fetch.h
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+#ifndef __PNUT_OS_LIB_PNUT_FETCH_H
+#define __PNUT_OS_LIB_PNUT_FETCH_H
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <pnut/compiler.h>
+#include <pnut/http.h>
+#include <pnut/loop.h>
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define PNUT_FETCH_HOSTS     8     /* Hosts a fetch may reach, at most: a
+                                    * manifest's (pnut/manifest.proto) */
+#define PNUT_FETCH_HOST_MAX  64    /* A host as a manifest names it, with
+                                    * its NUL */
+#define PNUT_FETCH_PATH_MAX  128   /* A file's path, with its NUL and the
+                                    * ".new" of the file written beside
+                                    * it */
+
+/****************************************************************************
+ * Public Types
+ ****************************************************************************/
+
+/* A request's method: GET, the only one the HTTP client has yet */
+
+enum pnut_fetch_method_e
+{
+  PNUT_FETCH_GET = 0
+};
+
+/* What to fetch (RFC 0023), for a native app: shaped like the HTTP
+ * requests Network carries for every app (RFC 0015), a method and a URL,
+ * so that WebAssembly apps get the same calls through Network later.
+ * Everything is copied: none of it need outlive pnut_fetch_start().
+ */
+
+struct pnut_fetch_request_s
+{
+  uint8_t method;                 /* PNUT_FETCH_GET */
+  FAR const char *url;            /* http:// (pnut/http.h), up to
+                                   * PNUT_HTTP_URL_MAX with its NUL */
+  FAR const char *agent;          /* User-Agent, or NULL for none */
+
+  /* The hosts the app's manifest names (RFC 0015): the URL's host and
+   * every redirect's must be one of them (pnut_http_host_allowed()), or
+   * the fetch fails with -EPERM before anything is sent there
+   */
+
+  FAR const char *const *hosts;
+  size_t nhosts;                  /* PNUT_FETCH_HOSTS at most */
+
+  uint32_t deadline_ms;           /* The whole fetch's, from its start,
+                                   * queued time included; not zero */
+  size_t max_size;                /* The body's bytes, at most; not zero:
+                                   * a larger body fails with -EFBIG */
+
+  /* NULL: the body into memory, handed to the done callback.  Otherwise
+   * the file it goes into, written beside it as <path>.new and renamed
+   * over it once whole (RFC 0011), its folders made: a failed fetch
+   * never leaves half a file, nor replaces the last good one.
+   */
+
+  FAR const char *path;
+};
+
+/* A fetch's answer, for the done callback's time only */
+
+struct pnut_fetch_answer_s
+{
+  int ret;                        /* Zero (OK): a 2xx status and its
+                                   * whole body; or a negated errno
+                                   * value (pnut_fetch_start()) */
+  int status;                     /* The HTTP status; 0 for none */
+  int redirects;                  /* Redirects followed */
+  FAR const char *type;           /* Content-Type, or "" */
+  FAR const uint8_t *body;        /* Into memory: the body, a NUL after
+                                   * it; NULL for a file */
+  size_t len;                     /* The body's bytes, kept or written */
+};
+
+struct pnut_fetch_s;
+
+/* Called on the loop, once, unless the fetch was cancelled */
+
+typedef CODE void
+  (*pnut_fetch_done_t)(FAR struct pnut_loop_s *loop,
+                       FAR const struct pnut_fetch_answer_s *answer,
+                       FAR void *arg);
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: pnut_fetch_start
+ *
+ * Description:
+ *   Fetch a URL on one of the loop's workers, never on the loop, and
+ *   answer on the loop (RFC 0023).  The fetch holds its own copy of the
+ *   request and its own memory, about 6 KB of heap and the body's cap
+ *   for one into memory, until its worker is done with it.
+ *
+ *   The deadline counts from now.  When it passes, the done callback is
+ *   called at once with -ETIMEDOUT, without waiting for the worker, and
+ *   the fetch stops at the worker's next step: it connects to nothing
+ *   more, reads no more, renames nothing over the last good file, and its
+ *   late answer is dropped.  A name lookup under way cannot be
+ *   interrupted (NuttX's gives up after its own timeouts): the fetch stops
+ *   once it returns, and until then holds the worker, and the loop's
+ *   other jobs wait (RFC 0023, Costs and risks).
+ *
+ *   It logs nothing: its URL may carry a position or a search's words,
+ *   which the caller logs, at debug only (RFC 0026).
+ *
+ * Input Parameters:
+ *   loop   - The loop, with a worker.
+ *   req    - What to fetch, copied.
+ *   done   - Called on the loop with the answer, unless cancelled first.
+ *   arg    - Passed to done.
+ *   fetchp - Where to return the fetch, for pnut_fetch_cancel(), or
+ *            NULL.  It is the caller's until done returns or the fetch
+ *            is cancelled, never after.
+ *
+ * Returned Value:
+ *   Zero (OK): done will be called, unless the fetch is cancelled.
+ *   Otherwise a negated errno value, and done is never called:
+ *     -EINVAL           no URL, another method, no deadline or no cap,
+ *                       more than PNUT_FETCH_HOSTS hosts, or a host
+ *                       longer than PNUT_FETCH_HOST_MAX
+ *     -EPROTONOSUPPORT, -ENAMETOOLONG  the URL, as pnut_http_parse_url();
+ *                       -ENAMETOOLONG too for a path, or its name with
+ *                       ".new", too long
+ *     -EPERM            the URL's host is not one of the hosts
+ *     -EBUSY            the loop's jobs or timers are all taken
+ *     -ENOSYS           the loop has no worker
+ *     -ENOMEM
+ *   The done callback's answer is zero, or:
+ *     -ETIMEDOUT        the deadline passed
+ *     -EFBIG            the body is larger than the cap
+ *     -EBADMSG          a status other than 2xx (answer->status): its body
+ *                       is not kept, nor written
+ *     pnut_http_get()'s and pnut_http_read()'s errors (-EPERM for a
+ *     redirect to another host), or the file's (-ENOSPC, ...)
+ *
+ ****************************************************************************/
+
+int pnut_fetch_start(FAR struct pnut_loop_s *loop,
+                     FAR const struct pnut_fetch_request_s *req,
+                     pnut_fetch_done_t done, FAR void *arg,
+                     FAR struct pnut_fetch_s **fetchp);
+
+/****************************************************************************
+ * Name: pnut_fetch_cancel
+ *
+ * Description:
+ *   Cancel a fetch, on the loop: it returns at once, without waiting for
+ *   the worker, and the done callback is not called.  The fetch stops at
+ *   the worker's next step, as at its deadline.  It may be called from
+ *   the fetch's own done callback, where it does nothing.  A file the
+ *   worker was already renaming is replaced.
+ *
+ ****************************************************************************/
+
+void pnut_fetch_cancel(FAR struct pnut_fetch_s *fetch);
+
+#endif /* __PNUT_OS_LIB_PNUT_FETCH_H */
