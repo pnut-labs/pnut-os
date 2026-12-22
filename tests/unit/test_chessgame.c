@@ -487,6 +487,53 @@ static void test_chessgame_saved(FAR void **state)
   assert_memory_equal(&g_back.pos, &g_game.pos, sizeof(g_game.pos));
 }
 
+/* What saving refuses is what loading would: a phone game without its
+ * level or with LoRa's fields, a LoRa game with a level, too long a
+ * peer, an offer after the end
+ */
+
+static void test_chessgame_unsaved(FAR void **state)
+{
+  game_start(&g_game);
+  g_game.meta.level = 0;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  assert_int_equal(chess_game_saved_size(&g_game), 0);
+  g_game.meta.level = 9;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  g_game.meta.level = 8;
+  g_game.meta.days = 1;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  g_game.meta.days = 0;
+  g_game.meta.colour = 2;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  g_game.meta.colour = CHESS_BLACK;
+  round_trip(&g_game);
+
+  g_game.meta.opponent = CHESS_VS_LORA;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  g_game.meta.level = 0;
+  g_game.meta.npeer = CHESS_PEER_MAX + 1;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+  g_game.meta.npeer = CHESS_PEER_MAX;
+  memset(g_game.meta.peer, 0x5a, CHESS_PEER_MAX);
+  round_trip(&g_game);
+  g_game.meta.opponent = 2;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+
+  game_start(&g_game);
+  chess_game_agree(&g_game);
+  g_game.meta.offer = 1;
+  assert_int_equal(chess_game_save(&g_game, g_buf, sizeof(g_buf)),
+                   -EINVAL);
+}
+
 /* Bytes that pass the CRC but are no game */
 
 static void test_chessgame_refused(FAR void **state)
@@ -537,12 +584,8 @@ static void test_chessgame_refused(FAR void **state)
   n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
   assert_int_equal(chess_game_load(&g_back, g_buf, n), -EINVAL);
 
-  /* A phone game without its level; nonsense */
+  /* Nonsense */
 
-  game_start(&g_game);
-  g_game.meta.level = 0;
-  n = chess_game_save(&g_game, g_buf, sizeof(g_buf));
-  assert_int_equal(chess_game_load(&g_back, g_buf, n), -EINVAL);
   memset(g_bad, 0xa5, sizeof(g_bad));
   assert_int_equal(chess_game_load(&g_back, g_bad, sizeof(g_bad)),
                    -EINVAL);
@@ -564,6 +607,7 @@ int main(void)
     cmocka_unit_test(test_chessgame_dead),
     cmocka_unit_test(test_chessgame_word),
     cmocka_unit_test(test_chessgame_saved),
+    cmocka_unit_test(test_chessgame_unsaved),
     cmocka_unit_test(test_chessgame_refused),
   };
 

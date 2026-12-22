@@ -36,6 +36,10 @@
 
 static const char g_letters[] = " PNBRQK";
 
+/* The castling rights' letters, by their bits */
+
+static const char g_castles[] = "KQkq";
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -169,13 +173,13 @@ int chess_fen_read(FAR struct chess_pos_s *pos, FAR const char *fen)
     {
       for (; *s != ' ' && *s != '\0'; s++)
         {
-          at = strchr("KQkq", *s);
-          if (at == NULL || (p.castle & (1 << (at - "KQkq"))) != 0)
+          at = strchr(g_castles, *s);
+          if (at == NULL || (p.castle & (1 << (at - g_castles))) != 0)
             {
               return -EINVAL;
             }
 
-          p.castle |= 1 << (at - "KQkq");
+          p.castle |= 1 << (at - g_castles);
         }
     }
 
@@ -290,7 +294,7 @@ int chess_fen_write(FAR const struct chess_pos_s *pos, FAR char *buf,
     {
       if ((pos->castle & (1 << file)) != 0)
         {
-          text[n++] = "KQkq"[file];
+          text[n++] = g_castles[file];
         }
     }
 

@@ -201,8 +201,10 @@ int chess_game_time_out(FAR struct chess_game_s *g, int side);
 int chess_game_offer(FAR struct chess_game_s *g, int side);
 
 /* The game into bytes (little-endian, versioned, a CRC-32 at the end):
- * their number, or -ENOSPC when size is too small (CHESS_SAVED_MAX is
- * enough).  The bytes it needs.
+ * their number; -ENOSPC when size is too small (CHESS_SAVED_MAX is
+ * enough), -EINVAL for a meta no saved game may hold (a phone game's
+ * level outside 1 to 8, LoRa's fields on a phone game, ...), which
+ * chess_game_load() would refuse.  The bytes it needs (0: -EINVAL).
  */
 
 int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,

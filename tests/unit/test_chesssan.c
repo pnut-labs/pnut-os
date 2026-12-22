@@ -409,15 +409,13 @@ static void test_chesssan_promotion(FAR void **state)
   typed(&pos, "exd8=R", CHESS_INPUT_MOVE, chess_find(&pos, E7, D8,
                                                      CHESS_ROOK));
 
-  /* Without it: asked, the queen's promotion given; its letters decide
-   * (b as well as B: no file follows a rank)
-   */
+  /* Without it: asked, the queen's promotion given; its letters decide */
 
   chess_input(&pos, "e8", &in);
   assert_int_equal(in.state, CHESS_INPUT_PROMOTE);
   assert_int_equal(in.move, q);
   assert_int_equal(in.ncand, 4);
-  assert_string_equal(in.decide, "bQRBN");
+  assert_string_equal(in.decide, "QRBN");
   typed(&pos, "e7e8", CHESS_INPUT_PROMOTE, q);
   typed(&pos, "e8=", CHESS_INPUT_PROMOTE, q);
   typed(&pos, "exd8", CHESS_INPUT_PROMOTE,

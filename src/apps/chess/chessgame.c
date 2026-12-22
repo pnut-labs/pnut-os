@@ -186,6 +186,33 @@ static enum chess_claim_e game_claim(FAR const struct chess_game_s *g)
                                               CHESS_CLAIM_NONE;
 }
 
+/* Whether a game's meta and result are ones a saved game may hold:
+ * saving and loading ask the same, so that what is saved loads
+ */
+
+static bool game_meta_ok(FAR const struct chess_meta_s *meta,
+                         uint8_t result, uint8_t end)
+{
+  if (meta->opponent == CHESS_VS_PHONE)
+    {
+      if (meta->level < 1 || meta->level > 8 || meta->days != 0 ||
+          meta->id != 0 || meta->npeer != 0)
+        {
+          return false;
+        }
+    }
+  else if (meta->opponent != CHESS_VS_LORA || meta->level != 0)
+    {
+      return false;
+    }
+
+  return meta->colour <= CHESS_BLACK && meta->npeer <= CHESS_PEER_MAX &&
+         meta->offer <= 2 && result <= CHESS_DRAWN &&
+         end < CHESS_END_COUNT &&
+         (result == CHESS_ONGOING) == (end == CHESS_END_NONE) &&
+         (meta->offer == 0 || result == CHESS_ONGOING);
+}
+
 /* Whether an end saved by word fits the game the moves made */
 
 static bool game_fits(FAR struct chess_game_s *g, uint8_t result,
@@ -432,6 +459,11 @@ size_t chess_game_saved_size(FAR const struct chess_game_s *g)
   char fen[CHESS_FEN_MAX];
   size_t nfen = 0;
 
+  if (!game_meta_ok(&g->meta, g->result, g->end))
+    {
+      return 0;
+    }
+
   if (g->custom)
     {
       nfen = chess_fen_write(&g->start, fen, sizeof(fen));
@@ -450,9 +482,9 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
   FAR uint8_t *p;
   int i;
 
-  if (npeer > CHESS_PEER_MAX)
+  if (!game_meta_ok(&g->meta, g->result, g->end))
     {
-      npeer = CHESS_PEER_MAX;
+      return -EINVAL;
     }
 
   if (g->custom)
@@ -541,16 +573,9 @@ int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
   meta.colour = (flags & SAVED_BLACK) != 0 ? CHESS_BLACK : CHESS_WHITE;
   meta.flipped = (flags & SAVED_FLIPPED) != 0;
 
-  if (meta.opponent > CHESS_VS_LORA ||
-      (meta.opponent == CHESS_VS_PHONE &&
-       (meta.level < 1 || meta.level > 8 || meta.days != 0 ||
-        meta.id != 0 || meta.npeer != 0)) ||
-      (meta.opponent == CHESS_VS_LORA && meta.level != 0) ||
+  if (!game_meta_ok(&meta, result, end) ||
       (flags & ~(SAVED_BLACK | SAVED_FLIPPED | SAVED_CUSTOM)) != 0 ||
-      result > CHESS_DRAWN || end >= CHESS_END_COUNT ||
-      (result == CHESS_ONGOING) != (end == CHESS_END_NONE) ||
-      meta.offer > 2 || (meta.offer != 0 && result != CHESS_ONGOING) ||
-      meta.npeer > CHESS_PEER_MAX || nfen >= CHESS_FEN_MAX ||
+      nfen >= CHESS_FEN_MAX ||
       ((flags & SAVED_CUSTOM) != 0) != (nfen > 0) ||
       plies > CHESS_PLIES_MAX ||
       len != CHESS_SAVED_FIXED + meta.npeer + nfen + 2 * plies ||

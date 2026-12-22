@@ -37,7 +37,7 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define KIWIPETE "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/" \
+#define POS2 "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/" \
                  "R3K2R w KQkq - 0 1"
 #define POS3     "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"
 #define POS4     "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/" \
@@ -98,7 +98,7 @@ static const struct known_s g_known[] =
     }
   },
   {
-    KIWIPETE, 3, 5,
+    POS2, 3, 5,
     {
       48, 2039, 97862, 4085603, 193690690
     }
@@ -750,7 +750,7 @@ static void test_chess_fen(FAR void **state)
   static FAR const char *good[] =
   {
     CHESS_FEN_START,
-    KIWIPETE,
+    POS2,
     POS3,
     POS4,
     POS4M,

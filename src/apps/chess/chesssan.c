@@ -596,7 +596,8 @@ void chess_input(FAR struct chess_pos_s *pos, FAR const char *typed,
     }
 
   /* The characters that, typed next, leave one move: tried on the
-   * candidates kept (all of them, unless there are very many)
+   * candidates kept (all of them, unless there are very many), each as
+   * the spelling writes it (a promotion's B, not the b that also works)
    */
 
   n = strlen(text);
@@ -617,7 +618,8 @@ void chess_input(FAR struct chess_pos_s *pos, FAR const char *typed,
           text[n] = DECIDERS[k];
           for (s = 0; s < m; s++)
             {
-              if (!spells[s].open && chess_match(text, spells[s].text) == 2)
+              if (!spells[s].open && spells[s].text[n] == DECIDERS[k] &&
+                  chess_match(text, spells[s].text) == 2)
                 {
                   decides[k]++;
                   break;
