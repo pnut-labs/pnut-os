@@ -114,14 +114,16 @@ static void check_text(int32_t value, int decimals, int unit, char decimal,
 
 static void test_convert(void **state)
 {
+  FAR const struct pair_s *p;
   size_t i;
 
   for (i = 0; i < sizeof(g_pairs) / sizeof(g_pairs[0]); i++)
     {
-      assert_int_equal(pnut_unit_convert(g_pairs[i].metric, 1, g_pairs[i].from,
-                                         1, g_pairs[i].to), g_pairs[i].other);
-      assert_int_equal(pnut_unit_convert(g_pairs[i].other, 1, g_pairs[i].to,
-                                         1, g_pairs[i].from), g_pairs[i].back);
+      p = &g_pairs[i];
+      assert_int_equal(pnut_unit_convert(p->metric, 1, p->from, 1, p->to),
+                       p->other);
+      assert_int_equal(pnut_unit_convert(p->other, 1, p->to, 1, p->from),
+                       p->back);
     }
 
   /* Any unit is itself, and the decimals change */
