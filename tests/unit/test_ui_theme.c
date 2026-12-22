@@ -9,8 +9,9 @@
 /* The system UI's fonts and icons, made at build time (tools/mkfont.py,
  * tools/mkicons.py): each font pack's font for every role; the letters
  * the UI needs, in every pack, what a pack's font lacks drawn by the Pnut
- * face of its role; each Pnut face's line its whole cell; and the pack
- * chosen in Settings › Font kept and read back.
+ * face of its role; each Pnut face's line its whole cell; the pack
+ * chosen in Settings › Font kept and read back; and every icon an app
+ * may name drawn at every size, a name the set lacks drawing nothing.
  */
 
 /****************************************************************************
@@ -30,6 +31,7 @@
 #include <cmocka.h>
 
 #include <lvgl/lvgl.h>
+#include "apptpl.h"
 #include "theme.h"
 #include "icons.h"
 
@@ -66,7 +68,40 @@ extern const lv_font_t g_ui_ttyp0_text_bold;
 static const lv_font_t * const g_icons[] =
 {
   &g_ui_icons_11, &g_ui_icons_12, &g_ui_icons_14, &g_ui_icons_16,
-  &g_ui_icons_18, &g_ui_icons_20,
+  &g_ui_icons_18, &g_ui_icons_20, &g_ui_icons_44,
+};
+
+static const int g_icon_sizes[] =
+{
+  11, 12, 14, 16, 18, 20, 44
+};
+
+/* Every icon an app may name, as the system UI looks them up (app.c) */
+
+struct icon_s
+{
+  const char *name;
+  const char *glyph;
+};
+
+static const struct icon_s g_icon_table[] =
+{
+  UI_ICON_TABLE
+};
+
+/* The set's size: the icons before the weather conditions, and with them */
+
+#define ICONS_BEFORE    50
+#define ICONS_SET_1     64
+
+/* The weather conditions (set 1), by the names apps use (RFC 0037) */
+
+static const char * const g_weather[] =
+{
+  "wx-clear-day", "wx-clear-night", "wx-partly-day", "wx-partly-night",
+  "wx-cloudy", "wx-fog", "wx-drizzle", "wx-rain", "wx-showers-day",
+  "wx-showers-night", "wx-freezing", "wx-snow", "wx-thunder",
+  "wx-unknown"
 };
 
 /* Each Pnut face's cell: its line and its baseline (the Makefile's
@@ -486,9 +521,7 @@ static void test_theme_icons(void **state)
   for (i = 0; i < sizeof(g_icons) / sizeof(g_icons[0]); i++)
     {
       assert_true(has(g_icons[i], 0xe000));
-      assert_int_equal(g_icons[i]->line_height,
-                       i == 0 ? 11 : i == 1 ? 12 : i == 2 ? 14 :
-                       i == 3 ? 16 : i == 4 ? 18 : 20);
+      assert_int_equal(g_icons[i]->line_height, g_icon_sizes[i]);
     }
 
   /* The names are UTF-8 strings of the icons' code points, in the order of
@@ -499,6 +532,75 @@ static void test_theme_icons(void **state)
   assert_string_equal(UI_ICON_AI_CHAT, "\xee\x80\x80");
   assert_string_equal(UI_ICON_LOCK, "\xee\x80\x94");
   assert_string_equal(UI_ICON_WIFI, "\xee\x80\xb1");
+  assert_string_equal(UI_ICON_WX_UNKNOWN, "\xee\x80\xbf");
+}
+
+/* An icon's code point, from its UTF-8 string (three bytes, U+E000 on) */
+
+static uint32_t icon_cp(const char *glyph)
+{
+  const uint8_t *b = (const uint8_t *)glyph;
+
+  assert_int_equal(strlen(glyph), 3);
+  assert_int_equal(b[0] & 0xf0, 0xe0);
+  return ((uint32_t)(b[0] & 0x0f) << 12) | ((uint32_t)(b[1] & 0x3f) << 6) |
+         (b[2] & 0x3f);
+}
+
+/* Every icon of the table, the weather conditions among them, found by
+ * its name and drawn at every size, 44 px included: a glyph with ink,
+ * a whole cell wide; and its name fits an app's 16 bytes
+ */
+
+static void test_theme_icon_names(void **state)
+{
+  lv_font_glyph_dsc_t dsc;
+  size_t n = sizeof(g_icon_table) / sizeof(g_icon_table[0]);
+  size_t i;
+  size_t j;
+  uint32_t cp;
+
+  assert_int_equal(n, ICONS_SET_1);
+  assert_true(ICONS_BEFORE + sizeof(g_weather) / sizeof(g_weather[0]) ==
+              ICONS_SET_1);
+
+  for (i = 0; i < n; i++)
+    {
+      assert_true(strlen(g_icon_table[i].name) <= 16);
+      assert_ptr_equal(app_icon(g_icon_table[i].name),
+                       g_icon_table[i].glyph);
+      cp = icon_cp(g_icon_table[i].glyph);
+      for (j = 0; j < sizeof(g_icons) / sizeof(g_icons[0]); j++)
+        {
+          memset(&dsc, 0, sizeof(dsc));
+          assert_true(lv_font_get_glyph_dsc(g_icons[j], &dsc, cp, 0));
+          assert_true(dsc.box_w > 0 && dsc.box_h > 0);
+          assert_int_equal(dsc.adv_w, g_icon_sizes[j]);
+        }
+    }
+
+  for (i = 0; i < sizeof(g_weather) / sizeof(g_weather[0]); i++)
+    {
+      assert_non_null(app_icon(g_weather[i]));
+    }
+
+  assert_string_equal(app_icon("wx-rain"), UI_ICON_WX_RAIN);
+  assert_string_equal(app_icon("wx-showers-night"),
+                      UI_ICON_WX_SHOWERS_NIGHT);
+}
+
+/* A name the set lacks gives no icon, so nothing is drawn: a newer one,
+ * a near miss, an empty name
+ */
+
+static void test_theme_icon_unknown(void **state)
+{
+  assert_null(app_icon("wx-hail"));
+  assert_null(app_icon("WX-RAIN"));
+  assert_null(app_icon("wx-rain "));
+  assert_null(app_icon("wx"));
+  assert_null(app_icon(""));
+  assert_null(app_icon(NULL));
 }
 
 /* Whether cp may leave font's cell (Small's comma-below letters) */
@@ -752,6 +854,8 @@ int main(void)
     cmocka_unit_test(test_theme_pack_file),
     cmocka_unit_test(test_theme_numerals),
     cmocka_unit_test(test_theme_icons),
+    cmocka_unit_test(test_theme_icon_names),
+    cmocka_unit_test(test_theme_icon_unknown),
     cmocka_unit_test(test_theme_cells),
     cmocka_unit_test(test_theme_counters),
     cmocka_unit_test(test_theme_glyphs_decode),

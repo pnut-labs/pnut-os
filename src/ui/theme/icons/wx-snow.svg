@@ -1,0 +1,6 @@
+<!-- pnut-os weather icon wx-snow (WMO 71-77, 85, 86): original art in the set's style.
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M6.6 13.5H17.4A3.8 3.8 0 1 0 16.4 6.03A4.8 4.8 0 0 0 7.05 6.73A3.4 3.4 0 1 0 6.6 13.5z"/>
+  <path stroke-width="1.4" d="M3.93 19L10.73 19M5.63 16.06L9.03 21.94M9.03 16.06L5.63 21.94M13.27 19L20.07 19M14.97 16.06L18.37 21.94M18.37 16.06L14.97 21.94"/>
+</svg>

@@ -1,0 +1,5 @@
+<!-- pnut-os weather icon wx-fog (WMO 45, 48): original art in the set's style.
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M3 5.5h11M17 5.5h4M7 10h10M4 14.5h3M10 14.5h8M6 19h15"/>
+</svg>
