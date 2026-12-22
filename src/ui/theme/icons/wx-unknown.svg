@@ -1,0 +1,5 @@
+<!-- pnut-os weather icon wx-unknown (any other code): original art in the set's style.
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M6 19.5H18.2A4 4 0 1 0 18.18 11.5A6 6 0 1 0 6.35 12.32A3.6 3.6 0 1 0 6 19.5zM10.2 11.6A2.1 2.1 0 1 1 13.2 13.4C12.6 13.8 12.3 14.2 12.3 15M12.3 17.2h.01"/>
+</svg>

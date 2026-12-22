@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, safe file writes, an HTTP client and the fetch helper on it, an MP3 decoder; its headers in `src/lib/include/pnut/` |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, safe file writes, an HTTP client and the fetch helper on it, a JSON reader, an MP3 decoder; its headers in `src/lib/include/pnut/` |
 | `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
@@ -110,9 +110,8 @@ How the tests run (`testing/` has the detail):
 - **`make test` takes about 20 minutes,** the tests one at a time;
   `make screens` about 11. Build and run the one test you work on while
   you work, and the whole of `make test` before you finish.
-- **It needs about 1 GB free in `/tmp`**
-  ([#208](https://github.com/pnut-labs/pnut-os/issues/208)) and a short
-  path to the clone, 70 characters at most
+- **It needs about 100 MB free in `/tmp`** and a short path to the
+  clone, 70 characters at most
   ([#210](https://github.com/pnut-labs/pnut-os/issues/210)). Short of
   space, the screens check fails on a wrong picture, not with an error;
   with a long path it fails with `kept, but no test draws it`, or the

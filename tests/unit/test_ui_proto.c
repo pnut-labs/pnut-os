@@ -588,6 +588,7 @@ static void test_event_roundtrip(void **state)
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
   ev.kind.welcome.level = 1;
+  ev.kind.welcome.icon_set = 1;
   ev.kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
   ev.kind.welcome.rows_per_page = 20;
   ev.kind.welcome.rows_kept = 200;

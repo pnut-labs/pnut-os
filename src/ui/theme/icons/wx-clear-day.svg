@@ -1,0 +1,5 @@
+<!-- pnut-os weather icon wx-clear-day (WMO 0-1, day): original art in the set's style.
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12M18.9 12L21.6 12M16.88 16.88L18.79 18.79M12 18.9L12 21.6M7.12 16.88L5.21 18.79M5.1 12L2.4 12M7.12 7.12L5.21 5.21M12 5.1L12 2.4M16.88 7.12L18.79 5.21"/>
+</svg>

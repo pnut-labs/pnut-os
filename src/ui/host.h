@@ -36,9 +36,13 @@
 
 #define HOST_SERVICE    "ui"
 
-/* The catalogue level served, and what Welcome tells of lists */
+/* The catalogue level served, the icon set's number (ui.proto's
+ * UiWelcome: raised with every icon added to src/ui/theme/icons), and
+ * what Welcome tells of lists
+ */
 
 #define HOST_LEVEL      5
+#define HOST_ICON_SET   1
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
 

@@ -111,6 +111,7 @@ extern const lv_font_t g_ui_icons_14;
 extern const lv_font_t g_ui_icons_16;
 extern const lv_font_t g_ui_icons_18;
 extern const lv_font_t g_ui_icons_20;
+extern const lv_font_t g_ui_icons_44;     /* A headline's (RFC 0037) */
 
 /* The text with the icons' glyphs of icons 11: a detail with a mark in its
  * text (a private notification's lock); theme_init() makes it
