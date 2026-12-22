@@ -110,9 +110,8 @@ How the tests run (`testing/` has the detail):
 - **`make test` takes about 20 minutes,** the tests one at a time;
   `make screens` about 11. Build and run the one test you work on while
   you work, and the whole of `make test` before you finish.
-- **It needs about 1 GB free in `/tmp`**
-  ([#208](https://github.com/pnut-labs/pnut-os/issues/208)) and a short
-  path to the clone, 70 characters at most
+- **It needs about 100 MB free in `/tmp`** and a short path to the
+  clone, 70 characters at most
   ([#210](https://github.com/pnut-labs/pnut-os/issues/210)). Short of
   space, the screens check fails on a wrong picture, not with an error;
   with a long path it fails with `kept, but no test draws it`, or the
