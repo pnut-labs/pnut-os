@@ -58,13 +58,25 @@ enum pnut_fetch_method_e
 
 /* The body in pieces, as it comes (RFC 0023): called on the worker, not
  * on the loop, with the fetch's lock held, for each piece of up to 512
- * bytes, in order, the cap counted over them all.  It reads the piece
+ * bytes, in order, the cap counted over them all; then once more, data
+ * NULL and len 0, when the body has ended whole.  It reads the piece
  * (a JSON reader, say) into memory of the app's that only it touches
- * until the done callback, and returns at once: it calls none of the
- * library's functions, and pnut_fetch_cancel() waits for a piece under
- * way.  None comes once the fetch is cancelled or past its deadline, nor
- * after the done callback.  It returns zero, or a negated errno value
- * that ends the fetch, the done callback's answer.
+ * until the done callback, and returns at once: it calls no function of
+ * the loop's or the fetch's, and pnut_fetch_cancel() waits for a call
+ * under way.  None comes once the fetch is cancelled or past its
+ * deadline, nor after the done callback.  It returns zero, or a negated
+ * errno value that ends the fetch, the done callback's answer.
+ *
+ * With a path it is also the app's check of what goes into the file: a
+ * piece it refuses is not written, and the new file is renamed over the
+ * old one only after the last call returned zero.  A server's 200 does
+ * not say that the body is the app's: a Wi-Fi network's login page comes
+ * with one, and a body with neither a length nor chunks may be half a
+ * reply (pnut_fetch_answer_s).  So it refuses at the first piece what
+ * cannot be the app's content, and at the last call what is not all
+ * there: a reader's document not ended, a value the app needs not seen.
+ * Zero from the last call is not yet a file replaced, whose flush may
+ * fail or end past the deadline: only the done callback's OK is.
  */
 
 typedef CODE int (*pnut_fetch_piece_t)(FAR const uint8_t *data, size_t len,
@@ -104,7 +116,8 @@ struct pnut_fetch_request_s
   /* NULL: the body into memory, handed to the done callback.  Otherwise
    * the file it goes into, written beside it as <path>.new and renamed
    * over it once whole (RFC 0011), its folders made: a failed fetch
-   * never leaves half a file, nor replaces the last good one.
+   * never leaves half a file, nor replaces the last good one.  Whether
+   * the content is the app's own is for piece, below, to say.
    */
 
   FAR const char *path;
@@ -126,8 +139,10 @@ struct pnut_fetch_request_s
   FAR const char *const *headers;
   size_t nheaders;
 
-  /* Or NULL: the body in pieces as it comes, to this, neither kept nor
-   * written (path NULL too); the done callback follows the last
+  /* Or NULL: the body in pieces as it comes, to this; the done callback
+   * follows the last.  With path NULL it is neither kept nor written;
+   * with a path it goes into the file too, and this may refuse it before
+   * the last good file is replaced (pnut_fetch_piece_t).
    */
 
   pnut_fetch_piece_t piece;
@@ -137,9 +152,13 @@ struct pnut_fetch_request_s
 
 struct pnut_fetch_answer_s
 {
-  int ret;                        /* Zero (OK): a 2xx status and its
-                                   * whole body; or a negated errno
-                                   * value (pnut_fetch_start()) */
+  /* Zero (OK): a 2xx status and its whole body; or a negated errno value
+   * (pnut_fetch_start()).  Whole as far as can be told: a body with
+   * neither a Content-Length nor chunks ends where the server closes, and
+   * one the server cut short there looks the same.
+   */
+
+  int ret;
   int status;                     /* The HTTP status; 0 for none */
   int redirects;                  /* Redirects followed */
   FAR const char *type;           /* Content-Type, or "" */
@@ -212,11 +231,10 @@ typedef CODE void
  *     -EINVAL           no request, no URL, another method, no deadline
  *                       or no cap, a loop whose workers' stacks are
  *                       smaller than PNUT_FETCH_STACK, a header refused
- *                       or too long, a path and a piece handler both,
- *                       more than PNUT_FETCH_HOSTS hosts, a host longer
- *                       than PNUT_FETCH_HOST_MAX, or a User-Agent longer
- *                       than PNUT_FETCH_AGENT_MAX or with a control
- *                       character
+ *                       or too long, more than PNUT_FETCH_HOSTS hosts, a
+ *                       host longer than PNUT_FETCH_HOST_MAX, or a
+ *                       User-Agent longer than PNUT_FETCH_AGENT_MAX or
+ *                       with a control character
  *     -EPROTONOSUPPORT, -ENAMETOOLONG  the URL, as pnut_http_parse_url();
  *                       -ENAMETOOLONG too for a path, or its name with
  *                       ".new", too long
@@ -246,11 +264,11 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
  *
  * Description:
  *   Cancel a fetch, on the loop: it returns at once, without waiting for
- *   the worker (but for a piece under way), and the done callback is not
- *   called.  The fetch stops at
- *   the worker's next step, as at its deadline.  It may be called from
- *   the fetch's own done callback, where it does nothing.  A file the
- *   worker was already renaming is replaced.
+ *   the worker (but for a call of the piece handler under way), and the
+ *   done callback is not called.  The fetch stops at the worker's next
+ *   step, as at its deadline.  It may be called from the fetch's own done
+ *   callback, where it does nothing.  A file the worker was already
+ *   renaming is replaced.
  *
  ****************************************************************************/
 
