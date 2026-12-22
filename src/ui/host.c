@@ -282,7 +282,7 @@ static void host_forget(FAR struct host_app_s *app)
 
   if (h->ui->perm_open)
     {
-      perm_gone(&h->ui->perm, app->id);
+      perm_gone(&h->ui->perm, app);
     }
 
   app_opening_gone(h->ui, app);
@@ -416,7 +416,7 @@ static void host_end(FAR struct host_app_s *app)
 
   if (h->ui->perm_open)
     {
-      perm_gone(&h->ui->perm, app->id);   /* Its asks with its connection */
+      perm_gone(&h->ui->perm, app);   /* Its asks with its connection */
     }
 }
 
@@ -1806,8 +1806,7 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
     }
 
   memset(&out, 0, sizeof(out));
-  out.answer = perm_ask(&h->ui->perm, app->id, in->kind,
-                        app->state == HOST_OPEN);
+  out.answer = perm_ask(&h->ui->perm, app, in->kind, &out.coming);
   pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
@@ -2835,9 +2834,14 @@ int host_permitted(FAR struct host_s *h, FAR const char *id, int kind,
   pnut_ui_event_t ev;
   int i;
 
+  /* Never a task told to stop, a second one of the app's among them, in a
+   * slot of its own
+   */
+
   for (i = 0; i < HOST_APPS; i++)
     {
-      if (h->slots[i].state != HOST_FREE && h->slots[i].connected &&
+      if ((h->slots[i].state == HOST_OPEN ||
+           h->slots[i].state == HOST_WARM) && h->slots[i].connected &&
           strcmp(h->slots[i].id, id) == 0)
         {
           memset(&ev, 0, sizeof(ev));

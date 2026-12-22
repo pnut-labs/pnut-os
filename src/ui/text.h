@@ -305,7 +305,7 @@
 #define UI_T_NET_PLAIN        _("Not encrypted: your network can see it.")
 #define UI_T_LOC_WANTS        _("%s wants your rough location")
 #define UI_T_LOC_ROUGH        _("To a few km, with no height, only while " \
-                                "it is open.")
+                                "it is on screen.")
 
 /* Settings › Notifications, an app, a channel (Set-Notif, -App,
  * -Channel); Focus modes (Set-Focus)
@@ -318,7 +318,9 @@
 #define UI_T_ANSWER_QUIETLY   _("Allowed quietly")
 #define UI_T_ANSWER_QUIETLY_SHORT  C_("answer", "Quietly")
 #define UI_T_ANSWER_ASK       _("Not asked")
-#define UI_T_ANSWER_DENIED    _("Not allowed")
+#define UI_T_PERM_ALLOWED     C_("permission", "Allowed")
+#define UI_T_PERM_DENIED      C_("permission", "Not allowed")
+#define UI_T_PERM_NOT_KEPT    _("Not saved: holds until the phone restarts")
 #define UI_T_INTERNET         _("Internet")
 #define UI_T_LOCATION         _("Location")
 #define UI_T_RESET_LEVEL      _("Reset to the app\xe2\x80\x99s level")

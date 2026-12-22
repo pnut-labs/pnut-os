@@ -108,11 +108,13 @@ service Ui {
   // before the app first needs it: before its first request on the
   // internet, before its first call to Location.  The owner is asked on
   // the system UI's own sheet (RFC 0019), never the app's: an answer
-  // already given is answered at once, nothing shown; otherwise ASK, and
-  // the sheet comes over the app's screen, now or once that screen is on
-  // top, and Permission brings the owner's answer.  From an app not open
-  // (warm, or in a scheduled run: no screen to ask on), ASK and nothing
-  // follows: it asks again once it is open.  The owner may change an
+  // already given is answered at once, nothing shown; otherwise ASK with
+  // coming set, and the sheet comes over the app's screen, now or once
+  // that screen is on top and nothing on it waits for the owner (typing,
+  // options, a sheet of the app's own but a Busy), and Permission brings
+  // the owner's answer.  From an app not open (warm, or in a scheduled
+  // run: no screen to ask on), ASK without coming, and nothing follows:
+  // it asks again once it is open.  The owner may change an
   // answer in Settings any time; an app connected then is told with
   // Permission too.  Refused: denied for a permission its manifest does
   // not name (NOT_LISTED), or from no app's connection (NOT_OPEN);
@@ -163,7 +165,7 @@ enum UiPermissionKind {
 
 // The owner's answer for a permission
 enum UiAnswer {
-  UI_ANSWER_ASK = 0;              // Not answered: the sheet is to come
+  UI_ANSWER_ASK = 0;              // Not answered
   UI_ANSWER_ALLOWED = 1;
   UI_ANSWER_DENIED = 2;           // Don't allow: kept until Settings
                                   // changes it, never asked again
@@ -175,6 +177,10 @@ message UiAskRequest {
 
 message UiAskReply {
   UiAnswer answer = 1;
+
+  // ASK's: the sheet is up or to come, and Permission follows it.  Not
+  // set, nothing follows: the app is not open, and asks again once it is.
+  bool coming = 2;
 }
 
 // The detail of an error answer (pnut.Error's code)

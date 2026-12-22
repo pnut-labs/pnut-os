@@ -802,7 +802,7 @@ msgstr "Nie zezwalaj"
 
 #: src/ui/text.h
 msgid "%s wants the internet"
-msgstr "%s chce dostępu do internetu"
+msgstr "%s chce korzystać z internetu"
 
 #: src/ui/text.h
 msgid "Only %s."
@@ -828,8 +828,8 @@ msgid "%s wants your rough location"
 msgstr "%s chce znać twoją przybliżoną lokalizację"
 
 #: src/ui/text.h
-msgid "To a few km, with no height, only while it is open."
-msgstr "Z dokładnością do kilku km, bez wysokości, tylko gdy aplikacja jest otwarta."
+msgid "To a few km, with no height, only while it is on screen."
+msgstr "Z dokładnością do kilku km, bez wysokości, tylko gdy aplikacja jest na ekranie."
 
 #: src/ui/text.h
 msgid "Permission"
@@ -861,8 +861,18 @@ msgid "Not asked"
 msgstr "Nie zapytano"
 
 #: src/ui/text.h
+msgctxt "permission"
+msgid "Allowed"
+msgstr "Zezwolono"
+
+#: src/ui/text.h
+msgctxt "permission"
 msgid "Not allowed"
 msgstr "Nie zezwolono"
+
+#: src/ui/text.h
+msgid "Not saved: holds until the phone restarts"
+msgstr "Nie zapisano: obowiązuje do ponownego uruchomienia telefonu"
 
 #: src/ui/text.h
 msgid "Internet"

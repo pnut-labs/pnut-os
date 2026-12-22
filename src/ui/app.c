@@ -315,6 +315,18 @@ static void app_softkeys(FAR struct screen_s *s)
     }
 }
 
+/* The app's own sheet or menu gone: a permission's sheet that waited for
+ * it is asked now
+ */
+
+static void app_answered(FAR struct screen_s *s)
+{
+  if (s->ui->perm_open)
+    {
+      perm_later(&s->ui->perm);
+    }
+}
+
 /* The views' menu off, the screen's softkeys back: at once (now) for an
  * app's request, else after LVGL is done with the key or tap
  */
@@ -366,6 +378,8 @@ static void app_menu_close(FAR struct screen_s *s, bool now)
           ui_typing(s, true);
         }
     }
+
+  app_answered(s);
 }
 
 static void app_menu_focus(FAR struct app_scr_s *st, uint8_t focus)
@@ -727,6 +741,8 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     {
       tpl_editor_typing(s);       /* Typing goes to it again */
     }
+
+  app_answered(s);
 }
 
 /* The shadow under the sheet's frame, as large as the frame is once laid
@@ -1840,6 +1856,21 @@ int app_covered(FAR struct ui_s *ui, FAR const struct host_app_s *app)
     }
 
   return 0;
+}
+
+bool app_answering(FAR struct ui_s *ui)
+{
+  FAR struct screen_s *s = ui_top(ui);
+  FAR struct app_scr_s *st;
+
+  if (s == NULL || s->cls != &g_scr_app)
+    {
+      return false;
+    }
+
+  st = app_state(s);
+  return st->menu.box != NULL ||
+         (st->sheet.screen != 0 && st->sheet.kind != APP_SHEET_BUSY);
 }
 
 void app_gone(FAR struct ui_s *ui, bool back)

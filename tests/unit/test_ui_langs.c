@@ -618,8 +618,8 @@ static void perm_manifest(FAR pnut_app_manifest_t *m, int nhosts)
   strcpy(m->location.approximate, "Notes where you wrote them.");
 }
 
-static void perm_sheet(FAR const pnut_app_manifest_t *m, int kind,
-                       FAR const char *name)
+static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
+                      FAR const char *name)
 {
   FAR const char *answers[2];
   char title[PERM_TITLE_MAX];
@@ -659,7 +659,7 @@ static void img_perm(void)
   static pnut_app_manifest_t m;
 
   perm_manifest(&m, 2);
-  perm_sheet(&m, PERM_INTERNET, "perm-internet");
+  img_sheet(&m, PERM_INTERNET, "perm-internet");
 }
 
 static void img_perm_location(void)
@@ -667,7 +667,7 @@ static void img_perm_location(void)
   static pnut_app_manifest_t m;
 
   perm_manifest(&m, 2);
-  perm_sheet(&m, PERM_LOCATION, "perm-location");
+  img_sheet(&m, PERM_LOCATION, "perm-location");
 }
 
 static void img_perm_many(void)
@@ -675,7 +675,7 @@ static void img_perm_many(void)
   static pnut_app_manifest_t m;
 
   perm_manifest(&m, 8);
-  perm_sheet(&m, PERM_INTERNET, NULL);
+  img_sheet(&m, PERM_INTERNET, "perm-internet-many");
 }
 
 /* The longest name and reason a manifest holds, in the widest letters */
@@ -688,8 +688,8 @@ static void img_perm_longest(void)
   memset(m.name, 'W', sizeof(m.name) - 1);
   memset(m.internet.reason, 'W', sizeof(m.internet.reason) - 1);
   memset(m.location.approximate, 'W', sizeof(m.location.approximate) - 1);
-  perm_sheet(&m, PERM_INTERNET, NULL);
-  perm_sheet(&m, PERM_LOCATION, NULL);
+  img_sheet(&m, PERM_INTERNET, NULL);
+  img_sheet(&m, PERM_LOCATION, NULL);
 }
 
 static void test_langs_perm(void **state)

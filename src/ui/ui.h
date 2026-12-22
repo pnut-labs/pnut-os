@@ -505,12 +505,18 @@ bool ui_options_open(FAR struct ui_s *ui);
 int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
                              FAR const char *text, uint8_t count);
 
+/* The lines a part of its text takes; 0 for none */
+
+int ui_options_asked_lines(FAR const char *text);
+
 /* A question's text wrapped at its spaces alone, each a line feed where a
  * line ends: LVGL breaks after a dot or a hyphen too, which would cut a
- * host's name in two.  A word wider than the line is still LVGL's.
+ * host's name in two.  A word wider than the line is broken inside a
+ * label, never beside its dot or hyphen, so that a line's end never looks
+ * like the name's: a line feed more, while text's size holds it.
  */
 
-void ui_options_asked_wrap(FAR char *text);
+void ui_options_asked_wrap(FAR char *text, size_t size);
 
 /* A question over the screen (Proto-Perm-Notif): the options, lettered,
  * under a heading in capitals, a title and a text; closed is told when

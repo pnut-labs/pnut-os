@@ -75,6 +75,14 @@ void app_gone(FAR struct ui_s *ui, bool back);
 
 int app_covered(FAR struct ui_s *ui, FAR const struct host_app_s *app);
 
+/* Whether the app's screen on top waits for the owner's answer to
+ * something of its own, whose keys (Enter among them) a question of the
+ * system's would take: its sheet, or its views' menu.  Not a Busy's sheet,
+ * which asks nothing: an app may ask for a permission while one is up.
+ */
+
+bool app_answering(FAR struct ui_s *ui);
+
 /* The UI's Busy over an app (scr_opening.c), saying what its wait is:
  * drawn, drawn again as the wait changes (or drawn), taken off, and found
  * (any app's for NULL)

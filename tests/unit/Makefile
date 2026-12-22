@@ -235,6 +235,14 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# Settings' Notifications pages in the packs' languages, the same way
+
+$(BUILD)/test_ui_notif_set: fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # The language's plurals as a program translates them (#88): gettext on,
 # the tests' own, its slot a folder of the build
 

@@ -65,6 +65,8 @@
  ****************************************************************************/
 
 struct ui_s;
+struct screen_s;
+struct host_app_s;
 
 /* An app's answers, by kind less one; an empty id: a free slot */
 
@@ -74,11 +76,13 @@ struct perm_app_s
   uint8_t answer[PERM_KINDS];
 };
 
-/* An app's ask, waiting for its sheet */
+/* An app's ask, waiting for its sheet: by its slot (host.h), not its id,
+ * of which a second task, told to stop, has a slot of its own
+ */
 
 struct perm_ask_s
 {
-  char app[MANIFEST_ID_MAX + 1];
+  FAR struct host_app_s *app;     /* NULL: none, or gone */
   uint8_t kind;
 };
 
@@ -94,7 +98,7 @@ struct perm_s
   struct perm_ask_s pending[PERM_PENDING];
   uint8_t npending;
   bool sheet;                     /* A sheet is up ... */
-  struct perm_ask_s asking;       /* ... for this ask (no app: gone) */
+  struct perm_ask_s asking;       /* ... for this ask */
   FAR struct pnut_timer_s *later;
   char title[PERM_TITLE_MAX];
   char text[PERM_TEXT_MAX];
@@ -112,10 +116,11 @@ int perm_start(FAR struct perm_s *p, FAR struct ui_s *ui,
                FAR const char *path);
 void perm_stop(FAR struct perm_s *p);
 
-/* Whether app's manifest names the permission: its internet entry, or
- * its approximate location's reason
+/* Whether a manifest names the permission: its internet entry, or its
+ * approximate location's reason; and app's, read
  */
 
+bool perm_names(FAR const pnut_app_manifest_t *m, int kind);
 bool perm_named(FAR struct ui_s *ui, FAR const char *app, int kind);
 
 /* The owner's answer kept for app: PERM_ASK, PERM_ALLOWED or PERM_DENIED */
@@ -124,34 +129,49 @@ int perm_answer(FAR struct perm_s *p, FAR const char *app, int kind);
 
 /* The owner's answer for app, from the sheet or from Settings: kept, and
  * written; an app connected is told (Permission).  0, or a negated errno
- * value: -ENOSPC with no slot left (told all the same, kept for nothing),
- * the file's errors (kept for this run).
+ * value: -ENOSPC with no slot left, nor one of an app with no manifest any
+ * more to take (told all the same, kept for nothing), the file's errors
+ * (kept for this run).
  */
 
 int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
              int answer);
 
 /* An app asks (the Ask method): the answer kept; or, not answered, ASK,
- * and when open, the sheet to come once its screen is on top
+ * and when it is open, the sheet to come once its screen is on top.
+ * *coming: a sheet is up or to come, and its answer after it.
  */
 
-int perm_ask(FAR struct perm_s *p, FAR const char *app, int kind,
-             bool open);
+int perm_ask(FAR struct perm_s *p, FAR struct host_app_s *app, int kind,
+             FAR bool *coming);
 
 /* The sheet asked again a moment later: something that kept it back went
- * (options, a layer 5 screen, typing), or the app's screen came on top
+ * (options, a layer 5 screen, typing, the app's own sheet), or the app's
+ * screen came on top
  */
 
 void perm_later(FAR struct perm_s *p);
 
 /* An app's connection gone: its asks with it */
 
-void perm_gone(FAR struct perm_s *p, FAR const char *app);
+void perm_gone(FAR struct perm_s *p, FAR const struct host_app_s *app);
+
+/* The sheet over a screen, for app's permission as its manifest has it:
+ * chosen is told 0 (Allow) or 1 (Don't allow), closed (or NULL) that it
+ * went unanswered, as ui_options_asked() does.  For an app's ask, and for
+ * Settings.  0, or a negated errno value, logged: no sheet.
+ */
+
+int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
+               FAR const char *app, int kind,
+               CODE void (*chosen)(FAR struct screen_s *s, int index),
+               CODE void (*closed)(FAR struct screen_s *s, bool back));
 
 /* A sheet's title and text for an app's manifest, cut to what fits over
- * the screen: fewer hosts named (the rest counted, "and 3 more"), then
- * the app's reason; how rough, or that nothing is encrypted, never.  0,
- * or -ENOENT for a permission the manifest does not name.
+ * the screen: the app's reason to two lines, then fewer hosts named (the
+ * rest counted, "and 3 more"), then the rest of the reason; how rough, or
+ * that nothing is encrypted, never.  0, -ENOENT for a permission the
+ * manifest does not name, or -ENOMEM.
  */
 
 int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,

@@ -18,6 +18,8 @@
  * Included Files
  ****************************************************************************/
 
+#include <fcntl.h>
+#include <libintl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -32,6 +34,7 @@
 
 #include <pb_encode.h>
 
+#include <pnut/language.h>
 #include <pnut/loop.h>
 #include <pnut/module.h>
 #include <pnut/timer.h>
@@ -115,6 +118,8 @@ static FAR struct pnut_publisher_s *g_info;
 static FAR struct pnut_loop_s *g_loop;
 static char g_apps[64];
 static char g_perms[64];                  /* The permissions' file */
+static bool g_perms_fail;                 /* ... which cannot be written */
+static FAR const char *g_lang;            /* The run's language, or NULL */
 
 /* Notifications' topic: its version, the apps waiting for an answer */
 
@@ -529,6 +534,30 @@ static void look(void)
     }
 }
 
+/* The slot holding the pack of lang, chosen; none for NULL */
+
+static void slot(FAR const char *lang)
+{
+  char path[256];
+  char pack[256];
+
+  g_lang = lang;
+  mkdir(CONFIG_LIBC_LOCALE_PATH, 0755);
+  unlink(CONFIG_LIBC_LOCALE_PATH "/pl");  /* Links, made here */
+  unlink(CONFIG_LIBC_LOCALE_PATH "/fr");
+  assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, NULL), 0);
+  if (lang != NULL)
+    {
+      snprintf(path, sizeof(path), "%s/%s", CONFIG_LIBC_LOCALE_PATH, lang);
+      snprintf(pack, sizeof(pack), "%s/%s", PACKS_DIR, lang);
+      assert_int_equal(symlink(pack, path), 0);
+      assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, lang),
+                       0);
+    }
+}
+
+/* The frame as a picture, named for the language too */
+
 static void save(FAR const char *name)
 {
   char path[128];
@@ -537,7 +566,8 @@ static void save(FAR const char *name)
 
   display_draw_now(&g_ui.display);
   mkdir(SCREENS_DIR, 0755);
-  snprintf(path, sizeof(path), "%s/%s.pbm", SCREENS_DIR, name);
+  snprintf(path, sizeof(path), "%s/%s%s%s.pbm", SCREENS_DIR,
+           g_lang != NULL ? g_lang : "", g_lang != NULL ? "-" : "", name);
   f = fopen(path, "wb");
   assert_non_null(f);
   fprintf(f, "P4\n%d %d\n", WIDTH, HEIGHT);
@@ -574,6 +604,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   FAR struct pnut_loop_s *loop;
   char dir[] = "/tmp/pnut-uinset-XXXXXX";
   char cmd[64];
+  int fd;
   int i;
 
   assert_non_null(mkdtemp(dir));
@@ -581,7 +612,17 @@ static void run(FAR const struct step_s *steps, int nsteps)
   snprintf(g_perms, sizeof(g_perms), "%s/ui/permissions", dir);
   assert_int_equal(mkdir(g_apps, 0700), 0);
   apps();
+  if (g_perms_fail)
+    {
+      /* A file where the permissions' folder would be */
 
+      snprintf(cmd, sizeof(cmd), "%s/ui", dir);
+      fd = open(cmd, O_CREAT | O_WRONLY, 0600);
+      assert_true(fd >= 0);
+      close(fd);
+    }
+
+  textdomain(UI_DOMAIN);
   pnut_loop_defaults(&lconfig);
   lconfig.rundir = dir;
   lconfig.timers = 48;
@@ -759,9 +800,10 @@ static void test_set_answer_changed(void **state)
 }
 
 /* An app whose manifest names the internet and approximate location:
- * their rows under the notifications' permission, "Not asked"; each
- * changed as its sheet asks (Allow, Don't allow), kept and written, the
- * other untouched
+ * their rows under the notifications' permission, "Not asked"; each opens
+ * the sheet the app's ask would, the internet's with the hosts and the
+ * notice, for an answer not given yet and for one changed; kept and
+ * written, the other untouched
  */
 
 static void pod_open(void)
@@ -789,9 +831,27 @@ static void pod_shown(void)
   enter();
 }
 
+/* The sheet's title, its reason and what the system says */
+
+static void sheet_shows(FAR const char *text)
+{
+  char buf[512];
+
+  assert_true(ui_options_open(&g_ui));
+  buf[0] = '\0';
+  labels(g_ui.options.box, buf, sizeof(buf));
+  assert_string_equal(buf, text);
+}
+
 static void pod_allow(void)
 {
-  assert_true(ui_options_open(&g_ui));
+  sheet_shows("PERMISSION|Podcasts wants the internet|"
+              "Gets new episodes.\n"
+              "Only feeds.example.com,\n"
+              "cdn.example.org.\n"
+              "Not encrypted: your network can see it.|"
+              "Allow|Y|Don\xe2\x80\x99t allow|N");
+  save("notif-app-perm-sheet");
   key('y', false);                        /* Allow */
 }
 
@@ -814,6 +874,14 @@ static void pod_allowed(void)
   assert_string_equal(buf, POD " y-\n");
   down();                                 /* Location */
   enter();
+}
+
+static void pod_deny(void)
+{
+  sheet_shows("PERMISSION|Podcasts wants your rough location|"
+              "Finds shows near you.\n"
+              "To a few km, with no height, only while it is on screen.|"
+              "Allow|Y|Don\xe2\x80\x99t allow|N");
   key('n', false);                        /* Don't allow */
 }
 
@@ -824,6 +892,11 @@ static void pod_denied(void)
   look();
   assert_non_null(strstr(g_rows, "Location|Not allowed|"));
   enter();                                /* Location again, focused */
+}
+
+static void pod_allow_location(void)
+{
+  assert_true(ui_options_open(&g_ui));
   key('y', false);
 }
 
@@ -834,6 +907,19 @@ static void pod_location_back(void)
   assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_INTERNET),
                    PERM_ALLOWED);
   assert_int_equal(perm_answer(&g_ui.perm, CHAT, PERM_INTERNET), PERM_ASK);
+  enter();
+}
+
+/* Back on the sheet changes nothing */
+
+static void pod_back(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key(KEYMAP_BACKSPACE, true);
+  assert_false(ui_options_open(&g_ui));
+  assert_string_equal(top(), "notif-app");
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_LOCATION),
+                   PERM_ALLOWED);
 }
 
 static void test_set_permissions(void **state)
@@ -844,14 +930,132 @@ static void test_set_permissions(void **state)
     { 200, to_notifications },
     { 400, pod_open },
     { 600, pod_shown },
-    { 700, pod_allow },
-    { 900, pod_allowed },
-    { 1100, pod_denied },
-    { 1300, pod_location_back },
-    { 1400, NULL },
+    { 3000, pod_allow },
+    { 3200, pod_allowed },
+    { 5600, pod_deny },
+    { 5800, pod_denied },
+    { 8200, pod_allow_location },
+    { 8400, pod_location_back },
+    { 10800, pod_back },
+    { 10900, NULL },
   };
 
+  run(steps, 12);
+}
+
+/* An answer that cannot be written holds for the run, and a line under
+ * its row says so, until the next that is
+ */
+
+static void unwritten_shown(void)
+{
+  char dir[64];
+
+  assert_int_equal(perm_answer(&g_ui.perm, POD, PERM_INTERNET),
+                   PERM_ALLOWED);
+  look();
+  assert_string_equal(g_rows,
+                      "Permission|Allowed|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "Internet|Allowed|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "Not saved: holds until the phone restarts\n"
+                      "Location|Not asked|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "CHANNELS\n"
+                      "Episodes|New episodes|Normal|"
+                      UI_ICON_CHEVRON_RIGHT "\n");
+  save("notif-app-perm-not-kept");
+
+  /* The file in the folder's place gone */
+
+  strlcpy(dir, g_perms, sizeof(dir));
+  *strrchr(dir, '/') = '\0';
+  assert_int_equal(unlink(dir), 0);
+  enter();                                /* Internet again, focused */
+}
+
+static void unwritten_deny(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key('n', false);
+}
+
+static void written_shown(void)
+{
+  look();
+  assert_null(strstr(g_rows, "Not saved"));
+  assert_non_null(strstr(g_rows, "Internet|Not allowed|"));
+}
+
+static void to_internet(void)
+{
+  down();
+  enter();
+}
+
+static void allow(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key('y', false);
+}
+
+static void test_set_permission_not_written(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, pod_open },
+    { 600, to_internet },
+    { 3000, allow },
+    { 3200, unwritten_shown },
+    { 5600, unwritten_deny },
+    { 5800, written_shown },
+    { 5900, NULL },
+  };
+
+  g_perms_fail = true;
   run(steps, 9);
+}
+
+/* The page and its line in Polish and in French, both answered: the
+ * answers read of an access, whatever the row's gender and number
+ */
+
+static void langs_answer(void)
+{
+  assert_true(perm_set(&g_ui.perm, POD, PERM_LOCATION, PERM_DENIED) < 0);
+  pod_open();
+}
+
+static void langs_shown(void)
+{
+  look();
+  assert_non_null(strstr(g_rows, strcmp(g_lang, "pl") == 0 ?
+                         "Internet|Zezwolono|" :
+                         "Internet|Acc\xc3\xa8s autoris\xc3\xa9|"));
+  assert_non_null(strstr(g_rows, strcmp(g_lang, "pl") == 0 ?
+                         "|Nie zezwolono|" :
+                         "|Acc\xc3\xa8s refus\xc3\xa9|"));
+  save("notif-app-perms");
+}
+
+static void test_set_permissions_langs(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, langs_answer },
+    { 600, to_internet },
+    { 3000, allow },
+    { 3200, langs_shown },
+    { 3300, NULL },
+  };
+
+  g_perms_fail = true;
+  slot("pl");
+  run(steps, 7);
+  slot("fr");
+  run(steps, 7);
 }
 
 /* The chat app's manifest names neither: no rows for them */
@@ -1411,6 +1615,17 @@ static void test_focus_dnd_switch(void **state)
   run(steps, 5);
 }
 
+/* English, and the file written: after a test that chose otherwise, passed
+ * or not, and before the first, whatever an earlier run left
+ */
+
+static int plain(void **state)
+{
+  g_perms_fail = false;
+  slot(NULL);
+  return 0;
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1434,8 +1649,10 @@ int main(void)
     cmocka_unit_test(test_set_open_while_reading),
     cmocka_unit_test(test_focus_dnd_switch),
     cmocka_unit_test(test_set_permissions),
+    cmocka_unit_test_teardown(test_set_permission_not_written, plain),
+    cmocka_unit_test_teardown(test_set_permissions_langs, plain),
     cmocka_unit_test(test_set_no_permissions),
   };
 
-  return cmocka_run_group_tests_name("ui_notif_set", tests, NULL, NULL);
+  return cmocka_run_group_tests_name("ui_notif_set", tests, plain, NULL);
 }

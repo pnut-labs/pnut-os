@@ -825,8 +825,8 @@ msgid "%s wants your rough location"
 msgstr "%s veut votre position approximative"
 
 #: src/ui/text.h
-msgid "To a few km, with no height, only while it is open."
-msgstr "À quelques km près, sans altitude, seulement quand l’app est ouverte."
+msgid "To a few km, with no height, only while it is on screen."
+msgstr "À quelques km près, sans altitude, seulement quand l’appli est à l’écran."
 
 #: src/ui/text.h
 msgid "Permission"
@@ -858,8 +858,18 @@ msgid "Not asked"
 msgstr "Pas demandé"
 
 #: src/ui/text.h
+msgctxt "permission"
+msgid "Allowed"
+msgstr "Accès autorisé"
+
+#: src/ui/text.h
+msgctxt "permission"
 msgid "Not allowed"
-msgstr "Non autorisé"
+msgstr "Accès refusé"
+
+#: src/ui/text.h
+msgid "Not saved: holds until the phone restarts"
+msgstr "Non enregistré : valable jusqu’au redémarrage du téléphone"
 
 #: src/ui/text.h
 msgid "Internet"

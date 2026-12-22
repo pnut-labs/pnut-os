@@ -1579,6 +1579,35 @@ void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s)
     }
 }
 
+/* A piece of a question's text, from line to end, as wide as it is drawn */
+
+static int32_t ui_asked_width(FAR const char *line, FAR const char *end)
+{
+  return lv_text_get_width(line, end - line, &g_ui_text, 0);
+}
+
+/* Where a word wider than a line is broken: after as much as fits, inside
+ * a label, not beside a dot or a hyphen, where a host's name would seem to
+ * end.  NULL for nowhere.
+ */
+
+static FAR char *ui_asked_break(FAR char *line, FAR char *end)
+{
+  FAR char *p;
+
+  for (p = end - 1; p > line; p--)
+    {
+      if ((p[0] & 0xc0) != 0x80 && p[0] != '.' && p[0] != '-' &&
+          *(p - 1) != '.' && *(p - 1) != '-' &&
+          ui_asked_width(line, p) <= UI_ASKED_W)
+        {
+          return p;
+        }
+    }
+
+  return NULL;
+}
+
 /* The options' box, under the options' head, or under a heading, a
  * title and a text
  */
@@ -1753,46 +1782,77 @@ int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
                          chosen, closed);
 }
 
-void ui_options_asked_wrap(FAR char *text)
+void ui_options_asked_wrap(FAR char *text, size_t size)
 {
   FAR char *line = text;
   FAR char *space = NULL;         /* The line's last space that fits */
-  FAR char *p;
-  char c;
+  FAR char *p = text;
+  FAR char *cut;
 
-  for (p = text; ; p++)
+  for (; ; )
     {
       if (*p != ' ' && *p != '\n' && *p != '\0')
         {
+          p++;
           continue;
         }
 
-      /* A word's end: past the edge, the line ends at the space before
-       * it; a word wider than the line is left for LVGL to break
-       */
+      /* A word's end: past the edge, the line ends at the space before it */
 
-      c  = *p;
-      *p = '\0';
-      if (space != NULL &&
-          lv_text_get_width(line, strlen(line), &g_ui_text, 0) > UI_ASKED_W)
+      if (space != NULL && ui_asked_width(line, p) > UI_ASKED_W)
         {
           *space = '\n';
           line   = space + 1;
+          space  = NULL;
         }
 
-      *p = c;
-      if (c == '\0')
+      /* A word wider than a line, on one of its own by now: broken where
+       * the line is full
+       */
+
+      if (ui_asked_width(line, p) > UI_ASKED_W)
+        {
+          cut = ui_asked_break(line, p);
+          if (cut == NULL || strlen(text) + 1 >= size)
+            {
+              return;             /* Left for LVGL to break */
+            }
+
+          memmove(cut + 1, cut, strlen(cut) + 1);
+          *cut = '\n';
+          line = cut + 1;
+          p    = line;
+          continue;
+        }
+
+      if (*p == '\0')
         {
           return;
         }
 
       space = p;
-      if (c == '\n')
+      if (*p == '\n')
         {
           line  = p + 1;
           space = NULL;
         }
+
+      p++;
     }
+}
+
+int ui_options_asked_lines(FAR const char *text)
+{
+  lv_point_t size;
+
+  if (text[0] == '\0')
+    {
+      return 0;
+    }
+
+  lv_text_get_size(&size, text, &g_ui_text, 0, 0, UI_ASKED_W,
+                   LV_TEXT_FLAG_NONE);
+  return size.y / lv_font_get_line_height(&g_ui_text);
 }
 
 int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
