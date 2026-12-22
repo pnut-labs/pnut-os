@@ -32,7 +32,8 @@
 #define PNUT_HTTP_NAME_MAX    64    /* icy-name, cut short */
 #define PNUT_HTTP_BUFFER      1024  /* Bytes read ahead */
 #define PNUT_HTTP_REDIRECTS   3     /* Redirects followed, at most */
-#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most */
+#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most, and
+                                     * a chunked body's trailer */
 
 /****************************************************************************
  * Public Types
@@ -70,6 +71,13 @@ struct pnut_http_url_s
  * hosts and nhosts after pnut_http_init(), and a URL or a redirect to any
  * other host fails with -EPERM before its name is looked up.
  *
+ * It may send headers of its caller's own, an API's key say: set headers
+ * after pnut_http_init().  They go only to the origin of the URL the
+ * caller gives, its host (compared without regard to case) and its port.
+ * A redirect to another host, one in hosts too, or to another port is
+ * followed without them, and so is every redirect after it, one back to
+ * the first origin included.  The User-Agent is sent to all.
+ *
  * It may be given a deadline (pnut_http_deadline()): every wait then ends
  * by it, each address's connect, each byte, each redirect's, and a call
  * that finds it passed fails with -ETIMEDOUT.  A name's lookup cannot be
@@ -86,7 +94,9 @@ struct pnut_http_s
   FAR const char *headers;        /* More of the request's headers, the
                                    * caller's, each "Name: value\r\n";
                                    * NULL for none.  The caller checks
-                                   * them: they are sent as they are */
+                                   * them: they are sent as they are, to
+                                   * the URL's host and port alone, never
+                                   * to a redirect's other one */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
   bool local;                     /* A local address too: the URL's,
@@ -117,7 +127,8 @@ struct pnut_http_s
 
   /* The body's reading, the library's */
 
-  int64_t left;                   /* Of the body or the chunk */
+  int64_t left;                   /* Of the body, of the chunk, or of
+                                   * what the trailer may take */
   uint8_t state;
   uint16_t pos;
   uint16_t len;
@@ -168,6 +179,8 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *   each host's addresses checked as the URL's; a redirect's local only
  *   with http->local and from a server at a local address.  With
  *   http->hosts, the URL's host and each redirect's must be one of them.
+ *   http->headers are sent until a redirect leaves the URL's host and
+ *   port, and not after.
  *   The body is read with pnut_http_read() next.
  *
  * Returned Value:
@@ -203,8 +216,10 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
  * Returned Value:
  *   The bytes read; 0 at the body's end (its length, its last chunk, or
  *   the server closing, for a body of neither); or a negated errno value,
- *   as pnut_http_get()'s, and -EIO when the connection ends before its
- *   length or its last chunk.
+ *   as pnut_http_get()'s: -EIO when the connection ends before its
+ *   length or its last chunk, -EPROTO when a chunk's size is not one, or
+ *   the lines after the last chunk (the trailer, read and dropped) are
+ *   longer than PNUT_HTTP_HEADERS in all.
  *
  ****************************************************************************/
 
