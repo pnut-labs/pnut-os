@@ -108,19 +108,24 @@ static bool worker_hurried(FAR struct pnut_loop_s *loop,
  *   Run a background job on the calling worker, below every program's
  *   priority unless it was hurried.  The queues' lock is not held while
  *   the priority is low: nothing raises a lock's holder, so the loop, in
- *   need of it, would wait for every busy program.
+ *   need of it, would wait for every busy program.  A priority that was
+ *   not set is left in the job, for the loop to log.
  *
  ****************************************************************************/
 
 static void worker_background(FAR struct pnut_loop_s *loop,
                               FAR struct pnut_job_s *job)
 {
+  int ret;
+
   if (!worker_hurried(loop, job))
     {
-      pthread_setschedprio(pthread_self(), loop->background);
+      job->error = -pthread_setschedprio(pthread_self(), loop->background);
 
       /* pnut_job_hurry() may have raised the worker just before the line
-       * above lowered it: it counts first, so that is seen here
+       * above lowered it: it counts first, so that is seen here, once the
+       * worker next runs.  That is late if the programs are busy, but the
+       * worker's time slice must have ended just between the two lines.
        */
 
       if (worker_hurried(loop, job))
@@ -130,7 +135,12 @@ static void worker_background(FAR struct pnut_loop_s *loop,
     }
 
   job->run(job->arg);
-  pthread_setschedprio(pthread_self(), loop->priority);
+
+  ret = -pthread_setschedprio(pthread_self(), loop->priority);
+  if (job->error == 0)
+    {
+      job->error = ret;
+    }
 }
 
 /****************************************************************************
@@ -215,6 +225,7 @@ static void worker_done(FAR struct pnut_loop_s *loop, int fd,
   FAR void *jobarg;
   eventfd_t value;
   uint64_t start;
+  int error;
 
   eventfd_read(fd, &value);
 
@@ -231,7 +242,15 @@ static void worker_done(FAR struct pnut_loop_s *loop, int fd,
       next   = job->next;
       done   = job->done;
       jobarg = job->arg;
+      error  = job->error;
       pnut_pool_free(&loop->jobs, job);
+
+      if (error < 0)
+        {
+          pnut_loop_log(loop, PNUT_LOG_WARNING,
+                        "A background job's priority was not set: %d",
+                        error);
+        }
 
       if (done != NULL)
         {
@@ -315,7 +334,8 @@ int pnut_worker_init(FAR struct pnut_loop_s *loop)
   pthread_attr_destroy(&attr);
 
   /* A background job never runs above the workers' own priority: on the
-   * computer threads have none (0), and it runs as any other
+   * computer threads have none (0), where another would be refused, and it
+   * runs as any other
    */
 
   ret = pthread_getschedparam(loop->threads[0], &policy, &param);
@@ -426,6 +446,16 @@ void pnut_job_hurry(FAR struct pnut_loop_s *loop)
    */
 
   __atomic_add_fetch(&loop->hurries, 1, __ATOMIC_SEQ_CST);
+
+  /* The priority is not known (0) when the loop's start failed: there is
+   * no job then
+   */
+
+  if (loop->priority == 0)
+    {
+      return;
+    }
+
   for (i = 0; i < loop->nthreads; i++)
     {
       pthread_setschedprio(loop->threads[i], loop->priority);

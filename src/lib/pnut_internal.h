@@ -173,6 +173,7 @@ struct pnut_job_s
   FAR void *arg;
   bool background;                /* Run below every program's priority */
   uint32_t hurries;               /* The loop's, as it was submitted */
+  int error;                      /* Its worker's priority not set */
 };
 
 /* Telling NxInit that the program is ready (RFC 0006), while the loop

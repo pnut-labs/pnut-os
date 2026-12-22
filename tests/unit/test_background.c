@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -77,7 +78,8 @@ struct program_s
 {
   struct pnut_module_s module;
   struct work_s work;
-  bool saved;                     /* Its save has run */
+  pnut_timer_handler_t leave;     /* What makes it stop, 50 ms on */
+  int saved;                      /* Its save's priority, once it has run */
   bool told;                      /* Its stop handler was called */
 };
 
@@ -98,6 +100,12 @@ static FAR struct pnut_loop_s *g_loop;
 static bool g_race;               /* Hurry as the worker lowers itself */
 static bool g_held;               /* The queues' lock held at a change */
 static uint32_t g_hurries;        /* The loop's, as a hurry raises */
+static FAR atomic_bool *g_told;   /* A flag to be set before a hurry */
+static bool g_early;              /* A hurry came before it */
+static int g_unknown;             /* An error: no priority is told */
+static int g_refused;             /* An error: a worker changes none */
+static int g_changes;             /* Priorities changed, */
+static int g_lowered;             /* and those lowered */
 #endif
 
 /****************************************************************************
@@ -132,6 +140,11 @@ static FAR int *priority_slot(pthread_t thread)
 int __wrap_pthread_getschedparam(pthread_t thread, FAR int *policy,
                                  FAR struct sched_param *param)
 {
+  if (g_unknown != 0)
+    {
+      return g_unknown;
+    }
+
   pthread_mutex_lock(&g_lock);
   *policy = SCHED_RR;
   param->sched_priority = *priority_slot(thread);
@@ -146,7 +159,14 @@ int __wrap_pthread_setschedprio(pthread_t thread, int priority)
 
   pthread_mutex_lock(&g_lock);
   lowers = priority < *priority_slot(thread);
+  g_changes++;
+  g_lowered += lowers;
   pthread_mutex_unlock(&g_lock);
+
+  if (self && g_refused != 0)
+    {
+      return g_refused;
+    }
 
   if (self && g_loop != NULL)
     {
@@ -179,6 +199,7 @@ int __wrap_pthread_setschedprio(pthread_t thread, int priority)
   else if (g_loop != NULL)
     {
       g_hurries = g_loop->hurries;
+      g_early |= g_told != NULL && !atomic_load(g_told);
     }
 
   pthread_mutex_lock(&g_lock);
@@ -206,6 +227,12 @@ static int setup(FAR void **state)
   g_race = false;
   g_held = false;
   g_hurries = 0;
+  g_told = NULL;
+  g_early = false;
+  g_unknown = 0;
+  g_refused = 0;
+  g_changes = 0;
+  g_lowered = 0;
 #endif
   return 0;
 }
@@ -379,10 +406,51 @@ static void test_background_hurried_queued(void **state)
 
   assert_int_equal(work.first, NORMAL);
   assert_int_equal(next.first, LOW);
+#ifndef __NuttX__
+  /* The one hurried was not lowered at all, only the two others */
+
+  assert_int_equal(g_lowered, 2);
+#endif
   pnut_loop_destroy(loop);
 }
 
 #ifndef __NuttX__
+/* With two workers, each with a job, a hurry raises both.  Not in the
+ * simulator: two threads that compute at one priority do not take turns
+ * there, and the second job would not start.
+ */
+
+static void test_background_hurried_workers(void **state)
+{
+  struct pnut_loop_config_s config;
+  FAR struct pnut_loop_s *loop;
+  struct work_s work;
+  struct work_s more;
+
+  work_init(&work);
+  work_init(&more);
+
+  pnut_loop_defaults(&config);
+  config.workers = 2;
+  loop_create(&config, &loop);
+  assert_int_equal(pnut_job_submit_background(loop, work_run, NULL, &work),
+                   0);
+  assert_int_equal(pnut_job_submit_background(loop, work_run, NULL, &more),
+                   0);
+  sem_wait(&work.started);
+  sem_wait(&more.started);
+  assert_int_equal(priority_of(work.thread), LOW);
+  assert_int_equal(priority_of(more.thread), LOW);
+
+  pnut_job_hurry(loop);
+  assert_int_equal(priority_of(work.thread), NORMAL);
+  assert_int_equal(priority_of(more.thread), NORMAL);
+
+  atomic_store(&work.cancel, true);
+  atomic_store(&more.cancel, true);
+  pnut_loop_destroy(loop);
+}
+
 /* Hurried just as the worker goes below the programs: the raise comes
  * first, and is not lost
  */
@@ -427,6 +495,61 @@ static void test_background_never_raises(void **state)
   assert_int_equal(work.first, LOW - 1);
   assert_int_equal(work.done, LOW - 1);
   pnut_loop_destroy(loop);
+}
+
+/* A worker refused the lower priority runs the job beside the programs:
+ * the log says so
+ */
+
+static void test_background_not_lowered(void **state)
+{
+  FAR struct pnut_loop_s *loop;
+  struct work_s work;
+  char out[512];
+  FAR FILE *file;
+  size_t n;
+  int saved;
+
+  work_init(&work);
+  work.stops = true;
+  atomic_store(&work.cancel, true);
+
+  loop_create(NULL, &loop);
+  g_refused = EPERM;
+
+  fflush(stderr);
+  file = tmpfile();
+  assert_non_null(file);
+  saved = dup(STDERR_FILENO);
+  dup2(fileno(file), STDERR_FILENO);
+
+  pnut_job_submit_background(loop, work_run, work_done, &work);
+  pnut_loop_run(loop);
+
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+  rewind(file);
+  n = fread(out, 1, sizeof(out) - 1, file);
+  out[n] = '\0';
+  fclose(file);
+
+  assert_int_equal(work.done, NORMAL);
+  assert_non_null(strstr(out, "background job's priority was not set: -1"));
+  pnut_loop_destroy(loop);
+}
+
+/* A loop whose start failed, before it read its workers' priority, sets
+ * them none as it is undone
+ */
+
+static void test_background_failed_start(void **state)
+{
+  FAR struct pnut_loop_s *loop;
+
+  g_unknown = ESRCH;
+  assert_int_equal(pnut_loop_create(NULL, &loop), -ESRCH);
+  assert_int_equal(g_changes, 0);
 }
 #endif
 
@@ -483,7 +606,7 @@ static int program_start(FAR struct pnut_module_s *module,
   pnut_module_ready(module);
   assert_int_equal(pnut_job_submit_background(loop, work_run, NULL,
                                               &program->work), 0);
-  return pnut_timer_start(loop, 50, 0, send_sigterm, NULL, NULL);
+  return pnut_timer_start(loop, 50, 0, program->leave, program, NULL);
 }
 
 static void program_stop(FAR struct pnut_module_s *module,
@@ -499,7 +622,7 @@ static void save_run(FAR void *arg)
 {
   FAR struct program_s *program = arg;
 
-  program->saved = true;
+  program->saved = priority_of(pthread_self());
 }
 
 static void save_done(FAR struct pnut_loop_s *loop, FAR void *arg)
@@ -519,14 +642,63 @@ static int program_finish(FAR struct pnut_module_s *module,
   return -EINPROGRESS;
 }
 
-static void program_init(FAR struct program_s *program)
+static void save_left(FAR struct pnut_loop_s *loop, FAR void *arg)
+{
+  pnut_loop_stop(loop, 0);
+}
+
+/* The system UI's Stop, which the app takes itself, in the order the
+ * header gives (worker.h)
+ */
+
+static void take_stop(FAR struct pnut_loop_s *loop,
+                      FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct program_s *program = arg;
+
+  atomic_store(&program->work.cancel, true);
+  pnut_job_hurry(loop);
+  assert_int_equal(pnut_job_submit(loop, save_run, save_left, program), 0);
+}
+
+static void program_init(FAR struct program_s *program,
+                         pnut_timer_handler_t leave)
 {
   memset(program, 0, sizeof(*program));
   work_init(&program->work);
+  program->leave = leave;
   program->work.hurry = true;     /* Told, it needs the hurry too */
   program->module.name  = "program";
   program->module.start = program_start;
   program->module.stop  = program_stop;
+#ifndef __NuttX__
+  g_told = &program->work.cancel;
+#endif
+}
+
+/* The system UI's Stop: the app tells its job, hurries it, and queues its
+ * last save, which runs once the job has ended; then it stops.  All of it
+ * well before the 3 s it has.
+ */
+
+static void test_background_ui_stop(void **state)
+{
+  FAR struct pnut_loop_s *loop;
+  struct program_s program;
+  uint64_t start = pnut_now();
+
+  program_init(&program, take_stop);
+  loop_create(NULL, &loop);
+  assert_int_equal(pnut_module_add(loop, &program.module), 0);
+  assert_int_equal(pnut_loop_run(loop), 0);
+  assert_true(atomic_load(&program.work.ended));
+  assert_false(program.work.gaveup);
+  assert_int_equal(program.work.first, LOW);
+  assert_int_equal(program.work.last, NORMAL);
+  assert_int_equal(program.saved, NORMAL);
+
+  pnut_loop_destroy(loop);
+  assert_true(pnut_now() - start < GIVEUP);
 }
 
 /* SIGTERM: the job is told by the module's stop handler, hurried, and only
@@ -539,7 +711,7 @@ static void test_background_stop(void **state)
   struct program_s program;
   uint64_t start = pnut_now();
 
-  program_init(&program);
+  program_init(&program, send_sigterm);
   loop_create(NULL, &loop);
   assert_int_equal(pnut_module_add(loop, &program.module), 0);
   assert_int_equal(pnut_loop_run(loop), 0);
@@ -551,6 +723,9 @@ static void test_background_stop(void **state)
   assert_false(program.work.gaveup);
   assert_int_equal(program.work.last, NORMAL);
   assert_true(pnut_now() - start < GIVEUP);
+#ifndef __NuttX__
+  assert_false(g_early);
+#endif
 }
 
 /* A module that saves as it finishes: the save waits behind the job, told
@@ -563,7 +738,7 @@ static void test_background_finish(void **state)
   FAR struct pnut_loop_s *loop;
   struct program_s program;
 
-  program_init(&program);
+  program_init(&program, send_sigterm);
   program.module.finish = program_finish;
 
   pnut_loop_defaults(&config);
@@ -571,9 +746,14 @@ static void test_background_finish(void **state)
   loop_create(&config, &loop);
   assert_int_equal(pnut_module_add(loop, &program.module), 0);
   assert_int_equal(pnut_loop_run(loop), 0);
-  assert_true(program.saved);
+  assert_int_equal(program.saved, NORMAL);
   assert_false(program.work.gaveup);
   assert_int_equal(program.work.last, NORMAL);
+#ifndef __NuttX__
+  /* Hurried once told: before that, it would compute beside the programs */
+
+  assert_false(g_early);
+#endif
   pnut_loop_destroy(loop);
 }
 
@@ -589,10 +769,14 @@ int main(void)
     cmocka_unit_test_setup(test_background_hurried, setup),
     cmocka_unit_test_setup(test_background_hurried_queued, setup),
 #ifndef __NuttX__
+    cmocka_unit_test_setup(test_background_hurried_workers, setup),
     cmocka_unit_test_setup(test_background_hurried_as_it_starts, setup),
     cmocka_unit_test_setup(test_background_never_raises, setup),
+    cmocka_unit_test_setup(test_background_not_lowered, setup),
+    cmocka_unit_test_setup(test_background_failed_start, setup),
 #endif
     cmocka_unit_test_setup(test_background_refused, setup),
+    cmocka_unit_test_setup(test_background_ui_stop, setup),
     cmocka_unit_test_setup(test_background_stop, setup),
     cmocka_unit_test_setup(test_background_finish, setup),
   };
