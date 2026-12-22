@@ -586,7 +586,8 @@ static void test_langs_call(void **state)
  *   The Internet and rough-location sheets in Polish and in French (perm.c),
  *   drawn over Home: each fits below the screen's header as measured in
  *   the system's fonts, its answers on one line beside their letters;
- *   eight long hosts cut to what fits, the notice whole.  The app and its
+ *   eight long hosts cut to what fits, the notice whole; so too with the
+ *   longest name and reason a manifest holds.  The app and its
  *   hosts are made up.
  ****************************************************************************/
 
@@ -628,7 +629,8 @@ static void perm_sheet(FAR const pnut_app_manifest_t *m, int kind,
 
   assert_int_equal(perm_sheet_text(m, kind, title, sizeof(title), text,
                                    sizeof(text)), 0);
-  assert_true(ui_options_asked_fits(UI_T_PERMISSION_HEAD, title, text, 2));
+  assert_true(ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
+              BLOCK_HEADER_H);
   answers[0] = UI_T_ALLOW;
   answers[1] = UI_T_DONT_ALLOW;
   for (i = 0; i < 2; i++)
@@ -676,6 +678,20 @@ static void img_perm_many(void)
   perm_sheet(&m, PERM_INTERNET, NULL);
 }
 
+/* The longest name and reason a manifest holds, in the widest letters */
+
+static void img_perm_longest(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 8);
+  memset(m.name, 'W', sizeof(m.name) - 1);
+  memset(m.internet.reason, 'W', sizeof(m.internet.reason) - 1);
+  memset(m.location.approximate, 'W', sizeof(m.location.approximate) - 1);
+  perm_sheet(&m, PERM_INTERNET, NULL);
+  perm_sheet(&m, PERM_LOCATION, NULL);
+}
+
 static void test_langs_perm(void **state)
 {
   static const struct step_s steps[] =
@@ -684,7 +700,8 @@ static void test_langs_perm(void **state)
     { 800, img_perm },
     { 1600, img_perm_location },
     { 2400, img_perm_many },
-    { 3200, NULL },
+    { 3200, img_perm_longest },
+    { 4000, NULL },
   };
 
   static FAR const char * const langs[] =
@@ -698,7 +715,7 @@ static void test_langs_perm(void **state)
     {
       g_lang = langs[i];
       slot(g_lang);
-      run(steps, 5);
+      run(steps, 6);
     }
 
   slot(NULL);

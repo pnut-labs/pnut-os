@@ -282,7 +282,8 @@ static int teardown(void **state)
  * Description:
  *   Not asked yet: Ask answers ASK, and the Internet sheet comes over the
  *   app's screen, laid out as the notifications' is: PERMISSION, "Notes
- *   wants the internet", the app's reason, its hosts, the notice that the
+ *   wants the internet", the app's reason, its hosts, each in one piece
+ *   (none broken at a dot), the notice that the
  *   connection is not encrypted, Allow (Y) and Don't allow (N).  Y: the
  *   app is told ALLOWED, the answer kept and written; asked again,
  *   ALLOWED at once, no sheet, nothing more told.
@@ -301,7 +302,8 @@ static void net_sheet(void)
   assert_true(shown_in(g_ui.options.box, "PERMISSION"));
   assert_true(shown_in(g_ui.options.box,
                        "Syncs your notes.\n"
-                       "Only sync.example.com, files.example.org.\n"
+                       "Only sync.example.com,\n"
+                       "files.example.org.\n"
                        "Not encrypted: your network can see it."));
   assert_int_equal(g_ui.options.count, 2);
   assert_true(shown_in(g_ui.options.rows[0], "Allow"));
@@ -847,6 +849,58 @@ static void test_perm_settings_tells(void **state)
 }
 
 /****************************************************************************
+ * Name: test_perm_settings_first
+ *
+ * Description:
+ *   An ask still waiting for its sheet (the app's options are open) when
+ *   the owner answers in Settings: no sheet comes, the app is told.  The
+ *   other permission's ask still gets its sheet.
+ ****************************************************************************/
+
+static void settings_ask_both(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  ask(INTERNET);
+  ask(LOCATION);
+}
+
+static void settings_allow(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_ui.perm.npending, 2);
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, ALLOWED), 0);
+  assert_int_equal(g_ui.perm.npending, 1);
+  key_back();
+}
+
+static void settings_other(void)
+{
+  FAR const pnut_ui_permission_t *p;
+
+  assert_true(sheet("Notes wants your rough location"));
+  assert_int_equal(permissions(&p), 1);
+  assert_int_equal(p->kind, INTERNET);
+  assert_int_equal(p->answer, ALLOWED);
+}
+
+static void test_perm_settings_first(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 1500, options_key },
+    { 1700, settings_ask_both },
+    { 1900, settings_allow },
+    { 2300, settings_other },
+    { 2400, NULL },
+  };
+
+  run(steps, 8);
+}
+
+/****************************************************************************
  * Name: test_perm_many_hosts
  *
  * Description:
@@ -865,8 +919,8 @@ static void many_sheet(void)
   assert_non_null(strstr(text, "Not encrypted: your network can see it."));
   assert_non_null(strstr(text, "a1aaaa"));
   assert_null(strstr(text, "a8aaaa"));
-  assert_true(ui_options_asked_fits("PERMISSION", g_ui.perm.title, text,
-                                    2));
+  assert_true(ui_options_asked_top("PERMISSION", g_ui.perm.title, text,
+                                   2) == lv_obj_get_y(g_ui.options.box));
   assert_true(lv_obj_get_y(g_ui.options.box) >= BLOCK_HEADER_H);
   assert_int_equal(g_ui.options.count, 2);
   save("perm-internet-many");
@@ -893,6 +947,8 @@ static void test_perm_sheet_text(void **state)
   static pnut_app_manifest_t m;
   char title[PERM_TITLE_MAX];
   char text[PERM_TEXT_MAX];
+  char more[32];
+  int i;
 
   memset(&m, 0, sizeof(m));
   strcpy(m.name, "Maps");
@@ -916,6 +972,96 @@ static void test_perm_sheet_text(void **state)
                                    text, sizeof(text)), 0);
   assert_string_equal(text, "Only tiles.example.com.\n"
                             "Not encrypted: your network can see it.");
+
+  /* Eight hosts of an everyday length: some named, each in one piece, and
+   * the rest counted
+   */
+
+  m.internet.hosts_count = 8;
+  for (i = 0; i < 8; i++)
+    {
+      snprintf(m.internet.hosts[i], sizeof(m.internet.hosts[i]),
+               "tiles%d.maps.example.com", i + 1);
+    }
+
+  assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                   text, sizeof(text)), 0);
+  assert_true(ui_options_asked_top("PERMISSION", title, text, 2) >=
+              BLOCK_HEADER_H);
+  for (i = 0; i < 8 && strstr(text, m.internet.hosts[i]) != NULL; i++)
+    {
+    }
+
+  assert_in_range(i, 2, 7);
+  snprintf(more, sizeof(more), "and %d more.\n", 8 - i);
+  assert_non_null(strstr(text, more));
+}
+
+/****************************************************************************
+ * Name: test_perm_sheet_longest
+ *
+ * Description:
+ *   The longest reason and hosts a manifest holds: the sheet still fits
+ *   below the header, the reason cut with an ellipsis, the system's own
+ *   lines whole.  The longest name too, all in the widest letters: on the
+ *   screen whole.
+ ****************************************************************************/
+
+static void test_perm_sheet_longest(void **state)
+{
+  static pnut_app_manifest_t m;
+  char title[PERM_TITLE_MAX];
+  char text[PERM_TEXT_MAX];
+  int spaces;
+  int i;
+
+  for (spaces = 0; spaces < 2; spaces++)
+    {
+      memset(&m, 0, sizeof(m));
+      strcpy(m.name, "Maps");
+      m.has_internet = true;
+      m.has_location = true;
+      memset(m.internet.reason, 'W', sizeof(m.internet.reason) - 1);
+      for (i = 5; spaces && i < (int)sizeof(m.internet.reason) - 2; i += 6)
+        {
+          m.internet.reason[i] = ' ';
+        }
+
+      strcpy(m.location.approximate, m.internet.reason);
+      m.internet.hosts_count = 8;
+      for (i = 0; i < 8; i++)
+        {
+          memset(m.internet.hosts[i], 'a', 63);
+        }
+
+      assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                       text, sizeof(text)), 0);
+      assert_true(ui_options_asked_top("PERMISSION", title, text, 2) >=
+                  BLOCK_HEADER_H);
+      assert_non_null(strstr(text, "\xe2\x80\xa6\nOnly"));
+      assert_non_null(strstr(text, "7 more."));
+      assert_non_null(strstr(text,
+                             "\nNot encrypted: your network can see it."));
+
+      memset(m.name, 'W', sizeof(m.name) - 1);
+      assert_int_equal(perm_sheet_text(&m, LOCATION, title, sizeof(title),
+                                       text, sizeof(text)), 0);
+      assert_true(ui_options_asked_top("PERMISSION", title, text, 2) >=
+                  BLOCK_HEADER_H);
+      assert_non_null(strstr(text, "To a few km, with no height, only "
+                                   "while it is open."));
+    }
+
+  /* The name whole and a host of the widest letters too: no reason left,
+   * the sheet over the header, still on the screen whole
+   */
+
+  memset(m.internet.hosts[0], 'w', 63);
+  assert_int_equal(perm_sheet_text(&m, INTERNET, title, sizeof(title),
+                                   text, sizeof(text)), 0);
+  assert_true(ui_options_asked_top("PERMISSION", title, text, 2) >= 0);
+  assert_ptr_equal(strstr(text, "Only"), text);
+  assert_non_null(strstr(text, "\nNot encrypted: your network can see it."));
 }
 
 /****************************************************************************
@@ -942,8 +1088,11 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_perm_app_leaves, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_settings_tells, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_perm_settings_first, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_perm_many_hosts, setup, teardown),
     cmocka_unit_test(test_perm_sheet_text),
+    cmocka_unit_test(test_perm_sheet_longest),
   };
 
   return cmocka_run_group_tests_name("ui_perm", tests, NULL, NULL);

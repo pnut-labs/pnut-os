@@ -497,13 +497,20 @@ int ui_options_lettered(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
 
-/* Whether a question laid out as ui_options_asked() lays it out, with
- * count options, keeps below the screen's header, measured in the
- * system's fonts: what a sheet's text is cut to (perm.c)
+/* Where the top of a question laid out as ui_options_asked() lays it out,
+ * with count options, comes on the screen, measured in the system's fonts:
+ * what a sheet's text is cut to (perm.c), below BLOCK_HEADER_H
  */
 
-bool ui_options_asked_fits(FAR const char *heading, FAR const char *title,
-                           FAR const char *text, uint8_t count);
+int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
+                             FAR const char *text, uint8_t count);
+
+/* A question's text wrapped at its spaces alone, each a line feed where a
+ * line ends: LVGL breaks after a dot or a hyphen too, which would cut a
+ * host's name in two.  A word wider than the line is still LVGL's.
+ */
+
+void ui_options_asked_wrap(FAR char *text);
 
 /* A question over the screen (Proto-Perm-Notif): the options, lettered,
  * under a heading in capitals, a title and a text; closed is told when

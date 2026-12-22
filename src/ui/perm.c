@@ -32,6 +32,7 @@
 #include <pnut/log.h>
 
 #include "apptpl.h"
+#include "blocks.h"
 #include "host.h"
 #include "perm.h"
 #include "text.h"
@@ -45,6 +46,8 @@
 
 #define PERM_LINE     (MANIFEST_ID_MAX + 1 + PERM_KINDS + 1)
 #define PERM_FILE_MAX (PERM_APPS * PERM_LINE)
+
+#define PERM_CUT      "\xe2\x80\xa6"   /* An ellipsis: a reason cut */
 
 /****************************************************************************
  * Private Functions
@@ -353,8 +356,9 @@ static void perm_try(FAR struct perm_s *p)
            a.app, a.kind);
 }
 
-/* "Only a.example.com, b.example.org and 3 more.": the first shown hosts
- * named, the rest counted
+/* "Only a.example.com, b.example.org and 3 more.", then the notice that
+ * the connection is not encrypted: the first shown hosts named, each in
+ * one piece, the rest counted
  */
 
 static void perm_hosts(FAR const pnut_app_internet_t *net, pb_size_t shown,
@@ -385,6 +389,43 @@ static void perm_hosts(FAR const pnut_app_internet_t *net, pb_size_t shown,
     {
       snprintf(buf, size, UI_T_NET_ONLY, hosts);
     }
+
+  ui_options_asked_wrap(buf);
+  strlcat(buf, "\n", size);
+  strlcat(buf, UI_T_NET_PLAIN, size);
+}
+
+/* A reason's last word, or its last character, given up for an ellipsis;
+ * one of the ellipsis alone, empty
+ */
+
+static void perm_cut(FAR char *reason, size_t size)
+{
+  FAR char *end = reason + strlen(reason);
+  FAR char *p;
+
+  if (end - reason >= 3 && strcmp(end - 3, PERM_CUT) == 0)
+    {
+      end -= 3;
+      *end = '\0';
+    }
+
+  p = strrchr(reason, ' ');
+  if (p == NULL && end > reason)
+    {
+      for (p = end - 1; p > reason && (*p & 0xc0) == 0x80; p--)
+        {
+        }
+    }
+
+  if (p == NULL || p == reason)
+    {
+      reason[0] = '\0';
+      return;
+    }
+
+  *p = '\0';
+  strlcat(reason, PERM_CUT, size);
 }
 
 /****************************************************************************
@@ -500,6 +541,16 @@ int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
       ret = perm_save(p);         /* Not written: kept for this run */
     }
 
+  /* Answered in Settings while its ask waited: no sheet for it */
+
+  for (i = p->npending; answer != PERM_ASK && i-- > 0; )
+    {
+      if (p->pending[i].kind == kind && strcmp(p->pending[i].app, app) == 0)
+        {
+          perm_drop(p, i);
+        }
+    }
+
   perm_tell(p, app, kind, answer);
   return ret;
 }
@@ -576,8 +627,8 @@ int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
 {
   char name[UI_TEXT_MAX];
   char reason[UI_TEXT_MAX];
-  char hosts[PERM_TEXT_MAX];
-  pb_size_t shown;
+  char what[PERM_TEXT_MAX];
+  pb_size_t hosts = 0;            /* The hosts named; 0: none to cut */
   pb_size_t i;
 
   app_name(m->name, name, sizeof(name));
@@ -589,50 +640,69 @@ int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
         }
 
       snprintf(title, tsize, UI_T_LOC_WANTS, name);
-      snprintf(text, size, "%s\n%s",
-               app_text(m->location.approximate, reason, sizeof(reason)),
-               UI_T_LOC_ROUGH);
-      return 0;
+      app_text(m->location.approximate, reason, sizeof(reason));
+      strlcpy(what, UI_T_LOC_ROUGH, sizeof(what));
     }
+  else if (kind == PERM_INTERNET && m->has_internet &&
+           m->internet.hosts_count > 0)
+    {
+      snprintf(title, tsize, UI_T_NET_WANTS, name);
+      app_text(m->internet.reason, reason, sizeof(reason));
 
-  if (kind != PERM_INTERNET || !m->has_internet ||
-      m->internet.hosts_count == 0)
+      /* "any" covers every host: none is named */
+
+      hosts = m->internet.hosts_count;
+      for (i = 0; i < m->internet.hosts_count; i++)
+        {
+          if (strcmp(m->internet.hosts[i], "any") == 0)
+            {
+              hosts = 0;
+            }
+        }
+
+      if (hosts > 0)
+        {
+          perm_hosts(&m->internet, hosts, what, sizeof(what));
+        }
+      else
+        {
+          snprintf(what, sizeof(what), "%s\n%s", UI_T_NET_ANY,
+                   UI_T_NET_PLAIN);
+        }
+    }
+  else
     {
       return -ENOENT;
     }
 
-  snprintf(title, tsize, UI_T_NET_WANTS, name);
-  app_text(m->internet.reason, reason, sizeof(reason));
-
-  /* "any" alone covers every host; otherwise as many named as fit over
-   * the screen, measured as drawn, the notice always whole
+  /* Too tall for the screen, measured as drawn: fewer hosts named, one at
+   * least; then the app's reason, its own words, cut.  What the system
+   * says is always whole.
    */
 
-  for (i = 0; i < m->internet.hosts_count; i++)
+  for (; ; )
     {
-      if (strcmp(m->internet.hosts[i], "any") == 0)
+      snprintf(text, size, "%s%s%s", reason, reason[0] != '\0' ? "\n" : "",
+               what);
+      if (ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
+          BLOCK_HEADER_H)
         {
-          break;
+          return 0;
         }
-    }
 
-  for (shown = m->internet.hosts_count; ; shown--)
-    {
-      if (i < m->internet.hosts_count)
+      if (hosts > 1)
         {
-          strlcpy(hosts, UI_T_NET_ANY, sizeof(hosts));
+          perm_hosts(&m->internet, --hosts, what, sizeof(what));
+        }
+      else if (reason[0] != '\0')
+        {
+          perm_cut(reason, sizeof(reason));
         }
       else
         {
-          perm_hosts(&m->internet, shown, hosts, sizeof(hosts));
-        }
-
-      snprintf(text, size, "%s%s%s\n%s", reason,
-               reason[0] != '\0' ? "\n" : "", hosts, UI_T_NET_PLAIN);
-      if (i < m->internet.hosts_count || shown == 1 ||
-          ui_options_asked_fits(UI_T_PERMISSION_HEAD, title, text, 2))
-        {
-          return 0;
+          return 0;               /* A name and a host of the widest
+                                   * letters: over the header, on the
+                                   * screen whole */
         }
     }
 }

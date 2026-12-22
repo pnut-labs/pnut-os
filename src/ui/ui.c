@@ -61,6 +61,7 @@
 #define UI_OPTIONS_HEAD     20
 #define UI_OPTIONS_ROW      30
 #define UI_OPTIONS_FOOT     40
+#define UI_ASKED_W          (UI_OPTIONS_W - 4 - 2 * 8)  /* A question's text */
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 
@@ -1752,10 +1753,52 @@ int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
                          chosen, closed);
 }
 
-bool ui_options_asked_fits(FAR const char *heading, FAR const char *title,
-                           FAR const char *text, uint8_t count)
+void ui_options_asked_wrap(FAR char *text)
 {
-  int32_t width = UI_OPTIONS_W - 4 - 2 * 8;
+  FAR char *line = text;
+  FAR char *space = NULL;         /* The line's last space that fits */
+  FAR char *p;
+  char c;
+
+  for (p = text; ; p++)
+    {
+      if (*p != ' ' && *p != '\n' && *p != '\0')
+        {
+          continue;
+        }
+
+      /* A word's end: past the edge, the line ends at the space before
+       * it; a word wider than the line is left for LVGL to break
+       */
+
+      c  = *p;
+      *p = '\0';
+      if (space != NULL &&
+          lv_text_get_width(line, strlen(line), &g_ui_text, 0) > UI_ASKED_W)
+        {
+          *space = '\n';
+          line   = space + 1;
+        }
+
+      *p = c;
+      if (c == '\0')
+        {
+          return;
+        }
+
+      space = p;
+      if (c == '\n')
+        {
+          line  = p + 1;
+          space = NULL;
+        }
+    }
+}
+
+int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
+                             FAR const char *text, uint8_t count)
+{
+  int32_t width = UI_ASKED_W;
   lv_point_t size;
   int32_t top;
 
@@ -1773,8 +1816,7 @@ bool ui_options_asked_fits(FAR const char *heading, FAR const char *title,
   lv_text_get_size(&size, text, &g_ui_text, 0, 0, width,
                    LV_TEXT_FLAG_NONE);
   top += size.y;
-  return 320 - UI_OPTIONS_FOOT -
-         (2 + top + count * UI_OPTIONS_ROW + 2) >= BLOCK_HEADER_H;
+  return 320 - UI_OPTIONS_FOOT - (2 + top + count * UI_OPTIONS_ROW + 2);
 }
 
 bool ui_options_open(FAR struct ui_s *ui)

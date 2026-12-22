@@ -148,9 +148,10 @@ void perm_later(FAR struct perm_s *p);
 
 void perm_gone(FAR struct perm_s *p, FAR const char *app);
 
-/* A sheet's title and text for an app's manifest, its hosts cut to what
- * fits over the screen (the rest counted, "and 3 more"), its notice
- * never cut.  0, or -ENOENT for a permission the manifest does not name.
+/* A sheet's title and text for an app's manifest, cut to what fits over
+ * the screen: fewer hosts named (the rest counted, "and 3 more"), then
+ * the app's reason; how rough, or that nothing is encrypted, never.  0,
+ * or -ENOENT for a permission the manifest does not name.
  */
 
 int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
