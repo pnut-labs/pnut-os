@@ -540,7 +540,8 @@ static void test_json_malformed(void **state)
     "[01]", "[-01]", "[1.]", "[.5]", "[-]", "[-a]", "[1e]", "[1e+]",
     "[+1]", "[1.5.2]", "[0x10]", "[1e5.0]", "[tru]", "[nul]", "[truex]",
     "[True]", "[12abc]", "[\"\\x\"]", "[\"\\u12g4\"]", "[\"\\u12\"]",
-    "[\"\\U0041\"]", "[\"a\tb\"]", "[\"a\nb\"]", "[\"\001\"]", "[\"abc",
+    "[\"\\U0041\"]", "[\"a\tb\"]", "[\"a\nb\"]", "[\"\001\"]",
+    "[\"\037\"]", "[\"abc",
     "[\"abc\\", "\"abc", "nul", "-", "1.", "'a'", "[\"a\"b]",
     "\357\273[1]", " \357\273\277[1]", "\357\273\277\357\273\277[]",
     NULL
@@ -549,8 +550,9 @@ static void test_json_malformed(void **state)
   static const char * const good[] =
   {
     "[]", "{}", "  42  ", "42", "\"s\"", "true", "null", "-0", "0e0",
-    "-0.0E-0", "[1]x", "{\"\":\"\"}", "[[],{},[{}]]", "\357\273\277{}",
-    "[\"\\u0041\\/\"]", "\"\177\"", NULL
+    "-0.0E-0", "[1]x", "12abc", "{\"\":\"\"}", "[[],{},[{}]]",
+    "\357\273\277{}", "[\"\\u0041\\/\"]", "[\"\\uFFFF\\uffff\"]", "\"\177\"",
+    NULL
   };
 
   int fin;
@@ -658,6 +660,14 @@ static void test_json_long(void **state)
   g_pattern = "0000000000000000000000000000000";
   parse(g_big, len, 5, &fin);
   assert_int_equal(g_matches, 1);
+
+  /* A cut key leaves the next one, shorter, whole */
+
+  len = sprintf(g_big, "{\"%040d\":1,\"b\":2}", 0);
+  g_pattern = "b";
+  assert_int_equal(parse(g_big, len, 5, &fin), 1);
+  assert_int_equal(g_matches, 1);
+  assert_non_null(strstr(g_trace, "~ n 1\n/b n 2\n"));
   g_pattern = NULL;
 
   /* Once cut, nothing more, not even a shorter character that fits */
@@ -781,11 +791,12 @@ static void test_json_utf8(void **state)
     "[\"\305\274\303\263\305\202w \342\202\254\360\237\230\200\","
     "\"a\200b\",\"\300\257\",\"\340\200\257\",\"\355\240\200\","
     "\"\364\220\200\200\",\"\365\",\"\377\",\"\305a\",\"\342\202\","
-    "\"\360\237\230\",\"\177\",\"\360\237\230\200\200\"]";
+    "\"\360\237\230\",\"\177\",\"\360\237\230\200\200\","
+    "\"\365\200\200\200\",\"\367\277\277\277\"]";
   int fin;
 
   assert_int_equal(parse(doc, sizeof(doc) - 1, 1, &fin), 1);
-  assert_int_equal(g_nvalues, 13);
+  assert_int_equal(g_nvalues, 15);
   assert_string_equal(g_values[0], "\305\274\303\263\305\202w "
                                    "\342\202\254\360\237\230\200");
   assert_string_equal(g_values[1], "a\357\277\275b");
@@ -800,6 +811,13 @@ static void test_json_utf8(void **state)
   assert_string_equal(g_values[10], "\357\277\275");
   assert_string_equal(g_values[11], "\177");
   assert_string_equal(g_values[12], "\360\237\230\200\357\277\275");
+
+  /* F5 to F7 lead no character: each byte is one U+FFFD */
+
+  assert_string_equal(g_values[13], "\357\277\275\357\277\275"
+                                    "\357\277\275\357\277\275");
+  assert_string_equal(g_values[14], "\357\277\275\357\277\275"
+                                    "\357\277\275\357\277\275");
 }
 
 /* A number's value as fixed point, from a document of it alone */
@@ -883,11 +901,16 @@ static void test_json_numbers(void **state)
   assert_int_equal(v, 0);
   assert_int_equal(fixed("0.000000000000000000000123", 0, &v), OK);
   assert_int_equal(v, 0);
+  assert_int_equal(fixed("0.0000999999999999999999", 0, &v), OK);
+  assert_int_equal(v, 0);
+  assert_int_equal(fixed("1e-3000000000", 0, &v), OK);
+  assert_int_equal(v, 0);
 
   assert_int_equal(fixed("2147483648", 0, &v), -ERANGE);
   assert_int_equal(fixed("-2147483649", 0, &v), -ERANGE);
   assert_int_equal(fixed("21474836.48", 2, &v), -ERANGE);
   assert_int_equal(fixed("1e999", 0, &v), -ERANGE);
+  assert_int_equal(fixed("1e3000000000", 0, &v), -ERANGE);
   assert_int_equal(fixed("123456789012345678901234", 0, &v), -ERANGE);
   assert_int_equal(fixed("1.5", -1, &v), -EINVAL);
   assert_int_equal(fixed("1.5", 10, &v), -EINVAL);
@@ -902,6 +925,14 @@ static void test_json_numbers(void **state)
       g_big[i] = '0';
     }
 
+  assert_int_equal(parse(g_big, 300, 300, &fin), 0);
+  assert_int_equal(fin, OK);
+  assert_true(g_json.cut);
+  assert_int_equal(pnut_json_fixed(&g_json, 0, &v), -ERANGE);
+
+  /* Cut in its zeros after the point, which would read as 1 */
+
+  g_big[1] = '.';
   assert_int_equal(parse(g_big, 300, 300, &fin), 0);
   assert_int_equal(fin, OK);
   assert_true(g_json.cut);
@@ -931,6 +962,7 @@ static void test_json_match(void **state)
   assert_int_equal(matches("hourly/*/#"), 4);
   assert_int_equal(matches("hourly/temperature_2m/#"), 2);
   assert_int_equal(matches("hourly/time/1"), 1);
+  assert_int_equal(matches("hourly/time/01"), 1);
   assert_int_equal(matches("hourly/time/2"), 0);
   assert_int_equal(matches("hourly/time/x"), 0);
   assert_int_equal(matches("hourly/time/99999999999"), 0);
@@ -1004,6 +1036,26 @@ static void test_json_stop(void **state)
 
   g_stop_at = 2;
   assert_int_equal(parse("[1}", 3, 3, &fin), -ECANCELED);
+
+  /* At an array's end, and an object's: nothing after it read */
+
+  g_stop_at = 3;
+  assert_int_equal(parse("[[1],2]", 7, 7, &fin), -ECANCELED);
+  assert_int_equal(fin, -ECANCELED);
+  assert_int_equal(g_events, 3);
+  g_stop_at = 4;
+  assert_int_equal(parse("{\"a\":{\"b\":1},\"c\":2}", 19, 1, &fin),
+                   -ECANCELED);
+  assert_int_equal(g_events, 4);
+
+  /* At a number's end at the top, which pnut_json_finish() gives */
+
+  g_stop_at = 1;
+  assert_int_equal(parse("42", 2, 2, &fin), 0);
+  assert_int_equal(fin, -ECANCELED);
+  assert_int_equal(g_events, 1);
+  assert_int_equal(pnut_json_finish(&g_json), -ECANCELED);
+  assert_int_equal(pnut_json_feed(&g_json, " ", 1), -ECANCELED);
   g_stop_at = 0;
 }
 

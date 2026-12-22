@@ -158,8 +158,10 @@ void pnut_json_init(FAR struct pnut_json_s *json, pnut_json_cb_t cb,
  *   object and array as it is read.
  *
  * Returned Value:
- *   1 once the top value has ended (the bytes after it are not read); 0
- *   when more are wanted; else a negated errno value, from then on:
+ *   1 once the top value has ended (the bytes after it are not read, so
+ *   a number or a word at the top ends at the first byte not its own:
+ *   "12abc" is 12, while "[12abc]" is an error); 0 when more are
+ *   wanted; else a negated errno value, from then on:
  *   -EPROTO for what is not JSON, -E2BIG for objects and arrays nested
  *   deeper than PNUT_JSON_DEPTH (or an array of more than INT32_MAX
  *   elements), or the callback's.
@@ -191,8 +193,10 @@ int pnut_json_finish(FAR struct pnut_json_s *json);
  * Description:
  *   Whether the path of the value given is the pattern: its levels from
  *   the top, separated by '/'.  A level is a key, matched whole ("*" for
- *   any key), or an element's index ("#" for any).  "" is the top value.
- *   A key cut, or one with a '/', matches only "*".  For example
+ *   any key), or an element's index ("#" for any; digits, leading zeros
+ *   allowed).  "" is the top value.  A key cut, one with a '/', and the
+ *   keys "*" and "#" match only "*"; an empty key at the top matches no
+ *   pattern.  pnut_json_key() gives each of them.  For example
  *   "hourly/temperature_2m/#" matches each element of that array, and
  *   "#/name" the member "name" of each object of an array at the top.
  *
@@ -221,7 +225,8 @@ int32_t pnut_json_index(FAR const struct pnut_json_s *json, int level);
  *   The number given, times 10 to the power decimals, rounded to the
  *   nearest whole number (half away from zero), without floating point:
  *   "12.35" with 1 decimal is 124, "-3e2" with 0 is -300.  Digits past the
- *   18th that counts are ignored.
+ *   18th that counts are ignored.  A result past an int32_t (an id, a time
+ *   in milliseconds) is read from the value's text instead.
  *
  * Input Parameters:
  *   json     - The reader, in its callback, a number given.
