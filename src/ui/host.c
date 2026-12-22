@@ -2665,6 +2665,45 @@ void host_top(FAR struct host_s *h)
   host_event_to(app, &ev);
 }
 
+/* Whether an event is an action of the owner's, whose answer may bring a
+ * full refresh due (RFC 0019, Clearing ghosts on e-paper): a move, an
+ * option, the primary action, a value submitted.  Never a step, pressed
+ * several times in a row (a day focused, a level or a switch changed, a
+ * cell tapped), nor Back, nor a sheet cancelled, nor an echo.  An input
+ * the catalogue gains is none until it is named here.
+ */
+
+static bool host_action(FAR const pnut_ui_event_t *ev)
+{
+  if (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG)
+    {
+      return ev->kind.text.submitted;
+    }
+
+  if (ev->which_kind != PNUT_UI_EVENT_INPUT_TAG)
+    {
+      return false;
+    }
+
+  switch (ev->kind.input.action)
+    {
+      case PNUT_UI_INPUT_ACTION_MOVE:
+      case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_VIEW_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_MIDDLE:
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+      case PNUT_UI_INPUT_ACTION_CONFIRMED:
+      case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
+      case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_TIME_SET:
+      case PNUT_UI_INPUT_ACTION_VALUE_SET:
+        return true;
+
+      default:
+        return false;
+    }
+}
+
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
@@ -2699,6 +2738,10 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
     }
 
   app->count++;
+  if (app->state == HOST_OPEN && host_action(q))
+    {
+      display_action(&app->host->ui->display);
+    }
 
   /* An answer owed to what the open app is sent */
 

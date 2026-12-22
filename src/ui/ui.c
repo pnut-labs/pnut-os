@@ -34,6 +34,7 @@
 #include <pnut/log.h>
 #include <pnut/timer.h>
 
+#include "app.h"
 #include "glue.h"
 #include "keymap.h"
 #include "blocks.h"
@@ -335,6 +336,16 @@ static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
 {
   FAR struct ui_options_s *o = &ui->options;
   FAR struct screen_s *s = o->screen;
+
+  /* On a screen of the system UI's own, its answer is this key's redraw;
+   * an app is told the option, and answers it (host.c)
+   */
+
+  if (s->cls != &g_scr_app)
+    {
+      display_action(&ui->display);
+      display_answer(&ui->display);
+    }
 
   o->closed = NULL;
   ui_options_close(ui);
@@ -713,6 +724,18 @@ static void ui_input_came(FAR void *arg)
     }
 }
 
+/* Before a draw: whether the field with the keys holds text being typed.
+ * The system UI's own fields are taken as so.
+ */
+
+static bool ui_filled(FAR void *arg)
+{
+  FAR struct ui_s *ui = arg;
+  FAR struct screen_s *s = ui_top(ui);
+
+  return s != NULL && s->typing && (s->cls != &g_scr_app || app_filled(s));
+}
+
 /* The screen is open: Input's devices, then the screens */
 
 static int ui_show(FAR struct ui_s *ui,
@@ -731,6 +754,7 @@ static int ui_show(FAR struct ui_s *ui,
   memset(&hooks, 0, sizeof(hooks));
   hooks.drawn = ui_drawn;
   hooks.input = ui_input_came;
+  hooks.filled = ui_filled;
   hooks.arg   = ui;
   display_hooks(&ui->display, &hooks);
 

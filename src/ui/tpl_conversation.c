@@ -765,6 +765,13 @@ uint32_t tpl_conv_focused(FAR struct screen_s *s)
   return t->focus >= 0 ? t->ids[t->focus] : 0;
 }
 
+bool tpl_conv_filled(FAR struct screen_s *s)
+{
+  FAR struct tpl_conv_s *t = conv_of(s);
+
+  return t->has_field && t->focus < 0 && t->field.len > 0;
+}
+
 void tpl_conv_bubbles(FAR struct screen_s *s,
                       FAR const pnut_ui_bubbles_request_t *in)
 {

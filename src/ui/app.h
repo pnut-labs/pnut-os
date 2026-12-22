@@ -47,6 +47,12 @@ int app_bubbles(FAR struct ui_s *ui,
 int app_text_chunk(FAR struct ui_s *ui,
                    FAR const pnut_ui_text_request_t *in);
 
+/* Whether the field with the keys, on the app's screen s, holds text being
+ * typed (RFC 0019: no full refresh then)
+ */
+
+bool app_filled(FAR struct screen_s *s);
+
 /* The app's Editor sends its text up (Edited), if typed into since it
  * last did: before the app goes behind, is covered, or is told to stop
  * (host.c), while its screen is still there

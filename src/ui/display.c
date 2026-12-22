@@ -174,6 +174,11 @@ static void display_due(FAR struct pnut_loop_s *loop,
   int kind;
 
   d->timer = NULL;
+  if (d->hooks.filled != NULL)
+    {
+      redraw_filled(&d->redraw, d->hooks.filled(d->hooks.arg));
+    }
+
   kind = redraw_take(&d->redraw, glue_now());
   if (kind != REDRAW_NONE)
     {
@@ -331,6 +336,16 @@ void display_typing(FAR struct display_s *d, bool typing)
   redraw_typing(&d->redraw, typing);
 }
 
+void display_action(FAR struct display_s *d)
+{
+  redraw_action(&d->redraw, glue_now());
+}
+
+void display_answer(FAR struct display_s *d)
+{
+  redraw_answer(&d->redraw, glue_now());
+}
+
 void display_app(FAR struct display_s *d, int how, uint32_t gather,
                  uint32_t spacing)
 {
@@ -348,6 +363,15 @@ void display_app_end(FAR struct display_s *d)
     }
 
   d->app = false;
+
+  /* Judged by the request, once, not by what LVGL says changed: it need
+   * not tell of a change within an area it is to draw already
+   */
+
+  if (d->how != REDRAW_APP_QUIET)
+    {
+      display_answer(d);
+    }
 }
 
 void display_switch(FAR struct display_s *d)

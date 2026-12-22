@@ -1765,6 +1765,28 @@ int app_text_chunk(FAR struct ui_s *ui,
   return ret;
 }
 
+/* A Readout's line and a Conversation's composer have the keys though
+ * nothing is typed in them; a sheet's field, a Form's row and an Editor's
+ * text have them to be typed in
+ */
+
+bool app_filled(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_readout)
+    {
+      return tpl_readout_filled(s);
+    }
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_conversation)
+    {
+      return tpl_conv_filled(s);
+    }
+
+  return s->typing;
+}
+
 void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app)
 {
   FAR struct screen_s *s = app_screen(ui);
