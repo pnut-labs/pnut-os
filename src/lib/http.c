@@ -65,7 +65,8 @@ enum http_state_e
   HTTP_CHUNK_SIZE,                /* A chunk's size line next */
   HTTP_CHUNK_DATA,                /* http->left bytes of a chunk */
   HTTP_CHUNK_END,                 /* The line ending a chunk's bytes */
-  HTTP_TRAILER,                   /* The trailer's lines, to an empty one */
+  HTTP_TRAILER,                   /* The trailer's lines, to an empty one,
+                                   * http->left bytes at most */
   HTTP_DONE                       /* The body's end */
 };
 
@@ -968,8 +969,22 @@ static int http_chunk_size(FAR struct pnut_http_s *http)
       return -EPROTO;
     }
 
-  http->left = size;
-  http->state = size == 0 ? HTTP_TRAILER : HTTP_CHUNK_DATA;
+  /* After the last chunk, the trailer: all its lines together held to
+   * what the headers are, or lines without end would hold a caller with
+   * no deadline for ever
+   */
+
+  if (size == 0)
+    {
+      http->left = PNUT_HTTP_HEADERS;
+      http->state = HTTP_TRAILER;
+    }
+  else
+    {
+      http->left = size;
+      http->state = HTTP_CHUNK_DATA;
+    }
+
   return OK;
 }
 
@@ -1419,12 +1434,13 @@ ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
             break;
 
           case HTTP_TRAILER:
-            ret = http_line(http, PNUT_HTTP_HEADERS, &used, &cut);
+            ret = http_line(http, (size_t)http->left, &used, &cut);
             if (ret < 0)
               {
                 return ret;
               }
 
+            http->left -= used;
             if (http->line[0] == '\0')
               {
                 http->state = HTTP_DONE;

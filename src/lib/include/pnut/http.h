@@ -32,7 +32,8 @@
 #define PNUT_HTTP_NAME_MAX    64    /* icy-name, cut short */
 #define PNUT_HTTP_BUFFER      1024  /* Bytes read ahead */
 #define PNUT_HTTP_REDIRECTS   3     /* Redirects followed, at most */
-#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most */
+#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most, and
+                                     * a chunked body's trailer */
 
 /****************************************************************************
  * Public Types
@@ -126,7 +127,8 @@ struct pnut_http_s
 
   /* The body's reading, the library's */
 
-  int64_t left;                   /* Of the body or the chunk */
+  int64_t left;                   /* Of the body, of the chunk, or of
+                                   * what the trailer may take */
   uint8_t state;
   uint16_t pos;
   uint16_t len;
@@ -214,8 +216,10 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
  * Returned Value:
  *   The bytes read; 0 at the body's end (its length, its last chunk, or
  *   the server closing, for a body of neither); or a negated errno value,
- *   as pnut_http_get()'s, and -EIO when the connection ends before its
- *   length or its last chunk.
+ *   as pnut_http_get()'s: -EIO when the connection ends before its
+ *   length or its last chunk, -EPROTO when a chunk's size is not one, or
+ *   the lines after the last chunk (the trailer, read and dropped) are
+ *   longer than PNUT_HTTP_HEADERS in all.
  *
  ****************************************************************************/
 

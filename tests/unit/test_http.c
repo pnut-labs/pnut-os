@@ -526,6 +526,71 @@ static void test_http_chunked_bad(void **state)
   fake_server_end(s);
 }
 
+/* The trailer's lines, all together, are held to what the headers are:
+ * that many bytes with the empty line are read, one more is not HTTP, and
+ * so are lines that never end, for a client with no deadline
+ */
+
+static void test_http_trailer_limit(void **state)
+{
+  static const char line[] = "X-Trailer: abc\r\n";
+  static char trailer[PNUT_HTTP_HEADERS + 2];
+  FAR struct fake_server_s *s = fake_server_new(3);
+  size_t n = sizeof(line) - 1;
+  char where[128];
+  char body[64];
+  size_t got;
+  size_t at;
+  int i;
+
+  /* 16 bytes a line, and as many in the last with the empty one */
+
+  assert_int_equal(PNUT_HTTP_HEADERS % n, 0);
+  for (at = 0; at < PNUT_HTTP_HEADERS - n; at += n)
+    {
+      memcpy(trailer + at, line, n);
+    }
+
+  strcpy(trailer + at, "X-Last: abcd\r\n\r\n");
+  assert_int_equal(strlen(trailer), PNUT_HTTP_HEADERS);
+
+  for (i = 0; i < 3; i++)
+    {
+      fake_server_reply(s, i,
+                        "HTTP/1.1 200 OK\r\n"
+                        "Transfer-Encoding: chunked\r\n\r\n"
+                        "2\r\nok\r\n0\r\n%s", i == 1 ? "X" : "");
+    }
+
+  /* The second's is a byte longer, the third's 16 MB of lines: enough to
+   * tell a reader that stops from one that does not
+   */
+
+  fake_server_body(s, 0, trailer, PNUT_HTTP_HEADERS, 1, 0);
+  fake_server_body(s, 1, trailer, PNUT_HTTP_HEADERS, 1, 0);
+  fake_server_body(s, 2, line, n, 1 << 20, 0);
+  fake_server_go(s);
+
+  url(where, sizeof(where), "/");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+
+  for (i = 0; i < 2; i++)
+    {
+      assert_int_equal(pnut_http_get(&g_http, where), 0);
+      assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
+                       -EPROTO);
+      assert_string_equal(body, "ok");
+    }
+
+  /* The client gone, the server stops writing */
+
+  client(2000, 2000);
+  fake_server_end(s);
+  assert_true(s->sent[2] < 1 << 20);
+}
+
 /* A body shorter than its length */
 
 static void test_http_length_short(void **state)
@@ -1852,6 +1917,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_length, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_chunked, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_chunked_bad, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_http_trailer_limit, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_http_length_short, setup,
                                     teardown),
