@@ -38,6 +38,72 @@ typedef CODE void (*pnut_job_done_t)(FAR struct pnut_loop_s *loop,
  ****************************************************************************/
 
 /****************************************************************************
+ * Name: pnut_job_submit_background
+ *
+ * Description:
+ *   Queue a background job: long work, such as a game's search for a move,
+ *   which a worker runs below every program's priority, so that keys and
+ *   the screen never wait for it (RFC 0023).  Otherwise it is a job as
+ *   pnut_job_submit()'s, in the same queue: with one worker, those after it
+ *   wait until it ends.  The worker is back at the normal priority before
+ *   done is called, and for the other jobs.
+ *
+ *   The job can be told to stop: every few milliseconds of its work, it
+ *   reads a cancel flag of the app's own, a C11 atomic_bool, as the loop
+ *   sets it while the worker reads it (volatile is not enough).  The app
+ *   sets the flag:
+ *
+ *   - when the work is no longer wanted, and when the system UI sends Stop,
+ *     before the app queues its last save, which would wait behind the job.
+ *     The app then calls pnut_job_hurry();
+ *   - in its module's stop handler, always, and in its finish handler, if
+ *     it has one (module.h): a SIGTERM reaches no other part of the app.
+ *     The library hurries the job after both.
+ *
+ *   pnut_loop_destroy() then waits for the job to end, however long it
+ *   takes: one that was not told keeps the program past the 3 s an app has
+ *   to stop (RFC 0037), until it is killed.
+ *
+ *   What the job holds, every program may wait for.  NuttX does not raise
+ *   the holder of a lock here (CONFIG_PRIORITY_INHERITANCE is off), so a
+ *   lock taken by the job stays taken for as long as any program has work.
+ *   So the job computes, in memory the loop gave it:
+ *
+ *   - it does not call malloc() or free(): the programs share one heap,
+ *     with one lock;
+ *   - it takes no lock that the loop takes, printf()'s among them;
+ *   - it reads and writes files in short pieces, if at all: each holds the
+ *     file system's lock, and may hold a bus the screen needs.
+ *
+ *   The phone does not sleep while the job runs, so it costs battery.
+ *
+ * Input Parameters:
+ *   As pnut_job_submit().
+ *
+ * Returned Value:
+ *   As pnut_job_submit().
+ *
+ ****************************************************************************/
+
+int pnut_job_submit_background(FAR struct pnut_loop_s *loop,
+                               pnut_job_run_t run, pnut_job_done_t done,
+                               FAR void *arg);
+
+/****************************************************************************
+ * Name: pnut_job_hurry
+ *
+ * Description:
+ *   Raise the loop's background jobs, the one running and those queued, to
+ *   the normal priority until they end, so that one told to stop reaches
+ *   its next look at its cancel flag soon.  Set the flag first.  It does
+ *   not wait for them, and those submitted after it run in the background
+ *   again.  Call it from the loop.
+ *
+ ****************************************************************************/
+
+void pnut_job_hurry(FAR struct pnut_loop_s *loop);
+
+/****************************************************************************
  * Name: pnut_job_submit
  *
  * Description:

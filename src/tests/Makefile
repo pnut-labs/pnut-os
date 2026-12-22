@@ -33,6 +33,9 @@ MAINSRC  += $(UNITDIR)/test_ready.c $(UNITDIR)/test_timer.c
 MAINSRC  += $(UNITDIR)/test_topic.c $(UNITDIR)/test_tz.c
 MAINSRC  += $(UNITDIR)/test_worker.c
 
+PROGNAME += pnut_test_background
+MAINSRC  += $(UNITDIR)/test_background.c
+
 # The system program's tests, with its modules, which it compiles
 
 ifneq ($(CONFIG_PNUT_SYSTEM),)
