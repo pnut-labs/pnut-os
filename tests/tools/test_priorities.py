@@ -8,7 +8,8 @@
 
 """A background job runs below every program (RFC 0023): each program is
 built with NuttX's default priority, 100, and libpnut's setting of a
-background job's priority stays under it."""
+background job's priority stays under it. The priorities a target sets for
+NuttX's own threads are no lower either."""
 
 import glob
 import os
@@ -51,6 +52,19 @@ class TestPriorities(unittest.TestCase):
         self.assertGreater(low, 0)      # The idle task's
         self.assertLess(high, DEFAULT)
         self.assertTrue(low <= default <= high)
+
+    def test_kernel_threads_above_it(self):
+        found = 0
+        for path in sorted(glob.glob(os.path.join(ROOT, "configs", "*",
+                                                  "fragment.config"))):
+            for name, value in re.findall(r"^CONFIG_(\w*PRIORITY)=(\d+)$",
+                                          read(path), re.M):
+                if name == "PNUT_LIB_BACKGROUND_PRIORITY":
+                    continue
+                found += 1
+                with self.subTest(option=name):
+                    self.assertGreaterEqual(int(value), DEFAULT)
+        self.assertGreater(found, 0)
 
 
 if __name__ == "__main__":

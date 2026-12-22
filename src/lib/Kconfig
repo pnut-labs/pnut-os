@@ -54,7 +54,9 @@ config PNUT_LIB_BACKGROUND_PRIORITY
 		What a worker runs a background job at (RFC 0023,
 		pnut_job_submit_background()): below every program, all at 100
 		(SCHED_PRIORITY_DEFAULT), so that keys and the screen never
-		wait for the job, and above the idle task, at 0.
+		wait for the job, and above the idle task, at 0. NuttX's own
+		threads (the work queues, the drivers', the radios') must stay
+		above it too: one below would wait for every such job.
 
 config PNUT_LIB_BUDGET
 	int "A handler's budget, in milliseconds"
