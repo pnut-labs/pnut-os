@@ -11,14 +11,15 @@
  * file beside the old one, answered on the loop.
  *
  * A fetch is the library's, on the heap, from pnut_fetch_start() to its
- * job's done handler on the loop, which frees it: the worker may hold it
- * long after the app has had its answer, through a name lookup no cancel
- * ends.  The app's answer comes once, from whichever comes first on the
- * loop: the job's done handler, the deadline's timer (-ETIMEDOUT) or the
- * app's cancel (none).  The lock orders the worker's last steps against
- * the loop's stop: a fetch stopped before the worker commits renames
- * nothing; one the worker has finished or begun to rename is answered by
- * its job's done handler, which follows at once.
+ * job's done handler on the loop, which frees it, or to its drop handler
+ * when the loop is destroyed first (pnut_job_submit_drop()): the worker
+ * may hold it long after the app has had its answer, through a name
+ * lookup no cancel ends.  The app's answer comes once, from whichever
+ * comes first on the loop: the job's done handler, the deadline's timer
+ * (-ETIMEDOUT) or the app's cancel (none).  The lock orders the worker's
+ * last steps against the loop's stop: a fetch stopped before the worker
+ * commits renames nothing; one the worker has finished or begun to
+ * rename is answered by its job's done handler, which follows at once.
  */
 
 /****************************************************************************

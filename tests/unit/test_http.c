@@ -1040,8 +1040,9 @@ static FAR void *canceller(FAR void *arg)
 }
 
 /* A deadline over the whole of a get: headers that come a byte a
- * millisecond, each in time, end at it, and so does a chain of redirects
- * each in time; one passed already connects to nothing
+ * millisecond, each in time, end at it, and so does a server that never
+ * answers, and a chain of redirects each in time; one passed already
+ * connects to nothing
  */
 
 static void test_http_deadline(void **state)
@@ -1070,7 +1071,23 @@ static void test_http_deadline(void **state)
   assert_true(t >= 250 && t < 900);
   fake_server_end(s);
 
-  /* Four answers of some 400 ms each, redirected in turn */
+  /* A server that never answers: one wait of read_ms's 2 s, ended at
+   * the deadline
+   */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  s->silent[0] = true;
+  fake_server_go(s);
+  url(where, sizeof(where), "/silent");
+  pnut_http_deadline(&g_http, 300);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 250 && t < 1000);
+  fake_server_end(s);
+
+  /* Four answers of some 270 ms each, redirected in turn */
 
   client(2000, 2000);
   s = fake_server_new(4);
@@ -1078,7 +1095,7 @@ static void test_http_deadline(void **state)
     {
       fake_server_reply(s, i, "HTTP/1.1 302 Found\r\nLocation: /%d\r\n"
                         "X-Pad: %s\r\nContent-Length: 0\r\n\r\n",
-                        i + 1, pad + 2000 - 400);
+                        i + 1, pad + 2000 - 200);
     }
 
   s->piece = 1;

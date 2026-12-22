@@ -1138,7 +1138,6 @@ static void test_fetch_dropped(void **state)
 {
   FAR struct fake_server_s *s;
   struct pnut_fetch_request_s req;
-  FAR struct pnut_timer_s *timer;
   char url[128];
   int fds;
 
@@ -1159,9 +1158,14 @@ static void test_fetch_dropped(void **state)
   assert_int_equal(start(&req), 0);
   request(&req, url, sizeof(url), "api.example.com", "/queued");
   assert_int_equal(pnut_fetch_start(g_loop, &req, on_done, NULL, NULL), 0);
-  assert_int_equal(pnut_timer_start(g_loop, 100, 0, on_stop, NULL,
-                                    &timer), 0);
-  assert_int_equal(pnut_loop_run(g_loop), 0);
+
+  /* The worker has the first: it has connected */
+
+  while (__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST) < 1)
+    {
+      usleep(1000);
+    }
+
   assert_int_equal(__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST), 1);
 
   pnut_fetch_cancel(g_fetch);
