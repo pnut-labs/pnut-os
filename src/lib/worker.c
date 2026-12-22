@@ -126,6 +126,26 @@ static void worker_done(FAR struct pnut_loop_s *loop, int fd,
 }
 
 /****************************************************************************
+ * Name: worker_drop
+ *
+ * Description:
+ *   The loop is going: a list of jobs whose done handlers will never be
+ *   called, their drop handlers called instead.
+ *
+ ****************************************************************************/
+
+static void worker_drop(FAR struct pnut_job_s *job)
+{
+  for (; job != NULL; job = job->next)
+    {
+      if (job->drop != NULL)
+        {
+          job->drop(job->arg);
+        }
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -218,6 +238,17 @@ void pnut_worker_deinit(FAR struct pnut_loop_s *loop)
       loop->sync = false;
     }
 
+  /* The workers gone: jobs never to be handed back are dropped, those
+   * still queued and those run whose done handlers were not called
+   */
+
+  worker_drop(loop->pending);
+  worker_drop(loop->done);
+  loop->pending = NULL;
+  loop->pending_last = NULL;
+  loop->done = NULL;
+  loop->done_last = NULL;
+
   free(loop->threads);
   loop->threads = NULL;
   loop->nthreads = 0;
@@ -233,6 +264,13 @@ void pnut_worker_deinit(FAR struct pnut_loop_s *loop)
 
 int pnut_job_submit(FAR struct pnut_loop_s *loop, pnut_job_run_t run,
                     pnut_job_done_t done, FAR void *arg)
+{
+  return pnut_job_submit_drop(loop, run, done, NULL, arg);
+}
+
+int pnut_job_submit_drop(FAR struct pnut_loop_s *loop, pnut_job_run_t run,
+                         pnut_job_done_t done, pnut_job_drop_t drop,
+                         FAR void *arg)
 {
   FAR struct pnut_job_s *job;
 
@@ -254,6 +292,7 @@ int pnut_job_submit(FAR struct pnut_loop_s *loop, pnut_job_run_t run,
 
   job->run  = run;
   job->done = done;
+  job->drop = drop;
   job->arg  = arg;
 
   pthread_mutex_lock(&loop->lock);

@@ -166,6 +166,7 @@ struct pnut_job_s
   FAR struct pnut_job_s *next;
   pnut_job_run_t run;
   pnut_job_done_t done;
+  pnut_job_drop_t drop;
   FAR void *arg;
 };
 
