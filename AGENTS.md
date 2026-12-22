@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, an MP3 decoder; its headers in `src/lib/include/pnut/` |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, a JSON reader, an MP3 decoder; its headers in `src/lib/include/pnut/` |
 | `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
