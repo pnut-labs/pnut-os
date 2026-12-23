@@ -1386,6 +1386,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
       case 1:
         c->has_line = false;              /* No point at all */
         c->bars.values_count = 0;
+        c->notes_count = 0;
         break;
 
       case 2:
