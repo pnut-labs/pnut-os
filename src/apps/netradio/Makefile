@@ -9,9 +9,10 @@
 include $(APPDIR)/Make.defs
 
 # The Radio app's library, built into nuttx-apps' library: the directory's
-# client (its MP3 decoder is libpnut's, pnut/mp3.h)
+# client (its MP3 decoder is libpnut's, pnut/mp3.h, and its JSON reader
+# libpnut's, pnut/json.h)
 
-CSRCS     = netradio_dir.c netradio_json.c
+CSRCS     = netradio_dir.c
 
 # The Radio app (RFC 0037): pnut_netradio, the service org.pnut.netradio,
 # on the library above

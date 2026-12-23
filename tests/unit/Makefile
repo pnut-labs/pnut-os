@@ -65,6 +65,20 @@ CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
 
 LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
 
+# The tests' clock (fake_clock.c): the computer's monotonic clock, less
+# the time a busy computer did not let the test run, so that a test's
+# steps and the timers of the code it drives keep the order they have on
+# an idle computer.  Every test but test_uc8253 links it, compiled once,
+# with the linker's --wrap of the calls it takes over; a test that must
+# see the computer's clock as it is sets CLOCK_LIBS empty for itself
+# ($(BUILD)/test_<name>: CLOCK_LIBS :=).
+
+CLOCK_OBJ  := $(BUILD)/obj/fake_clock.o
+CLOCK_WRAP := clock_gettime epoll_wait timerfd_settime poll ppoll select \
+              pselect nanosleep clock_nanosleep usleep sleep \
+              pthread_cond_init pthread_cond_destroy pthread_cond_timedwait
+CLOCK_LIBS := $(CLOCK_OBJ) $(foreach f,$(CLOCK_WRAP),-Wl,--wrap=$(f))
+
 # libpnut, the programs' modules, the interfaces' generated code
 # (make gen) and nanopb
 
@@ -214,12 +228,17 @@ $(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c $(LVGL_LIB) | $(BUILD)/inc/lvgl
 
 $(filter $(BUILD)/test_ui_%,$(TESTS)): $(UI_OBJS)
 $(filter-out $(BUILD)/test_ui_% $(BUILD)/test_uc8253,$(TESTS)): $(OBJS)
+$(filter-out $(BUILD)/test_uc8253,$(TESTS)): $(CLOCK_OBJ)
+
+$(CLOCK_OBJ): fake_clock.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
                     $(LVGL_LIB) | $(BUILD)/inc/lvgl
 	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
 	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
-	  $(LVGL_LIB) $(LDLIBS)
+	  $(LVGL_LIB) $(CLOCK_LIBS) $(LDLIBS)
 
 # The system UI in the packs' languages (#88): gettext on, as on the
 # device, its slot a folder of the build holding links to the packs that
@@ -317,10 +336,16 @@ $(BUILD)/test_stream: TEST_CFLAGS := \
   -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
 $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
+# Chess's rules: a second move generator, the tests' own and made
+# another way, to count moves against
+
+$(BUILD)/test_chess: chess_ref.c chess_ref.h
+$(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
-	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(LDLIBS)
+	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(CLOCK_LIBS) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.
@@ -342,4 +367,4 @@ $(BUILD)/$(LVGL_NAME)/%.o: $(LVGL)/%.c lv_conf.h
 # The headers each object reads (-MMD -MP): after run, which stays the
 # first rule, the one `make test` makes
 
--include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d))
+-include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d) $(CLOCK_OBJ:.o=.d))

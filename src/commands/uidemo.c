@@ -1061,8 +1061,9 @@ static void uidemo_item(FAR struct pnut_ui_client_s *client, int status,
   switch (item->which_kind)
     {
       case PNUT_UI_EVENT_WELCOME_TAG:
-        printf("uidemo: welcome, catalogue level %u\n",
-               (unsigned)item->kind.welcome.level);
+        printf("uidemo: welcome, catalogue level %u, icon set %u\n",
+               (unsigned)item->kind.welcome.level,
+               (unsigned)item->kind.welcome.icon_set);
         uidemo_first(d);
         break;
 
