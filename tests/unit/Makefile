@@ -359,6 +359,15 @@ WEATHER_TESTS += $(BUILD)/test_weather_rules
 $(WEATHER_TESTS): weather_fixture.c weather_fixture.h
 $(WEATHER_TESTS): TEST_SRCS := weather_fixture.c
 
+# ... and its texts, in the packs' languages, gettext on
+
+$(BUILD)/test_weather_words: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_words: fake_gettext.c
+$(BUILD)/test_weather_words: TEST_SRCS := weather_fixture.c fake_gettext.c
+$(BUILD)/test_weather_words: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-weather\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # ... and its fetches', as the fetch helper's; its file's job refused too
 
 $(BUILD)/test_weather_fetch: weather_fixture.c weather_fixture.h

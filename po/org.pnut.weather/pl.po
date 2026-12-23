@@ -1,0 +1,424 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/weather/weather_words.c
+msgid "Sunny"
+msgstr "Słonecznie"
+
+#: src/apps/weather/weather_words.c
+msgid "Mostly sunny"
+msgstr "Przeważnie słonecznie"
+
+#: src/apps/weather/weather_words.c
+msgid "Partly cloudy"
+msgstr "Częściowe zachmurzenie"
+
+#: src/apps/weather/weather_words.c
+msgid "Cloudy"
+msgstr "Pochmurno"
+
+#: src/apps/weather/weather_words.c
+msgid "Fog"
+msgstr "Mgła"
+
+#: src/apps/weather/weather_words.c
+msgid "Freezing fog"
+msgstr "Marznąca mgła"
+
+#: src/apps/weather/weather_words.c
+msgid "Light drizzle"
+msgstr "Lekka mżawka"
+
+#: src/apps/weather/weather_words.c
+msgid "Drizzle"
+msgstr "Mżawka"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy drizzle"
+msgstr "Silna mżawka"
+
+#: src/apps/weather/weather_words.c
+msgid "Freezing drizzle"
+msgstr "Marznąca mżawka"
+
+#: src/apps/weather/weather_words.c
+msgid "Light rain"
+msgstr "Lekki deszcz"
+
+#: src/apps/weather/weather_words.c
+msgid "Rain"
+msgstr "Deszcz"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy rain"
+msgstr "Silny deszcz"
+
+#: src/apps/weather/weather_words.c
+msgid "Freezing rain"
+msgstr "Marznący deszcz"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy freezing rain"
+msgstr "Silny marznący deszcz"
+
+#: src/apps/weather/weather_words.c
+msgid "Light snow"
+msgstr "Lekki śnieg"
+
+#: src/apps/weather/weather_words.c
+msgid "Snow"
+msgstr "Śnieg"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy snow"
+msgstr "Obfity śnieg"
+
+#: src/apps/weather/weather_words.c
+msgid "Snow grains"
+msgstr "Śnieg ziarnisty"
+
+#: src/apps/weather/weather_words.c
+msgid "Light showers"
+msgstr "Lekkie przelotne opady"
+
+#: src/apps/weather/weather_words.c
+msgid "Showers"
+msgstr "Przelotne opady"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy showers"
+msgstr "Silne przelotne opady"
+
+#: src/apps/weather/weather_words.c
+msgid "Snow showers"
+msgstr "Przelotny śnieg"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy snow showers"
+msgstr "Obfity przelotny śnieg"
+
+#: src/apps/weather/weather_words.c
+msgid "Thunderstorm"
+msgstr "Burza"
+
+#: src/apps/weather/weather_words.c
+msgid "Storm with hail"
+msgstr "Burza z gradem"
+
+#: src/apps/weather/weather_words.c
+msgid "Heavy storm"
+msgstr "Silna burza"
+
+#: src/apps/weather/weather_words.c
+msgid "Storm, heavy hail"
+msgstr "Burza, silny grad"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Drizzle"
+msgstr "Mżawka"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Showers"
+msgstr "Opady"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Rain"
+msgstr "Deszcz"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Snow"
+msgstr "Śnieg"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Freezing rain"
+msgstr "Marznący deszcz"
+
+#: src/apps/weather/weather_words.c
+msgctxt "falls"
+msgid "Thunder"
+msgstr "Burze"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "drizzle"
+msgstr "mżawka"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "showers"
+msgstr "opady"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "rain"
+msgstr "deszcz"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "snow"
+msgstr "śnieg"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "freezing rain"
+msgstr "gołoledź"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "thunder"
+msgstr "burze"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "N"
+msgstr "N"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "NE"
+msgstr "NE"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "E"
+msgstr "E"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "SE"
+msgstr "SE"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "S"
+msgstr "S"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "SW"
+msgstr "SW"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "W"
+msgstr "W"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "NW"
+msgstr "NW"
+
+#: src/apps/weather/weather_words.c
+msgctxt "sun"
+msgid "Rises %s"
+msgstr "Wschód %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "sun"
+msgid "sets %s"
+msgstr "zachód %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "sun"
+msgid "Sets %s"
+msgstr "Zachód %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "sun"
+msgid "rises %s"
+msgstr "wschód %s"
+
+#: src/apps/weather/weather_words.c
+msgid "Clear"
+msgstr "Bezchmurnie"
+
+#: src/apps/weather/weather_words.c
+msgid "Mostly clear"
+msgstr "Prawie bezchmurnie"
+
+#: src/apps/weather/weather_words.c
+msgid "Unknown weather"
+msgstr "Pogoda nieznana"
+
+#: src/apps/weather/weather_words.c
+msgctxt "day"
+msgid "%s %d"
+msgstr "%s %d"
+
+#: src/apps/weather/weather_words.c
+msgid "Today"
+msgstr "Dzisiaj"
+
+#: src/apps/weather/weather_words.c
+msgid "Times in %s"
+msgstr "Godziny według %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "change"
+msgid "%s from %s"
+msgstr "%s od %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "change"
+msgid "%s until %s"
+msgstr "%s do %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "change"
+msgid "%s, %d h or more"
+msgstr "%s, min. %d h"
+
+#: src/apps/weather/weather_words.c
+msgctxt "now"
+msgid "Feels %s"
+msgstr "Odcz. %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "now"
+msgid "wind %s"
+msgstr "wiatr %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "now"
+msgid "Wind %s"
+msgstr "Wiatr %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "tonight"
+msgid "%s, all night"
+msgstr "%s, całą noc"
+
+#: src/apps/weather/weather_words.c
+msgctxt "tonight"
+msgid "%s, stops %s"
+msgstr "%s, do %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "day"
+msgid "Gusts %s"
+msgstr "Porywy %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "day"
+msgid "%s, gusts %s"
+msgstr "%s, porywy %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "dry"
+msgstr "bez opadów"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "%s on %s"
+msgstr "%s: %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "rain"
+msgid "None"
+msgstr "Brak"
+
+#: src/apps/weather/weather_words.c
+msgctxt "rain"
+msgid "chance %d%%"
+msgstr "szansa %d%%"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "gusts %s"
+msgstr "porywy %s"
+
+#: src/apps/weather/weather_words.c
+msgid "Does not rise"
+msgstr "Nie wschodzi"
+
+#: src/apps/weather/weather_words.c
+msgid "Does not set"
+msgstr "Nie zachodzi"
+
+#: src/apps/weather/weather_words.c
+msgctxt "rain"
+msgid "%s–%s, on and off"
+msgstr "%s–%s, z przerwami"
+
+#: src/apps/weather/weather_words.c
+msgctxt "rain"
+msgid "%s, most at %s"
+msgstr "%s, najwięcej o %s"
+
+#: src/apps/weather/weather_words.c
+msgctxt "wind"
+msgid "gusts %s at %s"
+msgstr "porywy %s o %s"
+
+#: src/apps/weather/weather_words.c
+msgid "Couldn't update at %02d:%02d"
+msgstr "Nieudana aktualizacja %02d:%02d"
+
+#: src/apps/weather/weather_words.c
+msgid "Old forecast"
+msgstr "Stara prognoza"
+
+#: src/apps/weather/weather_words.c
+msgid "%d day old"
+msgid_plural "%d days old"
+msgstr[0] "Sprzed %d dnia"
+msgstr[1] "Sprzed %d dni"
+msgstr[2] "Sprzed %d dni"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "offline"
+msgstr "brak sieci"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "no answer"
+msgstr "bez odzewu"
+
+#: src/apps/weather/weather_words.c
+msgid "The weather service could not be reached."
+msgstr "Nie udało się połączyć z serwisem pogody."
+
+#: src/apps/weather/weather_words.c
+msgid "The weather service did not answer in time."
+msgstr "Serwis pogody nie odpowiedział na czas."
+
+#: src/apps/weather/weather_words.c
+msgid "The weather service has had too many requests today."
+msgstr "Serwis pogody miał dziś zbyt wiele zapytań."
+
+#: src/apps/weather/weather_words.c
+msgid "The weather service has a problem. Try again later."
+msgstr "Serwis pogody ma problem. Spróbuj później."
+
+#: src/apps/weather/weather_words.c
+msgid "What came back was no forecast. Does this Wi-Fi network ask you to sign in?"
+msgstr "Odpowiedź nie była prognozą. Czy ta sieć Wi-Fi wymaga logowania?"
+
+#: src/apps/weather/weather_words.c
+msgid "The forecast is for another time. Check the phone's date and time."
+msgstr "Prognoza jest na inny czas. Sprawdź datę i godzinę w telefonie."
+
+#: src/apps/weather/weather_words.c
+msgid "The weather service needs https: not yet."
+msgstr "Serwis pogody wymaga https: jeszcze nie."
+
+#: src/apps/weather/weather_words.c
+msgid "The phone is short of memory. Try again."
+msgstr "Telefonowi brakuje pamięci. Spróbuj ponownie."
+
+#: src/apps/weather/weather_words.c
+msgid "%d place at most. Remove one first."
+msgid_plural "%d places at most. Remove one first."
+msgstr[0] "Najwyżej %d miejsce. Najpierw usuń jedno."
+msgstr[1] "Najwyżej %d miejsca. Najpierw usuń jedno."
+msgstr[2] "Najwyżej %d miejsc. Najpierw usuń jedno."
