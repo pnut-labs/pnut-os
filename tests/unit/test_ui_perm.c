@@ -2738,6 +2738,15 @@ static void test_perm_words_cut(void **state)
 
   memset(w.after, 'W', sizeof(w.after) - 1);
   assert_int_equal(perm_fit(&w, 2), -E2BIG);
+
+  /* Hosts that are none, their bytes drawn as \xNN: nor these */
+
+  for (i = 0; i < 8; i++)
+    {
+      memset(m.internet.hosts[i], '\1', 63);
+    }
+
+  assert_int_equal(perm_words(&m, NOTES, INTERNET, &w), -E2BIG);
 }
 
 /****************************************************************************

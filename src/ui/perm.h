@@ -128,7 +128,7 @@ struct perm_words_s
   char text[PERM_TEXT_MAX];
   char more[PERM_MORE_MAX];       /* Empty: the text names every host */
   char after[PERM_AFTER_MAX];     /* Or empty */
-  char list[PERM_TEXT_MAX];
+  char list[PERM_HOSTS * PERM_HOST_MAX];
   uint8_t nhosts;                 /* 0: no hosts, or any */
   uint8_t shown;                  /* ... named in the text, the first */
   char named[PERM_TEXT_MAX];      /* As the text is made */
@@ -185,10 +185,10 @@ int perm_stands(FAR struct perm_s *p, FAR const char *app, int kind,
 
 /* The owner's answer for app, from the sheet or from Settings: kept, and
  * written, the internet's Allow with the hosts of its manifest; an app
- * connected is told (Permission).  0, or a negated errno
- * value: -ENOSPC with no slot left, nor one of an app with no manifest any
- * more to take (told all the same, kept for nothing), the file's errors
- * (kept for this run).
+ * connected is told (Permission).  0, or a negated errno value: -ENOSPC
+ * with no slot left, nor one of an app with no manifest any more to take
+ * (told all the same, kept for nothing), the file's errors (kept for this
+ * run).
  */
 
 int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
@@ -246,7 +246,7 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
  * fits (perm_fit()): the app's reasons in its own catalogue, the rest the
  * system's.  0, -ENOENT for a permission the manifest does not name, or
  * -E2BIG for a sheet that cannot show all the system has to say, which is
- * not asked, or -ENOMEM.
+ * not asked.
  */
 
 int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,

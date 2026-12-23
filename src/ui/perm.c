@@ -578,8 +578,8 @@ static void perm_hosts(FAR struct perm_words_s *w, uint8_t shown)
 }
 
 /* The hosts a manifest names, or that it is any site; then the notice that
- * the connection is not encrypted.  -E2BIG for hosts too long to be shown
- * whole.
+ * the connection is not encrypted.  -E2BIG for hosts that are no domains,
+ * whose bytes drawn as \xNN take more room than eight domains do.
  */
 
 static int perm_internet(FAR const pnut_app_internet_t *net,
@@ -607,9 +607,14 @@ static int perm_internet(FAR const pnut_app_internet_t *net,
       return 0;
     }
 
+  if (cut)
+    {
+      return -E2BIG;
+    }
+
   w->nhosts = net->hosts_count;
   perm_hosts(w, w->nhosts);
-  return cut ? -E2BIG : 0;
+  return 0;
 }
 
 /* One more of the app's reasons, in its own catalogue */

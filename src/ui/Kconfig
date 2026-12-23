@@ -10,10 +10,14 @@ config PNUT_UI
 	default n
 	depends on PNUT_LIB && NETUTILS_NANOPB && GRAPHICS_LVGL && PNUT_SYSTEM
 	depends on LV_COLOR_DEPTH_1
+	depends on NET_TCP && LIBC_NETDB
 	---help---
 		The ui program (RFC 0007): the system UI (RFC 0019) on LVGL,
 		1 bit, on the screen Board's description names, and Input
-		(RFC 0027), which reads the input devices it names.  Its fonts
+		(RFC 0027), which reads the input devices it names.  The network
+		is for one function of libpnut's HTTP client, which compares
+		the hosts of an app's manifest with those the owner allowed;
+		the program connects nowhere.  Its fonts
 		and icons are made at build time (tools/mkfont.py,
 		tools/mkicons.py), with the Python packages of
 		tools/requirements.txt.
