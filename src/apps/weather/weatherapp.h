@@ -236,7 +236,8 @@ struct weatherapp_s
   int ret;                        /* The program's exit */
 
   /* What the topics and Welcome say: a link carries traffic; the clock's
-   * source and the phone's zone; the system's icons know the weather
+   * source and the phone's zone; the system's icons know the weather; the
+   * phone's units and decimal sign
    */
 
   bool online;
@@ -244,6 +245,7 @@ struct weatherapp_s
   bool zoned;
   struct pnut_tz_s tz;
   bool icons;
+  struct pnut_units_s phone;
 
   /* The saved places and the settings, a change among them at once; kept,
    * as their file has them.  A job of its own writes it: unsaved, a change

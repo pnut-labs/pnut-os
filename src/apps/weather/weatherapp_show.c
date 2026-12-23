@@ -151,7 +151,7 @@ static FAR char *show_unit(FAR struct weatherapp_s *d, int measure,
                            FAR char *buf, size_t size)
 {
   uint8_t unit = d->prefs.units[measure];
-  struct pnut_units_s phone;
+  FAR const struct pnut_units_s *phone = &d->phone;
 
   if (unit != WEATHER_UNIT_PHONE)
     {
@@ -159,12 +159,11 @@ static FAR char *show_unit(FAR struct weatherapp_s *d, int measure,
       return buf;
     }
 
-  pnut_units_metric(&phone);
   snprintf(buf, size, _("The phone's \xc2\xb7 %s"),
            pnut_unit_name(measure == WEATHER_TEMPERATURE ?
-                          phone.temperature :
-                          measure == WEATHER_SPEED ? phone.speed :
-                          phone.length));
+                          phone->temperature :
+                          measure == WEATHER_SPEED ? phone->speed :
+                          phone->length));
   return buf;
 }
 
@@ -1041,12 +1040,7 @@ FAR const char *weatherapp_icon(FAR struct weatherapp_s *d, uint8_t code,
 void weatherapp_units(FAR struct weatherapp_s *d,
                       FAR struct pnut_units_s *units)
 {
-  struct pnut_units_s phone;
-
-  /* Metric until Welcome gives the owner's (RFC 0037) */
-
-  pnut_units_metric(&phone);
-  weather_prefs_units(&d->prefs, &phone, units);
+  weather_prefs_units(&d->prefs, &d->phone, units);
 }
 
 FAR char *weatherapp_state(FAR struct weatherapp_s *d, FAR char *buf,

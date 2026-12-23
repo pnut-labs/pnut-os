@@ -164,6 +164,7 @@ static bool g_streaming;
 static uint32_t g_level;
 static int g_reason;
 static uint32_t g_icon_set;
+static FAR const char *g_decimal;
 static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_glass;
 static pnut_ui_show_request_t g_sheet;
@@ -380,6 +381,7 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
   ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
   ev.kind.welcome.level = 5;
   ev.kind.welcome.icon_set = g_icon_set;
+  strcpy(ev.kind.welcome.decimal_sign, g_decimal);
   ev.kind.welcome.reason = g_reason;
   ev.kind.welcome.token = g_token;
   push(&ev);
@@ -1259,6 +1261,7 @@ static int setup(void **state)
   g_level = 0;
   g_reason = PNUT_UI_WELCOME_REASON_OPENED;
   g_icon_set = 1;
+  g_decimal = ".";
   memset(&g_token, 0, sizeof(g_token));
   memset(&g_glass, 0, sizeof(g_glass));
   memset(&g_sheet, 0, sizeof(g_sheet));
@@ -3545,6 +3548,34 @@ static void test_other_zone(void **state)
 }
 
 /****************************************************************************
+ * Name: test_decimal_sign
+ *
+ * Description:
+ *   A number in the app's own text has the owner's decimal sign, as the
+ *   system UI writes its own.
+ ****************************************************************************/
+
+static void decimal_sign(void)
+{
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  assert_true(value(WEATHERAPP_ITEM_STEP, "4" DEG DOT "Rain 0,2 mm"));
+}
+
+static void test_decimal_sign(void **state)
+{
+  static struct weather_s w;
+
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  g_decimal = ",";
+  keep_places(false, 1);
+  fix_weather(&w);
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  run(decimal_sign);
+}
+
+/****************************************************************************
  * Name: test_log
  *
  * Description:
@@ -3703,6 +3734,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_refused_show, setup, teardown),
     cmocka_unit_test_setup_teardown(test_old_icons, setup, teardown),
     cmocka_unit_test_setup_teardown(test_other_zone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_decimal_sign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_log, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest, setup, teardown)
   };

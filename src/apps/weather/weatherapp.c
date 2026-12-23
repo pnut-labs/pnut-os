@@ -1445,6 +1445,11 @@ static void app_welcome(FAR struct weatherapp_s *d,
 
   d->welcomed = true;
   d->icons = w->icon_set >= APP_ICON_SET;
+  if (w->decimal_sign[0] != '\0')
+    {
+      d->phone.decimal = w->decimal_sign[0];  /* Its units are metric */
+    }
+
   if (w->reason != PNUT_UI_WELCOME_REASON_RESUMED ||
       !app_resume(d, &w->token))
     {
@@ -2291,6 +2296,7 @@ void weatherapp_init(FAR struct weatherapp_s *d)
   d->now      = app_utc;
   d->screen   = WEATHERAPP_NOW;
   d->fetching = WEATHERAPP_NO_FETCH;
+  pnut_units_metric(&d->phone);
   weather_prefs_default(&d->prefs);
   for (i = 0; i <= WEATHER_PLACES; i++)
     {
