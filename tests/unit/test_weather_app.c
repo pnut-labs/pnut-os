@@ -3175,6 +3175,84 @@ static void test_id_not_saved(void **state)
   run(id_not_saved);
 }
 
+/* Here is on again though the owner had turned it off: its forecast is due
+ * and the location allowed, but nothing is asked for it, on this screen,
+ * once the sheet is read, with the time or back from behind, until the
+ * owner asks for it
+ */
+
+static void not_saved_due(void)
+{
+  AWAIT(connects() == 1 && !weather_fetch_busy(&g_app->fetch));
+  settle();
+  assert_int_equal(g_locates, 1);
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  g_now += 7200;
+  AWAIT(note("Not saved"));
+  assert_true(g_glass.content.form.rows[0].value.on);
+  settle();
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  back();
+  AWAIT(detail(NOW));
+  assert_string_equal(g_glass.title, "Here");
+  settle();
+  g_now += 3600;
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  settle();
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 1);
+
+  option('u');
+  AWAIT(g_locates == 2 && connects() == 2);
+}
+
+static void test_not_saved_due(void **state)
+{
+  allowed();
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(2);
+  serve_forecast(0);
+  serve_forecast(1);
+  serving();
+  run(not_saved_due);
+}
+
+/* ... and with no area known yet, the screen says what it needs */
+
+static void not_saved_unknown(void)
+{
+  AWAIT(g_locates == 1);
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  AWAIT(note("Not saved"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  back();
+  AWAIT(empty("No position"));
+  settle();
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 0);
+  middle(0);
+  AWAIT(empty("Finding your area\xe2\x80\xa6"));
+  AWAIT(g_locates == 2);
+}
+
+static void test_not_saved_unknown(void **state)
+{
+  allowed();
+  keep_places(true, 0);
+  g_where = WHERE_SILENT;
+  run(not_saved_unknown);
+}
+
 /* Chosen, and not taken while the owner is asked for the location: told
  * after their answer, and the location is not used.  Behind when it is
  * not taken: told once the app is back.
@@ -3616,6 +3694,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_saved_late, setup, teardown),
     cmocka_unit_test_setup_teardown(test_places_not_saved, setup, teardown),
     cmocka_unit_test_setup_teardown(test_id_not_saved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved_due, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved_unknown, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_not_saved_asking, setup, teardown),
     cmocka_unit_test_setup_teardown(test_not_saved_left, setup, teardown),
     cmocka_unit_test_setup_teardown(test_resumed, setup, teardown),

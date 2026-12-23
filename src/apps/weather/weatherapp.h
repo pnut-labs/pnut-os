@@ -249,7 +249,9 @@ struct weatherapp_s
    * as their file has them.  A job of its own writes it: unsaved, a change
    * no job has taken yet; saving, the job is queued or under way; tries,
    * how often in a row the file could not be written; untold, that the
-   * changes were undone for it, which the owner is to be told
+   * changes were undone for it, which the owner is to be told; held, that
+   * Here is on again so, though they had turned it off: nothing is asked
+   * for it until they do
    */
 
   struct weather_prefs_s prefs;
@@ -258,6 +260,7 @@ struct weatherapp_s
   bool saving;
   uint8_t tries;
   bool untold;
+  bool held;
 
   /* Each place's forecast, by its id */
 

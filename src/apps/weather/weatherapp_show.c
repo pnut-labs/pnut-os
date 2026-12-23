@@ -318,7 +318,8 @@ static void show_none(FAR struct weatherapp_s *d)
           return;
         }
 
-      if (weatherapp_perm(d, APPPERM_LOCATION) == WEATHERAPP_PERM_CLOSED)
+      if (d->held ||
+          weatherapp_perm(d, APPPERM_LOCATION) == WEATHERAPP_PERM_CLOSED)
         {
           show_empty(d, "pin", _("No position"),
                      _("The forecast for Here needs your rough location."),

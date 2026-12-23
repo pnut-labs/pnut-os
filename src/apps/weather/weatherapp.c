@@ -631,6 +631,11 @@ static void app_undo(FAR struct weatherapp_s *d)
       app_forget(d, WEATHER_HERE);
     }
 
+  if (!here && d->kept.here)
+    {
+      d->held = true;             /* Their last word was no */
+    }
+
   d->prefs   = d->kept;
   d->unsaved = false;
   d->tries   = 0;
@@ -984,6 +989,11 @@ static void app_refresh(FAR struct weatherapp_s *d)
       return;
     }
 
+  if (here && d->held)
+    {
+      return;
+    }
+
   if (here && d->locate)
     {
       app_ask(d, APPPERM_LOCATION);
@@ -1074,6 +1084,11 @@ static void app_need(FAR struct weatherapp_s *d, bool force, bool by_hand)
         {
           d->perms[i] = WEATHERAPP_PERM_UNKNOWN;
         }
+    }
+
+  if (by_hand && d->place == WEATHER_HERE)
+    {
+      d->held = false;
     }
 
   d->tried  = false;
@@ -1908,6 +1923,7 @@ static void app_input(FAR struct weatherapp_s *d,
               }
             else if (!d->prefs.here)
               {
+                d->held = false;
                 d->prefs.here = true;
                 app_save(d);
                 if (d->place == WEATHER_HERE)
