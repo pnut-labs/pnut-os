@@ -41,6 +41,7 @@
 #include "app.h"
 #include "apptpl.h"
 #include "host.h"
+#include "text.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -1068,6 +1069,19 @@ static void host_welcome_fill(FAR pnut_ui_event_t *ev)
   strlcpy(ev->kind.welcome.languages[0], "en",
           sizeof(ev->kind.welcome.languages[0]));
   ev->kind.welcome.clock24 = true;
+
+  /* The region's units, metric until one is chosen (RFC 0017); the
+   * decimal sign of the language in use
+   */
+
+  ev->kind.welcome.has_units = true;
+  ev->kind.welcome.units.temperature =
+    PNUT_UI_UNITS_TEMPERATURE_CELSIUS;
+  ev->kind.welcome.units.speed = PNUT_UI_UNITS_SPEED_METRES_PER_SECOND;
+  ev->kind.welcome.units.length = PNUT_UI_UNITS_LENGTH_METRIC;
+  ev->kind.welcome.units.pressure = PNUT_UI_UNITS_PRESSURE_HECTOPASCALS;
+  strlcpy(ev->kind.welcome.decimal_sign, UI_T_DECIMAL,
+          sizeof(ev->kind.welcome.decimal_sign));
   ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
 }
 
