@@ -325,6 +325,12 @@ $(BUILD)/test_netradio_app: fake_server.c fake_server.h $(UI)/applist.c \
 $(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c $(UI)/applist.c
 $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 
+# Background jobs': the computer gives a test's threads no priorities, so
+# the test keeps them itself
+
+$(BUILD)/test_background: TEST_CFLAGS := \
+  -Wl,--wrap=pthread_setschedprio,--wrap=pthread_getschedparam
+
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
 # pnut_http_init(), the linker's --wrap); the stream's test counts the
