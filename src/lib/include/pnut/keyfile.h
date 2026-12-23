@@ -13,6 +13,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -78,12 +79,17 @@ struct pnut_key_s
  *
  * To keep a change it calls pnut_keyfile_seal() on its loop, then
  * pnut_keyfile_save() on a worker.  While that runs the list may change,
- * but not be sealed again.
+ * but not be sealed again (-EBUSY): the program notes the change, and
+ * seals and saves again once the save has ended.
  *
  * A file that does not open is never written over: until the file has been
  * read, or found not to be there, pnut_keyfile_seal() fails with -EPERM.
  * When the owner has agreed to lose its keys, the program calls
  * pnut_keyfile_forget(), and the next save writes over it.
+ *
+ * A program with two files gives each a purpose of its own: under one
+ * secret and one purpose, either opens in the other's place.  An older
+ * copy of a file, put back, opens too: nothing here tells its age.
  *
  * The file is as safe as its secret, and that is weak until Security keeps
  * Settings' key: whoever reads the flash can open it.  It belongs under
@@ -95,7 +101,8 @@ struct pnut_key_s
 
 struct pnut_keyfile_s
 {
-  FAR struct pnut_key_s *keys;    /* The list; changed by the calls below */
+  FAR struct pnut_key_s *keys;    /* The list: to read; the calls below
+                                   * change it */
   uint16_t count;                 /* Keys in it */
   uint16_t max;                   /* Its room */
 
@@ -103,6 +110,8 @@ struct pnut_keyfile_s
 
   FAR const char *path;
   FAR const char *purpose;
+  pthread_mutex_t lock;           /* Held while the file is sealed, written
+                                   * or read: buf is one of the three's */
   FAR uint8_t *buf;               /* The file, sealed */
   size_t size;                    /* Its room */
   size_t len;                     /* Sealed and not saved, or saved */
@@ -128,8 +137,8 @@ struct pnut_keyfile_s
  * Input Parameters:
  *   path    - The file; <path>.new is used too.  Kept, not copied.
  *   purpose - What the keys are for, such as "org.example.locks keys",
- *             the same each time: a file sealed for another purpose does
- *             not open.  Kept, not copied.
+ *             the same each time, and no other file's: a file sealed for
+ *             another purpose does not open.  Kept, not copied.
  *   max     - The most keys the list holds.
  *
  * Returned Value:
@@ -141,7 +150,9 @@ struct pnut_keyfile_s
 int pnut_keyfile_init(FAR struct pnut_keyfile_s *kf, FAR const char *path,
                       FAR const char *purpose, uint16_t max);
 
-/* Wipe the keys and the secret, and give the memory back */
+/* Wipe the keys and the secret, and give the memory back: once no save and
+ * no read runs
+ */
 
 void pnut_keyfile_deinit(FAR struct pnut_keyfile_s *kf);
 
@@ -168,7 +179,9 @@ int pnut_keyfile_newsecret(FAR char *text);
  *
  * Description:
  *   Give the file its secret, as Settings keeps it; it is copied.  Not
- *   while a read runs.
+ *   while a read runs.  What is sealed from then on is under this secret,
+ *   whatever the file was under before: a new one comes here only once
+ *   Settings has answered that it keeps it.
  *
  * Returned Value:
  *   Zero (OK), for "" too: there is none then; -EINVAL for a text that is
@@ -193,7 +206,8 @@ int pnut_keyfile_secret(FAR struct pnut_keyfile_s *kf,
  *   -ENOKEY when there is one, but no secret to open it with;
  *   -EBADMSG when it is damaged, cut short, not a key file, or sealed
  *   under another secret or for another purpose;
- *   -ENOTSUP when a newer version of pnut-os wrote it;
+ *   -ENOTSUP when a newer version of pnut-os wrote it, or it is damaged at
+ *   the version;
  *   -EFBIG when it holds more keys than the list has room for;
  *   another negated errno value when it could not be read.
  *
@@ -243,12 +257,16 @@ int pnut_keyfile_remove(FAR struct pnut_keyfile_s *kf,
  * Description:
  *   Seal the list as it is now into the buffer that pnut_keyfile_save()
  *   writes, under a fresh nonce.  It takes no time to speak of, and reads
- *   and writes no file: on the loop, while no save runs.
+ *   and writes no file: on the loop.  What was sealed before and not
+ *   saved is replaced.
  *
  * Returned Value:
- *   Zero (OK); -EPERM when the file has not been read, or was and did not
- *   open; -ENOKEY without a secret; another negated errno value when
- *   there are no random bytes.
+ *   Zero (OK); -EBUSY while a save or a read runs: what it works on stays
+ *   as it is, and the list is sealed again once it has ended;
+ *   -EPERM when the file has not been read, or was and did not open;
+ *   -ENOKEY without a secret; -EINVAL when something else than these calls
+ *   changed the list, and no file could hold it; another negated errno
+ *   value when there are no random bytes.
  *
  ****************************************************************************/
 

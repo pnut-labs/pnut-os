@@ -10,9 +10,10 @@
  * each byte changed, each length cut, a wrong secret, another purpose and
  * a newer version told from a file that is not there, and none of them
  * written over; a save that fails at each step, on a file system whose
- * rename() removes the old file first too; a device stopped in between;
- * memory wiped; and a program's first start and next one, its secret in
- * the real Settings.  The keys and secrets here are made up or random.
+ * rename() removes the old file first too; a device stopped in between; a
+ * seal and a save at the same time; memory wiped; and a program's first
+ * start and next one, its secret in the real Settings.  The keys and
+ * secrets here are made up or random.
  */
 
 /****************************************************************************
@@ -23,8 +24,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -87,6 +90,8 @@ struct program_s
   int ret;                                /* The worker's, last */
   int read;                               /* The first read's */
   bool made;                              /* A secret was made */
+  bool saving;                            /* From the job's start to its end */
+  bool again;                             /* A key changed meanwhile */
   bool saved;
 };
 
@@ -121,6 +126,21 @@ static bool g_fail_rename;
 static bool g_rename_removes;
 static bool g_no_random;
 
+/* Called once in the middle of what another thread could meet there: a
+ * write() half done (g_at is ""), or the open() of g_at
+ */
+
+static void (*g_inside)(void);
+static const char *g_at = "";
+
+/* What happened inside */
+
+static struct pnut_keyfile_s *g_kf;
+static pthread_t g_thread;
+static atomic_bool g_ended;
+static bool g_early;
+static int g_ret;
+
 /* The memory given back that still held this */
 
 static const uint8_t *g_watch;
@@ -147,8 +167,31 @@ int __wrap_fsync(int fd);
 int __wrap_rename(const char *from, const char *to);
 void __wrap_free(void *p);
 
+static bool inside(const char *at)
+{
+  void (*call)(void) = g_inside;
+
+  if (call == NULL || strcmp(at, g_at) != 0)
+    {
+      return false;
+    }
+
+  g_inside = NULL;
+  call();
+  return true;
+}
+
 ssize_t __wrap_write(int fd, const void *buf, size_t len)
 {
+  size_t half = len / 2;
+
+  if (g_inside != NULL && g_at[0] == '\0' &&
+      __real_write(fd, buf, half) == (ssize_t)half)
+    {
+      inside("");
+      return half;
+    }
+
   if (g_fail_write > 0 && --g_fail_write == 0)
     {
       errno = ENOSPC;
@@ -165,6 +208,7 @@ int __wrap_open(const char *path, int flags, ...)
   mode_t mode = 0;
   va_list ap;
 
+  inside(path);
   if (g_no_random && strcmp(path, "/dev/urandom") == 0)
     {
       errno = ENOENT;
@@ -456,7 +500,11 @@ static void test_keyfile_changed(void **state)
         {
           g_file[i] ^= 1 << bit;
           spill(g_path, g_file, len);
-          assert_int_equal(look(), i == AT_VER ? -ENOTSUP : -EBADMSG);
+
+          /* A higher version is a newer pnut-os's; there is no lower one */
+
+          assert_int_equal(look(), i == AT_VER && g_file[i] > 1 ?
+                                   -ENOTSUP : -EBADMSG);
           g_file[i] ^= 1 << bit;
         }
     }
@@ -655,6 +703,61 @@ static void test_keyfile_list(void **state)
   assert_int_equal(pnut_keyfile_init(&kf, g_path, PURPOSE, 1), 0);
   assert_int_equal(pnut_keyfile_secret(&kf, g_secret), 0);
   assert_int_equal(pnut_keyfile_read(&kf), -EFBIG);
+  pnut_keyfile_deinit(&kf);
+  assert_int_equal(look(), 2);
+}
+
+/* A list the program wrote in by hand, which runs past nothing and leaves
+ * no key in the buffer
+ */
+
+static void test_keyfile_spoiled(void **state)
+{
+  struct pnut_keyfile_s kf;
+  struct pnut_key_s *key;
+  struct pnut_key_s good;
+  int i;
+
+  begin(&kf);
+  assert_int_equal(pnut_keyfile_read(&kf), -ENOENT);
+  assert_int_equal(pnut_keyfile_set(&kf, "front door", g_long, 64), 0);
+  assert_int_equal(pnut_keyfile_set(&kf, "shed", g_short, 16), 0);
+  key  = &kf.keys[1];
+  good = *key;
+  for (i = 0; i < 5; i++)
+    {
+      switch (i)
+        {
+          case 0:
+            key->len = PNUT_KEY_MAX + 1;
+            break;
+
+          case 1:
+            key->len = 0;
+            break;
+
+          case 2:
+            memset(key->name, 'n', sizeof(key->name));
+            break;
+
+          case 3:
+            key->name[0] = '\0';
+            break;
+
+          default:
+            kf.max = 1;
+            break;
+        }
+
+      assert_int_equal(pnut_keyfile_seal(&kf), -EINVAL);
+      assert_int_equal(pnut_keyfile_save(&kf), -EINVAL);
+      assert_false(holds(kf.buf, kf.size, g_long, 8));
+      *key   = good;
+      kf.max = MAX;
+    }
+
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
   pnut_keyfile_deinit(&kf);
   assert_int_equal(look(), 2);
 }
@@ -910,6 +1013,92 @@ static void test_keyfile_rename_removes(void **state)
   pnut_keyfile_deinit(&kf);
 }
 
+/* The loop changes a key while a worker saves the file, or reads it: what
+ * is being written stays what was sealed, and the change is sealed after
+ */
+
+static void seal_inside(void)
+{
+  pnut_keyfile_set(g_kf, "garage", g_short, 16);
+  g_ret = pnut_keyfile_seal(g_kf);
+}
+
+static void *save_thread(void *arg)
+{
+  g_ret = pnut_keyfile_save(g_kf);
+  atomic_store(&g_ended, true);
+  return NULL;
+}
+
+static void save_inside(void)
+{
+  assert_int_equal(pthread_create(&g_thread, NULL, save_thread, NULL), 0);
+  usleep(50000);
+  g_early = atomic_load(&g_ended);
+}
+
+static void test_keyfile_together(void **state)
+{
+  struct pnut_keyfile_s kf;
+
+  g_kf = &kf;
+  two_keys();
+  begin(&kf);
+  assert_int_equal(pnut_keyfile_read(&kf), 0);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+
+  g_at     = "";
+  g_ret    = 1;
+  g_inside = seal_inside;
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
+  assert_null(g_inside);
+  assert_int_equal(g_ret, -EBUSY);
+  assert_int_equal(kf.count, 3);
+  assert_int_equal(look(), 2);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
+  assert_int_equal(look(), 3);
+
+  /* Sealed twice before the worker came to it: the last is saved, and a
+   * second save writes the same
+   */
+
+  assert_int_equal(pnut_keyfile_remove(&kf, "garage"), 0);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_int_equal(pnut_keyfile_remove(&kf, "shed"), 0);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
+  assert_int_equal(look(), 1);
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
+  assert_int_equal(look(), 1);
+
+  /* A save that comes while the loop seals waits for it */
+
+  assert_int_equal(pnut_keyfile_set(&kf, "attic", g_short, 16), 0);
+  g_at     = "/dev/urandom";
+  g_inside = save_inside;
+  g_early  = true;
+  g_ret    = 1;
+  atomic_store(&g_ended, false);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_null(g_inside);
+  assert_int_equal(pthread_join(g_thread, NULL), 0);
+  assert_false(g_early);
+  assert_int_equal(g_ret, 0);
+  assert_int_equal(look(), 2);
+
+  /* While it is read */
+
+  g_at     = g_path;
+  g_ret    = 1;
+  g_inside = seal_inside;
+  assert_int_equal(pnut_keyfile_read(&kf), 0);
+  assert_null(g_inside);
+  assert_int_equal(g_ret, -EBUSY);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  pnut_keyfile_deinit(&kf);
+}
+
 /* No random bytes: no secret, and no file, rather than a weak one */
 
 static void test_keyfile_no_random(void **state)
@@ -1002,15 +1191,51 @@ static void program_save_run(void *arg)
   p->ret = pnut_keyfile_save(&p->keys);
 }
 
+static void program_saved(struct pnut_loop_s *loop, void *arg);
+
+/* One save at a time: a change that comes during one is saved after it */
+
+static void program_keep(struct program_s *p)
+{
+  if (p->saving)
+    {
+      p->again = true;
+      return;
+    }
+
+  assert_int_equal(pnut_keyfile_seal(&p->keys), 0);
+  assert_true(pnut_job_submit(p->loop, program_save_run, program_saved,
+                              p) >= 0);
+  p->saving = true;
+}
+
 static void program_saved(struct pnut_loop_s *loop, void *arg)
 {
   struct program_s *p = arg;
 
-  p->saved = p->ret == 0;
+  p->saving = false;
+  p->saved  = p->ret == 0;
+  if (p->again)
+    {
+      p->again = false;
+      program_keep(p);
+      return;
+    }
 
-  /* Settings writes the secret a moment later */
+  pnut_loop_stop(p->loop, 0);
+}
 
-  pnut_timer_start(p->loop, 200, 0, program_stop, NULL, NULL);
+static void program_fill(struct pnut_loop_s *loop, struct pnut_timer_s *t,
+                         void *arg)
+{
+  struct program_s *p = arg;
+
+  /* The second comes while the first is saved */
+
+  assert_int_equal(pnut_keyfile_set(&p->keys, "front door", g_long, 64), 0);
+  program_keep(p);
+  assert_int_equal(pnut_keyfile_set(&p->keys, "shed", g_short, 16), 0);
+  program_keep(p);
 }
 
 static void program_kept(struct pnut_settings_cache_s *cache, int status,
@@ -1021,10 +1246,13 @@ static void program_kept(struct pnut_settings_cache_s *cache, int status,
   assert_int_equal(status, PNUT_STATUS_OK);
   assert_int_equal(pnut_keyfile_secret(&p->keys, p->fresh), 0);
   pnut_wipe(p->fresh, sizeof(p->fresh));
-  assert_int_equal(pnut_keyfile_set(&p->keys, "front door", g_long, 64), 0);
-  assert_int_equal(pnut_keyfile_seal(&p->keys), 0);
-  assert_true(pnut_job_submit(p->loop, program_save_run, program_saved,
-                              p) >= 0);
+
+  /* The first save waits until the secret is on the flash: a few seconds
+   * on the phone, where Settings writes it after one; here after 20 ms
+   */
+
+  assert_int_equal(pnut_timer_start(p->loop, 200, 0, program_fill, p, NULL),
+                   0);
 }
 
 static void program_read_run(void *arg)
@@ -1145,9 +1373,11 @@ static void test_keyfile_program(void **state)
   program_run(&p);
   assert_int_equal(p.read, 0);
   assert_false(p.made);
-  assert_int_equal(p.keys.count, 1);
+  assert_int_equal(p.keys.count, 2);
   assert_string_equal(p.keys.keys[0].name, "front door");
   assert_memory_equal(p.keys.keys[0].data, g_long, 64);
+  assert_string_equal(p.keys.keys[1].name, "shed");
+  assert_memory_equal(p.keys.keys[1].data, g_short, 16);
   pnut_keyfile_deinit(&p.keys);
 }
 
@@ -1166,12 +1396,15 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_keyfile_foreign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_forget, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_list, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_keyfile_spoiled, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_given, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_stopped, setup, teardown),
 #ifndef __NuttX__
     cmocka_unit_test_setup_teardown(test_keyfile_save_fails, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_rename_removes, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_keyfile_together, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_no_random, setup,
                                     teardown),

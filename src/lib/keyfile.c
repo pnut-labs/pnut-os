@@ -85,6 +85,22 @@ static const uint8_t g_keyfile_magic[KEYFILE_AT_VER] =
  ****************************************************************************/
 
 /****************************************************************************
+ * Name: keyfile_key_ok
+ *
+ * Description:
+ *   Whether a key's name and length are ones a file has room for.
+ *
+ ****************************************************************************/
+
+static bool keyfile_key_ok(FAR const char *name, size_t len)
+{
+  size_t namelen = strnlen(name, PNUT_KEY_NAME_MAX);
+
+  return namelen > 0 && namelen < PNUT_KEY_NAME_MAX &&
+         len > 0 && len <= PNUT_KEY_MAX;
+}
+
+/****************************************************************************
  * Name: keyfile_length
  *
  * Description:
@@ -311,12 +327,13 @@ static int keyfile_open(FAR struct pnut_keyfile_s *kf, size_t got,
       return -EBADMSG;
     }
 
-  if (kf->buf[KEYFILE_AT_VER] != KEYFILE_VERSION)
+  if (kf->buf[KEYFILE_AT_VER] > KEYFILE_VERSION)
     {
       return -ENOTSUP;
     }
 
-  if (size < KEYFILE_MIN || keyfile_length(kf->buf, got) != (uint64_t)size)
+  if (kf->buf[KEYFILE_AT_VER] != KEYFILE_VERSION || size < KEYFILE_MIN ||
+      keyfile_length(kf->buf, got) != (uint64_t)size)
     {
       return -EBADMSG;
     }
@@ -417,188 +434,10 @@ static int keyfile_write(FAR const struct pnut_keyfile_s *kf,
 }
 
 /****************************************************************************
- * Public Functions
+ * Name: keyfile_seal
  ****************************************************************************/
 
-int pnut_keyfile_init(FAR struct pnut_keyfile_s *kf, FAR const char *path,
-                      FAR const char *purpose, uint16_t max)
-{
-  size_t pathlen = strnlen(path, PNUT_KEYFILE_PATH_MAX);
-  size_t purposelen = strnlen(purpose, PNUT_KEYFILE_PURPOSE_MAX);
-
-  memset(kf, 0, sizeof(*kf));
-  if (pathlen == 0 || pathlen == PNUT_KEYFILE_PATH_MAX ||
-      purposelen == 0 || purposelen == PNUT_KEYFILE_PURPOSE_MAX || max == 0)
-    {
-      return -EINVAL;
-    }
-
-  kf->path    = path;
-  kf->purpose = purpose;
-  kf->max     = max;
-  kf->size    = KEYFILE_MIN + (size_t)max * KEYFILE_KEY_ROOM;
-  kf->keys    = calloc(max, sizeof(kf->keys[0]));
-  kf->buf     = malloc(kf->size);
-  if (kf->keys == NULL || kf->buf == NULL)
-    {
-      free(kf->keys);
-      free(kf->buf);
-      memset(kf, 0, sizeof(*kf));
-      return -ENOMEM;
-    }
-
-  return OK;
-}
-
-void pnut_keyfile_deinit(FAR struct pnut_keyfile_s *kf)
-{
-  if (kf->keys != NULL)
-    {
-      keyfile_wipe_list(kf);
-      sodium_memzero(kf->buf, kf->size);
-    }
-
-  free(kf->keys);
-  free(kf->buf);
-  sodium_memzero(kf, sizeof(*kf));
-}
-
-int pnut_keyfile_newsecret(FAR char *text)
-{
-  uint8_t secret[PNUT_KEYFILE_SECRET];
-  int ret;
-
-  text[0] = '\0';
-  ret = pnut_random(secret, sizeof(secret));
-  if (ret == OK)
-    {
-      sodium_bin2hex(text, PNUT_KEYFILE_SECRET_TEXT, secret,
-                     sizeof(secret));
-    }
-
-  sodium_memzero(secret, sizeof(secret));
-  return ret;
-}
-
-int pnut_keyfile_secret(FAR struct pnut_keyfile_s *kf, FAR const char *text)
-{
-  size_t len = strnlen(text, PNUT_KEYFILE_SECRET_TEXT);
-
-  kf->keyed = len == PNUT_KEYFILE_SECRET_TEXT - 1 &&
-              sodium_hex2bin(kf->secret, sizeof(kf->secret), text, len,
-                             NULL, NULL, NULL) == 0;
-  if (!kf->keyed)
-    {
-      sodium_memzero(kf->secret, sizeof(kf->secret));
-    }
-
-  return kf->keyed || len == 0 ? OK : -EINVAL;
-}
-
-int pnut_keyfile_read(FAR struct pnut_keyfile_s *kf)
-{
-  ssize_t got;
-  off_t size;
-  int ret;
-
-  keyfile_wipe_list(kf);
-  kf->len    = 0;
-  kf->beside = false;
-
-  got = keyfile_find_file(kf, &size);
-  ret = got < 0 ? (int)got : keyfile_open(kf, got, size);
-  kf->ready = ret == OK || ret == -ENOENT;
-
-  /* The keys were decrypted in the buffer, and of a file refused none are
-   * kept
-   */
-
-  sodium_memzero(kf->buf, kf->size);
-  if (ret < 0)
-    {
-      keyfile_wipe_list(kf);
-    }
-
-  return ret;
-}
-
-void pnut_keyfile_forget(FAR struct pnut_keyfile_s *kf)
-{
-  keyfile_wipe_list(kf);
-  kf->ready = true;
-}
-
-FAR const struct pnut_key_s *
-pnut_keyfile_find(FAR const struct pnut_keyfile_s *kf, FAR const char *name)
-{
-  uint16_t i;
-
-  for (i = 0; i < kf->count; i++)
-    {
-      if (strcmp(kf->keys[i].name, name) == 0)
-        {
-          return &kf->keys[i];
-        }
-    }
-
-  return NULL;
-}
-
-int pnut_keyfile_set(FAR struct pnut_keyfile_s *kf, FAR const char *name,
-                     FAR const void *data, size_t len)
-{
-  FAR const struct pnut_key_s *found;
-  FAR struct pnut_key_s *key;
-  size_t namelen = strnlen(name, PNUT_KEY_NAME_MAX);
-
-  if (namelen == 0 || namelen == PNUT_KEY_NAME_MAX || len == 0 ||
-      len > PNUT_KEY_MAX)
-    {
-      return -EINVAL;
-    }
-
-  found = pnut_keyfile_find(kf, name);
-  if (found != NULL)
-    {
-      key = &kf->keys[found - kf->keys];
-    }
-  else if (kf->count < kf->max)
-    {
-      key = &kf->keys[kf->count++];
-      memcpy(key->name, name, namelen + 1);
-    }
-  else
-    {
-      return -ENOSPC;
-    }
-
-  /* data may be this key's own; what a longer one left goes */
-
-  memmove(key->data, data, len);
-  sodium_memzero(key->data + len, PNUT_KEY_MAX - len);
-  key->len = (uint8_t)len;
-  return OK;
-}
-
-int pnut_keyfile_remove(FAR struct pnut_keyfile_s *kf, FAR const char *name)
-{
-  FAR const struct pnut_key_s *found = pnut_keyfile_find(kf, name);
-  size_t i;
-
-  if (found == NULL)
-    {
-      return -ENOENT;
-    }
-
-  i = found - kf->keys;
-  kf->count--;
-  memmove(&kf->keys[i], &kf->keys[i + 1],
-          (kf->count - i) * sizeof(kf->keys[0]));
-  sodium_memzero(&kf->keys[kf->count], sizeof(kf->keys[0]));
-  return OK;
-}
-
-int pnut_keyfile_seal(FAR struct pnut_keyfile_s *kf)
+static int keyfile_seal(FAR struct pnut_keyfile_s *kf)
 {
   uint8_t ad[KEYFILE_AD_MAX];
   FAR const struct pnut_key_s *key;
@@ -619,6 +458,23 @@ int pnut_keyfile_seal(FAR struct pnut_keyfile_s *kf)
   if (!kf->keyed)
     {
       return -ENOKEY;
+    }
+
+  /* The program can write to the list, past these calls: nothing in it may
+   * run past the buffer, nor half of it stay there
+   */
+
+  if (kf->count > kf->max)
+    {
+      return -EINVAL;
+    }
+
+  for (i = 0; i < kf->count; i++)
+    {
+      if (!keyfile_key_ok(kf->keys[i].name, kf->keys[i].len))
+        {
+          return -EINVAL;
+        }
     }
 
   ret = pnut_random(kf->buf + KEYFILE_AT_NONCE, KEYFILE_NONCE);
@@ -659,7 +515,11 @@ int pnut_keyfile_seal(FAR struct pnut_keyfile_s *kf)
   return OK;
 }
 
-int pnut_keyfile_save(FAR struct pnut_keyfile_s *kf)
+/****************************************************************************
+ * Name: keyfile_save
+ ****************************************************************************/
+
+static int keyfile_save(FAR struct pnut_keyfile_s *kf)
 {
   char temp[KEYFILE_TEMP_MAX];
   struct stat st;
@@ -713,5 +573,217 @@ int pnut_keyfile_save(FAR struct pnut_keyfile_s *kf)
         }
     }
 
+  return ret;
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int pnut_keyfile_init(FAR struct pnut_keyfile_s *kf, FAR const char *path,
+                      FAR const char *purpose, uint16_t max)
+{
+  size_t pathlen = strnlen(path, PNUT_KEYFILE_PATH_MAX);
+  size_t purposelen = strnlen(purpose, PNUT_KEYFILE_PURPOSE_MAX);
+
+  memset(kf, 0, sizeof(*kf));
+  if (pathlen == 0 || pathlen == PNUT_KEYFILE_PATH_MAX ||
+      purposelen == 0 || purposelen == PNUT_KEYFILE_PURPOSE_MAX || max == 0)
+    {
+      return -EINVAL;
+    }
+
+  kf->path    = path;
+  kf->purpose = purpose;
+  kf->max     = max;
+  kf->size    = KEYFILE_MIN + (size_t)max * KEYFILE_KEY_ROOM;
+  kf->keys    = calloc(max, sizeof(kf->keys[0]));
+  kf->buf     = malloc(kf->size);
+  if (kf->keys == NULL || kf->buf == NULL)
+    {
+      free(kf->keys);
+      free(kf->buf);
+      memset(kf, 0, sizeof(*kf));
+      return -ENOMEM;
+    }
+
+  pthread_mutex_init(&kf->lock, NULL);
+  return OK;
+}
+
+void pnut_keyfile_deinit(FAR struct pnut_keyfile_s *kf)
+{
+  if (kf->keys != NULL)
+    {
+      keyfile_wipe_list(kf);
+      sodium_memzero(kf->buf, kf->size);
+      pthread_mutex_destroy(&kf->lock);
+    }
+
+  free(kf->keys);
+  free(kf->buf);
+  sodium_memzero(kf, sizeof(*kf));
+}
+
+int pnut_keyfile_newsecret(FAR char *text)
+{
+  uint8_t secret[PNUT_KEYFILE_SECRET];
+  int ret;
+
+  text[0] = '\0';
+  ret = pnut_random(secret, sizeof(secret));
+  if (ret == OK)
+    {
+      sodium_bin2hex(text, PNUT_KEYFILE_SECRET_TEXT, secret,
+                     sizeof(secret));
+    }
+
+  sodium_memzero(secret, sizeof(secret));
+  return ret;
+}
+
+int pnut_keyfile_secret(FAR struct pnut_keyfile_s *kf, FAR const char *text)
+{
+  size_t len = strnlen(text, PNUT_KEYFILE_SECRET_TEXT);
+
+  kf->keyed = len == PNUT_KEYFILE_SECRET_TEXT - 1 &&
+              sodium_hex2bin(kf->secret, sizeof(kf->secret), text, len,
+                             NULL, NULL, NULL) == 0;
+  if (!kf->keyed)
+    {
+      sodium_memzero(kf->secret, sizeof(kf->secret));
+    }
+
+  return kf->keyed || len == 0 ? OK : -EINVAL;
+}
+
+int pnut_keyfile_read(FAR struct pnut_keyfile_s *kf)
+{
+  ssize_t got;
+  off_t size;
+  int ret;
+
+  pthread_mutex_lock(&kf->lock);
+  keyfile_wipe_list(kf);
+  kf->len    = 0;
+  kf->beside = false;
+
+  got = keyfile_find_file(kf, &size);
+  ret = got < 0 ? (int)got : keyfile_open(kf, got, size);
+  kf->ready = ret == OK || ret == -ENOENT;
+
+  /* The keys were decrypted in the buffer, and of a file refused none are
+   * kept
+   */
+
+  sodium_memzero(kf->buf, kf->size);
+  if (ret < 0)
+    {
+      keyfile_wipe_list(kf);
+    }
+
+  pthread_mutex_unlock(&kf->lock);
+  return ret;
+}
+
+void pnut_keyfile_forget(FAR struct pnut_keyfile_s *kf)
+{
+  keyfile_wipe_list(kf);
+  kf->ready = true;
+}
+
+FAR const struct pnut_key_s *
+pnut_keyfile_find(FAR const struct pnut_keyfile_s *kf, FAR const char *name)
+{
+  uint16_t i;
+
+  for (i = 0; i < kf->count; i++)
+    {
+      if (strcmp(kf->keys[i].name, name) == 0)
+        {
+          return &kf->keys[i];
+        }
+    }
+
+  return NULL;
+}
+
+int pnut_keyfile_set(FAR struct pnut_keyfile_s *kf, FAR const char *name,
+                     FAR const void *data, size_t len)
+{
+  FAR const struct pnut_key_s *found;
+  FAR struct pnut_key_s *key;
+
+  if (!keyfile_key_ok(name, len))
+    {
+      return -EINVAL;
+    }
+
+  found = pnut_keyfile_find(kf, name);
+  if (found != NULL)
+    {
+      key = &kf->keys[found - kf->keys];
+    }
+  else if (kf->count < kf->max)
+    {
+      key = &kf->keys[kf->count++];
+      memcpy(key->name, name, strlen(name) + 1);
+    }
+  else
+    {
+      return -ENOSPC;
+    }
+
+  /* data may be this key's own; what a longer one left goes */
+
+  memmove(key->data, data, len);
+  sodium_memzero(key->data + len, PNUT_KEY_MAX - len);
+  key->len = (uint8_t)len;
+  return OK;
+}
+
+int pnut_keyfile_remove(FAR struct pnut_keyfile_s *kf, FAR const char *name)
+{
+  FAR const struct pnut_key_s *found = pnut_keyfile_find(kf, name);
+  size_t i;
+
+  if (found == NULL)
+    {
+      return -ENOENT;
+    }
+
+  i = found - kf->keys;
+  kf->count--;
+  memmove(&kf->keys[i], &kf->keys[i + 1],
+          (kf->count - i) * sizeof(kf->keys[0]));
+  sodium_memzero(&kf->keys[kf->count], sizeof(kf->keys[0]));
+  return OK;
+}
+
+int pnut_keyfile_seal(FAR struct pnut_keyfile_s *kf)
+{
+  int ret;
+
+  /* A worker holds the lock as long as it writes the file: the loop does
+   * not wait for it
+   */
+
+  if (pthread_mutex_trylock(&kf->lock) != 0)
+    {
+      return -EBUSY;
+    }
+
+  ret = keyfile_seal(kf);
+  pthread_mutex_unlock(&kf->lock);
+  return ret;
+}
+
+int pnut_keyfile_save(FAR struct pnut_keyfile_s *kf)
+{
+  int ret;
+
+  pthread_mutex_lock(&kf->lock);
+  ret = keyfile_save(kf);
+  pthread_mutex_unlock(&kf->lock);
   return ret;
 }
