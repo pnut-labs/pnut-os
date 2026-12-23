@@ -344,6 +344,12 @@ struct ui_s
   /* A person's own key or tap is being handled (ui_by_hand()) */
 
   bool by_hand;
+
+  /* A Board's pixels on their way from the screen that goes to the one that
+   * takes its place (tpl_board.c); NULL otherwise
+   */
+
+  FAR uint8_t *squares;
 };
 
 /* A kind of screen: what it builds, how it takes keys and taps on its
@@ -383,6 +389,7 @@ struct screen_s
   uint16_t focus;                 /* The item focused (for tests) */
   uint32_t serial;                /* Its own, never reused: an answer that
                                    * comes after it went finds no screen */
+  bool failed;                    /* No memory for what it shows */
   bool typing;                    /* A field of it has the keys */
   bool line;                      /* ... a Readout's line */
   bool board;                     /* ... a Board's line, */
@@ -479,7 +486,8 @@ void ui_arm(FAR struct screen_s *s);
 
 /* A screen of the stack replaced, in its place, by a new one of a class
  * (shown if it is on top); a screen taken off wherever it is (not Home).
- * -ENOENT for a screen not on the stack.
+ * -ENOENT for a screen not on the stack; -ENOMEM with no memory for the new
+ * one, and the old one stays as it was.
  */
 
 int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,

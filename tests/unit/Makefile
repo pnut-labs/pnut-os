@@ -289,7 +289,9 @@ $(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
 	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
 
 $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
+$(BUILD)/test_ui_board: TEST_CFLAGS := -Wl,--wrap=malloc
 $(BUILD)/test_ui_pictures: $(PICTURES)
+$(BUILD)/test_ui_pictures: TEST_CFLAGS := -Wl,--wrap=malloc,--wrap=free
 
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers

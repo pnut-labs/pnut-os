@@ -425,7 +425,8 @@ static void board_line(FAR struct screen_s *s, FAR struct tpl_board_s *b)
 
 /* The pictures the board names.  Its app's manifest lists them (host.c has
  * asked); a file that gives none is logged once, for the app's developer,
- * and the board drawn without.
+ * and the board drawn without.  A set that cannot be read for now (no
+ * memory) is asked for again with the app's next board, the same one too.
  */
 
 static void board_set(FAR struct screen_s *s, FAR struct tpl_board_s *b)
@@ -453,10 +454,12 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
   bool labelled = in->row_labels[0] != '\0';
   bool first = b->in.rows == 0;
   bool differs;
+  bool again;
   bool right;
 
   board_take(&b->next, in);
-  if (!first && memcmp(&b->next, &b->in, sizeof(b->in)) == 0)
+  again = b->set == NULL && b->next.pictures[0] != '\0';
+  if (!first && !again && memcmp(&b->next, &b->in, sizeof(b->in)) == 0)
     {
       return false;
     }
@@ -473,14 +476,11 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
 
   differs = board_differs(&b->next, &b->in);
   right = strcmp(b->in.right, b->next.right) != 0;
-  if (strcmp(b->in.pictures, b->next.pictures) != 0)
+  again = again || strcmp(b->in.pictures, b->next.pictures) != 0;
+  b->in = b->next;
+  if (again)
     {
-      b->in = b->next;
       board_set(s, b);
-    }
-  else
-    {
-      b->in = b->next;
     }
 
   board_labels(b->in.row_labels, b->row_labels);
@@ -977,8 +977,12 @@ static int board_build(FAR struct screen_s *s,
 {
   FAR struct tpl_board_s *b = board_state(s);
 
+  /* The pixels of the Board it takes the place of, if there was one */
+
   memset(b, 0, sizeof(*b));
-  b->squares.px = malloc(SQUARES_W * SQUARES_H);
+  b->squares.px = s->ui->squares != NULL ? s->ui->squares :
+                                           malloc(SQUARES_W * SQUARES_H);
+  s->ui->squares = NULL;
   if (b->squares.px == NULL)
     {
       return -ENOMEM;
@@ -1316,8 +1320,15 @@ bool tpl_board_keep(FAR struct screen_s *old,
   FAR const pnut_ui_board_t *board = &in->content.board;
 
   memset(keep, 0, sizeof(*keep));
-  if (st->tpl != &g_tpl_board || st->screen != in->screen ||
+  if (st->tpl != &g_tpl_board ||
       in->which_content != PNUT_UI_SHOW_REQUEST_BOARD_TAG)
+    {
+      return false;
+    }
+
+  old->ui->squares = b->squares.px;
+  b->squares.px = NULL;
+  if (st->screen != in->screen)
     {
       return false;
     }
@@ -1344,6 +1355,15 @@ bool tpl_board_keep(FAR struct screen_s *old,
     }
 
   return true;
+}
+
+void tpl_board_back(FAR struct screen_s *old)
+{
+  if (old->ui->squares != NULL)
+    {
+      board_state(old)->squares.px = old->ui->squares;
+      old->ui->squares = NULL;
+    }
 }
 
 void tpl_board_carry(FAR struct screen_s *s,

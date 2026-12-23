@@ -67,6 +67,15 @@ static bool pictures_entry_ok(FAR const pnut_app_pictures_t *e)
   return true;
 }
 
+/* An error of the phone's for now, not of the file: tried again when asked
+ * again, where any other is kept
+ */
+
+static bool pictures_for_now(int error)
+{
+  return error == -ENOMEM || error == -EMFILE || error == -ENFILE;
+}
+
 static int pictures_read(int fd, FAR uint8_t *buf, size_t len)
 {
   size_t got = 0;
@@ -120,7 +129,9 @@ static int pictures_load(FAR struct pictures_s *set, FAR const char *files)
       return -ENAMETOOLONG;
     }
 
-  fd = open(path, O_RDONLY | O_CLOEXEC);
+  /* Never waiting: a pipe in place of the file opens all the same */
+
+  fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0)
     {
       return -errno;
@@ -185,38 +196,73 @@ errout:
   return ret;
 }
 
-/* The set's entry in the app's manifest: -ENOENT when it lists none of
- * that name, or there is no manifest
+/* What the app's manifest lists, read unless it is known: an app without
+ * one, or with one that is no manifest, lists none
  */
 
-static int pictures_entry(FAR const char *apps, FAR const char *id,
-                          FAR const char *name, FAR pnut_app_pictures_t *out)
+static int pictures_list(FAR struct pictures_cache_s *cache,
+                         FAR const char *apps, FAR const char *id)
 {
+  FAR struct pictures_list_s *list;
   FAR pnut_app_manifest_t *in;
-  int ret = -ENOENT;
-  pb_size_t i;
+  int ret;
 
-  in = malloc(sizeof(*in));
-  if (in == NULL)
+  if (cache->list != NULL && strcmp(cache->list->app, id) == 0)
     {
-      return -ENOMEM;
+      return 0;
     }
 
-  if (apps != NULL && manifest_decode(apps, id, in) == 0)
+  list = calloc(1, sizeof(*list));
+  in   = malloc(sizeof(*in));
+  ret  = list == NULL || in == NULL ? -ENOMEM :
+         apps == NULL ? -ENOENT : manifest_decode(apps, id, in);
+  if (ret < 0 && pictures_for_now(ret))
     {
-      for (i = 0; i < in->pictures_count; i++)
-        {
-          if (strcmp(in->pictures[i].name, name) == 0)
-            {
-              *out = in->pictures[i];
-              ret = 0;
-              break;
-            }
-        }
+      free(in);
+      free(list);
+      return ret;
+    }
+
+  strlcpy(list->app, id, sizeof(list->app));
+  if (ret == 0)
+    {
+      list->count = in->pictures_count;
+      memcpy(list->sets, in->pictures, sizeof(list->sets));
     }
 
   free(in);
-  return ret;
+  free(cache->list);
+  cache->list = list;
+  return 0;
+}
+
+/* A set's entry in the app's manifest: 0, or pictures_listed()'s errors */
+
+static int pictures_entry(FAR struct pictures_cache_s *cache,
+                          FAR const char *apps, FAR const char *id,
+                          FAR const char *name,
+                          FAR const pnut_app_pictures_t **out)
+{
+  FAR const struct pictures_list_s *list;
+  int ret = pictures_list(cache, apps, id);
+  int i;
+
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  list = cache->list;
+  for (i = 0; i < list->count; i++)
+    {
+      if (strcmp(list->sets[i].name, name) == 0)
+        {
+          *out = &list->sets[i];
+          return 0;
+        }
+    }
+
+  return -ENOENT;
 }
 
 static void pictures_free(FAR struct pictures_s *set)
@@ -246,11 +292,20 @@ static void pictures_drop(FAR struct pictures_cache_s *cache, int i)
  * Public Functions
  ****************************************************************************/
 
+int pictures_listed(FAR struct pictures_cache_s *cache, FAR const char *apps,
+                    FAR const char *id, FAR const char *name)
+{
+  FAR const pnut_app_pictures_t *entry;
+
+  return pictures_entry(cache, apps, id, name, &entry);
+}
+
 int pictures_get(FAR struct pictures_cache_s *cache, FAR const char *apps,
                  FAR const char *files, FAR const char *id,
                  FAR const char *name, FAR struct pictures_s **set,
                  FAR bool *fresh)
 {
+  FAR const pnut_app_pictures_t *entry;
   FAR struct pictures_s *s;
   int ret;
   int i;
@@ -268,6 +323,12 @@ int pictures_get(FAR struct pictures_cache_s *cache, FAR const char *apps,
 
   if (i == PICTURES_KEPT)
     {
+      ret = pictures_entry(cache, apps, id, name, &entry);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
       s = calloc(1, sizeof(*s));
       if (s == NULL)
         {
@@ -275,15 +336,11 @@ int pictures_get(FAR struct pictures_cache_s *cache, FAR const char *apps,
         }
 
       strlcpy(s->app, id, sizeof(s->app));
-      ret = pictures_entry(apps, id, name, &s->set);
-      if (ret == 0)
+      s->set   = *entry;
+      s->error = pictures_load(s, files);
+      if (pictures_for_now(s->error))
         {
-          s->error = pictures_load(s, files);
-          ret = s->error == -ENOMEM ? -ENOMEM : 0;    /* Tried again */
-        }
-
-      if (ret < 0)
-        {
+          ret = s->error;
           pictures_free(s);
           return ret;
         }
@@ -317,6 +374,13 @@ void pictures_put(FAR struct pictures_s *set)
 void pictures_forget(FAR struct pictures_cache_s *cache, FAR const char *id)
 {
   int i;
+
+  if (cache->list != NULL &&
+      (id == NULL || strcmp(cache->list->app, id) == 0))
+    {
+      free(cache->list);
+      cache->list = NULL;
+    }
 
   for (i = 0; i < PICTURES_KEPT; i++)
     {

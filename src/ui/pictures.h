@@ -37,11 +37,13 @@
 #define PICTURES_SIZE_MAX  64
 #define PICTURES_ROW(side) (((side) + 3) / 4)
 
-/* Sets kept at once: the one of the Board on screen, and the one of the
- * Board that takes its place
+/* Sets kept at once: as many as a manifest names, so that no Board of one
+ * app's reads a file again, whichever it draws from
  */
 
-#define PICTURES_KEPT      2
+#define PICTURES_KEPT \
+  ((int)(sizeof(((FAR pnut_app_manifest_t *)0)->pictures) / \
+         sizeof(((FAR pnut_app_manifest_t *)0)->pictures[0])))
 
 /****************************************************************************
  * Public Types
@@ -70,22 +72,42 @@ struct pictures_s
   bool stale;                     /* Its app is gone: freed when unused */
 };
 
+/* The sets an app's manifest names, read from it once: those of the app
+ * that asked last
+ */
+
+struct pictures_list_s
+{
+  char app[MANIFEST_ID_MAX + 1];
+  uint8_t count;
+  pnut_app_pictures_t sets[PICTURES_KEPT];
+};
+
 struct pictures_cache_s
 {
   FAR struct pictures_s *kept[PICTURES_KEPT];     /* The newest first */
+  FAR struct pictures_list_s *list;
 };
 
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
 
-/* The set name of the app id: kept from before, or read now, its entry
- * from the manifest in the folder apps, its file from <files>/<id>.  Read
- * once: one with a file missing or damaged is given all the same, without
- * pictures, and its file not tried again while it is kept; *fresh tells
- * the caller, who logs it, that it was read now.  Let go with
- * pictures_put().  -ENOENT for a set the manifest does not list, or with
- * no manifest; -ENOMEM.
+/* Whether the app id's manifest, in the folder apps, lists a set of that
+ * name: 0; -ENOENT for one it does not, or with no manifest; another error
+ * when it cannot be read for now (out of memory, or of descriptors), to be
+ * asked again.  The manifest is read at an app's first question alone, and
+ * no set's file is.
+ */
+
+int pictures_listed(FAR struct pictures_cache_s *cache, FAR const char *apps,
+                    FAR const char *id, FAR const char *name);
+
+/* The set name of the app id: kept from before, or read now, its file from
+ * <files>/<id>.  Read once: one with a file missing or damaged is given all
+ * the same, without pictures, and its file not tried again while it is
+ * kept; *fresh tells the caller, who logs it, that it was read now.  Let go
+ * with pictures_put().  pictures_listed()'s errors, the file's for now too.
  */
 
 int pictures_get(FAR struct pictures_cache_s *cache, FAR const char *apps,
@@ -94,8 +116,8 @@ int pictures_get(FAR struct pictures_cache_s *cache, FAR const char *apps,
                  FAR bool *fresh);
 void pictures_put(FAR struct pictures_s *set);
 
-/* An app is gone, or every app (NULL): its sets freed, those in use once
- * let go
+/* An app is gone, or every app (NULL): what its manifest listed forgotten,
+ * its sets freed, those in use once let go
  */
 
 void pictures_forget(FAR struct pictures_cache_s *cache, FAR const char *id);

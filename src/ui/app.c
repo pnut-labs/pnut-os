@@ -1522,6 +1522,7 @@ static void app_build_from(FAR struct screen_s *s,
   if (st->tpl->build(s, in) < 0)
     {
       st->tpl = NULL;             /* No memory: nothing to keep */
+      s->failed = true;
     }
 
   app_tag_draw(s);
@@ -2117,6 +2118,10 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
   if (s != NULL)
     {
       ret = ui_replace(ui, s, &g_scr_app, in);
+      if (ret < 0)
+        {
+          tpl_board_back(s);      /* It stays, its pixels its own again */
+        }
     }
   else if (ui_over(ui))
     {
@@ -2127,7 +2132,9 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
       ret = ui_push(ui, &g_scr_app, in);
     }
 
-  /* No room for the template's content: no screen, and the app told */
+  /* No room for the template's content: no screen of its own, or the one
+   * before (ui_replace()), and the app told
+   */
 
   s = app_screen(ui);
   if (ret == 0 && s != NULL && app_state(s)->tpl == NULL)

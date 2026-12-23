@@ -741,7 +741,9 @@ void tpl_readout_typing(FAR struct screen_s *s, bool typing);
  * softkey: whether there was any.  What waits dropped, as the board is no
  * longer in view; with ended, the answer owed ended too (a sheet over it).
  * The app showing the same screen again: what the old one keeps, whether it
- * keeps anything, given to the new.
+ * keeps anything, given to the new.  Any Board that takes a Board's place
+ * takes its pixels first, 54 KB that need not be there twice; given back
+ * when the new screen could not be made.
  */
 
 FAR const char *tpl_board_middle(FAR struct screen_s *s);
@@ -753,6 +755,7 @@ void tpl_board_drop(FAR struct screen_s *s, bool ended);
 bool tpl_board_keep(FAR struct screen_s *old,
                     FAR const pnut_ui_show_request_t *in,
                     FAR struct tpl_board_keep_s *keep);
+void tpl_board_back(FAR struct screen_s *old);
 void tpl_board_carry(FAR struct screen_s *s,
                      FAR const pnut_ui_show_request_t *in,
                      FAR const struct tpl_board_keep_s *keep);

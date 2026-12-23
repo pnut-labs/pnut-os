@@ -1448,28 +1448,20 @@ host_open_from(FAR struct pnut_ui_server_s *server,
 }
 
 /* Whether the open app may draw a Board with these pictures: none, or a
- * set its manifest lists; if not, it is refused
+ * set its manifest lists; if not, it is refused.  The set itself is read
+ * once the board is found to hold together, by the template.
  */
 
 static bool host_pictured(FAR struct pnut_ui_server_s *server,
                           FAR const struct pnut_request_s *req,
-                          FAR struct host_s *h,
+                          FAR const struct host_app_s *app,
                           FAR const pnut_ui_board_t *board)
 {
-  FAR struct pictures_s *set;
-  int ret;
+  FAR struct host_s *h = app->host;
 
-  if (board->pictures[0] == '\0')
-    {
-      return true;
-    }
-
-  ret = host_pictures(h, board->pictures, &set);
-  if (ret == 0)
-    {
-      pictures_put(set);          /* Kept, for the template */
-    }
-  else if (ret == -ENOENT)
+  if (board->pictures[0] != '\0' &&
+      pictures_listed(&h->pictures, h->apps, app->id,
+                      board->pictures) == -ENOENT)
     {
       pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
                    PNUT_UI_ERROR_CODE_NOT_LISTED,
@@ -1515,7 +1507,7 @@ static void host_show(FAR struct pnut_ui_server_s *server,
     }
 
   if (in->which_content == PNUT_UI_SHOW_REQUEST_BOARD_TAG &&
-      !host_pictured(server, req, h, &in->content.board))
+      !host_pictured(server, req, app, &in->content.board))
     {
       return;
     }
@@ -1586,7 +1578,7 @@ static void host_update(FAR struct pnut_ui_server_s *server,
 
   if (app != NULL &&
       (in->which_change != PNUT_UI_UPDATE_REQUEST_BOARD_TAG ||
-       host_pictured(server, req, h, &in->change.board)))
+       host_pictured(server, req, app, &in->change.board)))
     {
       host_draw_begin(app, in->now, in->quiet);
       ret = app_update(h->ui, in);
@@ -2995,7 +2987,13 @@ int host_pictures(FAR struct host_s *h, FAR const char *name,
 
   ret = pictures_get(&h->pictures, h->apps, h->ui->config.files, app->id,
                      name, set, &fresh);
-  if (ret == 0 && fresh && (*set)->error != 0)
+  if (ret < 0)
+    {
+      pnut_log(&h->ui->module, PNUT_LOG_WARNING,
+               "app %s: pictures of %s not read for now: %d", app->id, name,
+               ret);
+    }
+  else if (fresh && (*set)->error != 0)
     {
       pnut_log(&h->ui->module, PNUT_LOG_WARNING,
                "app %s: no pictures of %s: %s: %d", app->id, name,

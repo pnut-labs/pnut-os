@@ -60,10 +60,11 @@ service Ui {
   // A whole screen, new or replaced, or a sheet over the screen; only
   // from the open app (denied, NOT_OPEN), in a template its manifest
   // lists, a Board with pictures it lists (denied, NOT_LISTED), and one
-  // that holds together (invalid,
-  // MALFORMED).  A template of a newer catalogue level than the system
-  // UI's is skipped as the message is decoded, so the Show has none:
-  // invalid, UNKNOWN_TEMPLATE, and the app falls back to an older one.
+  // that holds together (invalid, MALFORMED).  A template of a newer
+  // catalogue level than the system UI's is skipped as the message is
+  // decoded, so the Show has none: invalid, UNKNOWN_TEMPLATE, and the app
+  // falls back to an older one.  With no memory for the screen (internal),
+  // the one before stays, and what the app owes stays owed.
   rpc Show (UiShowRequest) returns (UiReply) {
     option (pnut.method) = 2;
   }

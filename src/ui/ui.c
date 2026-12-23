@@ -1457,11 +1457,27 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
   s = ui_screen_new(ui, cls, arg);
   if (s == NULL)
     {
+      if (top)
+        {
+          ui_typing_tell(ui, old);
+        }
+
       return -ENOMEM;
     }
 
   ui->stack[i] = s;
   cls->build(s);
+  if (s->failed && ui->stack[i] == s)
+    {
+      ui->stack[i] = old;
+      ui_drop_screen(ui, s, false);     /* Never loaded: not in use */
+      if (top)
+        {
+          ui_typing_tell(ui, old);
+        }
+
+      return -ENOMEM;
+    }
 
   /* The old one is deleted after: LVGL may be going through its handlers.
    * Building may have taken the new one off again: then the screen below

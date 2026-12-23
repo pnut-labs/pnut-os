@@ -30,8 +30,31 @@
 #include "fake_board.h"
 
 /****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static size_t g_fail;             /* A malloc() of this size fails */
+static int g_failed;              /* How many did */
+
+/****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* malloc(), the linker's --wrap */
+
+FAR void *__real_malloc(size_t size);
+FAR void *__wrap_malloc(size_t size);
+
+FAR void *__wrap_malloc(size_t size)
+{
+  if (g_fail != 0 && size == g_fail)
+    {
+      g_failed++;
+      return NULL;
+    }
+
+  return __real_malloc(size);
+}
 
 /****************************************************************************
  * Name: test_board_draughts
@@ -1930,6 +1953,291 @@ static void test_board_no_pictures(void **state)
 }
 
 /****************************************************************************
+ * Name: test_board_memory
+ *
+ * Description:
+ *   No memory for a Board's squares: the Show is refused, and the screen
+ *   there was stays, its keys too.  With memory again it is shown, in its
+ *   place.  From then on the pixels go from one board to the next: shown
+ *   again, or on another screen of the app's, there need be none.  Nor does
+ *   a screen that cannot be made at all take the board's from it.
+ ****************************************************************************/
+
+static void memory_list(void)
+{
+  dropped_other();
+}
+
+static void memory_show(void)
+{
+  g_fail = SQUARES_W * SQUARES_H;
+  show_game();
+}
+
+static bool memory_on_top(FAR const struct app_tpl_s *tpl)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+
+  return s->cls == &g_scr_app && lv_screen_active() == s->root &&
+         ((FAR struct app_scr_s *)s->state)->tpl == tpl;
+}
+
+static void memory_refused(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_INTERNAL &&
+              memory_on_top(&g_tpl_list) && g_app.up;
+  mark();
+  key(KEYMAP_F3, true);
+}
+
+static void memory_back(void)
+{
+  g_seen[1] = told(0) != NULL && told(1) == NULL &&
+              told(0)->action == PNUT_UI_INPUT_ACTION_BACK &&
+              told(0)->screen == OTHER;
+  g_fail = 0;
+  show_game();
+}
+
+static void memory_again(void)
+{
+  g_seen[2] = g_app.status == PNUT_STATUS_OK && memory_on_top(&g_tpl_board);
+  memory_show();
+}
+
+static void memory_moved(void)
+{
+  FAR pnut_ui_show_request_t *in = show_begin();
+
+  g_seen[3] = g_app.status == PNUT_STATUS_OK && memory_on_top(&g_tpl_board);
+  game_board(&g_game, &in->content.board, 0);
+  in->screen = BOARD + 10;
+  app_send_show(&g_app, in);
+}
+
+/* The screen itself: LVGL's memory, which is malloc()'s too */
+
+static void memory_none(void)
+{
+  g_seen[4] = g_app.status == PNUT_STATUS_OK && memory_on_top(&g_tpl_board);
+  g_fail = sizeof(struct screen_s) + sizeof(struct app_scr_s);
+  show_game();
+}
+
+static void memory_kept(void)
+{
+  g_seen[5] = g_app.status != PNUT_STATUS_OK && g_failed == 2 &&
+              memory_on_top(&g_tpl_board) &&
+              board()->squares.px != NULL && g_ui.squares == NULL;
+  g_fail = 0;
+  mark();
+  tap_square(SQ("c3"));
+}
+
+static void memory_told(void)
+{
+  g_seen[6] = told(0) != NULL && told(0)->action == CHOSEN &&
+              told(0)->screen == BOARD + 10;
+}
+
+static void test_board_memory(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, memory_list },
+    { 300, memory_show },
+    { 400, memory_refused },
+    { 450, memory_back },
+    { 550, memory_again },
+    { 650, memory_moved },
+    { 750, memory_none },
+    { 850, memory_kept },
+    { 900, memory_told },
+    { 1000, NULL },
+  };
+
+  int i;
+
+  run(steps, 12);
+  for (i = 0; i < 7; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_board_pictures_late
+ *
+ * Description:
+ *   The pictures' memory not there as the board is shown: it is drawn
+ *   without them, and has them with the app's next board, though that is
+ *   the same.
+ ****************************************************************************/
+
+static void late_show(void)
+{
+  g_fail = 4 * 22 * 6;            /* The men's cells */
+  show_game();
+}
+
+static void late_none(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && g_failed > 0 &&
+              board()->set == NULL;
+  answer(0);
+}
+
+static void late_still(void)
+{
+  g_seen[1] = board()->set == NULL;
+  g_fail = 0;
+  g_at = g_updates;
+  answer(0);
+}
+
+static void late_there(void)
+{
+  g_seen[2] = board()->set != NULL && board()->set->cells != NULL &&
+              g_updates == g_at + 1;
+}
+
+static void test_board_pictures_late(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, late_show },
+    { 1300, late_none },
+    { 2500, late_still },
+    { 5000, late_there },
+    { 5100, NULL },
+  };
+
+  int i;
+
+  run(steps, 7);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_board_pictures_unread
+ *
+ * Description:
+ *   A board that does not hold together reads no picture, though it names a
+ *   set the manifest lists; nor does one that names a set it does not.  One
+ *   that holds together does.  Other pictures alone are a change that
+ *   brings a full refresh due, by the set they are of or by their letters,
+ *   without a mark.
+ ****************************************************************************/
+
+static bool set_kept(FAR const char *name)
+{
+  int i;
+
+  for (i = 0; i < PICTURES_KEPT; i++)
+    {
+      if (g_ui.host.pictures.kept[i] != NULL &&
+          strcmp(g_ui.host.pictures.kept[i]->set.name, name) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+static void unread_send(FAR const char *name, bool whole)
+{
+  FAR pnut_ui_update_request_t *out = update_begin();
+
+  game_board(&g_game, &out->change.board, board()->asked);
+  strcpy(out->change.board.pictures, name);
+  out->change.board.rows = whole ? 8 : 9;
+  app_send_update(&g_app, out);
+}
+
+static int g_unread_fulls;
+
+static void unread_malformed(void)
+{
+  g_seen[0] = set_kept("men");
+  unread_send("stones", false);
+}
+
+static void unread_unlisted(void)
+{
+  g_seen[1] = g_app.code == PNUT_UI_ERROR_CODE_MALFORMED &&
+              !set_kept("stones");
+  unread_send("kings", true);
+}
+
+static void unread_whole(void)
+{
+  g_seen[2] = g_app.code == PNUT_UI_ERROR_CODE_NOT_LISTED &&
+              !set_kept("kings") && !set_kept("stones");
+  g_ui.display.redraw.partials = REDRAW_FULL_AFTER;
+  g_unread_fulls = g_fulls;
+  tap_square(SQ("e5"));
+}
+
+static void unread_answer(void)
+{
+  unread_send("stones", true);
+}
+
+static void unread_look(void)
+{
+  g_seen[3] = set_kept("stones") && set_kept("men") &&
+              strcmp(board()->set->set.name, "stones") == 0 &&
+              g_fulls == g_unread_fulls + 1;
+  g_ui.display.redraw.partials = REDRAW_FULL_AFTER;
+  tap_square(SQ("e5"));
+}
+
+static void unread_letter(void)
+{
+  g_game.at[SQ("e5")] = 'D';
+  unread_send("stones", true);
+}
+
+static void unread_drawn(void)
+{
+  g_seen[4] = g_fulls == g_unread_fulls + 2 && board()->asked == 0;
+}
+
+static void test_board_pictures_unread(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 300, unread_malformed },
+    { 400, unread_unlisted },
+    { 500, unread_whole },
+    { 540, unread_answer },
+    { 1300, unread_look },
+    { 1340, unread_letter },
+    { 2100, unread_drawn },
+    { 2200, NULL },
+  };
+
+  int i;
+
+  run(steps, 11);
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_board_refused
  *
  * Description:
@@ -2129,6 +2437,8 @@ static void test_board_level(void **state)
 
 static int setup(void **state)
 {
+  g_fail = 0;
+  g_failed = 0;
   return board_setup(state);
 }
 
@@ -2174,6 +2484,11 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_board_colours, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_no_pictures, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_memory, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_pictures_late, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_pictures_unread, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_refused, setup,
                                     fake_teardown),
