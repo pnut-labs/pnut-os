@@ -24,6 +24,14 @@
 // Level 4: Readout (the dialler's and the calculator's, #142).
 // Level 4: Month (Calendar's, and a date picker over the whole screen).
 // Level 5: Grid (rows and columns of short cells: a board's game).
+// Level 6: a Detail's headline and its chart (UiHeadline, UiChart), and
+// the header's tag (UiTag).  Blocks, not templates: a system UI of an
+// older level skips each as it decodes the message and draws the rest,
+// a Detail of its items alone, a header without its tag.  Two cases it
+// answers invalid (MALFORMED): a Show whose focus names the chart, and an
+// Update of the chart or of the tag.  So an app reads the level in
+// Welcome first, and below 6 sends the same content as text, in a
+// Detail's items.
 
 syntax = "proto3";
 
@@ -219,8 +227,53 @@ message UiWelcome {
   // none, and for NOTIFIED.  A warm app brought back by such a tile is
   // sent Welcome again, with only this and the fields above reason, just
   // before Shown: its screen is then that view's, unless leaving the one
-  // it is on would lose the owner's changes.  15 is free.
+  // it is on would lose the owner's changes.
   string view = 13 [(nanopb).max_size = 17];
+
+  // How the owner writes numbers, for those in an app's own text ("Feels
+  // 1° · wind 4.5 m/s"), as the system UI writes them itself: the decimal
+  // sign, "." or ",", and the units.  They change only with the language
+  // or the region, which restarts the device, so the next Welcome has the
+  // new ones.  An older system UI gives neither: "." and metric units
+  // then.
+  string decimal_sign = 15 [(nanopb).max_size = 4];
+  UiUnits units = 16;
+}
+
+// The owner's units (RFC 0017: the region's; until a region is chosen,
+// metric), one for each kind of measure.  0 in any: not given
+message UiUnits {
+  enum Temperature {
+    TEMPERATURE_NONE = 0;
+    CELSIUS = 1;                  // °C
+    FAHRENHEIT = 2;               // °F
+  }
+
+  enum Speed {
+    SPEED_NONE = 0;
+    METRES_PER_SECOND = 1;        // m/s
+    KILOMETRES_PER_HOUR = 2;      // km/h
+    MILES_PER_HOUR = 3;           // mph
+    KNOTS = 4;                    // kn
+  }
+
+  enum Length {
+    LENGTH_NONE = 0;
+    METRIC = 1;                   // mm, m, km, by what is measured
+    IMPERIAL = 2;                 // in, ft, mi
+  }
+
+  enum Pressure {
+    PRESSURE_NONE = 0;
+    HECTOPASCALS = 1;             // hPa
+    INCHES_OF_MERCURY = 2;        // inHg
+    MILLIMETRES_OF_MERCURY = 3;   // mmHg
+  }
+
+  Temperature temperature = 1;
+  Speed speed = 2;
+  Length length = 3;
+  Pressure pressure = 4;
 }
 
 // What the owner did on a screen or a sheet
@@ -241,7 +294,9 @@ message UiInput {
                                   // pickers
     VALUE_CHANGED = 7;            // A Form's switch: on, the new value;
                                   // a Detail's level (UiLevel): row its
-                                  // id, number its new value
+                                  // id, number its new value; its chart
+                                  // (UiChart): row its id, number the
+                                  // window now shown, from 1
     CHOICE_MADE = 8;              // Choice: row, the item chosen
     DATE_CHOSEN = 9;              // Date: day
     TIME_SET = 10;                // Time: minutes
@@ -490,8 +545,121 @@ message UiLevel {
   uint32 max = 2;
 }
 
+// A number with its unit, for the system UI to write: with the owner's
+// decimal sign ("4,5" in Polish), a minus where it is negative
+message UiQuantity {
+  sint64 value = 1;               // Times 10 to the power decimals: 45
+                                  // with 1 decimal is 4.5
+  uint32 decimals = 2;            // 0 to 4 (MALFORMED past it)
+
+  // Written right after the number, as given: the space between them, if
+  // the language has one, is the app's ("°", " mm", " %")
+  string unit = 3 [(nanopb).max_size = 9];
+}
+
+// A headline (catalogue level 6): the one thing a Detail is about, above
+// its items and its chart (the weather now, the song playing, the
+// battery).  An icon of the system's set, 44 px; a large value beside it;
+// a bold line and up to 3 lines of text under the value, a line each, cut
+// with an ellipsis.  A part not given leaves its room empty, the icon's
+// apart, whose room the texts take; none given is MALFORMED.  It takes no
+// focus and sends nothing.  It changes with a new Show.
+message UiHeadline {
+  string icon = 1 [(nanopb).max_size = 17];
+
+  // The large value: a text of the app's, or a typed value the system UI
+  // writes; others join them as other members.  In the largest font that
+  // draws all of it in its room.
+  oneof value {
+    string text = 2 [(nanopb).max_size = 33];
+    int64 at = 3;                 // A time, UTC seconds, as a row's
+    UiQuantity number = 4;
+    uint32 duration = 5;          // Seconds: "3:42", "1:02:05"
+  }
+
+  string bold = 6 [(nanopb).max_size = 49];
+  repeated string lines = 7 [(nanopb).max_count = 3, (nanopb).max_size = 65];
+}
+
+// What a chart's line or its bars are drawn from: a value for each point,
+// from the chart's start, all of one kind.  The system UI writes their
+// scale (the highest and the lowest) as it writes a UiQuantity, without
+// the unit where it has no room.  A value is between -999999999 and
+// 999999999 (MALFORMED otherwise).
+message UiSeries {
+  repeated sint32 values = 1 [(nanopb).max_count = 48];
+  uint32 decimals = 2;
+  string unit = 3 [(nanopb).max_size = 9];
+}
+
+// A note under a chart: a label over a value, drawn as a Detail's item is
+message UiNote {
+  string label = 1 [(nanopb).max_size = 33];
+  string value = 2 [(nanopb).max_size = 65];
+}
+
+// The notes shown with one of a chart's windows
+message UiChartNotes {
+  uint32 window = 1;              // From 1
+  repeated UiNote notes = 2 [(nanopb).max_count = 3];
+}
+
+// A chart (catalogue level 6): values over time, as a line, bars or both
+// (a forecast's hours, the battery's history, the data used each day).
+// One to a Detail, first among its items, right under the headline.  Its
+// points are step seconds apart from start on, up to 48; a window of them
+// shows at once.  Where the line or the bars have fewer values than the
+// other, or than the last window has room for, the rest is left empty; a
+// value missing between two others cannot be told.
+//
+// Above them the days the window spans and, at the right, a few words of
+// the app's (where the data comes from); at the left the scales, the same
+// in every window; under them the times, in the owner's clock (the days of
+// the month for steps of a day or more), a dotted line where a day starts,
+// and a dot at now.  Under it, the window's notes: 3 at most, for two of
+// its windows at most; a window without shows none.
+//
+// It takes the focus, as an item with an id does: a frame round it.
+// Focused, A and D (Find held too) move the window back and on by its
+// length, a key held one move (its repeats are none), never past the
+// first or the last; so does a tap on its left half and on its right,
+// which focuses it too.  The system UI draws the window and its notes at
+// once, with the key's redraw, and sends VALUE_CHANGED, row the chart's
+// id, number the window's; the app need not answer.  The header shows the
+// window's number in the page's place ("1/2").  The primary action on it
+// is the screen's, as on any item (ROW_OPENED).
+//
+// An Update replaces all of it, the focus kept.  Once the owner has moved
+// the window, it keeps the one shown, by its number, or shows the last if
+// there are fewer now; a new Show starts at the window it names.
+//
+// MALFORMED: an id of 0, or one of an item's; no point at all; a step of
+// 0; a point before 1970 or past the year 9999; a window of more than 48;
+// shown, or a note's window, past the last window; two UiChartNotes for
+// one window.
+message UiChart {
+  uint32 id = 1;                  // The app's; never 0
+  int64 start = 2;                // The first point's time, UTC seconds
+  uint32 step = 3;                // Seconds from a point to the next
+  UiSeries line = 4;              // Either or both, each with as many
+  UiSeries bars = 5;              // values as the app has
+  uint32 window = 6;              // Points shown at once; 0: all
+  uint32 shown = 7;               // The window shown first, from 1; 0:
+                                  // the first
+  uint32 label_every = 8;         // Points from one time written under
+                                  // the axis to the next, from the
+                                  // window's first; 0: that one alone.
+                                  // One with no room is left out
+  string source = 9 [(nanopb).max_size = 33];     // At the top right
+  repeated UiChartNotes notes = 10 [(nanopb).max_count = 2];
+}
+
+// Items, under a headline and a chart if the app gives them.  All of it,
+// each part at its limits, still fits one message.
 message UiDetail {
   repeated UiItem items = 1 [(nanopb).max_count = 12];
+  optional UiHeadline headline = 2;         // Catalogue level 6
+  optional UiChart chart = 3;               // Catalogue level 6
 }
 
 // A row of a Form (Cat-Form): what kind, its label, its value; the system
@@ -691,7 +859,8 @@ message UiReadout {
   repeated UiRow rows = 8 [(nanopb).max_count = 4];
   string hint = 9 [(nanopb).max_size = 97];
   repeated UiReadoutKey keys = 10 [(nanopb).max_count = 8];
-  string tag = 11 [(nanopb).max_size = 17];
+  string tag = 11 [(nanopb).max_size = 17];   // Drawn while the Show's
+                                              // own tag (UiTag) is empty
   bool group = 12;
   repeated uint32 hold = 13 [(nanopb).max_count = 4];  // Rows' ids
 }
@@ -844,6 +1013,18 @@ message UiGridCell {
   Style style = 2;
 }
 
+// The header's tag (catalogue level 6), at its right on a screen of any
+// template: a few words, a time, or both, the words first ("as of 13:40").
+// The time is the system UI's to write: the clock today, the day and the
+// clock this year, the date before.  Beside a page's number, or what else
+// the template puts in its place (a chart's window, a Month's year), "tag
+// · 1/2".  It replaces a Readout's own tag, drawn while this one is
+// empty.  The title gives it room, cut with an ellipsis.  Empty: no tag.
+message UiTag {
+  string text = 1 [(nanopb).max_size = 17];
+  optional int64 at = 2;          // UTC seconds
+}
+
 message UiShowRequest {
   // The app's id for it; never 0.  A sheet's differs from the screen's
   // beneath (MALFORMED).
@@ -889,6 +1070,10 @@ message UiShowRequest {
   string middle_icon = 28 [(nanopb).max_size = 17];
 
   UiViews views = 24;             // The header's
+
+  // The header's; not on a sheet (MALFORMED), whose screen beneath keeps
+  // its own.  Catalogue level 6.
+  UiTag tag = 25;
 }
 
 // The primary action's label, or whether it is off
@@ -932,6 +1117,10 @@ message UiUpdateRequest {
     // The Detail item of that id (never 0) replaced, the focus kept; a
     // level the same as drawn draws nothing
     UiItem item = 23;
+    // The Detail's chart, of that id, replaced, the focus kept, and the
+    // window the owner moved to (UiChart)
+    UiChart chart = 24;           // Catalogue level 6
+    UiTag tag = 25;               // The header's; empty: none.  Level 6
   }
 
   // As a Show's (e-paper)
