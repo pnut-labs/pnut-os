@@ -366,6 +366,8 @@ struct screen_s
                                    * comes after it went finds no screen */
   bool typing;                    /* A field of it has the keys */
   bool line;                      /* ... a Readout's line */
+  bool board;                     /* ... a Board's line, */
+  bool idle;                      /* ... with nothing typed in it */
   FAR void *state;                /* The class's, size bytes */
   uint64_t armed;                 /* A full one's: no input before (ms) */
 };
@@ -579,6 +581,14 @@ void ui_typing(FAR struct screen_s *s, bool typing);
  */
 
 void ui_typing_line(FAR struct screen_s *s, bool line);
+
+/* ... a Board's line (RFC 0037): Alt and Backspace the same, Alt+N the
+ * notification centre; filled: it holds text.  Empty, the owner is not
+ * typing, though the keys are its own: a banner shows, and a full refresh
+ * due comes, as with no field.
+ */
+
+void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled);
 
 /* A screen's header, kept as the device's state is */
 

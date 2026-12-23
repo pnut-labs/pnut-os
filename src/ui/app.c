@@ -346,6 +346,14 @@ static void app_softkeys(FAR struct screen_s *s)
       middle = _(g_tpl_list.middle);
     }
 
+  /* A Board's own: what the softkey does as the board stands */
+
+  if (st->tpl == &g_tpl_board && st->middle[0] == '\0' &&
+      st->middle_icon == NULL)
+    {
+      middle = tpl_board_middle(s);
+    }
+
   if (st->keys != NULL)
     {
       lv_obj_delete(st->keys);
@@ -417,13 +425,17 @@ static void app_menu_close(FAR struct screen_s *s, bool now)
 
   if (typing && st->sheet.screen == 0)
     {
-      /* The field's keys again; a Readout's line, as its own (Alt and
-       * Backspace clear it)
+      /* The field's keys again; a Readout's line and a Board's, as their
+       * own (Alt and Backspace clear them)
        */
 
       if (st->tpl == &g_tpl_readout)
         {
           tpl_readout_typing(s, true);
+        }
+      else if (st->tpl == &g_tpl_board)
+        {
+          tpl_board_typing(s);
         }
       else
         {
@@ -797,6 +809,11 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     {
       tpl_editor_typing(s);       /* Typing goes to it again */
     }
+
+  if (st->tpl == &g_tpl_board)
+    {
+      tpl_board_typing(s);
+    }
 }
 
 /* The shadow under the sheet's frame, as large as the frame is once laid
@@ -1002,9 +1019,12 @@ static void app_sheet_open(FAR struct screen_s *s,
       lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
     }
 
-  /* An Editor's typing waits under it: the sheet's keys are its own */
+  /* An Editor's typing, and a Board's, wait under it: the sheet's keys are
+   * its own
+   */
 
-  if (st->tpl == &g_tpl_editor && sh->kind != APP_SHEET_NUMBER)
+  if ((st->tpl == &g_tpl_editor || st->tpl == &g_tpl_board) &&
+      sh->kind != APP_SHEET_NUMBER)
     {
       ui_typing(s, false);
     }
@@ -1312,6 +1332,14 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
             return true;
           }
 
+        /* While a Board's line holds text, the softkey reads Clear */
+
+        if (st->tpl == &g_tpl_board && action == UI_ACT_SOFT_RIGHT &&
+            tpl_board_clear(s))
+          {
+            return true;
+          }
+
         app_input(s, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
         return true;
 
@@ -1540,6 +1568,21 @@ void app_text_row(FAR struct screen_s *s, uint32_t row,
   host_event(&s->ui->host, &ev);
 }
 
+void app_text_board(FAR struct screen_s *s, FAR const char *text,
+                    size_t len, bool submitted, uint32_t serial)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen    = app_state(s)->screen;
+  ev.kind.text.live      = !submitted;
+  ev.kind.text.submitted = submitted;
+  ev.kind.text.serial    = serial;
+  memcpy(ev.kind.text.text, text, len);
+  host_event(&s->ui->host, &ev);
+}
+
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in)
 {
   pnut_ui_event_t ev;
@@ -1560,11 +1603,13 @@ void app_middle_changed(FAR struct screen_s *s)
   FAR struct app_scr_s *st = app_state(s);
 
   /* Not yet made, as the screen is built: made after its content.  From a
-   * key's or a tap's handler: the old ones go once LVGL is done with it.
+   * key's or a tap's handler: the old ones go once LVGL is done with it, and
+   * are not seen meanwhile, should a draw be due before.
    */
 
   if (st->keys != NULL)
     {
+      lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
       lv_obj_delete_async(st->keys);
       st->keys = NULL;
       app_softkeys(s);
@@ -1920,12 +1965,23 @@ bool app_again(FAR struct screen_s *old, FAR struct screen_s *s)
 
 /* A Readout's line and a Conversation's composer have the keys though
  * nothing is typed in them; a sheet's field, a Form's row and an Editor's
- * text have them to be typed in
+ * text have them to be typed in.  A Board's line holds what is typed while
+ * its cursor has the keys too.
  */
 
 bool app_filled(FAR struct screen_s *s)
 {
   FAR struct app_scr_s *st = app_state(s);
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_board)
+    {
+      return tpl_board_filled(s);
+    }
+
+  if (!s->typing)
+    {
+      return false;
+    }
 
   if (st->sheet.screen == 0 && st->tpl == &g_tpl_readout)
     {
@@ -1937,7 +1993,7 @@ bool app_filled(FAR struct screen_s *s)
       return tpl_conv_filled(s);
     }
 
-  return s->typing;
+  return true;
 }
 
 void app_unseen(FAR struct ui_s *ui)

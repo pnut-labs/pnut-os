@@ -343,6 +343,10 @@ msgid "Cancel"
 msgstr "Anuluj"
 
 #: src/ui/text.h
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: src/ui/text.h
 msgid "Opening %s…"
 msgstr "Otwieranie: %s…"
 
@@ -457,6 +461,7 @@ msgid "Language"
 msgstr "Język"
 
 #: src/ui/text.h
+#: src/ui/tpl_board.c
 #: src/ui/tpl_choice.c
 #: src/ui/tpl_grid.c
 #: src/ui/tpl_month.c

@@ -743,6 +743,64 @@ static void test_langs_chart(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_board
+ *
+ * Description:
+ *   A Board that takes typed moves, one being typed: the right softkey's
+ *   Clear fits its place in Polish and in French; the app's words, made up
+ *   here, beside what is typed.
+ ****************************************************************************/
+
+static void img_board(void)
+{
+  FAR pnut_ui_board_t *b = &g_show.content.board;
+  bool polish = strcmp(g_lang, "pl") == 0;
+
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  strcpy(g_show.title, polish ? "Ty i Jarz\xc4\x99" "bina" :
+                                "Vous et Sorbier");
+  strcpy(g_show.middle, polish ? "Zagraj" : "Jouer");
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_BOARD_TAG;
+  b->rows    = 8;
+  b->columns = 8;
+  b->shade   = PNUT_UI_BOARD_SHADE_SHADED;
+  strcpy(b->row_labels, "87654321");
+  strcpy(b->column_labels, "abcdefgh");
+  strcpy(b->accept, "abcdefgh12345678");
+  b->has_line = true;
+  strcpy(b->line.left, polish ? "c3 czy e3? Wpisz c lub e" :
+                                "c3 ou e3 ? Tapez c ou e");
+  strcpy(b->line.right, polish ? "tw\xc3\xb3j ruch" : "\xc3\xa0 vous");
+  b->marks.size = 64;
+  b->marks.bytes[42] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[44] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[35] = PNUT_UI_BOARD_MARK_BOX;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  key('d', false);
+  key('4', false);
+  save("board-typed");
+}
+
+static void test_langs_board(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_board },
+    { 1000, NULL },
+  };
+
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 3);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 3);
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -851,6 +909,7 @@ int main(void)
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
     cmocka_unit_test(test_langs_chart),
+    cmocka_unit_test(test_langs_board),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

@@ -2732,10 +2732,10 @@ void host_top(FAR struct host_s *h)
  * a switch changed), nor Back, nor a sheet cancelled, nor an echo.  An
  * input the catalogue gains is none until it is named here.
  *
- * Nor a Board's square chosen or move, though most are: only the app's
- * answer tells a piece placed from one picked up, so the template judges
- * it as it comes (tpl_board.c, display_judge()).  Its cursor's move is a
- * step.
+ * Nor a Board's square chosen or move, or its line submitted, though most
+ * are: only the app's answer tells a piece placed from one picked up, so
+ * the template judges it as it comes (tpl_board.c, display_judge()).  Its
+ * cursor's move is a step.
  *
  * Only the open app is told these (host_event()).  One may be told as a
  * request of the app's is handled (a Grid's waiting move): it is the
@@ -2746,7 +2746,7 @@ static bool host_action(FAR const pnut_ui_event_t *ev)
 {
   if (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG)
     {
-      return ev->kind.text.submitted;
+      return ev->kind.text.submitted && ev->kind.text.serial == 0;
     }
 
   if (ev->which_kind != PNUT_UI_EVENT_INPUT_TAG)
@@ -2815,7 +2815,7 @@ static void host_cursor(FAR struct host_app_s *app)
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
-  bool square;
+  bool board;
   bool by_hand;
 
   if (!app->connected)
@@ -2857,18 +2857,22 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
       display_action(&app->host->ui->display);
     }
 
-  /* An answer owed to what the open app is sent */
+  /* An answer owed to what the open app is sent; what a Board tells is,
+   * when it names a serial
+   */
 
-  square = host_input(ev, PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN) ||
-           host_input(ev, PNUT_UI_INPUT_ACTION_PIECE_MOVED);
+  board = host_input(ev, PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN) ||
+          host_input(ev, PNUT_UI_INPUT_ACTION_PIECE_MOVED) ||
+          (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+           ev->kind.text.serial != 0);
   if (app->state == HOST_OPEN &&
       (ev->which_kind == PNUT_UI_EVENT_WELCOME_TAG ||
        ev->which_kind == PNUT_UI_EVENT_SHOWN_TAG ||
-       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || square ||
+       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || board ||
        host_input(ev, PNUT_UI_INPUT_ACTION_BACK)))
     {
       host_owe(app);
-      app->afresh |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || square;
+      app->afresh |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || board;
       app->back   |= host_input(ev, PNUT_UI_INPUT_ACTION_BACK);
     }
 
@@ -2944,13 +2948,13 @@ FAR struct host_app_s *host_app(FAR struct host_s *h)
 
 uint32_t host_serial(FAR struct host_s *h)
 {
-  h->square_serials++;
-  if (h->square_serials == 0)
+  h->board_serials++;
+  if (h->board_serials == 0)
     {
-      h->square_serials = 1;
+      h->board_serials = 1;
     }
 
-  return h->square_serials;
+  return h->board_serials;
 }
 
 void host_answered(FAR struct host_s *h, bool back)

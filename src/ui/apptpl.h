@@ -377,19 +377,43 @@ struct tpl_grid_s
  * and compare; its pixels, and the image LVGL draws of them; the pictures;
  * the labels' characters; the cursor's square and whether it shows.
  *
- * The square chosen or the move sent and not answered, its serial (0:
- * none), and until when its answer is in time for a full refresh due;
- * those that wait, the first the next to go.
+ * What was told the app and is not answered, its serial (0: none), what it
+ * is, and until when its answer is in time for a full refresh due; those
+ * that wait, the first the next to go: squares, up to TPL_BOARD_WAITING,
+ * and of the typed line its text, all of it as it stands when it goes, and
+ * a text submitted, one of each at most.
  */
 
 #define TPL_BOARD_SQUARES  (SQUARES_SIDE * SQUARES_SIDE)
 #define TPL_BOARD_WAITING  8
+#define TPL_BOARD_ACTS     (TPL_BOARD_WAITING + 2)
+#define TPL_BOARD_TYPED    16     /* The characters typed, at most */
+
+enum tpl_board_act_e
+{
+  TPL_BOARD_SQUARE = 0,           /* A square chosen, or a drag */
+  TPL_BOARD_LIVE,                 /* The line's text, as it is typed */
+  TPL_BOARD_SUBMIT                /* ... submitted */
+};
 
 struct tpl_board_act_s
 {
+  uint8_t kind;                   /* enum tpl_board_act_e */
   uint8_t from;                   /* A drag's, from 1; 0: a square chosen */
-  uint8_t square;                 /* From 1 */
+  uint8_t square;                 /* From 1; of a text submitted, how many
+                                   * characters it had then */
   bool by_hand;                   /* A person's own key or touch made it */
+};
+
+/* The typed line: what is typed, and how many of its first characters are
+ * of the text last told the app, which it may take off (UiBoard's clear)
+ */
+
+struct tpl_board_typed_s
+{
+  char text[TPL_BOARD_TYPED + 1];
+  uint8_t len;
+  uint8_t told;
 };
 
 struct tpl_board_s
@@ -403,9 +427,13 @@ struct tpl_board_s
   uint32_t column_labels[SQUARES_SIDE];
   uint8_t cursor;                 /* From 0 */
   bool shown;
+  char accept[sizeof(((FAR pnut_ui_board_t *)0)->accept)];
+  uint8_t max;                    /* What the line takes ("": there is */
+  struct tpl_board_typed_s typed; /* none), and what is typed in it */
   uint32_t asked;
+  uint8_t sent;                   /* enum tpl_board_act_e */
   uint64_t answer_by;
-  struct tpl_board_act_s waiting[TPL_BOARD_WAITING];
+  struct tpl_board_act_s waiting[TPL_BOARD_ACTS];
   uint8_t nwaiting;
   bool pressed;                   /* A finger down on the squares: where, */
   lv_point_t press;
@@ -413,6 +441,7 @@ struct tpl_board_s
   FAR lv_obj_t *area;
   FAR lv_obj_t *pic;
   FAR lv_obj_t *line;
+  FAR lv_obj_t *chip;             /* What is typed */
   FAR lv_obj_t *left;
   FAR lv_obj_t *icon;
   FAR lv_obj_t *after;
@@ -420,18 +449,21 @@ struct tpl_board_s
 };
 
 /* What a Board keeps when the app shows the same screen again: its cursor;
- * and, when that Show answers the square sent, those that wait, and
- * whether the answer may bring a full refresh due
+ * what is typed, if it had a line; and, when that Show answers what was
+ * told, those that wait, and whether the answer may bring a full refresh
+ * due
  */
 
 struct tpl_board_keep_s
 {
   uint8_t cursor;
   bool shown;
+  bool line;
+  struct tpl_board_typed_s typed;
   bool answered;
   bool counts;
   uint64_t answer_by;
-  struct tpl_board_act_s waiting[TPL_BOARD_WAITING];
+  struct tpl_board_act_s waiting[TPL_BOARD_ACTS];
   uint8_t nwaiting;
 };
 
@@ -680,13 +712,20 @@ uint32_t tpl_readout_focused(FAR struct screen_s *s);
 bool tpl_readout_filled(FAR struct screen_s *s);
 void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
-/* The Board's: the right softkey's label.  Its squares that wait dropped,
- * as the board is no longer in view; with ended, the answer owed ended too
- * (a sheet over it).  The app showing the same screen again: what the old
- * one keeps, whether it keeps anything, given to the new.
+/* The Board's: its own middle softkey's label, and the right one's.  Its
+ * typed line given the keys again, if it has one and its cursor is hidden
+ * (after a sheet, a menu); whether that holds text; cleared, from the right
+ * softkey: whether there was any.  What waits dropped, as the board is no
+ * longer in view; with ended, the answer owed ended too (a sheet over it).
+ * The app showing the same screen again: what the old one keeps, whether it
+ * keeps anything, given to the new.
  */
 
+FAR const char *tpl_board_middle(FAR struct screen_s *s);
 FAR const char *tpl_board_right(FAR struct screen_s *s);
+void tpl_board_typing(FAR struct screen_s *s);
+bool tpl_board_filled(FAR struct screen_s *s);
+bool tpl_board_clear(FAR struct screen_s *s);
 void tpl_board_drop(FAR struct screen_s *s, bool ended);
 bool tpl_board_keep(FAR struct screen_s *old,
                     FAR const pnut_ui_show_request_t *in,
@@ -709,6 +748,13 @@ void tpl_form_commit(FAR struct screen_s *s);
 
 void app_text_row(FAR struct screen_s *s, uint32_t row,
                   FAR const char *text, bool held, bool submitted);
+
+/* A Board's line's text, its first len characters: as it is typed, or
+ * submitted; the board that answers it names serial
+ */
+
+void app_text_board(FAR struct screen_s *s, FAR const char *text,
+                    size_t len, bool submitted, uint32_t serial);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 
 /* The middle softkey's label changed with the focus (a List's opens) */

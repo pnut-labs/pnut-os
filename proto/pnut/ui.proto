@@ -34,7 +34,7 @@
 // Detail's items.
 // Level 7: Board (pieces on squares: chess, draughts, reversi), its
 // pictures from the app's own files (UiBoard, and AppPictures in
-// pnut/manifest.proto).
+// pnut/manifest.proto) and its line for typed moves.
 
 syntax = "proto3";
 
@@ -415,7 +415,8 @@ message UiNotified {
 }
 
 // A field's text: submitted (Enter, or the middle softkey), or, for a
-// field the app marks live, echoed as it is typed, at most every 0.5 s.
+// field the app marks live, echoed as it is typed, at most every 0.5 s; a
+// Board's line at each key, once the one before is answered.
 // held: a Readout's line submitted by Enter, or the middle softkey's key
 // (F2), held 0.5 s (UiReadout's hold), whether or not the app asked for
 // it.  A Form's text row is committed too as the owner leaves it (Back,
@@ -438,6 +439,10 @@ message UiText {
   // (an echo, sent from a timer).  An app places no call and sends no
   // message on a text that is not by hand.
   bool by_hand = 7;
+
+  // A Board's line's: never 0, and named by the board that answers it
+  // (UiBoard's answers), as a square chosen's is.  0 for any other field.
+  uint32 serial = 8;
 }
 
 // An Editor's text sent up, kept for ReadText under this serial (never 0,
@@ -1087,9 +1092,35 @@ message UiGridCell {
 // With the cursor hidden, Enter is the app's action.  An option's letter
 // typed on the board chooses it, as in Options.  Not on a sheet.
 //
+// A Board with a typed line, for a game with a notation ("Nf3", "f5"),
+// names the characters the line takes (accept).  It opens with the cursor
+// hidden and the line taking the keys, W, A, S, D, Q and E too: a letter
+// key types its Latin letter in any language of the keyboard's, never the
+// digit printed on it; a digit and "-" are typed as in any text field.
+// Space shows the cursor, which then takes the keys as above, and hides it
+// again, as a tap does; Find held with W, A, S or D shows and moves it too.
+// Letters choose no option on such a Board: Options opens with its softkey
+// or Alt and Enter, and they work inside it.  Alt+N opens the notification
+// centre, as on any screen.
+//
+// What is typed is drawn before the words at the left, and told at each
+// key, all of it (UiText, live), in turn with the squares chosen: a key
+// typed while an answer is owed is drawn, and told once that comes, with
+// those typed since.  The board that answers it names its serial, and has
+// what the text means so far: the squares it could be marked DASHED, the
+// words "c3 or e3? Type c or e".  Enter and the middle softkey submit the
+// text (submitted), once until it is answered; with nothing typed they are
+// the app's action.  Backspace deletes; Alt and Backspace, and the right
+// softkey, which reads Clear meanwhile, delete all of it.  The app takes
+// the text it was told off the line with clear, once it is played; what it
+// cannot play stays, for the owner to mend.  A Show of the same screen
+// keeps the text.  A Text waiting is dropped when the squares are; the
+// next key tells all of the text again.
+//
 // MALFORMED: rows or columns not 1 to 8; squares, marks or labels of more
 // than there are; in squares, anything but a letter and "."; a mark that
-// is none of these; two squares picked up; a focus past the last square.
+// is none of these; two squares picked up; a focus past the last square;
+// in accept, anything but visible ASCII characters.
 message UiBoard {
   // The squares' shade: the system UI's own, dots on e-paper, a grey on
   // an LCD
@@ -1146,15 +1177,30 @@ message UiBoard {
   // which a board may answer with an Update ("Cancel": a piece put down).
   string right = 10 [(nanopb).max_size = 17];
 
-  // The serial of the SQUARE_CHOSEN or the PIECE_MOVED this board
-  // answers; 0: none
+  // The serial of the SQUARE_CHOSEN, the PIECE_MOVED or the UiText this
+  // board answers; 0: none
   uint32 answers = 11;
+
+  // The typed line: the characters it takes, each as it is typed, "n" apart
+  // from "N"; empty: the board has no line.  Never a space, nor the
+  // character the notification centre's chord would type (a comma on a Q20
+  // keyboard), named or not.
+  string accept = 12 [(nanopb).max_size = 65];
+
+  // The characters the line holds at most; 0, or more than 16: 16
+  uint32 max = 13;
+
+  // The text the line's last UiText told is done with (a move played):
+  // taken off the line.  Characters typed since stay, and are told next.
+  bool clear = 14;
 }
 
 // The line under a Board, in small letters: words at the left, an icon of
 // the system's set after them, more words after it ("4… Be7", a tick,
 // "delivered 10:52"), and words at the right ("their move"); inverted, for
-// the other side's turn.  Too long, the words at the left are cut.
+// the other side's turn.  Too long, the words at the left are cut.  Before
+// them, on a board that takes typed moves, what is typed, the other way
+// round, with a caret while the line has the keys.
 message UiBoardLine {
   string left = 1 [(nanopb).max_size = 49];
   string icon = 2 [(nanopb).max_size = 17];

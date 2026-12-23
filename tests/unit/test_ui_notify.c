@@ -1154,6 +1154,60 @@ static void test_banner_not_while_typing(void **state)
   run(steps, 7);
 }
 
+/* A Board's line, whose keys type for as long as its game lasts: with
+ * nothing typed in it the owner is not typing, and a banner shows; with a
+ * letter there, one waits until the line is empty again
+ */
+
+static void line_empty(void)
+{
+  publish_time();
+  ui_typing_board(ui_top(&g_ui), true, false);
+  post(1, CHAT, "Ola", "Are we still on for Thursday?", NORMAL);
+}
+
+static void line_letter(void)
+{
+  assert_false(g_typing);
+  assert_string_equal(banner(), "Ola: Are we still on for Thursday?");
+  key('c', false);                /* The banner goes with it */
+  ui_typing_board(ui_top(&g_ui), true, true);
+}
+
+static void line_post(void)
+{
+  assert_true(g_typing);
+  assert_string_equal(banner(), "");
+  post(2, OTHER, "Tomek", "Invoice attached", NORMAL);
+}
+
+static void line_none(void)
+{
+  assert_string_equal(banner(), "");
+  ui_typing_board(ui_top(&g_ui), true, false);
+}
+
+static void line_shown(void)
+{
+  assert_false(g_typing);
+  assert_string_equal(banner(), "Tomek: Invoice attached");
+}
+
+static void test_banner_board_line(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, line_empty },
+    { 1500, line_letter },
+    { 1600, line_post },
+    { 1900, line_none },
+    { 2100, line_shown },
+    { 2200, NULL },
+  };
+
+  run(steps, 6);
+}
+
 /* One that alerts while the owner types: no banner then; once the field
  * is left, the banner shows it, if it is still there (R13)
  */
@@ -2796,6 +2850,7 @@ int main(void)
     cmocka_unit_test(test_banner_list_refused_none_waiting),
     cmocka_unit_test(test_banner_list_unsent),
     cmocka_unit_test(test_banner_not_while_typing),
+    cmocka_unit_test(test_banner_board_line),
     cmocka_unit_test(test_banner_typing_held),
     cmocka_unit_test(test_banner_typing_gone),
     cmocka_unit_test(test_banner_private),

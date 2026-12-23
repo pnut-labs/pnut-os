@@ -18,6 +18,11 @@
  * a move from it.  So two quick taps reach the app as a piece picked up and
  * its move, however late the app marks the piece.
  *
+ * A board that takes typed moves (UiBoard's accept) gives the keys to its
+ * line while its cursor is hidden.  What is typed is told the same way, in
+ * turn with the squares: the line's text at each key, or, while an answer is
+ * owed, once it comes, all of it by then.
+ *
  * squares.c puts the squares together in pixels, and says which changed:
  * only those are drawn again.
  */
@@ -27,6 +32,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,6 +63,14 @@
 #define BOARD_GAP       8
 #define BOARD_ICON      11
 #define BOARD_ICON_GAP  4
+
+/* What is typed: in from its frame's sides, before the words; its caret, in
+ * the font's own characters
+ */
+
+#define BOARD_CHIP_PAD  4
+#define BOARD_CHIP_GAP  6
+#define BOARD_CARET     "|"
 
 /* Its blocks' ids: a square tapped, its number from 0 added; a drag, whose
  * squares are in the state
@@ -148,6 +162,14 @@ static int board_valid(FAR const pnut_ui_board_t *in)
       return -EINVAL;
     }
 
+  for (p = in->accept; *p != '\0'; p++)
+    {
+      if (*p <= ' ' || *p > '~')
+        {
+          return -EINVAL;
+        }
+    }
+
   for (p = in->squares; *p != '\0'; p++)
     {
       if (*p != BOARD_NONE && !(*p >= 'A' && *p <= 'Z') &&
@@ -170,8 +192,9 @@ static int board_valid(FAR const pnut_ui_board_t *in)
 }
 
 /* A board as the app gave it, made whole and the same whatever way it was
- * said: every square with a letter and marks, no serial, no byte left over
- * from before, so that two boards that show the same are the same bytes
+ * said: every square with a letter and marks, no serial, nothing of what
+ * its line takes, no byte left over from before, so that two boards that
+ * show the same are the same bytes
  */
 
 static void board_take(FAR pnut_ui_board_t *out,
@@ -324,8 +347,37 @@ static int32_t board_words(FAR lv_obj_t *label, FAR const char *text,
   return w;
 }
 
-/* The line: the words at its right whole, up to about half of it; those at
- * the left, the icon and those after it in what is left
+/* What is typed, at the line's left, the other way round than the line, a
+ * caret after it while the keys type.  Whole: TPL_BOARD_TYPED characters
+ * are less than half the line.  The pixels it takes, with the gap after it;
+ * 0 for nothing typed.
+ */
+
+static int32_t board_chip(FAR struct tpl_board_s *b)
+{
+  bool inverted = b->in.line.inverted;
+  char words[TPL_BOARD_TYPED + sizeof(BOARD_CARET)];
+
+  if (b->typed.len == 0)
+    {
+      lv_obj_add_flag(b->chip, LV_OBJ_FLAG_HIDDEN);
+      return 0;
+    }
+
+  snprintf(words, sizeof(words), "%s%s", b->typed.text,
+           b->shown ? "" : BOARD_CARET);
+  block_set_text(b->chip, words);
+  lv_obj_set_style_bg_color(b->chip, inverted ? lv_color_white() :
+                                                lv_color_black(), 0);
+  lv_obj_set_style_text_color(b->chip, inverted ? lv_color_black() :
+                                                  lv_color_white(), 0);
+  lv_obj_remove_flag(b->chip, LV_OBJ_FLAG_HIDDEN);
+  return lv_text_get_width(words, strlen(words), &g_ui_small, 0) +
+         2 * BOARD_CHIP_PAD + BOARD_CHIP_GAP;
+}
+
+/* The line: the words at its right whole, up to about half of it; what is
+ * typed; the words at the left, the icon and those after it in what is left
  */
 
 static void board_line(FAR struct screen_s *s, FAR struct tpl_board_s *b)
@@ -341,6 +393,12 @@ static void board_line(FAR struct screen_s *s, FAR struct tpl_board_s *b)
   w = board_words(b->right, app_text(l->right, text, UI_TEXT_MAX),
                   240 - BOARD_PAD, BOARD_RIGHT_MAX, true);
   end = 240 - BOARD_PAD - (w > 0 ? w + BOARD_GAP : 0);
+  x  += board_chip(b);
+  if (x + BOARD_ICON > end)
+    {
+      icon = NULL;                /* No room left */
+    }
+
   w = board_words(b->left, app_text(l->left, text, UI_TEXT_MAX), x,
                   end - x - (icon != NULL ? BOARD_ICON + BOARD_ICON_GAP :
                                             0), false);
@@ -424,15 +482,14 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
 }
 
 /* A square chosen, or a drag, told the app: read against the board as it
- * stands.  Its answer is owed (host.c).
+ * stands
  */
 
-static void board_tell(FAR struct screen_s *s, FAR struct tpl_board_s *b,
-                       FAR const struct tpl_board_act_s *act)
+static void board_tell_square(FAR struct screen_s *s,
+                              FAR struct tpl_board_s *b,
+                              FAR const struct tpl_board_act_s *act)
 {
-  FAR struct ui_s *ui = s->ui;
   int picked = board_picked(&b->in);
-  bool was = ui->by_hand;
   pnut_ui_input_t in;
 
   memset(&in, 0, sizeof(in));
@@ -451,59 +508,148 @@ static void board_tell(FAR struct screen_s *s, FAR struct tpl_board_s *b,
       in.action = PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN;
     }
 
-  b->asked     = host_serial(&ui->host);
-  b->answer_by = display_answer_by(&ui->display);
-  in.serial    = b->asked;
-
-  /* One that waited was made by the owner's hand all the same, though no
-   * key or touch is in hand as it goes
-   */
-
-  ui->by_hand = act->by_hand;
+  in.serial = b->asked;
   app_send_input(s, &in);
-  ui->by_hand = was;
 }
 
-/* The next of those that wait, once none is with the app */
+/* The next of those that wait told, once nothing told is unanswered: its
+ * answer is owed (host.c).  One that waited was made by the owner's hand all
+ * the same, though no key or touch is in hand as it goes.
+ */
 
 static void board_next(FAR struct screen_s *s, FAR struct tpl_board_s *b)
 {
+  FAR struct ui_s *ui = s->ui;
+  bool was = ui->by_hand;
   struct tpl_board_act_s act;
 
-  if (b->asked == 0 && b->nwaiting > 0)
+  if (b->asked != 0 || b->nwaiting == 0)
     {
-      act = b->waiting[0];
-      b->nwaiting--;
-      memmove(&b->waiting[0], &b->waiting[1],
-              b->nwaiting * sizeof(b->waiting[0]));
-      board_tell(s, b, &act);
+      return;
     }
+
+  act = b->waiting[0];
+  b->nwaiting--;
+  memmove(&b->waiting[0], &b->waiting[1],
+          b->nwaiting * sizeof(b->waiting[0]));
+
+  b->asked     = host_serial(&ui->host);
+  b->sent      = act.kind;
+  b->answer_by = display_answer_by(&ui->display);
+  ui->by_hand  = act.by_hand;
+  if (act.kind == TPL_BOARD_SQUARE)
+    {
+      board_tell_square(s, b, &act);
+    }
+  else
+    {
+      b->typed.told = act.kind == TPL_BOARD_SUBMIT ? act.square :
+                                                     b->typed.len;
+      app_text_board(s, b->typed.text, b->typed.told,
+                     act.kind == TPL_BOARD_SUBMIT, b->asked);
+    }
+
+  ui->by_hand = was;
+}
+
+/* Those of a kind that wait: how many; where the first is, or -1 */
+
+static int board_waiting(FAR const struct tpl_board_s *b, uint8_t kind,
+                         FAR int *first)
+{
+  int count = 0;
+  int i;
+
+  *first = -1;
+  for (i = b->nwaiting - 1; i >= 0; i--)
+    {
+      if (b->waiting[i].kind == kind)
+        {
+          *first = i;
+          count++;
+        }
+    }
+
+  return count;
+}
+
+/* The text of a kind that waits (one at most) taken back */
+
+static void board_unwait(FAR struct tpl_board_s *b, uint8_t kind)
+{
+  int i;
+
+  if (board_waiting(b, kind, &i) > 0)
+    {
+      b->nwaiting--;
+      memmove(&b->waiting[i], &b->waiting[i + 1],
+              (b->nwaiting - i) * sizeof(b->waiting[0]));
+    }
+}
+
+/* One more made, by the hand that is at work: told now, or after those
+ * before it
+ */
+
+static void board_wait(FAR struct screen_s *s, FAR struct tpl_board_s *b,
+                       uint8_t kind, int from, int square)
+{
+  FAR struct tpl_board_act_s *act = &b->waiting[b->nwaiting++];
+
+  act->kind    = kind;
+  act->from    = from;
+  act->square  = square;
+  act->by_hand = ui_by_hand(s->ui);
+  board_next(s, b);
 }
 
 /* Whether another may be chosen: past those that wait it does nothing */
 
 static bool board_room(FAR const struct tpl_board_s *b)
 {
-  return b->asked == 0 || b->nwaiting < TPL_BOARD_WAITING;
+  int i;
+
+  return b->asked == 0 ||
+         board_waiting(b, TPL_BOARD_SQUARE, &i) < TPL_BOARD_WAITING;
 }
 
-/* A square chosen (from 0), or a drag to it: told now, or after those
- * before it
- */
+/* A square chosen (from 0), or a drag to it */
 
 static void board_choose(FAR struct screen_s *s, FAR struct tpl_board_s *b,
                          int from, int square)
 {
-  FAR struct tpl_board_act_s *act;
-
   if (board_room(b))
     {
-      act = &b->waiting[b->nwaiting++];
-      act->from    = from;
-      act->square  = square;
-      act->by_hand = ui_by_hand(s->ui);
-      board_next(s, b);
+      board_wait(s, b, TPL_BOARD_SQUARE, from, square);
     }
+}
+
+/* Whether the board takes typed moves */
+
+static bool board_takes(FAR const struct tpl_board_s *b)
+{
+  return b->accept[0] != '\0';
+}
+
+/* The typed line, or who has the keys, changed: drawn, the softkeys that
+ * follow it too, and the keys given.  As an app's request asks (now), or in
+ * a key's or a tap's handler, which the old softkeys outlive.
+ */
+
+static void board_line_changed(FAR struct screen_s *s,
+                               FAR struct tpl_board_s *b, bool now)
+{
+  board_line(s, b);
+  if (now)
+    {
+      app_right_changed(s);
+    }
+  else
+    {
+      app_middle_changed(s);
+    }
+
+  tpl_board_typing(s);
 }
 
 /* The cursor on a square (from 0), shown or not, and the app told where
@@ -515,6 +661,7 @@ static void board_cursor(FAR struct screen_s *s, FAR struct tpl_board_s *b,
 {
   int before = b->cursor;
   bool told = b->shown || shown;
+  bool turned = b->shown != shown;
   pnut_ui_input_t in;
 
   b->cursor = square;
@@ -523,11 +670,142 @@ static void board_cursor(FAR struct screen_s *s, FAR struct tpl_board_s *b,
     {
       board_square(b, before);
       board_square(b, square);
+      if (turned && board_takes(b))
+        {
+          board_line_changed(s, b, false);
+        }
+
       memset(&in, 0, sizeof(in));
       in.action = PNUT_UI_INPUT_ACTION_CURSOR_MOVED;
       in.square = shown ? square + 1 : 0;
       app_send_input(s, &in);
     }
+}
+
+/* The typed line edited by the owner: drawn at once, and told, all of it,
+ * after what waits already.  A text submitted that waits and was cut into
+ * is no longer what the owner meant.
+ */
+
+static void board_edited(FAR struct screen_s *s, FAR struct tpl_board_s *b)
+{
+  FAR struct tpl_board_typed_s *t = &b->typed;
+  int i;
+
+  t->text[t->len] = '\0';
+  t->told = LV_MIN(t->told, t->len);
+  if (board_waiting(b, TPL_BOARD_SUBMIT, &i) > 0 &&
+      b->waiting[i].square > t->len)
+    {
+      board_unwait(b, TPL_BOARD_SUBMIT);
+    }
+
+  board_line_changed(s, b, false);
+  board_unwait(b, TPL_BOARD_LIVE);
+  board_wait(s, b, TPL_BOARD_LIVE, 0, 0);
+}
+
+/* A character typed, if the line takes it and has room.  The notification
+ * centre's chord types one too, which is never the line's, however it came.
+ */
+
+static void board_type(FAR struct screen_s *s, FAR struct tpl_board_s *b,
+                       uint32_t ch)
+{
+  FAR struct input_s *in = s->ui->config.input;
+
+  if (ch > ' ' && ch <= '~' && strchr(b->accept, (int)ch) != NULL &&
+      ch != keymap_centre(in != NULL ? input_layout(in) : NULL) &&
+      b->typed.len < b->max)
+    {
+      b->typed.text[b->typed.len++] = (char)ch;
+      board_edited(s, b);
+    }
+}
+
+/* The typed line submitted, once until it is answered, and not while the
+ * app's action is off
+ */
+
+static void board_submit(FAR struct screen_s *s, FAR struct tpl_board_s *b)
+{
+  int i;
+
+  if (app_primary_on(s) &&
+      (b->asked == 0 || b->sent != TPL_BOARD_SUBMIT) &&
+      board_waiting(b, TPL_BOARD_SUBMIT, &i) == 0)
+    {
+      board_unwait(b, TPL_BOARD_LIVE);
+      board_wait(s, b, TPL_BOARD_SUBMIT, 0, b->typed.len);
+    }
+}
+
+/* The text the app was last told of taken off the line, as it asks (clear):
+ * what was typed since stays.  Whether there was any.
+ */
+
+static bool board_played(FAR struct tpl_board_s *b)
+{
+  FAR struct tpl_board_typed_s *t = &b->typed;
+  uint8_t told = t->told;
+  int i;
+
+  if (told == 0)
+    {
+      return false;
+    }
+
+  t->len -= told;
+  t->told = 0;
+  memmove(t->text, t->text + told, t->len + 1);
+  if (board_waiting(b, TPL_BOARD_SUBMIT, &i) > 0)
+    {
+      if (b->waiting[i].square > told)
+        {
+          b->waiting[i].square -= told;
+        }
+      else
+        {
+          board_unwait(b, TPL_BOARD_SUBMIT);
+        }
+    }
+
+  if (t->len == 0)
+    {
+      board_unwait(b, TPL_BOARD_LIVE);  /* Empty, as the app knows */
+    }
+
+  return true;
+}
+
+/* What the board's line takes now, and what the app has played of it, from
+ * its Show or its Update; a board that takes typed moves no longer has
+ * nothing typed.  Whether anything typed went.
+ */
+
+static bool board_line_set(FAR struct screen_s *s, FAR struct tpl_board_s *b,
+                           FAR const pnut_ui_board_t *in)
+{
+  bool had = board_takes(b);
+  bool went = in->clear && board_played(b);
+
+  strlcpy(b->accept, in->accept, sizeof(b->accept));
+  b->max = in->max == 0 || in->max > TPL_BOARD_TYPED ? TPL_BOARD_TYPED :
+                                                       in->max;
+  if (!board_takes(b))
+    {
+      went = went || b->typed.len > 0;
+      memset(&b->typed, 0, sizeof(b->typed));
+      board_unwait(b, TPL_BOARD_LIVE);
+      board_unwait(b, TPL_BOARD_SUBMIT);
+    }
+
+  if (went || board_takes(b) != had)
+    {
+      board_line_changed(s, b, true);
+    }
+
+  return went;
 }
 
 /* A steering key: a step, or the cursor shown where it is; nothing at the
@@ -696,14 +974,21 @@ static int board_build(FAR struct screen_s *s,
   block_rule(b->area, 0, SQUARES_H, 240, false);
   b->line  = board_box(b->area, SQUARES_H + BOARD_RULE_H,
                        BOARD_LINE_H - BOARD_RULE_H);
+  b->chip  = board_label(b->line, &g_ui_small);
+  lv_obj_set_pos(b->chip, BOARD_PAD,
+                 (BOARD_LINE_H - BOARD_RULE_H -
+                  lv_font_get_line_height(&g_ui_small)) / 2);
+  lv_obj_set_style_pad_hor(b->chip, BOARD_CHIP_PAD, 0);
+  lv_obj_set_style_bg_opa(b->chip, LV_OPA_COVER, 0);
   b->left  = board_label(b->line, &g_ui_small);
   b->icon  = board_label(b->line, &g_ui_icons_11);
   b->after = board_label(b->line, &g_ui_small);
   b->right = board_label(b->line, &g_ui_small);
 
   b->cursor = in->focus != 0 ? in->focus - 1 : 0;
-  b->shown  = true;
+  b->shown  = in->content.board.accept[0] == '\0';
   board_show(s, b, &in->content.board);
+  board_line_set(s, b, &in->content.board);
   return 0;
 }
 
@@ -721,6 +1006,10 @@ static void board_leave(FAR struct screen_s *s)
 /* The steering keys move the cursor; Enter and E choose its square, and so
  * does the middle softkey when the app has no action of its own; hidden,
  * Enter is the app's action.  An option's letter the option.
+ *
+ * On a board that takes typed moves, Space shows the cursor and hides it;
+ * hidden, the keys type; the middle softkey, and Enter then, submit what is
+ * typed, if anything is.
  */
 
 static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -728,6 +1017,7 @@ static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
   FAR struct app_scr_s *st = s->state;
   FAR struct tpl_board_s *b = board_state(s);
   bool own = st->middle[0] != '\0' || st->middle_icon != NULL;
+  bool typed = b->typed.len > 0;
   int i;
 
   switch (action)
@@ -749,10 +1039,15 @@ static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
         return true;
 
       case UI_ACT_OPEN:
+      case UI_ACT_CONFIRM:
       case UI_ACT_SOFT_MIDDLE:
-        if (b->shown && (action == UI_ACT_OPEN || !own))
+        if (b->shown && (action == UI_ACT_OPEN || (!own && !typed)))
           {
             board_choose(s, b, 0, b->cursor + 1);
+          }
+        else if (typed)
+          {
+            board_submit(s, b);
           }
         else if (own)
           {
@@ -761,7 +1056,55 @@ static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
         return true;
 
+      case UI_ACT_PAGE_NEXT:
+      case UI_ACT_PAGE_PREV:
+        if (board_takes(b))
+          {
+            board_cursor(s, b, b->cursor, false);
+          }
+
+        return true;
+
+      case UI_ACT_DELETE:
+        if (typed)
+          {
+            b->typed.len--;
+            board_edited(s, b);
+          }
+
+        return true;
+
+      case UI_ACT_CLEAR:
+        tpl_board_clear(s);
+        return true;
+
+      case UI_ACT_LEAVE_FIELD:
+
+        /* Find and Q: the line has no other place to leave to, so back */
+
+        app_input(s, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+        return true;
+
       case UI_ACT_CHAR:
+        if (board_takes(b))
+          {
+            if (!s->typing)
+              {
+                return true;      /* The cursor has the keys */
+              }
+
+            if (ch == ' ')
+              {
+                board_cursor(s, b, b->cursor, true);
+              }
+            else
+              {
+                board_type(s, b, ch);
+              }
+
+            return true;
+          }
+
         for (i = 0; i < st->noptions; i++)
           {
             if (st->letters[i] != '\0' && (uint32_t)st->letters[i] == ch)
@@ -811,10 +1154,11 @@ static void board_event(FAR struct screen_s *s, uint16_t id)
     }
 }
 
-/* The app's board.  One that names the square or the move sent answers it:
- * a full refresh due may come with it, once it leaves no piece picked up
- * (RFC 0019), and the next that waits goes.  One that names none is the
- * answer to Back, if that is owed and no square is; else the app's own.
+/* The app's board.  One that names what was told answers it: a full refresh
+ * due may come with it, once it leaves no piece picked up (RFC 0019), but
+ * never with a text's as it is typed; and the next that waits goes.  One
+ * that names none is the answer to Back, if that is owed and nothing told
+ * is; else the app's own.
  */
 
 static int board_update(FAR struct screen_s *s,
@@ -832,11 +1176,13 @@ static int board_update(FAR struct screen_s *s,
     }
 
   changed = board_show(s, b, board);
+  changed = board_line_set(s, b, board) || changed;
   answers = b->asked != 0 && board->answers == b->asked;
   if (answers)
     {
       display_judge(&s->ui->display, b->answer_by,
-                    changed && board_picked(&b->in) == 0);
+                    changed && b->sent != TPL_BOARD_LIVE &&
+                    board_picked(&b->in) == 0);
       b->asked = 0;
       host_answered(&s->ui->host, false);
       board_next(s, b);
@@ -869,12 +1215,50 @@ const struct app_tpl_s g_tpl_board =
  * Public Functions
  ****************************************************************************/
 
+FAR const char *tpl_board_middle(FAR struct screen_s *s)
+{
+  FAR struct tpl_board_s *b = board_state(s);
+
+  return b->typed.len > 0 ? UI_T_OK :
+         b->shown || !board_takes(b) ? _(g_tpl_board.middle) : "";
+}
+
 FAR const char *tpl_board_right(FAR struct screen_s *s)
 {
-  FAR const char *right = board_state(s)->in.right;
+  FAR struct tpl_board_s *b = board_state(s);
 
-  return right[0] != '\0' ? app_text(right, s->ui->texts[0], UI_TEXT_MAX) :
-                            UI_T_BACK;
+  return b->typed.len > 0 ? UI_T_CLEAR :
+         b->in.right[0] == '\0' ? UI_T_BACK :
+         app_text(b->in.right, s->ui->texts[0], UI_TEXT_MAX);
+}
+
+void tpl_board_typing(FAR struct screen_s *s)
+{
+  FAR struct tpl_board_s *b = board_state(s);
+
+  if (((FAR struct app_scr_s *)s->state)->sheet.screen == 0)
+    {
+      ui_typing_board(s, board_takes(b) && !b->shown, b->typed.len > 0);
+    }
+}
+
+bool tpl_board_filled(FAR struct screen_s *s)
+{
+  return board_state(s)->typed.len > 0;
+}
+
+bool tpl_board_clear(FAR struct screen_s *s)
+{
+  FAR struct tpl_board_s *b = board_state(s);
+  bool typed = b->typed.len > 0;
+
+  if (typed)
+    {
+      b->typed.len = 0;
+      board_edited(s, b);
+    }
+
+  return typed;
 }
 
 void tpl_board_drop(FAR struct screen_s *s, bool ended)
@@ -894,6 +1278,7 @@ bool tpl_board_keep(FAR struct screen_s *old,
 {
   FAR struct app_scr_s *st = old->state;
   FAR struct tpl_board_s *b = board_state(old);
+  FAR const pnut_ui_board_t *board = &in->content.board;
 
   memset(keep, 0, sizeof(*keep));
   if (st->tpl != &g_tpl_board || st->screen != in->screen ||
@@ -904,12 +1289,16 @@ bool tpl_board_keep(FAR struct screen_s *old,
 
   keep->cursor = b->cursor;
   keep->shown  = b->shown;
-  if (b->asked != 0 && in->content.board.answers == b->asked)
+  keep->line   = board_takes(b);
+  keep->typed  = b->typed;
+  if (b->asked != 0 && board->answers == b->asked)
     {
-      board_take(&b->next, &in->content.board);
+      board_take(&b->next, board);
       keep->answered  = true;
       keep->answer_by = b->answer_by;
-      keep->counts    = memcmp(&b->next, &b->in, sizeof(b->in)) != 0 &&
+      keep->counts    = b->sent != TPL_BOARD_LIVE &&
+                        (memcmp(&b->next, &b->in, sizeof(b->in)) != 0 ||
+                         (board->clear && b->typed.told > 0)) &&
                         board_picked(&b->next) == 0;
       keep->nwaiting  = b->nwaiting;
       memcpy(keep->waiting, b->waiting, sizeof(keep->waiting));
@@ -938,6 +1327,18 @@ void tpl_board_carry(FAR struct screen_s *s,
       display_judge(&s->ui->display, keep->answer_by, keep->counts);
       b->nwaiting = keep->nwaiting;
       memcpy(b->waiting, keep->waiting, sizeof(b->waiting));
-      board_next(s, b);
     }
+
+  /* What is typed, as the board before had it: this one takes what was
+   * played off it, or all, if it has no line
+   */
+
+  if (keep->line || board_takes(b))
+    {
+      b->typed = keep->typed;
+      board_line_set(s, b, &in->content.board);
+      board_line_changed(s, b, true);
+    }
+
+  board_next(s, b);
 }

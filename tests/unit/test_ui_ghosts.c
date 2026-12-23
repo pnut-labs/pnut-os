@@ -700,6 +700,18 @@ static uint32_t square_told(void)
   return ((FAR struct app_scr_s *)ui_top(&g_ui)->state)->t.board.asked;
 }
 
+/* Whether it takes typed moves */
+
+static bool g_typed;
+
+static void board_typed(FAR pnut_ui_board_t *b)
+{
+  if (g_typed)
+    {
+      strcpy(b->accept, "abcdefgh12345678");
+    }
+}
+
 static void board(FAR pnut_ui_board_t *b, uint32_t answers)
 {
   b->rows = 8;
@@ -713,6 +725,7 @@ static void board(FAR pnut_ui_board_t *b, uint32_t answers)
     }
 
   b->answers = answers;
+  board_typed(b);
 }
 
 static void show_board(void)
@@ -721,6 +734,7 @@ static void show_board(void)
     show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
 
   g_picked = 0;
+  in->now = true;
   board(&in->content.board, 0);
   app_send_show(&g_app, in);
 }
@@ -850,6 +864,69 @@ static void tap_board_answered(void)
                    0);
 }
 
+/* What is typed on a Board answered; played, it goes off the line */
+
+static void line_answer(bool clear)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+
+  g_picked = 0;
+  in->now = true;
+  board(&in->change.board, square_told());
+  in->change.board.clear = clear;
+  app_send_update(&g_app, in);
+}
+
+static void line_kept(void)
+{
+  line_answer(false);
+}
+
+static void line_played(void)
+{
+  line_answer(true);
+}
+
+/* The board as it was, but for what was typed */
+
+static void line_taken(void)
+{
+  g_n--;
+  line_answer(true);
+}
+
+static void show_line(void)
+{
+  show_board();
+}
+
+static void key_b(void)
+{
+  key('b', false);
+}
+
+static void key_delete(void)
+{
+  key(KEYMAP_BACKSPACE, true);
+}
+
+/* A letter and Enter, before the app answers the letter */
+
+static void line_first(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  line_kept();
+}
+
+static void key_b_enter(void)
+{
+  key_b();
+  key_enter();
+  assert_int_equal(pnut_timer_start(g_loop, 20, 0, line_first, NULL, NULL),
+                   0);
+}
+
 /* The cases, one after the other on one screen */
 
 static void case_act(void)
@@ -922,6 +999,7 @@ static void cases_run(CODE void (*show)(void),
                  sizeof(g_templates) / sizeof(g_templates[0]), g_templates);
   g_cases = cases;
   g_case = 0;
+  g_typed = show == show_line;
   g_n = 1;
   run(steps, n);
   assert_int_equal(g_case, ncases);
@@ -1280,6 +1358,45 @@ static void test_ghosts_board_answers(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_board_line
+ *
+ * Description:
+ *   On a Board that takes typed moves, never while anything is typed: not
+ *   with a key's answer, nor with one that empties the line; not with a
+ *   text submitted that is not played, nor with a move or an option made
+ *   while a text is left there, with the cursor too.  The text played, the
+ *   line empty: full, though Enter waited for the letter's answer, or
+ *   though nothing else changed; and with the line empty a square and an
+ *   option as on any Board.  The board opened, nothing typed yet, is a
+ *   change of screen as any.
+ ****************************************************************************/
+
+static void test_ghosts_board_line(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted, not played", key_enter, line_kept, TOOK_PARTIAL },
+    { "a square, a text there", tap_board, line_kept, TOOK_PARTIAL },
+    { "the cursor shown", key_space, NULL, TOOK_PARTIAL },
+    { "a square with it", key_enter, line_kept, TOOK_PARTIAL },
+    { "it hidden", key_space, NULL, TOOK_PARTIAL },
+    { "the app's action", key_options, NULL, TOOK_PARTIAL },
+    { "an option, a text there", key_u, board_own, TOOK_PARTIAL },
+    { "the text deleted", key_delete, line_kept, TOOK_PARTIAL },
+    { "a square, none there", tap_board, line_kept, TOOK_FULL },
+    { "a letter, Enter, played", key_b_enter, line_played, TOOK_FULL },
+    { "a letter again", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and taken", key_enter, line_taken, TOOK_FULL },
+    { "Enter, the app's action", key_enter, board_own, TOOK_FULL },
+    { "another screen", show_other, NULL, TOOK_FULL },
+    { "the board opened", show_board, NULL, TOOK_FULL },
+  };
+
+  cases_run(show_line, cases, 16);
+}
+
+/****************************************************************************
  * Name: test_ghosts_own
  *
  * Description:
@@ -1332,6 +1449,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_board, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_board_answers, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_line, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_own, fake_setup,
                                     fake_teardown),

@@ -103,10 +103,11 @@ static void ui_header_update(FAR struct ui_s *ui, FAR struct screen_s *s)
 }
 
 /* A text field has the keys, or no longer: Input, and Notifications (no
- * banner, no vibration while the owner types)
+ * banner, no vibration while the owner types); idle: a Board's line that
+ * has them with nothing typed in it
  */
 
-static void ui_input_typing(FAR struct ui_s *ui, bool typing)
+static void ui_input_typing(FAR struct ui_s *ui, bool typing, bool idle)
 {
   if (ui->config.input != NULL)
     {
@@ -115,7 +116,28 @@ static void ui_input_typing(FAR struct ui_s *ui, bool typing)
 
   if (ui->notif_open)
     {
-      notif_typing(&ui->notif, typing);
+      notif_typing(&ui->notif, typing && !idle);
+    }
+}
+
+/* The field of the screen on top, or none, told those who ask: what the
+ * keys mean in it, and that the owner types.  A Board's line has the keys
+ * for as long as its game lasts: with nothing typed in it, a banner and a
+ * full refresh due do not wait for it (RFC 0019).
+ */
+
+static void ui_typing_tell(FAR struct ui_s *ui, FAR struct screen_s *s)
+{
+  ui_input_typing(ui, s->typing, s->idle);
+  if (ui->config.input != NULL)
+    {
+      input_line(ui->config.input, s->line);
+      input_board(ui->config.input, s->board);
+    }
+
+  if (s->board && ui->shown)
+    {
+      display_typing(&ui->display, !s->idle);
     }
 }
 
@@ -212,7 +234,7 @@ void ui_notifs_changed(FAR struct ui_s *ui)
 
 static void ui_typing_off(FAR struct ui_s *ui)
 {
-  ui_input_typing(ui, false);
+  ui_input_typing(ui, false, false);
 }
 
 /* Wi-Fi's service came (back): the top screen reads its state again */
@@ -724,7 +746,8 @@ static void ui_input_came(FAR void *arg)
 }
 
 /* Before a draw: whether the field with the keys holds text being typed.
- * The system UI's own fields are taken as so.
+ * The system UI's own fields are taken as so.  An app's screen says, a
+ * Board whose cursor has the keys among them.
  */
 
 static bool ui_filled(FAR void *arg)
@@ -732,7 +755,7 @@ static bool ui_filled(FAR void *arg)
   FAR struct ui_s *ui = arg;
   FAR struct screen_s *s = ui_top(ui);
 
-  return s != NULL && s->typing && (s->cls != &g_scr_app || app_filled(s));
+  return s != NULL && (s->cls == &g_scr_app ? app_filled(s) : s->typing);
 }
 
 /* The screen is open: Input's devices, then the screens */
@@ -1362,12 +1385,7 @@ void ui_pop(FAR struct ui_s *ui)
   ui_load(ui, below);
   display_screen(&ui->display);
   ui_drop(ui, true);
-  ui_input_typing(ui, below->typing);
-  if (ui->config.input != NULL)
-    {
-      input_line(ui->config.input, below->line);
-    }
-
+  ui_typing_tell(ui, below);
   if (below->cls->status != NULL)
     {
       below->cls->status(below, UI_STATUS_ALL);
@@ -1785,24 +1803,34 @@ FAR struct pnut_wifi_client_s *ui_wifi(FAR struct ui_s *ui)
   return &ui->wifi;
 }
 
-void ui_typing(FAR struct screen_s *s, bool typing)
+/* A field of the screen has the keys, of a kind, or none has */
+
+static void ui_typing_set(FAR struct screen_s *s, bool typing, bool line,
+                          bool board, bool idle)
 {
   s->typing = typing;
-  s->line   = false;
+  s->line   = typing && line;
+  s->board  = typing && board;
+  s->idle   = typing && idle;
   if (s == ui_top(s->ui))
     {
-      ui_input_typing(s->ui, typing);
+      ui_typing_tell(s->ui, s);
     }
+}
+
+void ui_typing(FAR struct screen_s *s, bool typing)
+{
+  ui_typing_set(s, typing, false, false, false);
 }
 
 void ui_typing_line(FAR struct screen_s *s, bool line)
 {
-  ui_typing(s, line);
-  s->line = line;
-  if (s == ui_top(s->ui) && s->ui->config.input != NULL)
-    {
-      input_line(s->ui->config.input, line);
-    }
+  ui_typing_set(s, line, true, false, false);
+}
+
+void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled)
+{
+  ui_typing_set(s, typing, false, true, !filled);
 }
 
 FAR struct pnut_power_client_s *ui_power(FAR struct ui_s *ui)
