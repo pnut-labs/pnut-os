@@ -93,6 +93,18 @@
 #define UI_T_DAY              C_("day", "%d %s")
 #define UI_T_DAY_YEAR         C_("day-year", "%s, %d %s %d")
 
+/* A chart's day: its weekday's short name and its number; from the first
+ * to the last, as a call's times (UI_T_CALL_SPAN)
+ */
+
+#define UI_T_WEEKDAY_DAY      C_("weekday-day", "%s %d")
+
+/* The decimal sign of the language: "," in Polish and French.  Welcome
+ * gives it to the apps too (host.c).
+ */
+
+#define UI_T_DECIMAL          C_("decimal-separator", ".")
+
 /* A folder's line: FOLDER · 4 APPS */
 
 #define UI_T_FOLDER_APPS(n)   NG_("FOLDER \xc2\xb7 %u APP", \

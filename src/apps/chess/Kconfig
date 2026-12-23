@@ -1,0 +1,43 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_APP_CHESS
+	bool "Chess's library"
+	default n
+	depends on PNUT_LIB
+	---help---
+		The Chess app's library, org.pnut.chess (the app comes with its
+		screens): the rules of chess, all its own, checked by counting
+		moves; SAN, long algebraic and what the owner types; a game kept,
+		its draws and ends, saved and loaded; and the engine that plays
+		the phone's side at levels 1 to 8.  The shell's chessbench
+		measures the engine with it.
+
+if PNUT_APP_CHESS
+
+config PNUT_APP_CHESS_TABLE_KB
+	int "The engine's transposition table, in KB"
+	default 256
+	range 0 4096
+	---help---
+		Allocated once from the heap, PSRAM on the T-Deck Max, when the
+		engine is made; halved down to 32 KB when memory is short; 0
+		searches without one.  The design note's 256 KB holds about
+		the positions of a 10 s think; level 8's 20 s would like 512
+		if chessbench shows it gains from them.
+
+config PNUT_APP_CHESS_ENGINE_STACKSIZE
+	int "The engine's stack, in bytes"
+	default 16384
+	---help---
+		The stack of the thread that searches: chessbench's, and the
+		app's background job's.  The search recurses 64 half-moves at
+		most, 128 bytes each on the ESP32-S3 (xtensa GCC 14.2 at -Os,
+		-fstack-usage), its evaluation 208 bytes more at the end: about
+		9 KB.
+
+endif

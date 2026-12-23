@@ -23,7 +23,9 @@ config PNUT_COMMANDS
 		contacts listed, shown, added, deleted and matched, and the call
 		history (RFC 0038); radiobench, with the Radio app's library
 		(PNUT_APP_NETRADIO), the directory's stations listed and
-		searched, and a station's stream fetched and decoded, measured.
+		searched, and a station's stream fetched and decoded, measured;
+		chessbench, with Chess's library (PNUT_APP_CHESS), its engine's
+		speed and each level's think measured on fixed positions.
 		A command typed in the developer's shell may do what the system
 		UI may (PNUT_SETTINGS_SHELLS).
 

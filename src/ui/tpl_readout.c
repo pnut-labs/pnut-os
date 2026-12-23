@@ -776,12 +776,11 @@ static void readout_draw(FAR struct screen_s *s,
       lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
     }
 
-  /* The header's right: a few words of the app's */
+  /* The header's right: a few words of the app's, while the screen has no
+   * tag
+   */
 
-  if (s->header != NULL)
-    {
-      block_header_tag(s->header, app_text(r->tag, text, UI_TEXT_MAX));
-    }
+  app_own_tag(s, r->tag);
 
   /* The focus: on the row of that id, else the first */
 
