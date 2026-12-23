@@ -1572,6 +1572,45 @@ static void test_board_waiting(void **state)
 }
 
 /****************************************************************************
+ * Name: test_board_waiting_shown
+ *
+ * Description:
+ *   The first of two squares answered with the board shown again, whole:
+ *   the second, told as it is drawn, is owed an answer all the same.
+ ****************************************************************************/
+
+static void waiting_told(void)
+{
+  g_seen[0] = !waiting_up() && told(1) != NULL && told(2) == NULL;
+}
+
+static void waiting_shown(void)
+{
+  g_seen[1] = waiting_up();
+}
+
+static void test_board_waiting_shown(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 300, waiting_taps },
+    { 400, dropped_named },
+    { 800, waiting_told },
+    { 1000, waiting_shown },
+    { 1100, NULL },
+  };
+
+  ui_times_default(&g_times);
+  g_times.busy = 500;
+  run(steps, 8);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_board_covered
  *
  * Description:
@@ -2297,6 +2336,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_board_dropped, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_waiting, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_waiting_shown, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_covered, setup,
                                     fake_teardown),
