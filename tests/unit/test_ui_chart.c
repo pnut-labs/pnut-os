@@ -1624,9 +1624,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
         break;
 
       case 13:
-        /* Whole days, the last one named the next: in the year 10000 */
-
-        c->step = 86400;
+        c->step = 86400;                  /* The last named the next day */
         c->start = CHARTS_LAST - 47 * 86400 - 3599;
         break;
 
