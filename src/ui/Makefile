@@ -28,7 +28,7 @@ CSRCS    += scr_pin.c scr_unavailable.c scr_wifi.c
 CSRCS    += callscr.c full.c ring.c tpl_month.c
 CSRCS    += tpl_grid.c
 CSRCS    += chart.c
-CSRCS    += pictures.c
+CSRCS    += pictures.c squares.c
 
 # The interfaces' code, and the fonts and icons, which the top-level
 # Makefile makes in build/gen and build/ui
