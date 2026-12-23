@@ -177,23 +177,66 @@ static void chart_scale(FAR struct chart_scale_s *scale, bool has,
     }
 }
 
+/* Whether each point is a day, or some whole days: named by the calendar,
+ * whatever the clock does between them
+ */
+
+static bool chart_whole_days(FAR const struct chart_s *ch)
+{
+  return ch->in.step % CHART_DAY == 0;
+}
+
+/* The noon of the day a time is in: an hour off it on the day the clock
+ * changes, never in another day
+ */
+
+static int64_t chart_noon(FAR const struct chart_s *ch, int64_t at)
+{
+  struct tm tm;
+
+  status_local(ch->status, (time_t)at, &tm);
+  return at - tm.tm_hour * CHART_HOUR - tm.tm_min * 60 - tm.tm_sec +
+         CHART_DAY / 2;
+}
+
+/* The time the points are counted from: the start; for whole days, the
+ * noon of the first one, from which 86400 s at a time stay in their days
+ * as the clock goes an hour on or back.  A start in a day's last hour is
+ * the midnight after it, as an app gets that counting back from a midnight
+ * the other side of such a change.
+ */
+
+static int64_t chart_first(FAR const struct chart_s *ch)
+{
+  return chart_whole_days(ch) ?
+         chart_noon(ch, ch->in.start + CHART_HOUR) : ch->in.start;
+}
+
 /* A point's time, counted from the window's first */
 
 static time_t chart_time(FAR const struct chart_s *ch, int i)
 {
-  return (time_t)(ch->in.start + (int64_t)ch->in.step *
+  return (time_t)(ch->first + (int64_t)ch->in.step *
                   (ch->window * ch->per + i));
 }
 
 /* The place of the window at now: its last point not later, while the
- * next is not yet due; or -1
+ * next is not yet due; for whole days, today's, from its midnight; or -1
  */
 
 static int chart_now(FAR const struct chart_s *ch)
 {
-  int64_t at = (int64_t)status_now(ch->status) - ch->in.start;
+  int64_t at = (int64_t)status_now(ch->status);
   int64_t i;
 
+  if (chart_whole_days(ch))
+    {
+      /* From noon to noon, and half a day over for the hour they are off */
+
+      at = chart_noon(ch, at) + CHART_DAY / 2;
+    }
+
+  at -= ch->first;
   if (at < 0)
     {
       return -1;
@@ -970,6 +1013,7 @@ void chart_set(FAR struct chart_s *ch, FAR const pnut_ui_chart_t *in,
   ch->per     = in->window != 0 ? in->window : count;
   ch->windows = (count + ch->per - 1) / ch->per;
   ch->daily   = in->step >= CHART_DAY;
+  ch->first   = chart_first(ch);
   window      = window != 0 ? window : in->shown != 0 ? in->shown : 1;
   ch->window  = (window < ch->windows ? window : ch->windows) - 1;
   chart_scale(&ch->line, in->has_line, &in->line, &g_ui_text);
@@ -996,6 +1040,7 @@ void chart_tick(FAR struct chart_s *ch)
   struct tm tm;
   int at;
 
+  ch->first = chart_first(ch);    /* In the zone as it is now */
   status_local(ch->status, chart_time(ch, 0), &tm);
   at = ch->daily ? tm.tm_mday : tm.tm_hour * 60 + tm.tm_min;
   if (at != ch->times[0] || chart_now(ch) != ch->now)

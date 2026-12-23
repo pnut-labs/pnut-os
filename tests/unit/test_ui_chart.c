@@ -9,8 +9,9 @@
 /* A Detail's headline and its chart (UiHeadline, UiChart, catalogue level
  * 6), shown by fake apps, a forecast's, a music player's, a battery's and
  * others': the headline's values each as the system UI writes them, in the
- * largest font with room, no focus taken; the chart's scales, days, times,
- * notes and dot at now, with negative values, one point, all alike; A and
+ * largest font with room, no focus taken, a time dated a day later; the
+ * chart's scales, days, times, notes and dot at now, with negative values,
+ * one point, all alike, and its days as summer time starts and ends; A and
  * D (Find held too) and taps on its halves moving its window, each move in
  * one partial refresh, never a full one, and told (value changed); the
  * ends; a key held one move; the owner's window kept through the app's
@@ -1573,6 +1574,156 @@ static void test_chart_refused(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart_days
+ *
+ * Description:
+ *   A step of a whole day makes each point a day of the calendar, though
+ *   the clock changes among them: 23 to 30 October 2026 in Warsaw (summer
+ *   time ends on the 25th), 27 March to 3 April (it starts on the 29th).
+ *   An app counts its days of 86400 s from the first one's midnight, or
+ *   back from the last one's, or from any hour: each named once, none
+ *   twice.  The dot is at today's, from its midnight to its end.  A step
+ *   of weeks goes on by weeks; one of a day and a half is no day's, and
+ *   each point has its own date.  In another zone, its days.
+ ****************************************************************************/
+
+#define OCT_23      1792706400LL  /* 23 Oct 2026, 00:00 in Warsaw */
+#define OCT_30      1793314800LL  /* 30 Oct 2026, 00:00 */
+#define MAR_27      1774566000LL  /* 27 Mar 2026, 00:00 */
+#define APR_3       1775167200LL  /* 3 Apr 2026, 00:00 */
+
+static void days_check(int64_t start, uint32_t step, FAR const int *days,
+                       FAR const char *head)
+{
+  static const int32_t used[8] =
+  {
+    120, 85, 0, 240, 310, 95, 60, 44
+  };
+
+  FAR pnut_ui_detail_t *d = fresh("settings", "Data used");
+  int i;
+
+  d->has_chart = true;
+  d->chart.id = CHART_ID;
+  d->chart.start = start;
+  d->chart.step = step;
+  d->chart.label_every = 1;
+  d->chart.has_bars = true;
+  charts_series(&d->chart.bars, used, 8, 0, " MB");
+  run_show("chart-days-clock");
+  assert_true(g_chart.daily);
+  for (i = 0; i < 8; i++)
+    {
+      assert_int_equal(g_chart.times[i], days[i]);
+    }
+
+  assert_string_equal(g_chart.days, head);
+
+  /* Only looked at here: no picture of them is kept */
+
+  assert_int_equal(remove(SCREENS_DIR "/chart-days-clock.pbm"), 0);
+}
+
+/* The owner in New York: 23 October's midnight in Warsaw is there 18:00 of
+ * the day before
+ */
+
+static void days_zone(void)
+{
+  pnut_time_change_t change;
+
+  g_seen[0] = chart()->times[0] == 23;
+  memset(&change, 0, sizeof(change));
+  strcpy(change.zone, "America/New_York");
+  strcpy(change.rule, "EST5EDT,M3.2.0,M11.1.0");
+  assert_int_equal(pnut_time_change_publish(g_time, &change), 0);
+}
+
+static void days_moved(void)
+{
+  g_seen[1] = chart()->times[0] == 22 && chart()->times[7] == 29 &&
+              strcmp(chart()->days, "22 Oct \xe2\x80\x93 29 Oct") == 0;
+}
+
+static void test_chart_days(void **state)
+{
+  static const struct step_s zone[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, days_zone },
+    { 400, days_moved },
+    { 500, NULL },
+  };
+
+  static const int autumn[8] =
+  {
+    23, 24, 25, 26, 27, 28, 29, 30
+  };
+
+  static const int spring[8] =
+  {
+    27, 28, 29, 30, 31, 1, 2, 3
+  };
+
+  static const int weeks[8] =
+  {
+    23, 30, 6, 13, 20, 27, 4, 11
+  };
+
+  static const int longer[8] =
+  {
+    23, 24, 25, 27, 28, 30, 31, 2
+  };
+
+  static FAR const char * const heads[2] =
+  {
+    "23 Oct \xe2\x80\x93 30 Oct", "27 Mar \xe2\x80\x93 3 Apr"
+  };
+
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  days_check(OCT_30 - 7 * CHARTS_DAY, CHARTS_DAY, autumn, heads[0]);
+  days_check(OCT_23 + 12 * 3600, CHARTS_DAY, autumn, heads[0]);
+  days_check(OCT_23 + 22 * 3600 + 1800, CHARTS_DAY, autumn, heads[0]);
+  days_check(MAR_27, CHARTS_DAY, spring, heads[1]);
+  days_check(APR_3 - 7 * CHARTS_DAY, CHARTS_DAY, spring, heads[1]);
+  days_check(MAR_27 + 12 * 3600, CHARTS_DAY, spring, heads[1]);
+  days_check(OCT_23, 7 * CHARTS_DAY, weeks,
+             "23 Oct \xe2\x80\x93 11 Dec");
+  days_check(OCT_23, 36 * 3600, longer, "23 Oct \xe2\x80\x93 2 Nov");
+
+  /* Another zone, as the owner travels: its days */
+
+  g_show.content.detail.chart.step = CHARTS_DAY;
+  run_steps(zone, 6);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+
+  /* The dot: 23:59 on the 24th, the 27th, and the midnight after it */
+
+  g_now = OCT_23 + 2 * CHARTS_DAY - 60;
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  assert_int_equal(g_chart.now, 1);
+  g_now = OCT_30 - 2 * CHARTS_DAY - 60;
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  assert_int_equal(g_chart.now, 4);
+  g_now = OCT_30 - 2 * CHARTS_DAY;
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  assert_int_equal(g_chart.now, 5);
+
+  /* The day before the first, and the one after the last: at none */
+
+  g_now = OCT_23 - 60;
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  assert_int_equal(g_chart.now, -1);
+  g_now = OCT_30 + CHARTS_DAY;
+  days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
+  assert_int_equal(g_chart.now, -1);
+  g_now = FAKE_NOW;
+}
+
+/****************************************************************************
  * Name: test_chart_too_large
  *
  * Description:
@@ -1879,6 +2030,7 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_now, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_clock, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_days, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_refused, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_too_large, setup,

@@ -61,11 +61,12 @@ struct chart_scale_s
 };
 
 /* A chart of an app's Detail (UiChart, RFC 0037): as the app last gave it;
- * the window shown, from 0, the windows, the points each shows; its line's
- * and its bars' scale; the window's days as named, the source as shown;
- * each place's time, in minutes of its day, or its day of the month
- * (daily); the place at now, or -1; its parts: the block, the plot in it,
- * and the notes under that.
+ * the window shown, from 0, the windows, the points each shows; the time
+ * the points are counted from (chart_first()); its line's and its bars'
+ * scale; the window's days as named, the source as shown; each place's
+ * time, in minutes of its day, or its day of the month (daily); the place
+ * at now, or -1; its parts: the block, the plot in it, and the notes under
+ * that.
  */
 
 struct chart_s
@@ -75,6 +76,7 @@ struct chart_s
   uint8_t window;
   uint8_t windows;
   uint8_t per;
+  int64_t first;
   bool daily;
   int8_t now;
   struct chart_scale_s line;

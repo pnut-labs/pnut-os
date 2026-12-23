@@ -619,6 +619,13 @@ message UiChartNotes {
 // and a dot at now.  Under it, the window's notes: 3 at most, for two of
 // its windows at most; a window without shows none.
 //
+// With a step of a whole day, or of several, a point is a day of the
+// calendar (the data used each day), not a moment: the first is the day
+// start is in, in the owner's clock, and the others follow it, each named
+// once, though summer time starts or ends among them; the dot is at
+// today's.  A start at 23:00 or later is the next day's, so that an app may
+// count its days of 86400 s back from today's midnight.
+//
 // It takes the focus, as an item with an id does: a frame round it.
 // Focused, A and D (Find held too) move the window back and on by its
 // length, a key held one move (its repeats are none), never past the
