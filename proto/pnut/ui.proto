@@ -786,8 +786,10 @@ message UiNumber {
 // takes no key or tap before the glass shows it and half a second more, so
 // that a key meant for the screen beneath never answers it, Back neither.
 // The same sheet shown again, nothing of it changed, is left as it is; with
-// anything changed it is new, and waits again.  A question or a detail too
-// long for the screen is cut.
+// anything changed it is new, and waits again.  A Show of the screen beneath
+// closes it, so a sheet shown after that is new too; an Update of that
+// screen leaves it open.  A question or a detail too long for the screen is
+// cut.
 //
 // A system UI below level 7 skips the heading and the answers: it shows the
 // question, the detail and confirm's label (OK for none) beside Cancel, and

@@ -906,10 +906,10 @@ static int app_answers_check(FAR const pnut_ui_show_request_t *in)
 
 /* Whether a Show of a sheet is a Confirm with answers that is open already
  * and asks the same: every text, answer and the focus.  A new sheet takes
- * no answer for a while (app_answers_key()), and an app that shows its
- * state whole, again and again, would never let the owner give one.  With
- * no memory for what the open one asks (app_answers_open()) it is taken for
- * another, and waits again.
+ * no answer for a while (app_answers_key()), and an app that shows the same
+ * one again and again would never let the owner give one.  With no memory
+ * for what the open one asks (app_answers_open()) it is taken for another,
+ * and waits again.
  */
 
 static bool app_answers_same(FAR const struct app_sheet_s *sh,

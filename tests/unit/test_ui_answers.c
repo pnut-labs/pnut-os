@@ -67,9 +67,10 @@ static uint32_t g_focus;
 static uint32_t g_armed;          /* 0: as on the device */
 static CODE void (*g_change)(FAR pnut_ui_show_request_t *in);
 static pnut_ui_show_request_t g_show;
+static pnut_ui_update_request_t g_update;
 static size_t g_fail;             /* A malloc() of this size fails */
-static FAR void *g_watched;       /* How often this was freed */
-static int g_freed;
+static FAR void *g_watched;       /* Whether this was freed */
+static bool g_freed;
 
 /****************************************************************************
  * Private Functions
@@ -87,9 +88,16 @@ FAR void *__wrap_malloc(size_t size)
   return g_fail != 0 && size == g_fail ? NULL : __real_malloc(size);
 }
 
+/* Once freed it is watched no more: its address may be another's next */
+
 void __wrap_free(FAR void *mem)
 {
-  g_freed += mem != NULL && mem == g_watched;
+  if (mem != NULL && mem == g_watched)
+    {
+      g_watched = NULL;
+      g_freed   = true;
+    }
+
   __real_free(mem);
 }
 
@@ -683,11 +691,12 @@ static void test_answers_new(void **state)
  * Name: test_answers_again
  *
  * Description:
- *   The same sheet shown again and again, as an app may that shows its state
- *   whole: it is left as it is, so its answers are taken once the glass has
- *   shown it for half a second, however often it came since, and the one
+ *   The same sheet shown again and again, and the screen beneath changed by
+ *   an Update: it is left as it is, so its answers are taken once the glass
+ *   has shown it for half a second, however often it came since, and the one
  *   moved to stays focused.  One of the same id that asks anything else is
- *   new, and waits again; so is one of another id that asks the same.
+ *   new, and waits again; so is one of another id that asks the same, and
+ *   the same one after a Show of the screen beneath, which closed it.
  ****************************************************************************/
 
 enum again_e
@@ -702,7 +711,8 @@ enum again_e
   AGAIN_FEWER,
   AGAIN_FOCUS,
   AGAIN_SHEET,
-  AGAIN_LAST = AGAIN_SHEET
+  AGAIN_BENEATH,
+  AGAIN_LAST = AGAIN_BENEATH
 };
 
 static int g_again;               /* What the last Show changes */
@@ -758,12 +768,22 @@ static void again_change(FAR pnut_ui_show_request_t *in)
 static void again_step(void)
 {
   g_seen[0] = sheet()->screen == SHEET;
+  memset(&g_update, 0, sizeof(g_update));
+  g_update.screen = SCREEN;
+  g_update.which_change = PNUT_UI_UPDATE_REQUEST_TITLE_TAG;
+  strcpy(g_update.change.title, "Saturday");
+  app_send_update(&g_app, &g_update);
   show_sheet();
 }
 
 static void again_last(void)
 {
   g_last = true;
+  if (g_again == AGAIN_BENEATH)
+    {
+      show_screen();
+    }
+
   show_sheet();
 }
 
@@ -840,14 +860,14 @@ static void test_answers_again(void **state)
  *
  * Description:
  *   What the sheet asks is kept while it is open and no longer: the same
- *   sheet shown again keeps it, and it is freed once as another takes its
- *   place, as it is answered, and as its screen goes with it open.
+ *   sheet shown again keeps it, and it is freed as another takes its place,
+ *   as it is answered, and as its screen goes with it open.
  ****************************************************************************/
 
 static void asked_watch(void)
 {
   g_watched = sheet()->asked;
-  g_freed   = 0;
+  g_freed   = false;
 }
 
 static void asked_same(void)
@@ -859,22 +879,21 @@ static void asked_same(void)
 static void asked_changed(void)
 {
   g_seen[0] = sheet()->asked != NULL && sheet()->asked == g_watched &&
-              g_freed == 0;
+              !g_freed;
   g_last = true;
   show_sheet();
 }
 
 static void asked_enter(void)
 {
-  g_seen[1] = sheet()->asked != NULL && g_freed == 1;
+  g_seen[1] = sheet()->asked != NULL && g_freed;
   asked_watch();
   key(KEYMAP_ENTER, true);
 }
 
 static void asked_none(void)
 {
-  g_seen[2] = is_told(ANSWERED, YES) && sheet()->asked == NULL &&
-              g_freed == 1;
+  g_seen[2] = is_told(ANSWERED, YES) && sheet()->asked == NULL && g_freed;
   g_last = false;
   show_sheet();
 }
@@ -887,7 +906,7 @@ static void asked_gone(void)
 
 static void asked_look(void)
 {
-  g_seen[3] = sheet()->screen == 0 && g_watched != NULL && g_freed == 1;
+  g_seen[3] = sheet()->screen == 0 && g_freed;
 }
 
 static void test_answers_asked(void **state)

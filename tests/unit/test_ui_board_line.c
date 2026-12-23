@@ -1550,9 +1550,9 @@ static void test_line_home(void **state)
  * Description:
  *   A board that takes no typed moves any more (the game is over): what was
  *   typed goes, waiting or not, the letters choose options again, and Space
- *   still shows the cursor.  With the line, the options' letters work in their menu
- *   alone.  With no action of the app's, the middle softkey reads nothing,
- *   OK while something is typed, and Select with the cursor shown.
+ *   still shows the cursor.  With the line, the options' letters work in
+ *   their menu alone.  With no action of the app's, the middle softkey reads
+ *   nothing, OK while something is typed, and Select with the cursor shown.
  ****************************************************************************/
 
 static int chosen(void)
