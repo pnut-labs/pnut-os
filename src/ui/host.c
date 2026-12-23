@@ -2763,6 +2763,7 @@ static bool host_action(FAR const pnut_ui_event_t *ev)
       case PNUT_UI_INPUT_ACTION_MIDDLE:
       case PNUT_UI_INPUT_ACTION_ROW_OPENED:
       case PNUT_UI_INPUT_ACTION_CONFIRMED:
+      case PNUT_UI_INPUT_ACTION_ANSWER_CHOSEN:
       case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
       case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
       case PNUT_UI_INPUT_ACTION_TIME_SET:

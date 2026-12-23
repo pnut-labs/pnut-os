@@ -61,6 +61,12 @@ bool app_again(FAR struct screen_s *old, FAR struct screen_s *s);
 
 bool app_filled(FAR struct screen_s *s);
 
+/* A draw went out with the app's screen s: answers new on it (a Confirm's)
+ * take a key or a tap from armed on (ms)
+ */
+
+void app_drawn(FAR struct screen_s *s, uint64_t armed);
+
 /* The app's screen is no longer in view, under "Waiting for" or a screen of
  * the system UI's own: a Board's squares that wait are dropped, chosen for
  * a board the owner does not see

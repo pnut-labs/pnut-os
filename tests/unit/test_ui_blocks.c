@@ -252,6 +252,65 @@ static void test_blocks_header_tag(void **state)
   lv_deinit();
 }
 
+/* Text wrapped and cut to so many lines: whole where it fits; else as much
+ * as leaves the ellipsis room, a character more taking a line more, never
+ * inside a character, no space before the ellipsis; within its buffer; none
+ * where not even a line fits but the ellipsis
+ */
+
+static void test_blocks_cut_lines(void **state)
+{
+  static const char words[] = "Pr\xc3\xb3" "ba ch\xc3\xb3ru jest "
+                              "odwo\xc5\x82" "ana, \xc5\x9bwietlica "
+                              "zamkni\xc4\x99ta";
+  static const char dots[] = "\xe2\x80\xa6";
+  int32_t line;
+  char more[96];
+  char text[96];
+  size_t len;
+  int lines;
+  int w;
+
+  start();
+  line = lv_font_get_line_height(&g_ui_text);
+  strcpy(text, words);
+  assert_int_equal(block_cut_lines(text, sizeof(text), &g_ui_text, 200,
+                                   LV_COORD_MAX), 2 * line);
+  assert_string_equal(text, words);
+  text[0] = '\0';
+  assert_int_equal(block_cut_lines(text, sizeof(text), &g_ui_text, 200,
+                                   line), 0);
+
+  for (w = 60; w < 140; w += 7)
+    {
+      for (lines = 1; lines <= 2; lines++)
+        {
+          strcpy(text, words);
+          assert_int_equal(block_cut_lines(text, sizeof(text), &g_ui_text, w,
+                                           lines * line + 3), lines * line);
+          len = strlen(text) - strlen(dots);
+          assert_string_equal(text + len, dots);
+          assert_memory_equal(text, words, len);
+          assert_true(((uint8_t)words[len] & 0xc0) != 0x80);
+          assert_int_not_equal(text[len - 1], ' ');
+
+          /* The next character that is no space does not fit */
+
+          for (len++; words[len - 1] == ' ' ||
+                      ((uint8_t)words[len] & 0xc0) == 0x80; len++);
+          memcpy(more, words, len);
+          strcpy(more + len, dots);
+          assert_true(block_cut_lines(more, sizeof(more), &g_ui_text, w,
+                                      LV_COORD_MAX) > lines * line);
+        }
+    }
+
+  strcpy(text, words);
+  block_cut_lines(text, strlen(words) + 1, &g_ui_text, 60, 3 * line);
+  assert_true(strlen(text) <= strlen(words));
+  lv_deinit();
+}
+
 static void test_blocks_same_text(void **state)
 {
   lv_obj_t *label;
@@ -767,6 +826,7 @@ int main(void)
   {
     cmocka_unit_test(test_blocks_header),
     cmocka_unit_test(test_blocks_header_tag),
+    cmocka_unit_test(test_blocks_cut_lines),
     cmocka_unit_test(test_blocks_same_text),
     cmocka_unit_test(test_blocks_header_same),
     cmocka_unit_test(test_blocks_field),

@@ -30,6 +30,8 @@
 #include "apptpl.h"
 #include "blocks.h"
 #include "describe.h"
+#include "full.h"
+#include "glue.h"
 #include "host.h"
 #include "icons.h"
 #include "keymap.h"
@@ -160,27 +162,23 @@ static FAR struct screen_s *app_screen(FAR struct ui_s *ui)
   return NULL;
 }
 
-/* The options and their letters: a letter that steers, one that is no
- * letter, or one used already in the menu is left off, and logged
+/* The letters of count options, or of a Confirm's answers: one that
+ * steers, one that is no letter, or one used already among them is left off
+ * ('\0'), and logged
  */
 
-static void app_options(FAR struct screen_s *s,
-                        FAR const pnut_ui_show_request_t *in)
+static void app_letters(FAR struct screen_s *s,
+                        FAR const pnut_ui_option_t *in, int count,
+                        FAR char *letters)
 {
-  FAR struct app_scr_s *st = app_state(s);
   FAR struct host_app_s *app = host_app(&s->ui->host);
   char c;
   int i;
   int j;
 
-  st->noptions = in->options_count;
-  for (i = 0; i < st->noptions; i++)
+  for (i = 0; i < count; i++)
     {
-      st->option_ids[i] = in->options[i].id;
-      strlcpy(st->options[i], in->options[i].label,
-              sizeof(st->options[i]));
-
-      c = in->options[i].letter[0];
+      c = in[i].letter[0];
       if (c >= 'A' && c <= 'Z')
         {
           c = c - 'A' + 'a';
@@ -194,21 +192,38 @@ static void app_options(FAR struct screen_s *s,
 
       for (j = 0; c != '\0' && j < i; j++)
         {
-          if (st->letters[j] == c)
+          if (letters[j] == c)
             {
               c = '\0';
             }
         }
 
-      if (c == '\0' && in->options[i].letter[0] != '\0')
+      if (c == '\0' && in[i].letter[0] != '\0')
         {
           pnut_log(&s->ui->module, PNUT_LOG_WARNING,
                    "app %s: option %d drawn without its letter",
                    app != NULL ? app->id : "?", i);
         }
 
-      st->letters[i] = c;
+      letters[i] = c;
     }
+}
+
+static void app_options(FAR struct screen_s *s,
+                        FAR const pnut_ui_show_request_t *in)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  int i;
+
+  st->noptions = in->options_count;
+  for (i = 0; i < st->noptions; i++)
+    {
+      st->option_ids[i] = in->options[i].id;
+      strlcpy(st->options[i], in->options[i].label,
+              sizeof(st->options[i]));
+    }
+
+  app_letters(s, in->options, st->noptions, st->letters);
 }
 
 /* Whether a sheet over the whole screen, a picker, has the header */
@@ -723,6 +738,10 @@ static void app_sheet_keys(FAR struct screen_s *s)
         sh->keys = block_softkeys(s->root, "", UI_T_SELECT, UI_T_CANCEL);
         break;
 
+      case APP_SHEET_ANSWERS:
+        sh->keys = block_softkeys(s->root, UI_T_SELECT, "", UI_T_BACK);
+        break;
+
       case APP_SHEET_NUMBER:
         sh->keys = block_softkeys(s->root, "",
                                   tpl_number_value(&sh->number, &value) ?
@@ -840,6 +859,155 @@ static void app_sheet_shadow(FAR struct app_sheet_s *sh)
                   lv_obj_get_height(sh->box));
 }
 
+static void app_answers_focus(FAR struct app_sheet_s *sh, uint8_t focus)
+{
+  int i;
+
+  sh->answer = focus;
+  for (i = 0; i < sh->nanswers; i++)
+    {
+      ui_option_focus(sh->answer_rows[i], i == focus);
+    }
+}
+
+/* Whether a Confirm's answers hold together (UiConfirm): ids not 0 and
+ * apart, labels, the focus on one of them, or on none
+ */
+
+static int app_answers_check(FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  bool focus = in->focus == 0 || c->answers_count == 0;
+  int i;
+  int j;
+
+  for (i = 0; i < c->answers_count; i++)
+    {
+      if (c->answers[i].id == 0 || c->answers[i].label[0] == '\0')
+        {
+          return -EINVAL;
+        }
+
+      for (j = 0; j < i; j++)
+        {
+          if (c->answers[j].id == c->answers[i].id)
+            {
+              return -EINVAL;
+            }
+        }
+
+      focus = focus || c->answers[i].id == in->focus;
+    }
+
+  return focus ? 0 : -EINVAL;
+}
+
+/* The heading of a Confirm with answers, in capitals, into out: the app's
+ * name first, the system UI's to write, so that no app's sheet passes for
+ * the system's own; then the app's words, in what room it leaves
+ */
+
+static void app_answers_heading(FAR struct screen_s *s,
+                                FAR const char *words, FAR char *out,
+                                size_t size)
+{
+  FAR struct host_app_s *app = host_app(&s->ui->host);
+  FAR char *text = s->ui->texts[2];
+  FAR char *caps = s->ui->texts[3];
+  int32_t room = UI_QUESTION_W;
+  size_t len;
+
+  out[0] = '\0';
+  if (app != NULL)
+    {
+      app_name(app->manifest.name[0] != '\0' ? app->manifest.name : app->id,
+               text, UI_TEXT_MAX);
+      full_caps(caps, UI_TEXT_MAX, text);
+      block_cut(caps, &g_ui_small, THEME_CAPS_SPACE, room, out, size);
+      strlcpy(caps, UI_DOT, UI_TEXT_MAX);
+    }
+  else
+    {
+      caps[0] = '\0';
+    }
+
+  if (words[0] == '\0')
+    {
+      return;
+    }
+
+  /* The dot and some of the words, or neither */
+
+  len = strlen(caps);
+  full_caps(caps + len, UI_TEXT_MAX - len,
+            app_text(words, text, UI_TEXT_MAX));
+  room -= lv_text_get_width(out, strlen(out), &g_ui_small,
+                            THEME_CAPS_SPACE);
+  block_cut(caps, &g_ui_small, THEME_CAPS_SPACE, room, text, UI_TEXT_MAX);
+  if (strcmp(text, caps) == 0 ||
+      strlen(text) > len + strlen("\xe2\x80\xa6"))
+    {
+      strlcat(out, text, size);
+    }
+}
+
+/* A Confirm with answers, in its box, as the system's permission sheets
+ * are laid out: what is too long for the screen is cut, the question to 3
+ * lines and the detail to what they leave, so that the header is seen, and
+ * whose screen it is
+ */
+
+static void app_answers_open(FAR struct screen_s *s,
+                             FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  FAR char *heading = s->ui->texts[0];
+  FAR char *question = s->ui->texts[1];
+  FAR char *detail = s->ui->text_long;
+  int32_t room;
+  int32_t rest;
+  int32_t top;
+  int i;
+
+  app_answers_heading(s, c->heading, heading, UI_TEXT_MAX);
+  app_text(c->question, question, UI_TEXT_MAX);
+  app_text(c->detail, detail, UI_TEXT_LONG);
+  room = 320 - BLOCK_HEADER_H - UI_OPTIONS_FOOT - 4 -
+         c->answers_count * UI_OPTIONS_ROW - 2 * UI_QUESTION_PAD -
+         2 * UI_QUESTION_GAP - lv_font_get_line_height(&g_ui_small);
+  rest = room - block_cut_lines(detail, UI_TEXT_LONG, &g_ui_text,
+                                UI_QUESTION_W, LV_COORD_MAX);
+  room -= block_cut_lines(question, UI_TEXT_MAX, &g_ui_text_bold,
+                          UI_QUESTION_W,
+                          LV_MAX(rest, 3 * lv_font_get_line_height(
+                                             &g_ui_text_bold)));
+  block_cut_lines(detail, UI_TEXT_LONG, &g_ui_text, UI_QUESTION_W, room);
+
+  lv_obj_set_layout(sh->box, LV_LAYOUT_NONE);
+  lv_obj_set_style_pad_all(sh->box, 0, 0);
+  top = ui_question(sh->box, heading, question, detail);
+  lv_obj_set_size(sh->box, UI_OPTIONS_W,
+                  2 + top + c->answers_count * UI_OPTIONS_ROW + 2);
+
+  sh->nanswers = c->answers_count;
+  sh->answer   = 0;
+  sh->armed    = UI_ARMED_UNDRAWN;
+  app_letters(s, c->answers, sh->nanswers, sh->answer_letters);
+  for (i = 0; i < sh->nanswers; i++)
+    {
+      sh->answer_ids[i]  = c->answers[i].id;
+      sh->answer_rows[i] = ui_option(sh->box, top + i * UI_OPTIONS_ROW,
+                                     app_text(c->answers[i].label, question,
+                                              UI_TEXT_MAX),
+                                     sh->answer_letters[i]);
+      block_tappable(sh->answer_rows[i], APP_ANSWER_ID + i);
+      sh->answer = sh->answer_ids[i] == in->focus ? i : sh->answer;
+    }
+
+  app_answers_focus(sh, sh->answer);
+}
+
 /* A sheet over the screen (Cat-Confirm's frame): a Confirm's heading,
  * question and what it means; a Busy's parts.  One at a time: a new one
  * replaces the one open.
@@ -896,7 +1064,8 @@ static void app_sheet_open(FAR struct screen_s *s,
         break;
 
       default:
-        sh->kind = APP_SHEET_CONFIRM;
+        sh->kind = c->answers_count > 0 ? APP_SHEET_ANSWERS :
+                                          APP_SHEET_CONFIRM;
         break;
     }
 
@@ -998,6 +1167,10 @@ static void app_sheet_open(FAR struct screen_s *s,
     {
       tpl_date_parts(s, &sh->date, sh->box, in);
     }
+  else if (sh->kind == APP_SHEET_ANSWERS)
+    {
+      app_answers_open(s, in);
+    }
   else
     {
       label = lv_label_create(sh->box);
@@ -1093,6 +1266,75 @@ static void app_sheet_set(FAR struct screen_s *s)
   app_send_input(s, &in);
 }
 
+/* An answer of a Confirm's chosen: the sheet closes as the app is told */
+
+static void app_answer_told(FAR struct screen_s *s, int i)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  uint32_t id = sh->answer_ids[i];
+
+  app_sheet_close(s, false);
+  app_input_on(s, screen, PNUT_UI_INPUT_ACTION_ANSWER_CHOSEN, 0, id);
+}
+
+/* A key on a Confirm with answers: W and S move, Select, Enter and E
+ * choose, an answer's letter its answer, Back cancels; none while the sheet
+ * is new, meant for the screen beneath
+ */
+
+static void app_answers_key(FAR struct screen_s *s, uint8_t action,
+                            uint32_t ch)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  int i;
+
+  if (glue_now() < sh->armed)
+    {
+      return;
+    }
+
+  switch (action)
+    {
+      case UI_ACT_UP:
+        app_answers_focus(sh, sh->answer > 0 ? sh->answer - 1 : 0);
+        break;
+
+      case UI_ACT_DOWN:
+        app_answers_focus(sh, sh->answer + 1 < sh->nanswers ?
+                              sh->answer + 1 : sh->answer);
+        break;
+
+      case UI_ACT_OPEN:
+      case UI_ACT_SOFT_LEFT:
+        app_answer_told(s, sh->answer);
+        break;
+
+      case UI_ACT_BACK:
+      case UI_ACT_SOFT_RIGHT:
+        app_sheet_close(s, false);
+        app_input_on(s, screen, PNUT_UI_INPUT_ACTION_CANCELLED, 0, 0);
+        break;
+
+      case UI_ACT_CHAR:
+        for (i = 0; i < sh->nanswers; i++)
+          {
+            if (sh->answer_letters[i] != '\0' &&
+                (uint32_t)sh->answer_letters[i] == ch)
+              {
+                app_answer_told(s, i);
+                break;
+              }
+          }
+
+        break;
+
+      default:
+        break;
+    }
+}
+
 /* A key while the sheet is open: its own.  A Confirm is answered by its
  * left softkey, Enter or E; a Choice's item is chosen by Select, Enter or
  * E; both are cancelled by Cancel or Back; a Busy is cancelled, when the
@@ -1107,6 +1349,12 @@ static void app_sheet_key(FAR struct screen_s *s, uint8_t action,
   bool cancel = action == UI_ACT_BACK || action == UI_ACT_SOFT_RIGHT;
   bool confirm = sh->kind == APP_SHEET_CONFIRM &&
                  (action == UI_ACT_OPEN || action == UI_ACT_SOFT_LEFT);
+
+  if (sh->kind == APP_SHEET_ANSWERS)
+    {
+      app_answers_key(s, action, ch);
+      return;
+    }
 
   if (sh->kind == APP_SHEET_DATE)
     {
@@ -1442,6 +1690,19 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
       return;
     }
 
+  /* A Confirm's answer tapped, once the sheet is no longer new */
+
+  if (st->sheet.screen != 0 && st->sheet.kind == APP_SHEET_ANSWERS)
+    {
+      if (id >= APP_ANSWER_ID && id < APP_ANSWER_ID + st->sheet.nanswers &&
+          glue_now() >= st->sheet.armed)
+        {
+          app_answer_told(s, id - APP_ANSWER_ID);
+        }
+
+      return;
+    }
+
   if (st->sheet.screen != 0)
     {
       row = st->sheet.kind == APP_SHEET_CHOICE ?
@@ -1706,6 +1967,11 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
       switch (in->which_content)
         {
           case PNUT_UI_SHOW_REQUEST_CONFIRM_TAG:
+            if (app_answers_check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
             break;
 
           case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
@@ -1998,6 +2264,16 @@ bool app_filled(FAR struct screen_s *s)
     }
 
   return true;
+}
+
+void app_drawn(FAR struct screen_s *s, uint64_t armed)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+
+  if (sh->armed == UI_ARMED_UNDRAWN)
+    {
+      sh->armed = armed;
+    }
 }
 
 void app_unseen(FAR struct ui_s *ui)

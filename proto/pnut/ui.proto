@@ -34,7 +34,9 @@
 // Detail's items.
 // Level 7: Board (pieces on squares: chess, draughts, reversi), its
 // pictures from the app's own files (UiBoard, and AppPictures in
-// pnut/manifest.proto) and its line for typed moves.
+// pnut/manifest.proto) and its line for typed moves; and a Confirm's
+// answers (UiConfirm), new fields all the same: a system UI of an older
+// level skips them, and asks a plain Confirm.
 
 syntax = "proto3";
 
@@ -292,9 +294,9 @@ message UiInput {
     BACK = 4;                     // Answered with Show, a Confirm or Leave;
                                   // an Editor's Cancel; a Board's, with an
                                   // Update of the board too
-    CONFIRMED = 5;                // Confirm
-    CANCELLED = 6;                // Confirm, Busy, Choice's sheet, the
-                                  // pickers
+    CONFIRMED = 5;                // Confirm, without answers of its own
+    CANCELLED = 6;                // Confirm, with answers or without,
+                                  // Busy, Choice's sheet, the pickers
     VALUE_CHANGED = 7;            // A Form's switch: on, the new value;
                                   // a Detail's level (UiLevel): row its
                                   // id, number its new value; its chart
@@ -324,6 +326,9 @@ message UiInput {
                                   // app marks another picked up
     CURSOR_MOVED = 32;            // square: where the cursor is now, 0
                                   // hidden
+
+    ANSWER_CHOSEN = 33;           // Confirm: option, the id of the answer
+                                  // chosen, one of its own (UiConfirm)
   }
 
   // A move's way (Grid)
@@ -338,7 +343,7 @@ message UiInput {
   uint32 screen = 1;              // The screen's or the sheet's id
   Action action = 2;
   uint32 row = 3;                 // The row's or the item's id; 0: none
-  uint32 option = 4;              // The option's id
+  uint32 option = 4;              // The option's id, or the answer's
 
   // What was set, by the action
   oneof value {
@@ -518,8 +523,9 @@ message UiRow {
   optional bool box = 11;
 }
 
-// An option of the screen's Options, with its command letter: one the
-// key map steers with, or one used already, is drawn without it
+// An option of the screen's Options, or an answer of a Confirm's, with its
+// command letter: one the key map steers with, or one used already, is
+// drawn without it
 message UiOption {
   uint32 id = 1;                  // Never 0
   string label = 2 [(nanopb).max_size = 33];
@@ -762,10 +768,39 @@ message UiNumber {
 }
 
 // A sheet: the question, what it means, the confirming answer's label
+// (CONFIRMED); Cancel and Back are CANCELLED.
+//
+// With answers of its own (catalogue level 7), up to 3 (an invitation:
+// Accept, Decline, Later), it is drawn as the system's permission sheets
+// are: a heading, the question, what it means, and a row for each answer
+// with its letter.  The heading starts with the app's name, which the
+// system UI writes, so that no sheet of an app's can pass for the system's
+// own; the app's few words follow it, if they have room.  W and S move,
+// Enter, E and Select choose, as a tap on a row and the answer's letter do,
+// and the answer is sent, ANSWER_CHOSEN with its id.  Back cancels it.  A
+// Show's focus is the id of the answer focused at first (0: the first).
+// The letters follow the options' rule: one the key map steers with, or
+// used already, is drawn without it and logged.  As a permission sheet, it
+// takes no key or tap before the glass shows it and half a second more, so
+// that a key meant for the screen beneath never answers it.  A question or
+// a detail too long for the screen is cut.
+//
+// A system UI below level 7 skips the heading and the answers: it shows the
+// question, the detail and confirm's label (OK for none) beside Cancel, and
+// sends CONFIRMED.  So an app reads the level in Welcome first, and below 7
+// asks what a plain Confirm can.
+//
+// MALFORMED: an answer with an id of 0, or no label; two of one id; a focus
+// that names none of them.
 message UiConfirm {
   string question = 1 [(nanopb).max_size = 97];
   string detail = 2 [(nanopb).max_size = 193];
-  string confirm = 3 [(nanopb).max_size = 17];
+  string confirm = 3 [(nanopb).max_size = 17];    // Not with answers
+
+  // Level 7.  The words after the app's name, drawn with answers alone
+  // ("Over LoRa"); the answers.
+  string heading = 4 [(nanopb).max_size = 33];
+  repeated UiOption answers = 5 [(nanopb).max_count = 3];
 }
 
 // Nothing yet: a heading, a line of what to do, an icon of the system's
@@ -1229,8 +1264,8 @@ message UiShowRequest {
   string title = 2 [(nanopb).max_size = 49];
   bool sheet = 3;                 // Over the screen: Confirm, Busy,
                                   // Choice, and the pickers always
-  uint32 focus = 4;               // The row or item focused, a Board's
-                                  // cursor's square; 0: the first
+  uint32 focus = 4;               // The row, item or answer focused, a
+                                  // Board's cursor's square; 0: the first
 
   // The primary action's label (the middle softkey), and whether it is
   // off for now; empty: the template's own

@@ -93,6 +93,25 @@
 #define UI_GLASS_MS       720
 #define UI_GLASS_FULL_MS  1020
 
+/* A question's options, an app's answers, a full screen, or the screen
+ * beneath one gone, take no input before: not yet drawn
+ */
+
+#define UI_ARMED_UNDRAWN  UINT64_MAX
+
+/* The options' frame, over the screen above its softkeys, and an app's
+ * Confirm's with answers: a row's height, what is under the frame; a
+ * question's words, in from its sides, and between them
+ */
+
+#define UI_OPTIONS_X      6
+#define UI_OPTIONS_W      (240 - 6 - 10)
+#define UI_OPTIONS_ROW    30
+#define UI_OPTIONS_FOOT   40
+#define UI_QUESTION_PAD   8
+#define UI_QUESTION_GAP   3
+#define UI_QUESTION_W     (UI_OPTIONS_W - 4 - 2 * UI_QUESTION_PAD)
+
 #define UI_TEXTS       4
 #define UI_TEXT_MAX    (64 * 4 + 1)
 #define UI_TEXT_LONG   (192 * 4 + 1)
@@ -507,6 +526,18 @@ int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),
                      CODE void (*closed)(FAR struct screen_s *s, bool back));
+
+/* The parts of a question's frame (the options' box, an app's Confirm's
+ * with answers, app.c), its border inside: the heading, as given, the title
+ * and the text at its top, wrapped, and their height; an option's row at y,
+ * with its letter (lowercase, 0 for none), and whether it is focused
+ */
+
+int32_t ui_question(FAR lv_obj_t *box, FAR const char *heading,
+                    FAR const char *title, FAR const char *text);
+FAR lv_obj_t *ui_option(FAR lv_obj_t *box, int32_t y, FAR const char *label,
+                        char letter);
+void ui_option_focus(FAR lv_obj_t *row, bool focused);
 
 /* A screen's options closed, nothing chosen (a sheet comes over them):
  * from an app's request, never a key's or tap's handler, since they are

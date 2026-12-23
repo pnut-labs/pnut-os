@@ -53,23 +53,14 @@
 #define UI_TELEPHONY "telephony"
 #define UI_POWER     "power"
 
-/* The options' frame, over the screen above its softkeys; their rows' ids,
- * and the id of a tap outside them
+/* The options' head, a row's part; their rows' ids, and the id of a tap
+ * outside them
  */
 
-#define UI_OPTIONS_X        6
-#define UI_OPTIONS_W        (240 - 6 - 10)
 #define UI_OPTIONS_HEAD     20
-#define UI_OPTIONS_ROW      30
-#define UI_OPTIONS_FOOT     40
+#define UI_OPTIONS_LETTER   24    /* A letter's place, at a row's right */
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
-
-/* A question's options, a full screen, or the screen beneath one gone,
- * take no input before: not yet drawn
- */
-
-#define UI_ARMED_UNDRAWN    UINT64_MAX
 
 /****************************************************************************
  * Private Functions
@@ -341,16 +332,12 @@ static void ui_options_dismiss(FAR struct ui_s *ui)
 
 static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
 {
-  lv_obj_t *label;
   int i;
 
   o->focus = focus;
   for (i = 0; i < o->count; i++)
     {
-      theme_inverted(o->rows[i], i == focus);
-      label = lv_obj_get_child(o->rows[i], 0);
-      lv_obj_set_style_text_font(label, i == focus ? &g_ui_text_bold :
-                                                     &g_ui_text, 0);
+      ui_option_focus(o->rows[i], i == focus);
     }
 }
 
@@ -713,6 +700,12 @@ static void ui_drawn(FAR void *arg, bool full, bool sent)
     {
       ui->options.armed = glass + (ui->config.armed != 0 ?
                                    ui->config.armed : UI_ARMED_MS);
+    }
+
+  if (s != NULL && s->cls == &g_scr_app)
+    {
+      app_drawn(s, glass + (ui->config.armed != 0 ? ui->config.armed :
+                                                    UI_ARMED_MS));
     }
 
   if (s != NULL && s->cls->full && s->armed == UI_ARMED_UNDRAWN)
@@ -1588,6 +1581,84 @@ void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s)
     }
 }
 
+int32_t ui_question(FAR lv_obj_t *box, FAR const char *heading,
+                    FAR const char *title, FAR const char *text)
+{
+  FAR lv_obj_t *head = lv_obj_create(box);
+  FAR lv_obj_t *label;
+
+  theme_box(head);
+  lv_obj_set_pos(head, 0, 0);
+  lv_obj_set_size(head, UI_OPTIONS_W - 4, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_hor(head, UI_QUESTION_PAD, 0);
+  lv_obj_set_style_pad_ver(head, UI_QUESTION_PAD, 0);
+  lv_obj_set_style_pad_row(head, UI_QUESTION_GAP, 0);
+
+  label = lv_label_create(head);
+  theme_caps(label);
+  lv_label_set_text(label, heading);
+
+  label = lv_label_create(head);
+  theme_label(label, &g_ui_text_bold);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_label_set_text(label, title);
+
+  label = lv_label_create(head);
+  theme_label(label, &g_ui_text);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_label_set_text(label, text);
+  if (text[0] == '\0')
+    {
+      lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);     /* No empty line */
+    }
+
+  lv_obj_update_layout(head);
+  return lv_obj_get_height(head);
+}
+
+FAR lv_obj_t *ui_option(FAR lv_obj_t *box, int32_t y, FAR const char *label,
+                        char letter)
+{
+  FAR lv_obj_t *row = lv_obj_create(box);
+  FAR lv_obj_t *text;
+  char caps[2];
+
+  /* The label on one line, cut before its letter */
+
+  theme_box(row);
+  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
+  text = lv_label_create(row);
+  theme_label(text, &g_ui_text);
+  lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+  lv_obj_set_size(text, UI_OPTIONS_W - 4 - 6 - UI_OPTIONS_LETTER,
+                  lv_font_get_line_height(&g_ui_text));
+  lv_label_set_text(text, label);
+  lv_obj_align(text, LV_ALIGN_LEFT_MID, 6, 0);
+  if (letter != '\0')
+    {
+      caps[0] = letter >= 'a' && letter <= 'z' ? letter - 'a' + 'A' : letter;
+      caps[1] = '\0';
+      text = lv_label_create(row);
+      theme_label(text, &g_ui_small);
+      lv_label_set_text(text, caps);
+      lv_obj_align(text, LV_ALIGN_RIGHT_MID, -8, 0);
+    }
+
+  block_rule(row, 0, 0, UI_OPTIONS_W - 4, true);
+  return row;
+}
+
+void ui_option_focus(FAR lv_obj_t *row, bool focused)
+{
+  theme_inverted(row, focused);
+  lv_obj_set_style_text_font(lv_obj_get_child(row, 0),
+                             focused ? &g_ui_text_bold : &g_ui_text, 0);
+}
+
 /* The options' box, under the options' head, or under a heading, a
  * title and a text
  */
@@ -1602,9 +1673,7 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
                                                bool back))
 {
   FAR struct ui_options_s *o = &s->ui->options;
-  char caps[2];
   FAR lv_obj_t *head;
-  FAR lv_obj_t *label;
   int32_t top = UI_OPTIONS_HEAD;
   int32_t h;
   int32_t y;
@@ -1664,33 +1733,7 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
     }
   else
     {
-      /* The question: its heading, its title, its text, as tall as they
-       * need
-       */
-
-      head = lv_obj_create(o->box);
-      theme_box(head);
-      lv_obj_set_pos(head, 0, 0);
-      lv_obj_set_size(head, UI_OPTIONS_W - 4, LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
-      lv_obj_set_style_pad_hor(head, 8, 0);
-      lv_obj_set_style_pad_ver(head, 8, 0);
-      lv_obj_set_style_pad_row(head, 3, 0);
-      label = lv_label_create(head);
-      theme_caps(label);
-      lv_label_set_text(label, heading);
-      label = lv_label_create(head);
-      theme_label(label, &g_ui_text_bold);
-      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(label, lv_pct(100));
-      lv_label_set_text(label, title);
-      label = lv_label_create(head);
-      theme_label(label, &g_ui_text);
-      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(label, lv_pct(100));
-      lv_label_set_text(label, text);
-      lv_obj_update_layout(head);
-      top = lv_obj_get_height(head);
+      top = ui_question(o->box, heading, title, text);
     }
 
   h = 2 + top + count * UI_OPTIONS_ROW + 2;
@@ -1702,28 +1745,9 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
 
   for (i = 0; i < count; i++)
     {
-      o->rows[i] = lv_obj_create(o->box);
-      theme_box(o->rows[i]);
-      lv_obj_set_pos(o->rows[i], 0, top + i * UI_OPTIONS_ROW);
-      lv_obj_set_size(o->rows[i], UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
-      label = lv_label_create(o->rows[i]);
-      theme_label(label, &g_ui_text);
-      lv_label_set_text(label, items[i]);
-      lv_obj_align(label, LV_ALIGN_LEFT_MID, 6, 0);
-
       o->letters[i] = letters != NULL ? letters[i] : '\0';
-      if (o->letters[i] != '\0')
-        {
-          caps[0] = o->letters[i] >= 'a' && o->letters[i] <= 'z' ?
-                    o->letters[i] - 'a' + 'A' : o->letters[i];
-          caps[1] = '\0';
-          label = lv_label_create(o->rows[i]);
-          theme_label(label, &g_ui_small);
-          lv_label_set_text(label, caps);
-          lv_obj_align(label, LV_ALIGN_RIGHT_MID, -8, 0);
-        }
-
-      block_rule(o->rows[i], 0, 0, UI_OPTIONS_W - 4, true);
+      o->rows[i] = ui_option(o->box, top + i * UI_OPTIONS_ROW, items[i],
+                             o->letters[i]);
       lv_obj_add_flag(o->rows[i], LV_OBJ_FLAG_CLICKABLE);
       lv_obj_add_event_cb(o->rows[i], ui_options_tapped, LV_EVENT_CLICKED,
                           (FAR void *)(uintptr_t)(UI_OPTIONS_ID + i));

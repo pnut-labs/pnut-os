@@ -2020,6 +2020,64 @@ FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
   return out;
 }
 
+int32_t block_cut_lines(FAR char *text, size_t size,
+                        FAR const lv_font_t *font, int32_t width,
+                        int32_t height)
+{
+  static const char dots[] = "\xe2\x80\xa6";
+  lv_point_t wrapped;
+  char kept[sizeof(dots)];
+  size_t least = 0;
+  size_t most = strlen(text);
+  size_t half;
+  size_t cut;
+
+  lv_text_get_size(&wrapped, text, font, 0, 0, width, LV_TEXT_FLAG_NONE);
+  if (wrapped.y <= height)
+    {
+      return text[0] != '\0' ? wrapped.y : 0;
+    }
+
+  /* The longest start that leaves the ellipsis its room, by halves: text
+   * wrapped is measured whole each time, and a longer start is no lower
+   */
+
+  most = LV_MIN(most, size - sizeof(dots));
+  while (least < most)
+    {
+      half = (least + most + 1) / 2;
+      for (cut = half; ((uint8_t)text[cut] & 0xc0) == 0x80; cut++);
+      if (cut > most)             /* Never inside a character */
+        {
+          most = half - 1;
+          continue;
+        }
+
+      memcpy(kept, text + cut, sizeof(dots));
+      memcpy(text + cut, dots, sizeof(dots));
+      lv_text_get_size(&wrapped, text, font, 0, 0, width,
+                       LV_TEXT_FLAG_NONE);
+      memcpy(text + cut, kept, sizeof(dots));
+      if (wrapped.y <= height)
+        {
+          least = cut;
+        }
+      else
+        {
+          most = half - 1;
+        }
+    }
+
+  while (least > 0 && text[least - 1] == ' ')
+    {
+      least--;
+    }
+
+  memcpy(text + least, dots, sizeof(dots));
+  lv_text_get_size(&wrapped, text, font, 0, 0, width, LV_TEXT_FLAG_NONE);
+  return wrapped.y;
+}
+
 void block_dotted(FAR lv_layer_t *layer, FAR const lv_area_t *area,
                   int32_t y, lv_color_t ink)
 {

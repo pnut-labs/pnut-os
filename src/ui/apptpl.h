@@ -261,9 +261,15 @@ struct tpl_readout_s
  * hidden under its own
  */
 
+#define APP_ANSWERS \
+  (sizeof(((FAR pnut_ui_confirm_t *)0)->answers) / \
+   sizeof(((FAR pnut_ui_confirm_t *)0)->answers[0]))
+#define APP_ANSWER_ID     0x100   /* The first answer's row's block id */
+
 enum app_sheet_kind_e
 {
   APP_SHEET_CONFIRM = 0,
+  APP_SHEET_ANSWERS,              /* A Confirm with answers of its own */
   APP_SHEET_BUSY,
   APP_SHEET_CHOICE,
   APP_SHEET_NUMBER,
@@ -501,6 +507,17 @@ struct app_sheet_s
   struct tpl_number_s number;     /* A Number's */
   struct tpl_time_s time;         /* A Time's */
   struct tpl_date_s date;         /* A Date's */
+
+  /* The answers: their ids and letters ('\0': none), their rows, the one
+   * focused; no key and no tap taken before (ms), as of a question's
+   */
+
+  uint32_t answer_ids[APP_ANSWERS];
+  char answer_letters[APP_ANSWERS];
+  FAR lv_obj_t *answer_rows[APP_ANSWERS];
+  uint8_t nanswers;
+  uint8_t answer;
+  uint64_t armed;
 
   /* A sheet over the whole screen has the header: the screen's title and
    * icon, given back as it closes

@@ -888,6 +888,24 @@ static void line_played(void)
   line_answer(true);
 }
 
+/* What was typed picks a piece up: the tag first, then the board, the text
+ * taken off
+ */
+
+static void line_picks(void)
+{
+  FAR pnut_ui_update_request_t *in;
+  uint32_t told = square_told();
+
+  board_tag();
+  in = update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+  g_picked = 20;
+  in->now = true;
+  board(&in->change.board, told);
+  in->change.board.clear = true;
+  app_send_update(&g_app, in);
+}
+
 /* The board as it was, but for what was typed */
 
 static void line_taken(void)
@@ -1397,6 +1415,73 @@ static void test_ghosts_board_line(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_board_picks
+ *
+ * Description:
+ *   A text submitted that picks a piece up is no move, whatever the app
+ *   changes first: partial, though the line is empty again.  The square
+ *   chosen then is.
+ ****************************************************************************/
+
+static void test_ghosts_board_picks(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "it picks a piece up", key_enter, line_picks, TOOK_PARTIAL },
+    { "its move", tap_board, line_kept, TOOK_FULL },
+  };
+
+  cases_run(show_line, cases, 3);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_answers
+ *
+ * Description:
+ *   A Confirm's answer chosen is the owner's action, as a Confirm's yes is:
+ *   the app's answer to it brings the full refresh; a step among them does
+ *   not, nor the sheet cancelled.
+ ****************************************************************************/
+
+static void show_answers(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_CONFIRM_TAG);
+
+  in->screen = SHEET;
+  in->sheet = true;
+  in->now = true;
+  in->options_count = 0;
+  strcpy(in->content.confirm.question, "Again?");
+  in->content.confirm.answers_count = 2;
+  in->content.confirm.answers[0].id = 1;
+  strcpy(in->content.confirm.answers[0].label, "Yes");
+  in->content.confirm.answers[1].id = 2;
+  strcpy(in->content.confirm.answers[1].label, "No");
+  app_send_show(&g_app, in);
+}
+
+static void test_ghosts_answers(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "the first refreshes over", NULL, NULL, TOOK_NONE },
+    { "a sheet for an option", key_n, show_answers, TOOK_FULL },
+    { "it is new", NULL, NULL, TOOK_NONE },
+    { "it is no longer", NULL, NULL, TOOK_NONE },
+    { "a step in it", key_s, NULL, TOOK_PARTIAL },
+    { "an answer chosen", key_enter, answer_grid, TOOK_FULL },
+    { "a sheet again", key_n, show_answers, TOOK_FULL },
+    { "it is new", NULL, NULL, TOOK_NONE },
+    { "it is no longer", NULL, NULL, TOOK_NONE },
+    { "it is cancelled", key_right, answer_grid, TOOK_PARTIAL },
+  };
+
+  cases_run(show_grid, cases, 10);
+}
+
+/****************************************************************************
  * Name: test_ghosts_own
  *
  * Description:
@@ -1451,6 +1536,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_board_answers, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_board_line, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_picks, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_answers, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_own, fake_setup,
                                     fake_teardown),

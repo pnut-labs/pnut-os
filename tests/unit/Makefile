@@ -190,6 +190,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
+SCREEN_TESTS += $(BUILD)/test_ui_answers
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
