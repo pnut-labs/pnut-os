@@ -121,6 +121,7 @@ static const char * const g_settings_errors[] =
   "not the caller's",
   "who calls is not known yet",
   "no key for secrets",
+  "a secret that a reset leaves as it is",
 };
 
 /* What a caller may do with an owner's settings (RFC 0025) */

@@ -12,8 +12,9 @@
  * written over; a save that fails at each step, on a file system whose
  * rename() removes the old file first too; a device stopped in between; a
  * seal and a save at the same time; memory wiped; and a program's first
- * start and next one, its secret in the real Settings.  The keys and
- * secrets here are made up or random.
+ * start and next one, its secret in the real Settings, which a reset of the
+ * program's settings leaves there.  The keys and secrets here are made up
+ * or random.
  */
 
 /****************************************************************************
@@ -77,6 +78,15 @@
  * keyfile.h describes it: the settings are the tests' own
  */
 
+/* What a program does once it has read its keys */
+
+enum program_then_e
+{
+  PROGRAM_NOTHING = 0,
+  PROGRAM_CHANGE,                         /* Changes a few settings */
+  PROGRAM_RESET                           /* Has them all reset */
+};
+
 struct program_s
 {
   struct pnut_loop_s *loop;
@@ -93,6 +103,10 @@ struct program_s
   bool saving;                            /* From the job's start to its end */
   bool again;                             /* A key changed meanwhile */
   bool saved;
+  enum program_then_e then;
+  struct pnut_settings_client_s client;   /* For the reset */
+  char phrase[33];                        /* An ordinary secret, as read */
+  int32_t level;                          /* An ordinary setting */
 };
 
 /****************************************************************************
@@ -1262,6 +1276,60 @@ static void program_read_run(void *arg)
   p->ret = pnut_keyfile_read(&p->keys);
 }
 
+/* What was asked for is done: Settings writes it to the file, a while
+ * after its answer
+ */
+
+static void program_done(struct pnut_settings_cache_s *cache, int status,
+                         uint32_t code, void *arg)
+{
+  struct program_s *p = arg;
+
+  assert_int_equal(status, PNUT_STATUS_OK);
+  assert_int_equal(pnut_timer_start(p->loop, 200, 0, program_stop, NULL,
+                                    NULL), 0);
+}
+
+static void program_was_reset(struct pnut_settings_client_s *client,
+                              int status, const pnut_settings_reply_t *out,
+                              const pnut_error_t *err, void *arg)
+{
+  program_done(NULL, status, 0, arg);
+}
+
+static void program_phrase(struct pnut_settings_cache_s *cache, int status,
+                           uint32_t code, const char *value, void *arg)
+{
+  struct program_s *p = arg;
+  pnut_settings_reset_request_t req;
+
+  assert_int_equal(status, PNUT_STATUS_OK);
+  strlcpy(p->phrase, value, sizeof(p->phrase));
+  p->level = p->prefs.values.level;
+
+  switch (p->then)
+    {
+      case PROGRAM_CHANGE:
+        assert_int_equal(pnut_test_prefs_set_level(&p->prefs, 3, NULL, NULL),
+                         0);
+        assert_int_equal(pnut_test_prefs_set_phrase(&p->prefs, "under the "
+                                                    "pot", program_done, p),
+                         0);
+        break;
+
+      case PROGRAM_RESET:
+        memset(&req, 0, sizeof(req));
+        strcpy(req.owner, PNUT_TEST_PREFS_OWNER);
+        assert_int_equal(pnut_settings_reset(&p->client, &req, 0,
+                                             program_was_reset, p), 0);
+        break;
+
+      default:
+        pnut_loop_stop(p->loop, 0);
+        break;
+    }
+}
+
 static void program_read(struct pnut_loop_s *loop, void *arg)
 {
   struct program_s *p = arg;
@@ -1276,7 +1344,8 @@ static void program_read(struct pnut_loop_s *loop, void *arg)
       return;
     }
 
-  pnut_loop_stop(p->loop, 0);
+  assert_int_equal(pnut_test_prefs_get_phrase(&p->prefs, program_phrase, p),
+                   0);
 }
 
 static void program_secret(struct pnut_settings_cache_s *cache, int status,
@@ -1308,6 +1377,8 @@ static int program_start(struct pnut_module_s *module,
   struct program_s *p = (struct program_s *)
     ((uint8_t *)module - offsetof(struct program_s, module));
 
+  assert_int_equal(pnut_settings_connect(loop, "settings", NULL, NULL,
+                                         &p->client), 0);
   pnut_module_ready(module);
   return pnut_test_prefs_open(module, program_changed, p, &p->prefs);
 }
@@ -1319,15 +1390,17 @@ static void program_end(struct pnut_module_s *module,
     ((uint8_t *)module - offsetof(struct program_s, module));
 
   pnut_test_prefs_close(&p->prefs);
+  pnut_settings_disconnect(&p->client);
 }
 
-static void program_run(struct program_s *p)
+static void program_run(struct program_s *p, enum program_then_e then)
 {
   struct pnut_loop_config_s config;
   struct settings_config_s sconfig;
 
   memset(p, 0, sizeof(*p));
   p->read = 1;
+  p->then = then;
   assert_int_equal(pnut_keyfile_init(&p->keys, g_path, PURPOSE, MAX), 0);
 
   pnut_loop_defaults(&config);
@@ -1356,13 +1429,28 @@ static void program_run(struct program_s *p)
   settings_deinit(&p->settings);
 }
 
+/* Started again, the program has the keys it made at its first start */
+
+static void program_again(struct program_s *p, enum program_then_e then)
+{
+  program_run(p, then);
+  assert_int_equal(p->read, 0);
+  assert_false(p->made);
+  assert_int_equal(p->keys.count, 2);
+  assert_string_equal(p->keys.keys[0].name, "front door");
+  assert_memory_equal(p->keys.keys[0].data, g_long, 64);
+  assert_string_equal(p->keys.keys[1].name, "shed");
+  assert_memory_equal(p->keys.keys[1].data, g_short, 16);
+  pnut_keyfile_deinit(&p->keys);
+}
+
 static void test_keyfile_program(void **state)
 {
   static struct program_s p;
 
   /* Its first start: no file, no secret; it makes both */
 
-  program_run(&p);
+  program_run(&p, PROGRAM_NOTHING);
   assert_int_equal(p.read, -ENOENT);
   assert_true(p.made);
   assert_true(p.saved);
@@ -1370,15 +1458,33 @@ static void test_keyfile_program(void **state)
 
   /* The next: the secret comes back from Settings, and opens the file */
 
-  program_run(&p);
-  assert_int_equal(p.read, 0);
-  assert_false(p.made);
-  assert_int_equal(p.keys.count, 2);
-  assert_string_equal(p.keys.keys[0].name, "front door");
-  assert_memory_equal(p.keys.keys[0].data, g_long, 64);
-  assert_string_equal(p.keys.keys[1].name, "shed");
-  assert_memory_equal(p.keys.keys[1].data, g_short, 16);
+  program_again(&p, PROGRAM_NOTHING);
+}
+
+/* Its settings reset to their defaults: after a restart the file opens as
+ * before, its secret still in Settings, where the program's other secret
+ * is gone and its other settings are the defaults
+ */
+
+static void test_keyfile_reset(void **state)
+{
+  static struct program_s p;
+
+  program_run(&p, PROGRAM_NOTHING);
+  assert_true(p.saved);
   pnut_keyfile_deinit(&p.keys);
+
+  program_again(&p, PROGRAM_CHANGE);
+  assert_string_equal(p.phrase, "");
+  assert_int_equal(p.level, 10);
+
+  program_again(&p, PROGRAM_RESET);
+  assert_string_equal(p.phrase, "under the pot");
+  assert_int_equal(p.level, 3);
+
+  program_again(&p, PROGRAM_NOTHING);
+  assert_string_equal(p.phrase, "");
+  assert_int_equal(p.level, 10);
 }
 
 /****************************************************************************
@@ -1411,6 +1517,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_keyfile_wiped, setup, teardown),
 #endif
     cmocka_unit_test_setup_teardown(test_keyfile_program, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_keyfile_reset, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("keyfile", tests, NULL, NULL);

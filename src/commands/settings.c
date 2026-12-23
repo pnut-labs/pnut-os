@@ -16,6 +16,9 @@
  *   settings get <owner> <key>            one value
  *   settings set <owner> <key> <value>    as its type takes it
  *   settings reset <owner> [<key>]        one, or all, to the default
+ *
+ * A secret that a reset leaves as it is (keep_on_reset, options.proto) is
+ * listed as such, and a reset of it alone fails, saying why.
  */
 
 /****************************************************************************
@@ -162,11 +165,12 @@ static void settings_failed(FAR struct settings_cmd_s *cmd, int status,
  * Name: settings_print
  *
  * Description:
- *   A value, after its key if one is given.  A secret's is never given.
+ *   A value, after its key if one is given.  A secret's is never given,
+ *   only whether a reset leaves it as it is.
  *
  ****************************************************************************/
 
-static void settings_print(FAR const char *key, bool has,
+static void settings_print(FAR const char *key, bool has, bool keep,
                            FAR const pnut_setting_value_t *value)
 {
   if (key != NULL)
@@ -176,7 +180,7 @@ static void settings_print(FAR const char *key, bool has,
 
   if (!has)
     {
-      printf("(secret)\n");
+      printf("%s\n", keep ? "(secret, kept on a reset)" : "(secret)");
       return;
     }
 
@@ -314,7 +318,7 @@ static void settings_got(FAR struct pnut_settings_client_s *client,
 
   if (cmd->op == SETTINGS_GET)
     {
-      settings_print(NULL, true, out);
+      settings_print(NULL, true, false, out);
       settings_end(cmd, OK);
       return;
     }
@@ -389,7 +393,7 @@ static void settings_listed(FAR struct pnut_settings_client_s *client,
   for (i = 0; i < out->entries_count; i++)
     {
       settings_print(out->entries[i].key, out->entries[i].has_value,
-                     &out->entries[i].value);
+                     out->entries[i].keep_on_reset, &out->entries[i].value);
     }
 
   if (!out->more || out->entries_count == 0)

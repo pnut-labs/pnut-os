@@ -57,8 +57,16 @@ struct pnut_key_s
 /* A program's keys in one file, sealed (RFC 0023): for a list of keys,
  * which Settings has no room for.  The file is encrypted, and any change
  * of it told, under one secret of the program's own, which Settings keeps
- * (RFC 0025): in the program's settings message, a string with secret set
- * and a max_size of 65.
+ * (RFC 0025): in the program's settings message, a string of a max_size of
+ * 65 with secret and keep_on_reset set:
+ *
+ *   string keys = 1 [(pnut.setting) = { secret: true,
+ *                                       keep_on_reset: true },
+ *                    (nanopb).max_size = 65];
+ *
+ * With keep_on_reset, a reset of the program's settings to their defaults
+ * leaves the secret as it is, and the file still opens.  Without it a
+ * reset removes the secret, and every key in the file is lost.
  *
  * At its start the program:
  *
@@ -85,7 +93,8 @@ struct pnut_key_s
  * A file that does not open is never written over: until the file has been
  * read, or found not to be there, pnut_keyfile_seal() fails with -EPERM.
  * When the owner has agreed to lose its keys, the program calls
- * pnut_keyfile_forget(), and the next save writes over it.
+ * pnut_keyfile_forget(), and the next save writes over it.  That is also
+ * how the owner gets new keys: a reset of the settings gives none.
  *
  * A program with two files gives each a purpose of its own: under one
  * secret and one purpose, either opens in the other's place.  An older

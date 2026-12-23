@@ -92,6 +92,7 @@ struct pnut_setting_decl_s
   uint8_t kind;                   /* enum pnut_setting_kind_e */
   bool has_default;
   bool is_public;
+  bool keep_on_reset;             /* A secret's: a reset leaves it */
 };
 
 /* An owner's settings: the generator writes one for each settings message */

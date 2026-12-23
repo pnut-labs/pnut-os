@@ -60,7 +60,8 @@ extend google.protobuf.MethodOptions {
 // nanopb max_size allows (up to 256 bytes), or a choice when it has
 // choices; a string field marked secret a secret (sealed by Settings,
 // never in the struct's values: read and set through the cache's own
-// calls).  At most 64 settings to an owner.
+// calls; one marked keep_on_reset too stays when the settings are reset).
+// At most 64 settings to an owner.
 extend google.protobuf.MessageOptions {
   // The owner: the service's name
   optional string settings = 51002;
@@ -95,6 +96,15 @@ message SettingOptions {
   // max_size allows.  No default, never public; read only by the program
   // that runs its owner
   optional bool secret = 10;
+
+  // Beside secret: a reset of the owner's settings leaves this one as it
+  // is.  For a secret that no setting can bring back, above all the one
+  // that seals a key file (pnut/keyfile.h): without it the file never
+  // opens again, and every key in it is lost.  It still goes when it is
+  // set to an empty value, and with a factory reset, which erases
+  // everything.  Not for a password, which the owner can type again and
+  // expects a reset to remove.
+  optional bool keep_on_reset = 11;
 }
 
 extend google.protobuf.FieldOptions {

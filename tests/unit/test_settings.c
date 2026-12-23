@@ -617,6 +617,96 @@ static void test_settings_secret_reregister(void **state)
   assert_int_equal(f->store.sealed.avail, g_limits.secrets);
 }
 
+/* A secret declared keep_on_reset stays when its owner's settings are
+ * reset, with the other secrets gone; asked for by its own key, the reset
+ * is refused.  Only its owner takes it away.
+ */
+
+static void test_settings_secret_kept(void **state)
+{
+  FAR struct fixture_s *f = *state;
+  char out[SETTINGS_SECRET_MAX + 1];
+  bool changed;
+
+  page(&f->reg, true, true);
+  declare_secret(&f->reg, "seal", 64);
+  f->reg.settings[0].keep_on_reset = true;
+  declare_secret(&f->reg, "pin", 8);
+  declare_int(&f->reg, "volume", 0, 10, 5);
+  assert_int_equal(reg(f, 0), PNUT_STATUS_OK);
+  assert_int_equal(set_secret(&f->store, "seal", "wax and ring", NULL, 0),
+                   PNUT_STATUS_OK);
+  assert_int_equal(set_secret(&f->store, "pin", "1234", NULL, 0),
+                   PNUT_STATUS_OK);
+  assert_int_equal(set(f, "volume", val_int(7), 0), PNUT_STATUS_OK);
+
+  /* Anyone who lists or describes the settings sees which one stays */
+
+  assert_int_equal(settings_store_describe(&f->store, OWNER, "", true,
+                                           &f->schema, &f->code),
+                   PNUT_STATUS_OK);
+  assert_int_equal(f->schema.settings_count, 3);
+  assert_string_equal(f->schema.settings[0].key, "pin");
+  assert_false(f->schema.settings[0].keep_on_reset);
+  assert_string_equal(f->schema.settings[1].key, "seal");
+  assert_true(f->schema.settings[1].keep_on_reset);
+  assert_false(f->schema.settings[2].keep_on_reset);
+  assert_int_equal(settings_store_list(&f->store, OWNER, "", true,
+                                       &f->values, &f->code), PNUT_STATUS_OK);
+  assert_int_equal(f->values.entries_count, 3);
+  assert_false(f->values.entries[0].keep_on_reset);
+  assert_true(f->values.entries[1].keep_on_reset);
+  assert_false(f->values.entries[2].keep_on_reset);
+
+  assert_int_equal(settings_store_reset(&f->store, OWNER, "", &changed,
+                                        &f->code), PNUT_STATUS_OK);
+  assert_true(changed);
+  assert_int_equal(get_secret(&f->store, "seal", out, 0), PNUT_STATUS_OK);
+  assert_string_equal(out, "wax and ring");
+  assert_int_equal(get_secret(&f->store, "pin", out, 0), PNUT_STATUS_OK);
+  assert_string_equal(out, "");
+  assert_int_equal(get(f, "volume", 0), PNUT_STATUS_OK);
+  assert_int_equal(f->value.value.integer, 5);
+
+  /* Nothing else to reset: nothing changed */
+
+  assert_int_equal(settings_store_reset(&f->store, OWNER, "", &changed,
+                                        &f->code), PNUT_STATUS_OK);
+  assert_false(changed);
+
+  /* By its own key, refused; another secret goes */
+
+  assert_int_equal(set_secret(&f->store, "pin", "1234", NULL, 0),
+                   PNUT_STATUS_OK);
+  assert_int_equal(settings_store_reset(&f->store, OWNER, "pin", &changed,
+                                        &f->code), PNUT_STATUS_OK);
+  assert_true(changed);
+  f->code = 0;
+  assert_int_equal(settings_store_reset(&f->store, OWNER, "seal", &changed,
+                                        &f->code), PNUT_STATUS_INVALID);
+  assert_int_equal(f->code, PNUT_SETTINGS_ERROR_CODE_KEPT);
+  assert_false(changed);
+  assert_int_equal(get_secret(&f->store, "seal", out, 0), PNUT_STATUS_OK);
+  assert_string_equal(out, "wax and ring");
+
+  /* Its owner removes it, or declares it like any other */
+
+  assert_int_equal(set_secret(&f->store, "seal", "", &changed, 0),
+                   PNUT_STATUS_OK);
+  assert_true(changed);
+  assert_int_equal(set_secret(&f->store, "seal", "new wax", NULL, 0),
+                   PNUT_STATUS_OK);
+  page(&f->reg, true, true);
+  declare_secret(&f->reg, "seal", 64);
+  assert_int_equal(reg(f, 0), PNUT_STATUS_OK);
+  assert_int_equal(get_secret(&f->store, "seal", out, 0), PNUT_STATUS_OK);
+  assert_string_equal(out, "new wax");
+  assert_int_equal(settings_store_reset(&f->store, OWNER, "", &changed,
+                                        &f->code), PNUT_STATUS_OK);
+  assert_true(changed);
+  assert_int_equal(f->store.sealed.avail, g_limits.secrets);
+}
+
 /* As many secrets as the pool holds, and no more */
 
 static void test_settings_secret_full(void **state)
@@ -885,6 +975,12 @@ static void test_settings_bad_schemas(void **state)
   s = declare(&f->reg, "passphrase", PNUT_SETTING_TYPE_SECRET);
   s->max_length = 64;
   s->has_default_value = true;
+  assert_int_equal(reg(f, PNUT_SETTINGS_ERROR_CODE_BAD_SCHEMA),
+                   PNUT_STATUS_INVALID);
+
+  page(&f->reg, true, true);
+  declare_int(&f->reg, "volume", 0, 10, 5);
+  f->reg.settings[0].keep_on_reset = true;
   assert_int_equal(reg(f, PNUT_SETTINGS_ERROR_CODE_BAD_SCHEMA),
                    PNUT_STATUS_INVALID);
 
@@ -2608,6 +2704,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_settings_secret_no_key, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_settings_secret_reregister, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_settings_secret_kept, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_settings_secret_full, setup,
                                     teardown),
