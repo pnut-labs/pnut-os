@@ -188,6 +188,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_perm
+SCREEN_TESTS += $(BUILD)/test_ui_weather
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -260,6 +261,15 @@ $(BUILD)/test_ui_notif_set: fake_gettext.c
 $(BUILD)/test_ui_notif_set: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The Weather app's screens in the packs' languages, the same way: its own
+# texts and the system UI's around them, each in its domain
+
+$(BUILD)/test_ui_weather: fake_gettext.c weather_fixture.c weather_fixture.h
+$(BUILD)/test_ui_weather: TEST_SRCS := fake_gettext.c weather_fixture.c
+$(BUILD)/test_ui_weather: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-weather\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
 # The language's plurals as a program translates them (#88): gettext on,
