@@ -9,8 +9,8 @@
 /* libpnut's cryptography on published vectors: NIST SP 800-38A for AES in
  * ECB and CTR, RFC 3610 and NIST's CAVP for CCM, FIPS 180's examples for
  * the hashes, RFC 4231 for HMAC, RFC 8032 for Ed25519, RFC 7748 for
- * X25519; each byte changed told; the sizes and the keys refused; and what
- * is encrypted in place
+ * X25519; each byte changed told; the sizes and the keys refused; what is
+ * encrypted in place; and which calls take memory from the heap
  */
 
 /****************************************************************************
@@ -24,6 +24,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <cmocka.h>
@@ -41,6 +42,14 @@
 /* The longest message of a vector, RFC 8032's of 1023 bytes, and more */
 
 #define MSG_MAX   1100
+
+/* The heap is watched where the C library lets a program put its own calls
+ * before it: a linker's --wrap does not reach Mbed TLS's shared library
+ */
+
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+#  define HEAP_WATCHED 1
+#endif
 
 /****************************************************************************
  * Private Types
@@ -133,9 +142,46 @@ static uint8_t g_want[MSG_MAX];
 static uint8_t g_out[MSG_MAX];
 static uint8_t g_ad[64];
 
+#ifdef HEAP_WATCHED
+
+/* While watched: the memory taken and given back, in calls; there is none */
+
+static bool g_watch;
+static bool g_none;
+static int g_taken;
+static int g_given;
+
+#endif
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+#ifdef HEAP_WATCHED
+
+void *__libc_malloc(size_t size);
+void *__libc_calloc(size_t n, size_t size);
+void __libc_free(void *p);
+
+void *malloc(size_t size)
+{
+  g_taken += g_watch;
+  return g_watch && g_none ? NULL : __libc_malloc(size);
+}
+
+void *calloc(size_t n, size_t size)
+{
+  g_taken += g_watch;
+  return g_watch && g_none ? NULL : __libc_calloc(n, size);
+}
+
+void free(void *p)
+{
+  g_given += g_watch && p != NULL;
+  __libc_free(p);
+}
+
+#endif /* HEAP_WATCHED */
 
 static int digit(char c)
 {
@@ -621,6 +667,73 @@ static void test_x25519(void **state)
   assert_int_equal(pnut_x25519_shared(alice, u, g_out), -EINVAL);
 }
 
+#ifdef HEAP_WATCHED
+
+/* No call takes memory, but for AES-CCM, which gives it back, and says so
+ * when there is none.  Mbed TLS can be built so that CCM takes none either.
+ */
+
+static void test_heap(void **state)
+{
+  static const uint8_t seed[PNUT_ED25519_SEED] = "a seed made up for this test";
+  static const uint8_t msg[32] = "a message";
+  uint8_t secret[PNUT_ED25519_SECRET];
+  uint8_t sig[PNUT_ED25519_SIGNATURE];
+  uint8_t pub[PNUT_ED25519_PUBLIC];
+  uint8_t out[sizeof(msg) + 8];
+  uint8_t hash[PNUT_SHA512_BYTES];
+  int taken;
+  int ret = 0;
+
+  g_taken = 0;
+  g_given = 0;
+  g_watch = true;
+  ret |= pnut_random(out, 32);
+  ret |= pnut_aes_ecb_encrypt(seed, 32, msg, 32, out);
+  ret |= pnut_aes_ecb_decrypt(seed, 32, out, 32, out);
+  ret |= pnut_aes_ctr(seed, 16, msg, msg, 32, out);
+  pnut_sha256(msg, 32, hash);
+  pnut_sha512(msg, 32, hash);
+  pnut_hmac_sha256(seed, 32, msg, 32, hash);
+  ret |= pnut_ed25519_keypair(seed, pub, secret);
+  ret |= pnut_ed25519_sign(secret, msg, 32, sig);
+  ret |= pnut_ed25519_verify(pub, msg, 32, sig);
+  ret |= pnut_ed25519_shared(secret, pub, hash);
+  ret |= pnut_x25519_public(seed, pub);
+  ret |= pnut_x25519_shared(seed, pub, hash);
+  g_watch = false;
+  assert_int_equal(ret, 0);
+  assert_int_equal(g_taken, 0);
+  assert_int_equal(g_given, 0);
+
+  g_watch = true;
+  ret  = pnut_aes_ccm_seal(seed, 32, seed, 13, NULL, 0, msg, 32, 8, out);
+  ret |= pnut_aes_ccm_open(seed, 32, seed, 13, NULL, 0, out, 40, 8, out);
+  g_watch = false;
+  assert_int_equal(ret, 0);
+  assert_memory_equal(out, msg, 32);
+  assert_int_equal(g_given, g_taken);
+  taken = g_taken;
+
+  g_watch = true;
+  g_none  = true;
+  ret     = pnut_aes_ccm_seal(seed, 32, seed, 13, NULL, 0, msg, 32, 8, out);
+  g_none  = false;
+  g_watch = false;
+  assert_int_equal(ret, taken > 0 ? -ENOMEM : 0);
+
+  assert_int_equal(pnut_aes_ccm_seal(seed, 32, seed, 13, NULL, 0, msg, 32, 8,
+                                     out), 0);
+  g_watch = true;
+  g_none  = true;
+  ret     = pnut_aes_ccm_open(seed, 32, seed, 13, NULL, 0, out, 40, 8, out);
+  g_none  = false;
+  g_watch = false;
+  assert_int_equal(ret, taken > 0 ? -ENOMEM : 0);
+}
+
+#endif /* HEAP_WATCHED */
+
 static void test_small(void **state)
 {
   uint8_t a[40];
@@ -685,6 +798,9 @@ int main(void)
     cmocka_unit_test(test_ed25519_changed),
     cmocka_unit_test(test_ed25519_expanded),
     cmocka_unit_test(test_x25519),
+#ifdef HEAP_WATCHED
+    cmocka_unit_test(test_heap),
+#endif
     cmocka_unit_test(test_small),
   };
 

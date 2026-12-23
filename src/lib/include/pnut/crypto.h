@@ -55,8 +55,13 @@
  *
  * The calls keep nothing between them, may be made from any thread, and
  * wipe the keys they copied.  The caller wipes its own (pnut_wipe()), and
- * never logs one.  They allocate nothing, but for AES-CCM: Mbed TLS takes
- * a few hundred bytes from the heap for the call, and gives them back.
+ * never logs one.
+ *
+ * They allocate nothing, but for AES-CCM: Mbed TLS takes a few hundred
+ * bytes from the heap for the call, and gives them back.  A handler takes
+ * no memory (RFC 0023), so AES-CCM is called at a program's start or in a
+ * job on a worker (pnut_job_submit()), not on the loop, nor in a
+ * background job.
  *
  * Ed25519 and X25519 are slow: on a worker, and what stays the same, such
  * as the secret shared with a peer, is kept.  On the device
@@ -70,8 +75,11 @@
  * Name: pnut_random
  *
  * Description:
- *   Random bytes for a key, a seed or a nonce, from /dev/urandom: on the
- *   device, the chip's generator.
+ *   Random bytes for a key, a seed or a nonce, from /dev/urandom.  On the
+ *   device that is the chip's generator, which Espressif vouches for while
+ *   Wi-Fi or Bluetooth is on; with both off, an oscillator of the chip
+ *   alone feeds it.  In the simulator it is NuttX's software one: keys made
+ *   there are no secret.
  *
  * Returned Value:
  *   Zero (OK); a negated errno value when there are none to be had: a
@@ -148,7 +156,8 @@ int pnut_aes_ctr(FAR const uint8_t *key, size_t keylen,
  * Description:
  *   Encrypt a message and add a tag that tells any change of it, or of the
  *   data sent beside it in the clear (RFC 3610, NIST SP 800-38C); and
- *   check the tag, then decrypt.
+ *   check the tag, then decrypt.  Not in a loop's handler: it takes memory
+ *   for the call (above).
  *
  * Input Parameters:
  *   key, keylen     - The key, 16 or 32 bytes.
