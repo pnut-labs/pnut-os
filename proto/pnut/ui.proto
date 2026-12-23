@@ -783,8 +783,10 @@ message UiNumber {
 // The letters follow the options' rule: one the key map steers with, or
 // used already, is drawn without it and logged.  As a permission sheet, it
 // takes no key or tap before the glass shows it and half a second more, so
-// that a key meant for the screen beneath never answers it.  A question or
-// a detail too long for the screen is cut.
+// that a key meant for the screen beneath never answers it, Back neither.
+// The same sheet shown again, nothing of it changed, is left as it is; with
+// anything changed it is new, and waits again.  A question or a detail too
+// long for the screen is cut.
 //
 // A system UI below level 7 skips the heading and the answers: it shows the
 // question, the detail and confirm's label (OK for none) beside Cancel, and

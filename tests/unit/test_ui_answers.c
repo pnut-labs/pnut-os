@@ -658,6 +658,157 @@ static void test_answers_new(void **state)
 }
 
 /****************************************************************************
+ * Name: test_answers_again
+ *
+ * Description:
+ *   The same sheet shown again and again, as an app may that shows its state
+ *   whole: it is left as it is, so its answers are taken once the glass has
+ *   shown it for half a second, however often it came since, and the one
+ *   moved to stays focused.  One of the same id that asks anything else is
+ *   new, and waits again.
+ ****************************************************************************/
+
+enum again_e
+{
+  AGAIN_SAME = 0,
+  AGAIN_HEADING,
+  AGAIN_QUESTION,
+  AGAIN_DETAIL,
+  AGAIN_LABEL,
+  AGAIN_LETTER,
+  AGAIN_ID,
+  AGAIN_FEWER,
+  AGAIN_FOCUS,
+  AGAIN_LAST = AGAIN_FOCUS
+};
+
+static int g_again;               /* What the last Show changes */
+static bool g_last;
+
+static void again_change(FAR pnut_ui_show_request_t *in)
+{
+  FAR pnut_ui_confirm_t *c = &in->content.confirm;
+
+  switch (g_last ? g_again : AGAIN_SAME)
+    {
+      case AGAIN_HEADING:
+        strcpy(c->heading, "Sat 26 Sep");
+        break;
+
+      case AGAIN_QUESTION:
+        strcpy(c->question, "Kasia invites you to Dinner");
+        break;
+
+      case AGAIN_DETAIL:
+        strcpy(c->detail, "19:30, at the harbour.");
+        break;
+
+      case AGAIN_LABEL:
+        strcpy(c->answers[0].label, "Accept all");
+        break;
+
+      case AGAIN_LETTER:
+        strcpy(c->answers[0].letter, "K");
+        break;
+
+      case AGAIN_ID:
+        c->answers[0].id = LATER;
+        break;
+
+      case AGAIN_FEWER:
+        c->answers_count = 1;
+        break;
+
+      case AGAIN_FOCUS:
+        in->focus = YES;
+        break;
+
+      default:
+        break;
+    }
+}
+
+static void again_step(void)
+{
+  g_seen[0] = sheet()->screen == SHEET;
+  show_sheet();
+}
+
+static void again_last(void)
+{
+  g_last = true;
+  show_sheet();
+}
+
+static void again_key(void)
+{
+  key('s', false);
+  show_sheet();
+}
+
+static void again_enter(void)
+{
+  g_seen[1] = sheet()->screen == SHEET &&
+              sheet()->answer == (g_again == AGAIN_SAME ? 1 : 0);
+  key(KEYMAP_ENTER, true);
+}
+
+static void again_look(void)
+{
+  g_seen[2] = g_again == AGAIN_SAME ? is_told(ANSWERED, NO) :
+                                      sheet()->screen == SHEET;
+}
+
+static void again_later(void)
+{
+  key(KEYMAP_ENTER, true);
+}
+
+static void again_told(void)
+{
+  g_seen[3] = sheet()->screen == 0;
+}
+
+static void test_answers_again(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_screen },
+    { 600, show_sheet },
+    { 750, again_step },
+    { 900, again_last },
+    { 1120, again_key },
+    { 1160, again_enter },
+    { 1200, again_look },
+    { 2000, again_later },
+    { 2100, again_told },
+    { 2200, NULL },
+  };
+
+  int i;
+
+  g_change = again_change;
+  g_armed = 400;
+  for (g_again = AGAIN_SAME; g_again <= AGAIN_LAST; g_again++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      g_last = false;
+      run(steps, 12);
+      for (i = 0; i < 4; i++)
+        {
+          if (!g_seen[i])
+            {
+              printf("change %d, look %d\n", g_again, i);
+            }
+
+          assert_true(g_seen[i]);
+        }
+    }
+}
+
+/****************************************************************************
  * Name: test_answers_long
  *
  * Description:
@@ -999,6 +1150,8 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_name, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_new, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_answers_again, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_long, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_kept, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_older, setup,

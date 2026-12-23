@@ -513,7 +513,8 @@ struct app_sheet_s
   struct tpl_date_s date;         /* A Date's */
 
   /* The answers: their ids and letters ('\0': none), their rows, the one
-   * focused; no key and no tap taken before (ms), as of a question's
+   * focused; no key and no tap taken before (ms), as of a question's; a sum
+   * of what is asked, to know the same sheet again
    */
 
   uint32_t answer_ids[APP_ANSWERS];
@@ -522,6 +523,7 @@ struct app_sheet_s
   uint8_t nanswers;
   uint8_t answer;
   uint64_t armed;
+  uint32_t asks;
 
   /* A sheet over the whole screen has the header: the screen's title and
    * icon, given back as it closes

@@ -902,6 +902,58 @@ static int app_answers_check(FAR const pnut_ui_show_request_t *in)
   return focus ? 0 : -EINVAL;
 }
 
+/* Whether the sheet shown is a Confirm with answers that is open already
+ * and asks the same: every text, answer and the focus.  A new sheet takes
+ * no answer for a while (app_answers_key()), and an app that shows its
+ * state whole, again and again, would never let the owner give one.  What
+ * it asks is kept as a sum of it (FNV-1a), into sum: the texts themselves
+ * are half a KB.
+ */
+
+static uint32_t app_sum(uint32_t sum, FAR const void *data, size_t len)
+{
+  FAR const uint8_t *p = data;
+
+  while (len-- > 0)
+    {
+      sum = (sum ^ *p++) * 16777619u;
+    }
+
+  return sum;
+}
+
+static bool app_answers_same(FAR struct screen_s *s,
+                             FAR const pnut_ui_show_request_t *in,
+                             FAR uint32_t *sum)
+{
+  FAR const struct app_sheet_s *sh = &app_state(s)->sheet;
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  int i;
+
+  *sum = 0;
+  if (in->which_content != PNUT_UI_SHOW_REQUEST_CONFIRM_TAG ||
+      c->answers_count == 0)
+    {
+      return false;
+    }
+
+  *sum = app_sum(2166136261u, &in->focus, sizeof(in->focus));
+  *sum = app_sum(*sum, c->heading, strlen(c->heading) + 1);
+  *sum = app_sum(*sum, c->question, strlen(c->question) + 1);
+  *sum = app_sum(*sum, c->detail, strlen(c->detail) + 1);
+  for (i = 0; i < c->answers_count; i++)
+    {
+      *sum = app_sum(*sum, &c->answers[i].id, sizeof(c->answers[i].id));
+      *sum = app_sum(*sum, c->answers[i].label,
+                     strlen(c->answers[i].label) + 1);
+      *sum = app_sum(*sum, c->answers[i].letter,
+                     strlen(c->answers[i].letter) + 1);
+    }
+
+  return sh->screen == in->screen && sh->kind == APP_SHEET_ANSWERS &&
+         sh->asks == *sum;
+}
+
 /* The heading of a Confirm with answers, in capitals, into out: the app's
  * name first, the system UI's to write, so that no app's sheet passes for
  * the system's own; then the app's words, in what room it leaves
@@ -1010,7 +1062,7 @@ static void app_answers_open(FAR struct screen_s *s,
 
 /* A sheet over the screen (Cat-Confirm's frame): a Confirm's heading,
  * question and what it means; a Busy's parts.  One at a time: a new one
- * replaces the one open.
+ * replaces the one open, but for the same answers asked again.
  */
 
 static void app_sheet_open(FAR struct screen_s *s,
@@ -1021,6 +1073,12 @@ static void app_sheet_open(FAR struct screen_s *s,
   FAR struct app_sheet_s *sh = &st->sheet;
   FAR const pnut_ui_confirm_t *c = &in->content.confirm;
   FAR lv_obj_t *label;
+  uint32_t asks;
+
+  if (app_answers_same(s, in, &asks))
+    {
+      return;
+    }
 
   app_sheet_close(s, true);      /* A request: one sheet replaces another */
   app_menu_close(s, true);
@@ -1046,6 +1104,7 @@ static void app_sheet_open(FAR struct screen_s *s,
     }
 
   sh->screen = in->screen;
+  sh->asks   = asks;
   switch (in->which_content)
     {
       case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
