@@ -968,6 +968,24 @@ static void host_hide(FAR struct host_app_s *app)
     }
 }
 
+/* The owner opens an app: from Home, Menu or a notification, started or
+ * brought back.  What they closed with Back when it was last open may be
+ * asked again (perm.c).
+ */
+
+static void host_visit(FAR struct host_s *h, FAR const char *id)
+{
+  if (h->ui->perm_open)
+    {
+      perm_opened(&h->ui->perm, id);
+    }
+
+  if (h->ui->notif_open)
+    {
+      notif_opened(&h->ui->notif);
+    }
+}
+
 /* The app becomes the open one: the one open before is kept warm, its
  * screen off
  */
@@ -1536,12 +1554,11 @@ static void host_show(FAR struct pnut_ui_server_s *server,
 
       host_opened(app, UI_OPENED_SHOWN);
 
-      /* Its screen up: a permission it asked is asked now */
+      /* Its screen up: a permission it asked is asked now, and
+       * notifications', if the owner sent that away before they opened it
+       */
 
-      if (h->ui->perm_open)
-        {
-          perm_later(&h->ui->perm);
-        }
+      ui_ask_waiting(h->ui);
     }
 
   host_answer(server, req, pnut_ui_show_reply, ret);
@@ -1754,7 +1771,8 @@ static void host_read_text(FAR struct pnut_ui_server_s *server,
 }
 
 /* A permission its manifest names (perm.c): the answer kept, or ASK and
- * the sheet to come over its screen, the open app's only
+ * the sheet to come over its screen, the open app's only, and not again
+ * in the visit in which the owner sent it away
  */
 
 static void host_ask(FAR struct pnut_ui_server_s *server,
@@ -1764,6 +1782,7 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
   FAR struct host_s *h = arg;
   FAR struct host_app_s *app = host_from(h, req);
   pnut_ui_ask_reply_t out;
+  int ret;
 
   if (app == NULL || !h->ui->perm_open)
     {
@@ -1779,7 +1798,16 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
       return;
     }
 
-  if (app->shell || !perm_named(h->ui, app->id, in->kind))
+  ret = app->shell ? -ENOENT :
+                     perm_ask(&h->ui->perm, app, in->kind, &out);
+  if (ret == -ENOMEM)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                   PNUT_UI_ERROR_CODE_NONE, NULL);
+      return;
+    }
+
+  if (ret < 0)
     {
       pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
                    PNUT_UI_ERROR_CODE_NOT_LISTED,
@@ -1787,8 +1815,6 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
       return;
     }
 
-  memset(&out, 0, sizeof(out));
-  out.answer = perm_ask(&h->ui->perm, app, in->kind, &out.coming);
   pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
@@ -2443,6 +2469,8 @@ static int host_start_any(FAR struct host_s *h, FAR const char *id,
                    "app %s: no manifest: %d", id, ret);
           return ret == -EACCES ? -EIO : ret;
         }
+
+      host_visit(h, id);
     }
 
   /* The newer tap wins: an app still opening, nothing drawn since its
@@ -2493,6 +2521,8 @@ static int host_start_any(FAR struct host_s *h, FAR const char *id,
             {
               host_bring(found);
             }
+
+          host_visit(h, id);
 
           /* A tile's view: Welcome again, with it, before Shown */
 

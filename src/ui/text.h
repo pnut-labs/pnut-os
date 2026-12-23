@@ -298,9 +298,10 @@
  * the internet for:").  A sentence each, whole, since a language may
  * change the words around the permission's name.  Notifications without a
  * reason: the app's manifest gives none.  Then the system's own words:
- * the internet's hosts (RFC 0015), and while apps' connections are plain
- * HTTP, that they are not encrypted; how rough the location is (RFC
- * 0035).  Polish: the reasons are infinitives after "aby:", French ones
+ * the internet's hosts (RFC 0015), or those there is room for and, on a
+ * line of its own, how many more, then a list of all under a title of its
+ * own; and while apps' connections are plain HTTP, that they are not
+ * encrypted; how rough the location is (RFC 0035).  Polish: the reasons are infinitives after "aby:", French ones
  * after "pour :" (the app's own catalogue has them).
  */
 
@@ -311,6 +312,9 @@
 #define UI_T_NOTIFY_WANTS     _("%s wants to use notifications")
 #define UI_T_PERM_LATER       _("You can change each kind later in Settings.")
 #define UI_T_NET_ONLY         _("Only %s.")
+#define UI_T_NET_SOME         _("Only %s")
+#define UI_T_NET_MORE(n)      NG_("and %u more", "and %u more", (n))
+#define UI_T_NET_THESE        _("Only these sites:")
 #define UI_T_NET_ANY          _("Any site on the internet.")
 #define UI_T_NET_PLAIN        _("Not encrypted: your network can see it.")
 #define UI_T_LOC_ROUGH        _("To a few km, with no height, only while " \

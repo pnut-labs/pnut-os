@@ -46,6 +46,12 @@
  * Nothing is allowed until the system UI said so in this run: a fetch
  * takes its answer from here (pnut/fetch.h's allowed), never a constant.
  * Nor does Location check yet, so the same holds before a call to it.
+ *
+ * The app may ask at each need, and keeps nothing of when it asked: the
+ * system UI does.  A sheet the owner closed with Back comes again only
+ * once they opened the app anew, from Home, Menu or a notification, kept
+ * warm or not; until then each ask is answered ASK at once, nothing shown,
+ * and the app does without.
  */
 
 #define APPPERM_INTERNET PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET
@@ -58,8 +64,10 @@
 
 /* The owner's answer to a permission of the app's: allowed or denied, as
  * asked or as Settings changed it since; or ASK: not answered, the sheet
- * closed with Back, or the app not open.  It asks again when the owner
- * next does what needs it, not at once.
+ * closed with Back (now, or earlier in this visit), or the app not open.
+ * The app shows that it does without, and asks again when it next needs
+ * it, the owner coming back to it (Shown) or using what needs it: never
+ * from here, which would be answered ASK at once, over and over.
  */
 
 typedef CODE void (*appperm_answered_t)(int kind, pnut_ui_answer_t answer,
@@ -105,8 +113,9 @@ bool appperm_allowed(FAR const struct appperm_s *p, int kind);
  *
  * Description:
  *   Ask for a permission the app's manifest names.  answered is told the
- *   answer: at once for one the owner gave before, or once they answer the
- *   sheet.  Asked while an answer is to come, nothing more is sent.
+ *   answer: at once for one the owner gave before, or for ASK with no
+ *   sheet to come; or once they answer the sheet, or close it.  Asked
+ *   while an answer is to come, nothing more is sent.
  *
  * Returned Value:
  *   Zero (OK): answered will be told, unless the connection is lost;

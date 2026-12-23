@@ -36,6 +36,7 @@
 #include "input.h"
 #include "notif.h"
 #include "perm.h"
+#include "question.h"
 #include "ring.h"
 #include "status.h"
 
@@ -51,10 +52,6 @@
 /* No option of a question's highlighted: until the owner moves to one */
 
 #define UI_OPTIONS_NONE  0xff
-
-/* A question's list, at most: the app's reasons */
-
-#define UI_REASONS  3
 
 /* Room on the stack past UI_DEPTH for the screens of layer 5 (RFC 0037):
  * a call's screen, the ringing screen under it, and the SIM PIN under
@@ -265,6 +262,23 @@ struct ui_options_s
 
   CODE void (*closed)(FAR struct screen_s *s, bool back);
   uint64_t armed;                 /* A question's: no input before (ms) */
+
+  /* A question's own: that it is one; the options a person alone chooses,
+   * a bit each; the header's title covered while the frame reaches it; and
+   * what H lists, from the heap (NULL: nothing), its page over the
+   * question while it is open
+   */
+
+  bool question;
+  uint8_t by_hand;
+  FAR lv_obj_t *cover;
+  FAR char *list;
+  FAR const char *list_heading;
+  FAR const char *list_title;
+  FAR lv_obj_t *list_box;
+  FAR lv_obj_t *list_shadow;
+  uint8_t page;
+  uint8_t npages;
 };
 
 struct ui_s
@@ -505,49 +519,13 @@ int ui_options_lettered(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
 
-/* A question of the system's own (the permissions' sheets, perm.c): a
- * heading in capitals; a title, in bold; the app's reasons, a list under
- * it, each with a bullet, its lines after the first indented as far
- * (NULL after the last); and the system's own words, a text.  So tall that
- * it reaches the header, it hides the header's title, never cut through.
- */
-
-struct ui_question_s
-{
-  FAR const char *heading;
-  FAR const char *title;
-  FAR const char *reasons[UI_REASONS];
-  FAR const char *text;
-};
-
-/* Where the top of a question laid out as ui_options_asked() lays it out,
- * with count options, comes on the screen, measured in the system's fonts:
- * what a sheet's words are cut to (perm.c)
- */
-
-int32_t ui_options_asked_top(FAR const struct ui_question_s *q,
-                             uint8_t count);
-
-/* The lines a reason takes in the list; 0 for none */
-
-int ui_options_asked_lines(FAR const char *reason);
-
-/* A question's text, or a reason of its list, wrapped at its spaces alone,
- * each a line feed where a line ends: LVGL starts a line with the space it
- * had no room for, and breaks after a dot or a hyphen too, which
- * would cut a host's name in two.  A word wider than the line is broken
- * inside a label, never beside its dot or hyphen, so that a line's end
- * never looks like the name's: a line feed more, while text's size holds
- * it.
- */
-
-void ui_options_asked_wrap(FAR char *text, size_t size, bool reason);
-
-/* A question over the screen: the options, lettered, under its words.
- * None is highlighted as it opens, and Enter, E and the middle softkey do
- * nothing until one is: S comes to the first, W to the last.  A letter or
- * a tap chooses at once.  closed is told when they close with nothing
- * chosen.
+/* A question over the screen (question.h): the options, lettered, under
+ * its words.  None is highlighted as it opens, and Enter, E and the middle
+ * softkey do nothing until one is: S comes to the first, W to the last.  A
+ * letter or a tap chooses at once.  A key from the developer's shell
+ * highlights none, and chooses none of the question's by_hand.  H lists
+ * what the words only count; Back returns from there, and the question is
+ * new again.  closed is told when they close with nothing chosen.
  */
 
 int ui_options_asked(FAR struct screen_s *s,
@@ -556,6 +534,13 @@ int ui_options_asked(FAR struct screen_s *s,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),
                      CODE void (*closed)(FAR struct screen_s *s, bool back));
+
+/* What kept the system's questions back went (options, a screen of layer
+ * 5, an app's own sheet or menu, its screen not up): those that wait,
+ * notifications' and the permissions', are asked a moment later
+ */
+
+void ui_ask_waiting(FAR struct ui_s *ui);
 
 /* A screen's options closed, nothing chosen (a sheet comes over them):
  * from an app's request, never a key's or tap's handler, since they are

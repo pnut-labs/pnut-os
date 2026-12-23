@@ -811,6 +811,21 @@ msgid "Only %s."
 msgstr "Tylko %s."
 
 #: src/ui/text.h
+msgid "Only %s"
+msgstr "Tylko %s"
+
+#: src/ui/text.h
+msgid "and %u more"
+msgid_plural "and %u more"
+msgstr[0] "i %u inna"
+msgstr[1] "i %u inne"
+msgstr[2] "i %u innych"
+
+#: src/ui/text.h
+msgid "Only these sites:"
+msgstr "Tylko te strony:"
+
+#: src/ui/text.h
 msgid "Any site on the internet."
 msgstr "Dowolna strona w internecie."
 

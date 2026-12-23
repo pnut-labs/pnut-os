@@ -120,13 +120,17 @@ service Ui {
   // coming set, and the sheet comes over the app's screen, now or once
   // that screen is on top and nothing on it waits for the owner (typing,
   // options, a sheet of the app's own but a Busy), and Permission brings
-  // the owner's answer.  From an app not open (warm, or in a scheduled
-  // run: no screen to ask on), ASK without coming, and nothing follows:
-  // it asks again once it is open.  The owner may change an
-  // answer in Settings any time; an app connected then is told with
-  // Permission too.  Refused: denied for a permission its manifest does
-  // not name (NOT_LISTED), or from no app's connection (NOT_OPEN);
-  // invalid for none (MALFORMED).
+  // the owner's answer.  ASK without coming, and nothing follows: from an
+  // app not open (warm, or in a scheduled run: no screen to ask on); and
+  // after the owner closed the sheet with Back, until they next open the
+  // app, bringing it to the screen from Home, Menu or a notification,
+  // kept warm or not.  The system UI keeps that, so an app may ask each
+  // time it needs the permission.  An Allow of the internet given before
+  // an update of the app named another host is ASK again, and the sheet
+  // comes.  The owner may change an answer in Settings any time; an app
+  // connected then is told with Permission too.  Refused: denied for a
+  // permission its manifest does not name (NOT_LISTED), or from no app's
+  // connection (NOT_OPEN); invalid for none (MALFORMED).
   rpc Ask (UiAskRequest) returns (UiAskReply) {
     option (pnut.method) = 10;
   }
@@ -159,8 +163,10 @@ message UiReply {
 enum UiPermissionKind {
   UI_PERMISSION_NONE = 0;
 
-  // The internet (RFC 0015): the sheet names the manifest's hosts and,
-  // while apps' connections are plain HTTP, that they are not encrypted.
+  // The internet (RFC 0015): the sheet names the manifest's hosts, or
+  // counts those it has no room for and lists them all at the owner's key,
+  // and says, while apps' connections are plain HTTP, that they are not
+  // encrypted.
   // The library's fetch helper refuses until it is allowed (pnut/fetch.h).
   UI_PERMISSION_INTERNET = 1;
 
@@ -187,7 +193,8 @@ message UiAskReply {
   UiAnswer answer = 1;
 
   // ASK's: the sheet is up or to come, and Permission follows it.  Not
-  // set, nothing follows: the app is not open, and asks again once it is.
+  // set, nothing follows: the app is not open, or the owner closed the
+  // sheet with Back since they last opened it.
   bool coming = 2;
 }
 
@@ -400,8 +407,9 @@ message UiInput {
 }
 
 // The owner's answer to Ask, or a change of it in Settings.  ASK: the
-// sheet closed unanswered (Back): nothing kept, the app asks again the
-// next time it needs the permission.
+// sheet closed unanswered (Back): nothing kept, and the app works without
+// the permission.  It may ask at its next need, which brings the sheet
+// once the owner has opened it again.
 message UiPermission {
   UiPermissionKind kind = 1;
   UiAnswer answer = 2;

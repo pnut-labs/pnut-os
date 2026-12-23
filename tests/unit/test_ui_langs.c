@@ -52,6 +52,7 @@
 #include "full.h"
 #include "input.h"
 #include "keymap.h"
+#include "manifest.h"
 #include "perm.h"
 #include "text.h"
 #include "theme.h"
@@ -91,6 +92,7 @@ static FAR struct pnut_publisher_s *g_time;
 static FAR struct pnut_publisher_s *g_battery;
 static FAR const char *g_lang;    /* The language of the run */
 static pnut_ui_show_request_t g_show;
+static FAR const char *g_apps;    /* The manifests' folder, or NULL */
 
 /****************************************************************************
  * Private Functions
@@ -241,6 +243,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.screen = &screen;
   uconfig.input  = &g_input;
   uconfig.now    = fixed_now;
+  uconfig.apps   = g_apps;
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(loop, &g_input.module), 0);
@@ -272,7 +275,7 @@ static FAR const char *top(void)
   return ui_top(&g_ui)->cls->name;
 }
 
-/* The frame as a PBM picture, named for the language */
+/* The frame as a PBM picture, named for the language, if not English */
 
 static void save(FAR const char *name)
 {
@@ -282,7 +285,8 @@ static void save(FAR const char *name)
 
   display_draw_now(&g_ui.display);
   mkdir(SCREENS_DIR, 0755);
-  snprintf(path, sizeof(path), "%s/%s-%s.pbm", SCREENS_DIR, g_lang, name);
+  snprintf(path, sizeof(path), "%s/%s%s%s.pbm", SCREENS_DIR,
+           g_lang != NULL ? g_lang : "", g_lang != NULL ? "-" : "", name);
   f = fopen(path, "wb");
   assert_non_null(f);
   fprintf(f, "P4\n%d %d\n", WIDTH, HEIGHT);
@@ -596,10 +600,12 @@ static void test_langs_call(void **state)
 
 #define PERM_APP  "org.example.notes"
 
-static FAR const char * const g_perm_hosts[4] =
+static FAR const char * const g_perm_hosts[PERM_HOSTS] =
 {
   "sync.notes.example.com", "share.notes.example.org",
-  "tiles.maps.example.net", "files.eu-west.example.com"
+  "tiles.maps.example.net", "files.eu-west.example.com",
+  "images.pages.example.org", "videos.pages.example.net",
+  "accounts.example.com", "search.example.org"
 };
 
 /* The app's words, the English sorted as a catalogue's are */
@@ -723,7 +729,7 @@ static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
                                                    g_perm_fr[0]) :
                       (strcmp(g_lang, "pl") == 0 ? g_perm_pl[3] :
                                                    g_perm_fr[3]));
-  perm_question(&w, &q);
+  perm_question(&w, 2, &q);
   answers[0] = UI_T_ALLOW;
   answers[1] = UI_T_DONT_ALLOW;
   for (i = 0; i < 2; i++)
@@ -743,7 +749,7 @@ static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
       save(name);
     }
 
-  key(KEYMAP_BACKSPACE, true);
+  ui_options_shut(&g_ui, ui_top(&g_ui));
 }
 
 static void img_perm(void)
@@ -770,6 +776,16 @@ static void img_perm_many(void)
   img_sheet(&m, PERM_INTERNET, 3, "perm-internet-many");
 }
 
+/* Eight hosts: counted, the count and its letter on one line */
+
+static void img_perm_hosts(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 1, 8);
+  img_sheet(&m, PERM_INTERNET, 1, "perm-hosts");
+}
+
 /* The longest name a manifest holds, in the widest letters */
 
 static void img_perm_longest(void)
@@ -790,7 +806,8 @@ static void test_langs_perm(void **state)
     { 800, img_perm },
     { 1600, img_perm_location },
     { 2400, img_perm_many },
-    { 3200, img_perm_longest },
+    { 3000, img_perm_hosts },
+    { 3600, img_perm_longest },
     { 4000, NULL },
   };
 
@@ -806,9 +823,104 @@ static void test_langs_perm(void **state)
       g_lang = langs[i];
       slot(g_lang);
       perm_catalogue(i == 0 ? g_perm_pl : g_perm_fr);
-      run(steps, 6);
+      run(steps, 7);
     }
 
+  slot(NULL);
+}
+
+/****************************************************************************
+ * Name: test_langs_apps
+ *
+ * Description:
+ *   The built-in apps' permission sheets, from their own manifests: in
+ *   English, and in Polish and French from their own catalogues.  Every
+ *   reason is there on a line of its own, and translated; the sheet keeps
+ *   off the status bar.
+ ****************************************************************************/
+
+struct app_sheet_s
+{
+  FAR const char *app;
+  int kind;
+  FAR const char *name;           /* Its image's */
+  bool drawn;                     /* In Polish and French too */
+};
+
+static void img_apps(void)
+{
+  static const struct app_sheet_s sheets[] =
+  {
+    { "org.pnut.calendar", PERM_NOTIFY, "perm-calendar", false },
+    { "org.pnut.clock", PERM_NOTIFY, "perm-clock", true },
+    { "org.pnut.messages", PERM_NOTIFY, "perm-messages", true },
+    { "org.pnut.phone", PERM_NOTIFY, "perm-phone", false },
+    { "org.pnut.reminders", PERM_NOTIFY, "perm-reminders", false },
+  };
+
+  static pnut_app_manifest_t m;
+  FAR const struct perm_words_s *w = &g_ui.perm.words;
+  FAR const struct app_sheet_s *a;
+  FAR char (*reasons)[65];
+  size_t i;
+  int n;
+  int k;
+
+  for (i = 0; i < sizeof(sheets) / sizeof(sheets[0]); i++)
+    {
+      a = &sheets[i];
+      assert_int_equal(manifest_decode(APPS_DIR, a->app, &m), 0);
+      reasons = a->kind == PERM_NOTIFY ? m.notifications.reasons :
+                                         m.internet.reasons;
+      n = a->kind == PERM_NOTIFY ? m.notifications.reasons_count :
+                                   m.internet.reasons_count;
+      assert_true(n > 0);
+      assert_int_equal(perm_sheet(&g_ui.perm, ui_top(&g_ui), a->app,
+                                  a->kind, NULL, NULL), 0);
+      assert_int_equal(w->nreasons, n);
+      for (k = 0; k < n; k++)
+        {
+          assert_null(strstr(w->reasons[k], "\xe2\x80\xa6"));
+          assert_null(strchr(w->reasons[k], '\n'));
+          assert_int_equal(strcmp(w->reasons[k], reasons[k]) == 0,
+                           g_lang == NULL);
+        }
+
+      assert_true(lv_obj_get_y(g_ui.options.box) >= 30);
+      if (g_lang == NULL || a->drawn)
+        {
+          save(a->name);
+        }
+
+      ui_options_shut(&g_ui, ui_top(&g_ui));
+    }
+}
+
+static void test_langs_apps(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_apps },
+    { 900, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    NULL, "pl", "fr"
+  };
+
+  size_t i;
+
+  g_apps = APPS_DIR;
+  for (i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 3);
+    }
+
+  g_apps = NULL;
   slot(NULL);
 }
 
@@ -1084,6 +1196,7 @@ int main(void)
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
     cmocka_unit_test(test_langs_perm),
+    cmocka_unit_test(test_langs_apps),
     cmocka_unit_test(test_langs_chart),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),

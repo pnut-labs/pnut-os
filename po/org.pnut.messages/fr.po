@@ -4,6 +4,18 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: src/apps/messages/manifest.toml
+msgid "showing you new messages"
+msgstr "montrer les nouveaux messages"
+
+#: src/apps/messages/manifest.toml
+msgid "telling you when one wasn’t sent"
+msgstr "signaler un message non envoyé"
+
+#: src/apps/messages/manifest.toml
+msgid "telling you when storage is full"
+msgstr "prévenir quand la mémoire est pleine"
+
 #: src/apps/messages/msgapp.c
 msgid "Messages"
 msgstr "Messages"

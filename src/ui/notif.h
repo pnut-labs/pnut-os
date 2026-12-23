@@ -50,10 +50,6 @@
 
 #define NOTIF_APPS_KEPT   8
 
-/* Apps sent away with Back, remembered: as many as Questions names */
-
-#define NOTIF_DECLINED    8
-
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -76,16 +72,6 @@ struct notif_view_s
  * newest lines asked for, arrivals gathered into a banner, the indicator
  * kept, typing told
  */
-
-/* An app the owner sent away with Back, and the topic's held then: asked
- * again once its question's held passes it (it posted after the Back)
- */
-
-struct notif_declined_s
-{
-  char app[65];
-  uint32_t held;
-};
 
 /* An app's icon and name, from its manifest */
 
@@ -134,10 +120,10 @@ struct notif_s
                                    * not drawn yet */
 
   /* Asking (Proto-Perm-Notif): Questions out (at the topic's held and
-   * asking then), the sheet up for an app (its question's held); the apps
-   * the owner sent away with Back, each not asked again until it posts
-   * again; every app waiting sent away, at the topic's held and asking
-   * Questions was sent at: not asked again until they move
+   * asking then), the sheet up for an app; every app waiting sent away
+   * with Back, not asked again until the owner opens it (perm.c), at the
+   * topic's held and asking Questions was sent at: not asked again until
+   * they move, or an app is opened
    */
 
   bool questioning;
@@ -145,8 +131,6 @@ struct notif_s
   uint32_t asked_asking;
   bool sheet;
   char ask_app[65];
-  uint32_t ask_held;
-  struct notif_declined_s declined[NOTIF_DECLINED];
   bool none_left;
   uint32_t none_held;
   uint32_t none_asking;
@@ -195,10 +179,17 @@ void notif_drawn(FAR struct notif_s *n, uint64_t glass);
 void notif_key(FAR struct notif_s *n);
 
 /* An Options menu closed, or a screen of layer 5 went (the SIM PIN, an
- * alarm ringing): an app waiting is asked now
+ * alarm ringing), or an app's own sheet, or its screen came: an app
+ * waiting is asked now
  */
 
 void notif_options_closed(FAR struct notif_s *n);
+
+/* The owner opens an app: one they sent away with Back may be it, and is
+ * asked about again once its screen is up (notif_options_closed())
+ */
+
+void notif_opened(FAR struct notif_s *n);
 
 /* An app came on screen: an arrival of its waiting is dropped */
 

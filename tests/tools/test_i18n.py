@@ -77,6 +77,55 @@ class Extract(unittest.TestCase):
             i18n.extract_text('m = C_("month-short");', "x.c")
 
 
+class Manifest(unittest.TestCase):
+    """The reasons for an app's permissions, in its manifest beside its
+    sources: strings of its catalogue, which the system's sheet shows."""
+
+    TOML = '''
+id = "org.example.forecast"
+name = "Forecast"
+
+[internet]
+reasons = ["fetching the forecast", "finding a place by name"]
+hosts = ["api.example.com"]
+
+[location]
+approximate = ["the forecast where you are"]
+precise = ["the forecast at your height"]
+
+[notifications]
+reasons = ["storm warnings"]
+'''
+
+    def test_reasons(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "manifest.toml"), "w",
+                      encoding="utf-8") as f:
+                f.write(self.TOML)
+            with open(os.path.join(d, "main.c"), "w",
+                      encoding="utf-8") as f:
+                f.write('s = _("storm warnings");\nt = _("Forecast");\n')
+            with open(os.path.join(d, "other.toml"), "w",
+                      encoding="utf-8") as f:
+                f.write("not a manifest")
+            found = i18n.extract([d])
+            self.assertEqual({e.msgid for e in found},
+                             {"fetching the forecast",
+                              "finding a place by name",
+                              "the forecast where you are",
+                              "the forecast at your height",
+                              "storm warnings", "Forecast"})
+            po = os.path.join(d, "pl.po")
+            i18n.update_po(po, found)
+            missing, stale = i18n.check_po(po, found)
+            self.assertEqual(len(missing), 6)
+            self.assertEqual(stale, [])
+
+    def test_none(self):
+        self.assertEqual(i18n.extract_manifest('id = "org.example.a"', "m"),
+                         [])
+
+
 class Compile(unittest.TestCase):
     PO = r'''msgid ""
 msgstr ""

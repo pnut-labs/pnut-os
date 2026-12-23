@@ -4,6 +4,10 @@ msgstr ""
 "Language: pl\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+#: src/apps/reminders/manifest.toml
+msgid "reminding you when something is due"
+msgstr "przypominać o terminach"
+
 #: src/apps/reminders/remapp.c
 msgid "Done today · %u"
 msgstr "Zrobione dziś · %u"

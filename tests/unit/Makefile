@@ -250,11 +250,26 @@ $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
 
 PACKS ?= $(ROOT)/build/packs
 
-$(BUILD)/test_ui_langs: fake_gettext.c
+$(BUILD)/test_ui_langs: fake_gettext.c $(BUILD)/apps/.stamp
 $(BUILD)/test_ui_langs: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
-  -DPACKS_DIR=\"$(PACKS)\"
+  -DPACKS_DIR=\"$(PACKS)\" -DAPPS_DIR=\"$(BUILD)/apps\"
+
+# The built-in apps' own manifests, encoded as for the device
+# (tools/stage-etc.sh): their permissions' sheets drawn
+
+PYTHON ?= python3
+APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
+
+$(BUILD)/apps/.stamp: $(APP_MANIFESTS) $(ROOT)/tools/app-manifest \
+                      $(GEN)/.stamp
+	@mkdir -p $(@D)
+	@for m in $(APP_MANIFESTS); do \
+	  PYTHONPATH=$(GEN)/py $(PYTHON) $(ROOT)/tools/app-manifest \
+	    $(GEN)/descriptors.pb $$m $(@D) || exit 1; \
+	done
+	@touch $@
 
 # Settings' Notifications pages in the packs' languages, the same way
 

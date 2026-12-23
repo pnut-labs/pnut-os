@@ -28,12 +28,15 @@ message AppChannel {
 // A permission's reasons are a list, one to three, up to 40 characters
 // each. The system's sheet writes the sentence and the app's list ends
 // it: "Notes wants to use the internet for:", then "syncing your notes".
-// So a reason starts with a small letter and has no full stop. They are
-// English here; the app's own catalogue translates them (RFC 0017).
+// So a reason starts with a small letter, has no full stop and no line
+// break. They are English here; the app's own catalogue translates them
+// (RFC 0017), and a translation may be longer: it wraps, or is cut.
 
 // The Internet permission (RFC 0015): the app's reasons, and the hosts it
-// talks to, every one of which the sheet names: up to four, 100
-// characters together.
+// talks to, up to eight.  The sheet names those it has room for, each
+// whole, and counts the others ("and 3 more"); H lists them all.  An
+// update of the app that names a new one is asked about again, if the
+// owner had allowed it.
 // A host is a domain, which covers the names under it ("example.com"
 // covers "api.example.com", not "badexample.com"), or "any", alone, for
 // every host. The library's fetch helper keeps to them (RFC 0023);
@@ -57,7 +60,7 @@ message AppLocation {
 }
 
 // Notifications (RFC 0020): the app's reasons for posting them, for the
-// sheet that asks before its first
+// sheet that its first post brings: given by every app with channels
 message AppNotifications {
   repeated string reasons = 1 [(nanopb).max_count = 3,
                                (nanopb).max_size = 65];

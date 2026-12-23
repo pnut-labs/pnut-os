@@ -25,9 +25,7 @@
  * Included Files
  ****************************************************************************/
 
-#include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
 #include <time.h>
@@ -35,6 +33,7 @@
 #include <pnut/log.h>
 #include <pnut/msg.h>
 
+#include "app.h"
 #include "apptpl.h"
 #include "icons.h"
 #include "manifest.h"
@@ -312,11 +311,10 @@ static void notif_info(FAR struct pnut_notifications_info_reader_s *reader,
       return;
     }
 
-  /* Started again: its held counts from 0, what Back left is forgotten */
+  /* Started again: its held counts from 0 */
 
   if (n->has_info && msg->version < n->info.version)
     {
-      memset(n->declined, 0, sizeof(n->declined));
       n->none_left = false;
     }
 
@@ -348,11 +346,18 @@ static void notif_info(FAR struct pnut_notifications_info_reader_s *reader,
 }
 
 /* Asking (Proto-Perm-Notif): the first app waiting that the owner did not
- * send away, asked over the top screen; never while typing, nor while an
- * Options menu is open (asked once it closes), nor over a screen of layer
- * 5, the SIM PIN or an alarm ringing, whose keys and taps are its own
- * (asked once it goes)
+ * send away since they last opened it, asked over the top screen; never
+ * while typing, nor while an Options menu is open (asked once it closes),
+ * nor over an app's own sheet that waits for the owner, nor over a screen
+ * of layer 5, the SIM PIN or an alarm ringing, whose keys and taps are its
+ * own (asked once it goes)
  */
+
+static bool notif_kept_back(FAR struct notif_s *n)
+{
+  return !n->ui->perm_open || n->typing || n->sheet ||
+         ui_options_open(n->ui) || ui_over(n->ui) || app_answering(n->ui);
+}
 
 static void notif_reask_due(FAR struct pnut_loop_s *loop,
                             FAR struct pnut_timer_s *timer, FAR void *arg)
@@ -414,34 +419,9 @@ static void notif_answered(FAR struct screen_s *s, int index)
     }
 }
 
-/* An app sent away with Back: remembered with the topic's held then */
-
-static void notif_decline(FAR struct notif_s *n, FAR const char *app,
-                          uint32_t held)
-{
-  FAR struct notif_declined_s *d = &n->declined[0];
-  int i;
-
-  for (i = 0; i < NOTIF_DECLINED; i++)
-    {
-      if (strcmp(n->declined[i].app, app) == 0)
-        {
-          d = &n->declined[i];
-          break;
-        }
-
-      if (n->declined[i].app[0] == '\0' && d->app[0] != '\0')
-        {
-          d = &n->declined[i];
-        }
-    }
-
-  strlcpy(d->app, app, sizeof(d->app));
-  d->held = held;
-}
-
-/* Closed unanswered: by the owner's Back, not asked again until it posts
- * again; by a change of screen, asked again over the new one
+/* Closed unanswered: by the owner's Back, not asked again until they open
+ * the app, however often it posts; by a change of screen, asked again over
+ * the new one
  */
 
 static void notif_sheet_closed(FAR struct screen_s *s, bool back)
@@ -451,54 +431,10 @@ static void notif_sheet_closed(FAR struct screen_s *s, bool back)
   n->sheet = false;
   if (back)
     {
-      /* As of the Back: a post while it was asked counts as seen */
-
-      notif_decline(n, n->ask_app, MAX(n->ask_held, n->info.held));
+      perm_sent_away(&s->ui->perm, n->ask_app, PERM_NOTIFY);
     }
 
   notif_ask_later(n);
-}
-
-/* An app's sheet put over the screen, laid out as every permission's
- * (perm.c): the app's reasons for notifying, from its manifest, none for
- * an app without one.  0, or a negated errno value.
- */
-
-static int notif_sheet(FAR struct notif_s *n, FAR struct screen_s *s,
-                       FAR const char *app)
-{
-  FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
-  FAR struct perm_words_s *w = malloc(sizeof(*w));
-  FAR const char *items[3];
-  struct ui_question_s q;
-  int ret = -ENOMEM;
-
-  if (m != NULL && w != NULL)
-    {
-      if (n->ui->config.apps == NULL ||
-          manifest_decode(n->ui->config.apps, app, m) < 0)
-        {
-          memset(m, 0, sizeof(*m));
-        }
-
-      ret = perm_words(m, app, PERM_NOTIFY, w);
-    }
-
-  /* Y, U and N: never a steering letter (RFC 0037), Q being Back */
-
-  if (ret == 0)
-    {
-      items[0] = UI_T_ALLOW;
-      items[1] = UI_T_ALLOW_QUIETLY;
-      items[2] = UI_T_DONT_ALLOW;
-      perm_question(w, &q);
-      ret = ui_options_asked(s, &q, items, "yun", 3, notif_answered,
-                             notif_sheet_closed);
-    }
-
-  free(m);
-  free(w);
-  return ret;
 }
 
 static void notif_questions(FAR struct pnut_notifications_client_s *client,
@@ -510,56 +446,24 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
   FAR const pnut_notification_question_t *q = NULL;
   FAR struct screen_s *s = ui_top(n->ui);
   pb_size_t i;
-  int j;
 
   n->questioning = false;
-  if (status != PNUT_STATUS_OK || out == NULL || s == NULL || n->typing ||
-      n->sheet || ui_options_open(n->ui) || ui_over(n->ui))
+  if (status != PNUT_STATUS_OK || out == NULL || s == NULL ||
+      notif_kept_back(n))
     {
-      return;                     /* Once the menu, or layer 5, goes */
-    }
-
-  /* One sent away is forgotten once it waits no more, or has posted
-   * since the Back (asked again); the first of the others is asked
-   */
-
-  for (j = 0; j < NOTIF_DECLINED; j++)
-    {
-      for (i = 0; n->declined[j].app[0] != '\0' &&
-                  i < out->questions_count; i++)
-        {
-          if (strcmp(out->questions[i].app, n->declined[j].app) == 0)
-            {
-              break;
-            }
-        }
-
-      if (n->declined[j].app[0] != '\0' &&
-          (i == out->questions_count ||
-           out->questions[i].held > n->declined[j].held))
-        {
-          n->declined[j].app[0] = '\0';
-        }
+      return;                     /* Once what keeps it back goes */
     }
 
   for (i = 0; i < out->questions_count && q == NULL; i++)
     {
-      for (j = 0; j < NOTIF_DECLINED; j++)
-        {
-          if (strcmp(out->questions[i].app, n->declined[j].app) == 0)
-            {
-              break;
-            }
-        }
-
-      if (j == NOTIF_DECLINED)
+      if (!perm_away(&n->ui->perm, out->questions[i].app, PERM_NOTIFY))
         {
           q = &out->questions[i];
         }
     }
 
   /* None to ask, as things were when Questions went out; if the topic
-   * moved since (an app posted again), asked again
+   * moved since (another app posted), asked again
    */
 
   n->none_left = q == NULL;
@@ -576,9 +480,13 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
       return;
     }
 
+  /* The sheet of every permission's form (perm.c): the app's reasons for
+   * notifying, none for an app without a manifest
+   */
+
   strlcpy(n->ask_app, q->app, sizeof(n->ask_app));
-  n->ask_held = q->held;
-  if (notif_sheet(n, s, q->app) == 0)
+  if (perm_sheet(&n->ui->perm, s, q->app, PERM_NOTIFY, notif_answered,
+                 notif_sheet_closed) == 0)
     {
       n->sheet = true;
       pnut_log(&n->ui->module, PNUT_LOG_INFO, "app %s asked", q->app);
@@ -589,8 +497,7 @@ static void notif_ask(FAR struct notif_s *n)
 {
   pnut_notifications_questions_request_t req;
 
-  if (!n->open || !n->has_info || n->typing || n->sheet ||
-      n->questioning || ui_options_open(n->ui) || ui_over(n->ui))
+  if (!n->open || !n->has_info || n->questioning || notif_kept_back(n))
     {
       return;
     }
@@ -772,10 +679,15 @@ void notif_key(FAR struct notif_s *n)
 
 void notif_options_closed(FAR struct notif_s *n)
 {
-  if (n->open && !n->sheet)
+  if (n->open && !n->sheet && n->info.asking > 0)
     {
       notif_ask_later(n);
     }
+}
+
+void notif_opened(FAR struct notif_s *n)
+{
+  n->none_left = false;
 }
 
 void notif_seen_app(FAR struct notif_s *n, FAR const char *app)

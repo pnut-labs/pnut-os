@@ -38,11 +38,13 @@ fields by name, an enum's value by its name in lowercase:
 
 Every field is checked against the message and nanopb's sizes, as
 tools/board-description checks a target's description.  The Internet's
-hosts are domains, each covering the names under it, or "any" alone
-(RFC 0015); each permission has its reasons, a list that ends the
-sentence on the system's sheet ("Notes wants to use the internet for:"),
-and each scheduled run its reason; a scheduled run comes every 15 minutes
-at most (RFC 0008).
+hosts are domains, up to eight, each covering the names under it, or "any"
+alone (RFC 0015).  Each permission has its reasons, one to three, a list
+that ends the sentence on the system's sheet ("Notes wants to use the
+internet for:"): each at most 40 characters, starting with a small letter,
+with no full stop and no line break.  An app with notification channels
+gives its reasons for notifying.  Each scheduled run has its reason, and
+comes every 15 minutes at most (RFC 0008).
 """
 
 import importlib.machinery
@@ -78,12 +80,10 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
                   r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 LABEL_MAX = 63
 
-# What the system's sheet has room for (src/ui/perm.c): every host whole,
-# and three reasons, each on a line of its own as a rule
+# A reason on the system's sheet (src/ui/perm.c): a line of its own, as a
+# rule.  How many reasons and hosts there may be, three and eight, is the
+# message's own limit.
 
-HOSTS_MAX = 4
-HOSTS_CHARS = 100
-REASONS_MAX = 3
 REASON_CHARS = 40
 
 # Scheduled runs, at most every 15 minutes (RFC 0008)
@@ -93,17 +93,27 @@ EVERY_MIN = 15
 
 def check_reasons(where, value):
     """A permission's reasons: one to three, short, each the end of the
-    system's sentence, so without a full stop."""
-    if not isinstance(value, list) or not 1 <= len(value) <= REASONS_MAX:
+    system's sentence, so in a small letter and without a full stop."""
+    if not isinstance(value, list) or not value:
         raise board.DescriptionError(f"{where}: a list of the reasons shown "
-                                     "when the owner is asked, 1 to "
-                                     f"{REASONS_MAX}")
+                                     "when the owner is asked, one to three")
     for i, reason in enumerate(value):
-        if not isinstance(reason, str) or not reason.strip() or \
-                len(reason) > REASON_CHARS or reason.endswith("."):
-            raise board.DescriptionError(f"{where}[{i}]: what the app does "
-                                         f"with it, up to {REASON_CHARS} "
-                                         "characters, no full stop")
+        if not isinstance(reason, str) or not reason:
+            fault = "a string"
+        elif not reason.isprintable():
+            fault = "no line break, nor any other control character"
+        elif not reason[0].islower():
+            fault = ("a small letter first: it ends the sentence \"... "
+                     "wants to use ... for:\"")
+        elif reason.endswith(".") or reason != reason.rstrip():
+            fault = "no full stop, nor a space, at its end"
+        elif len(reason) > REASON_CHARS:
+            fault = f"up to {REASON_CHARS} characters"
+        elif reason in value[:i]:
+            fault = "given twice"
+        else:
+            continue
+        raise board.DescriptionError(f"{where}[{i}]: {fault}")
 
 
 def check(toml):
@@ -116,12 +126,6 @@ def check(toml):
         if not isinstance(hosts, list) or not hosts:
             raise board.DescriptionError("internet.hosts: the hosts the "
                                          "app talks to, or [\"any\"]")
-        if len(hosts) > HOSTS_MAX or \
-                sum(len(str(host)) for host in hosts) > HOSTS_CHARS:
-            raise board.DescriptionError(f"internet.hosts: up to {HOSTS_MAX}, "
-                                         f"{HOSTS_CHARS} characters "
-                                         "together (a domain covers the "
-                                         "names under it)")
         for i, host in enumerate(hosts):
             where = f"internet.hosts[{i}]"
             if not isinstance(host, str):
@@ -148,6 +152,9 @@ def check(toml):
     notifications = toml.get("notifications")
     if isinstance(notifications, dict):
         check_reasons("notifications.reasons", notifications.get("reasons"))
+    elif toml.get("channels"):
+        raise board.DescriptionError("notifications.reasons: an app with "
+                                     "channels says what it notifies for")
     schedule = toml.get("schedule")
     if isinstance(schedule, dict):
         every = schedule.get("every")

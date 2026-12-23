@@ -25,6 +25,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/param.h>
@@ -38,6 +39,7 @@
 #include "glue.h"
 #include "keymap.h"
 #include "blocks.h"
+#include "question.h"
 #include "text.h"
 #include "theme.h"
 #include "ui.h"
@@ -53,29 +55,17 @@
 #define UI_TELEPHONY "telephony"
 #define UI_POWER     "power"
 
-/* The options' frame, over the screen above its softkeys; their rows' ids,
- * and the id of a tap outside them
+/* The options' rows' ids, that of a tap outside them, and of one on the
+ * line that opens a question's list
  */
 
-#define UI_OPTIONS_X        6
-#define UI_OPTIONS_W        (240 - 6 - 10)
-#define UI_OPTIONS_HEAD     20
-#define UI_OPTIONS_ROW      30
-#define UI_OPTIONS_FOOT     40
+#define UI_OPTIONS_ID       0xfe00
+#define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
+#define UI_OPTIONS_MORE     (UI_OPTIONS_OUTSIDE + 1)
 
-/* A question's words: as far from the frame as its answers' (X), a gap
- * under the heading and one between the reasons and the system's words;
- * the reasons' bullet, and how far they start after it
- */
+/* That line is as tall as its text: a finger may miss it by so much */
 
-#define UI_ASKED_X          6
-#define UI_ASKED_Y          4
-#define UI_ASKED_GAP_HEAD   2
-#define UI_ASKED_GAP_TEXT   3
-#define UI_ASKED_W          (UI_OPTIONS_W - 4 - 2 * UI_ASKED_X)
-#define UI_ASKED_INDENT     10
-#define UI_ASKED_BULLET     4
-#define UI_ASKED_BULLET_Y   7
+#define UI_MORE_REACH       8
 
 /* The header's title row, between the status bar's icons: covered by a
  * question so tall that its top would cut the title through
@@ -83,8 +73,6 @@
 
 #define UI_TITLE_X          16
 #define UI_TITLE_Y          17
-#define UI_OPTIONS_ID       0xfe00
-#define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 
 /* A question's options, a full screen, or the screen beneath one gone,
  * take no input before: not yet drawn
@@ -279,6 +267,32 @@ static bool ui_options_arming(FAR struct ui_s *ui)
   return ui->options.armed != 0 && ui_ms() < ui->options.armed;
 }
 
+/* A question's list off: at once, or after LVGL is done with the key or
+ * tap that may be going through it
+ */
+
+static void ui_list_off(FAR struct ui_options_s *o, bool now)
+{
+  if (o->list_box == NULL)
+    {
+      return;
+    }
+
+  if (now)
+    {
+      lv_obj_delete(o->list_shadow);
+      lv_obj_delete(o->list_box);
+    }
+  else
+    {
+      lv_obj_delete_async(o->list_shadow);
+      lv_obj_delete_async(o->list_box);
+    }
+
+  o->list_shadow = NULL;
+  o->list_box    = NULL;
+}
+
 /* The options off: after LVGL is done with the key or tap that may be
  * going through them, or at once (now) for an app's request, so that what
  * they leave is drawn as the request asks
@@ -292,6 +306,9 @@ static void ui_options_end(FAR struct ui_s *ui, bool now)
   o->closed = NULL;
   if (o->box != NULL)
     {
+      ui_list_off(o, now);
+      free(o->list);
+      o->list = NULL;
       if (now)
         {
           lv_obj_delete(o->catcher);
@@ -308,22 +325,13 @@ static void ui_options_end(FAR struct ui_s *ui, bool now)
       o->box     = NULL;
       o->shadow  = NULL;
       o->catcher = NULL;
+      o->cover   = NULL;
       if (closed != NULL)
         {
           closed(o->screen, false);
         }
 
-      /* A question that waited for them is asked now */
-
-      if (ui->notif_open)
-        {
-          notif_options_closed(&ui->notif);
-        }
-
-      if (ui->perm_open)
-        {
-          perm_later(&ui->perm);
-        }
+      ui_ask_waiting(ui);         /* A question that waited for them */
     }
 }
 
@@ -364,11 +372,20 @@ static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
 }
 
 /* The option above the one highlighted, or below it.  With none yet, S
- * comes in at the first and W at the last.
+ * comes in at the first and W at the last.  In a question only a person's
+ * own key moves it: one from the developer's shell would leave an answer
+ * for the owner's next Enter to give (RFC 0027).
  */
 
-static void ui_options_move(FAR struct ui_options_s *o, bool down)
+static void ui_options_move(FAR struct ui_s *ui, bool down)
 {
+  FAR struct ui_options_s *o = &ui->options;
+
+  if (o->question && !ui->by_hand)
+    {
+      return;
+    }
+
   if (o->focus == UI_OPTIONS_NONE)
     {
       ui_options_focus(o, down ? 0 : o->count - 1);
@@ -389,6 +406,17 @@ static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
       return;                     /* A question, none highlighted yet */
     }
 
+  /* What a person alone may answer: never a key from the developer's
+   * shell, whatever it chose it with
+   */
+
+  if ((o->by_hand & (1u << index)) != 0 && !ui->by_hand)
+    {
+      pnut_log(&ui->module, PNUT_LOG_INFO,
+               "a key from the shell allows nothing");
+      return;
+    }
+
   /* On a screen of the system UI's own, its answer is this key's redraw;
    * an app is told the option, and answers it (host.c)
    */
@@ -407,6 +435,128 @@ static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
     }
 }
 
+/* A frame over the screen for the options, or a question's list: as tall
+ * as asked, its foot above the softkeys, with the canvas's offset shadow
+ */
+
+static FAR lv_obj_t *ui_options_frame(FAR struct screen_s *s, int32_t h,
+                                      FAR lv_obj_t **shadow)
+{
+  FAR lv_obj_t *box;
+  int32_t y = 320 - UI_OPTIONS_FOOT - h;
+
+  *shadow = lv_obj_create(s->root);
+  theme_box(*shadow);
+  lv_obj_set_style_bg_color(*shadow, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(*shadow, LV_OPA_COVER, 0);
+  lv_obj_set_pos(*shadow, UI_OPTIONS_X + 4, y + 4);
+  lv_obj_set_size(*shadow, UI_OPTIONS_W, h);
+
+  box = lv_obj_create(s->root);
+  theme_box(box);
+  lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+  lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(box, 2, 0);
+  lv_obj_set_style_border_color(box, lv_color_black(), 0);
+  lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_pos(box, UI_OPTIONS_X, y);
+  lv_obj_set_size(box, UI_OPTIONS_W, h);
+  return box;
+}
+
+/* The header's title covered while a question's frame, so tall, would cut
+ * it through
+ */
+
+static void ui_options_cover(FAR struct ui_options_s *o, int32_t h)
+{
+  if (320 - UI_OPTIONS_FOOT - h < BLOCK_HEADER_H)
+    {
+      lv_obj_remove_flag(o->cover, LV_OBJ_FLAG_HIDDEN);
+    }
+  else
+    {
+      lv_obj_add_flag(o->cover, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* A page of a question's list, over the question, which waits hidden */
+
+static void ui_list_page(FAR struct ui_options_s *o, uint8_t page)
+{
+  int32_t h;
+  int n;
+
+  ui_list_off(o, false);
+  h = 2 + question_list(o->list_heading, o->list_title, o->list, page, NULL,
+                        &n) + 2;
+  o->page     = page;
+  o->npages   = n;
+  o->list_box = ui_options_frame(o->screen, h, &o->list_shadow);
+  question_list(o->list_heading, o->list_title, o->list, page, o->list_box,
+                &n);
+  lv_obj_add_flag(o->box, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(o->shadow, LV_OBJ_FLAG_HIDDEN);
+  ui_options_cover(o, h);
+}
+
+/* Back to the question, nothing answered: new again, so that a key more
+ * meant for the list, Back pressed twice, does not close it
+ */
+
+static void ui_list_close(FAR struct ui_options_s *o)
+{
+  ui_list_off(o, false);
+  lv_obj_remove_flag(o->box, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(o->shadow, LV_OBJ_FLAG_HIDDEN);
+  ui_options_cover(o, lv_obj_get_style_height(o->box, 0));
+  o->armed = UI_ARMED_UNDRAWN;
+}
+
+/* A key while a question's list is open: S and W turn its pages, Back
+ * returns to the question; none answers it
+ */
+
+static void ui_list_key(FAR struct ui_options_s *o, uint8_t action,
+                        uint32_t ch)
+{
+  if (action == UI_ACT_CHAR)
+    {
+      action = (ch | 0x20) == 'w' ? UI_ACT_UP :
+               (ch | 0x20) == 's' ? UI_ACT_DOWN :
+               (ch | 0x20) == 'q' ? UI_ACT_BACK : UI_ACT_CHAR;
+    }
+
+  switch (action)
+    {
+      case UI_ACT_UP:
+        if (o->page > 0)
+          {
+            ui_list_page(o, o->page - 1);
+          }
+
+        break;
+
+      case UI_ACT_DOWN:
+        if (o->page + 1 < o->npages)
+          {
+            ui_list_page(o, o->page + 1);
+          }
+
+        break;
+
+      case UI_ACT_BACK:
+      case UI_ACT_SOFT_RIGHT:
+      case UI_ACT_SOFT_LEFT:
+      case UI_ACT_OPTIONS:
+        ui_list_close(o);
+        break;
+
+      default:
+        break;
+    }
+}
+
 /* A key while the options are open: theirs */
 
 static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
@@ -418,6 +568,12 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
   if (ui_options_arming(ui))
     {
       return;                     /* Meant for the screen beneath */
+    }
+
+  if (o->list_box != NULL)
+    {
+      ui_list_key(o, action, ch);
+      return;
     }
 
   switch (action)
@@ -439,11 +595,11 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
         switch (ch | 0x20)
           {
             case 'w':
-              ui_options_move(o, false);
+              ui_options_move(ui, false);
               break;
 
             case 's':
-              ui_options_move(o, true);
+              ui_options_move(ui, true);
               break;
 
             case 'e':
@@ -453,16 +609,24 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
             case 'q':
               ui_options_dismiss(ui);
               break;
+
+            case UI_QUESTION_LIST:
+              if (o->list != NULL)
+                {
+                  ui_list_page(o, 0);
+                }
+
+              break;
           }
 
         break;
 
       case UI_ACT_UP:
-        ui_options_move(o, false);
+        ui_options_move(ui, false);
         break;
 
       case UI_ACT_DOWN:
-        ui_options_move(o, true);
+        ui_options_move(ui, true);
         break;
 
       case UI_ACT_OPEN:
@@ -618,9 +782,17 @@ static void ui_block_handle(FAR lv_event_t *e)
           return;                 /* Meant for the screen beneath */
         }
 
-      if (id >= UI_OPTIONS_ID && id < UI_OPTIONS_ID + UI_OPTIONS)
+      if (s->ui->options.list_box != NULL)
+        {
+          ui_list_close(&s->ui->options);
+        }
+      else if (id >= UI_OPTIONS_ID && id < UI_OPTIONS_ID + UI_OPTIONS)
         {
           ui_options_choose(s->ui, id - UI_OPTIONS_ID);
+        }
+      else if (id == UI_OPTIONS_MORE)
+        {
+          ui_list_page(&s->ui->options, 0);
         }
       else
         {
@@ -1138,20 +1310,18 @@ static int ui_start(FAR struct pnut_module_s *module,
         }
     }
 
-  /* Apps' permissions: asked by apps hosted, shown in Settings */
+  /* Apps' permissions: asked by apps hosted, and for notifications; shown
+   * in Settings
+   */
 
-  if (ui->config.apps != NULL)
+  ret = perm_start(&ui->perm, ui, ui->config.perms);
+  if (ret < 0)
     {
-      ret = perm_start(&ui->perm, ui, ui->config.perms);
-      if (ret < 0)
-        {
-          pnut_log(module, PNUT_LOG_ERROR, "No permission sheets: %d",
-                   ret);
-        }
-      else
-        {
-          ui->perm_open = true;
-        }
+      pnut_log(module, PNUT_LOG_ERROR, "No permission sheets: %d", ret);
+    }
+  else
+    {
+      ui->perm_open = true;
     }
 
   if (ui->config.notifications != NULL)
@@ -1451,14 +1621,9 @@ void ui_pop(FAR struct ui_s *ui)
    * for it is asked now
    */
 
-  if (over && !ui_over(ui) && ui->notif_open)
+  if (over && !ui_over(ui))
     {
-      notif_options_closed(&ui->notif);
-    }
-
-  if (over && !ui_over(ui) && ui->perm_open)
-    {
-      perm_later(&ui->perm);
+      ui_ask_waiting(ui);
     }
 }
 
@@ -1639,130 +1804,25 @@ int ui_options(FAR struct screen_s *s, FAR const char * const *items,
   return ui_options_lettered(s, items, NULL, count, chosen);
 }
 
+void ui_ask_waiting(FAR struct ui_s *ui)
+{
+  if (ui->notif_open)
+    {
+      notif_options_closed(&ui->notif);
+    }
+
+  if (ui->perm_open)
+    {
+      perm_later(&ui->perm);
+    }
+}
+
 void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s)
 {
   if (ui->options.box != NULL && ui->options.screen == s)
     {
       ui_options_end(ui, true);
     }
-}
-
-/* A piece of a question's text, from line to end, as wide as it is drawn */
-
-static int32_t ui_asked_width(FAR const char *line, FAR const char *end)
-{
-  return lv_text_get_width(line, end - line, &g_ui_text, 0);
-}
-
-/* Where a word wider than a line is broken: after as much as fits, inside
- * a label, not beside a dot or a hyphen, where a host's name would seem to
- * end.  NULL for nowhere.
- */
-
-static FAR char *ui_asked_break(FAR char *line, FAR char *end,
-                                int32_t width)
-{
-  FAR char *p;
-
-  for (p = end - 1; p > line; p--)
-    {
-      if ((p[0] & 0xc0) != 0x80 && p[0] != '.' && p[0] != '-' &&
-          *(p - 1) != '.' && *(p - 1) != '-' &&
-          ui_asked_width(line, p) <= width)
-        {
-          return p;
-        }
-    }
-
-  return NULL;
-}
-
-/* One of a question's words, drawn in head if there is one: its height */
-
-static int32_t ui_asked_label(FAR lv_obj_t *head, FAR const char *text,
-                              FAR const lv_font_t *font, int32_t x,
-                              int32_t y, int32_t width)
-{
-  FAR lv_obj_t *label;
-  lv_point_t size;
-
-  if (head != NULL)
-    {
-      label = lv_label_create(head);
-      theme_label(label, font);
-      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(label, width);
-      lv_obj_set_pos(label, x, y);
-      lv_label_set_text(label, text);
-    }
-
-  lv_text_get_size(&size, text, font, 0, 0, width, LV_TEXT_FLAG_NONE);
-  return size.y;
-}
-
-/* A title's width: the narrowest that takes no more lines than the whole
- * width does, so that none ends with a word alone ("for:")
- */
-
-static int32_t ui_asked_even(FAR const char *title)
-{
-  int32_t width = UI_ASKED_W;
-  lv_point_t size;
-  int32_t lines;
-
-  lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width,
-                   LV_TEXT_FLAG_NONE);
-  for (lines = size.y; size.y == lines && width > UI_ASKED_W / 2; width -= 2)
-    {
-      lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width - 2,
-                       LV_TEXT_FLAG_NONE);
-    }
-
-  return size.y == lines ? width : width + 2;
-}
-
-/* A question's words laid out one under the other, drawn in head if there
- * is one: how tall they are, their margins with them
- */
-
-static int32_t ui_asked_lay(FAR const struct ui_question_s *q,
-                            FAR lv_obj_t *head)
-{
-  FAR lv_obj_t *label;            /* Or a bullet */
-  int32_t y = UI_ASKED_Y;
-  int i;
-
-  if (head != NULL)
-    {
-      label = lv_label_create(head);
-      theme_caps(label);
-      lv_label_set_text(label, q->heading);
-      lv_obj_set_pos(label, UI_ASKED_X, y);
-    }
-
-  y += lv_font_get_line_height(&g_ui_small) + UI_ASKED_GAP_HEAD;
-  y += ui_asked_label(head, q->title, &g_ui_text_bold, UI_ASKED_X, y,
-                      ui_asked_even(q->title));
-  for (i = 0; i < UI_REASONS && q->reasons[i] != NULL; i++)
-    {
-      if (head != NULL)
-        {
-          label = lv_obj_create(head);
-          theme_box(label);
-          lv_obj_set_style_bg_color(label, lv_color_black(), 0);
-          lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
-          lv_obj_set_pos(label, UI_ASKED_X, y + UI_ASKED_BULLET_Y);
-          lv_obj_set_size(label, UI_ASKED_BULLET, UI_ASKED_BULLET);
-        }
-
-      y += ui_asked_label(head, q->reasons[i], &g_ui_text,
-                          UI_ASKED_X + UI_ASKED_INDENT, y,
-                          UI_ASKED_W - UI_ASKED_INDENT);
-    }
-
-  y += UI_ASKED_GAP_TEXT;
-  y += ui_asked_label(head, q->text, &g_ui_text, UI_ASKED_X, y, UI_ASKED_W);
-  return y + UI_ASKED_Y;
 }
 
 /* The options' box, under the options' head, or under a question's words
@@ -1781,9 +1841,8 @@ static int ui_options_make(FAR struct screen_s *s,
   char caps[2];
   FAR lv_obj_t *head;
   FAR lv_obj_t *label;
-  int32_t top = UI_OPTIONS_HEAD;
+  int32_t top;
   int32_t h;
-  int32_t y;
   int i;
 
   if (count == 0 || count > UI_OPTIONS)
@@ -1801,12 +1860,26 @@ static int ui_options_make(FAR struct screen_s *s,
     }
 
   ui_options_close(s->ui);
-  o->screen = s;
-  o->chosen = chosen;
-  o->count  = count;
+  o->screen   = s;
+  o->chosen   = chosen;
+  o->count    = count;
+  o->question = q != NULL;
+  o->by_hand  = q != NULL ? q->by_hand : 0;
+  if (q != NULL && q->more != NULL)
+    {
+      o->list = strdup(q->list);
+      if (o->list == NULL)
+        {
+          return -ENOMEM;         /* Never a count that opens nothing */
+        }
+
+      o->list_heading = q->heading;
+      o->list_title   = q->list_title;
+    }
 
   /* A tap outside them, above the softkeys, closes them (the softkeys still
-   * take theirs); the canvas's offset shadow, then the frame
+   * take theirs); under a question the header's title too is covered, so
+   * tall may it be
    */
 
   o->catcher = lv_obj_create(s->root);
@@ -1817,19 +1890,21 @@ static int ui_options_make(FAR struct screen_s *s,
   lv_obj_add_event_cb(o->catcher, ui_options_tapped, LV_EVENT_CLICKED,
                       (FAR void *)(uintptr_t)UI_OPTIONS_OUTSIDE);
 
-  o->shadow = lv_obj_create(s->root);
-  theme_box(o->shadow);
-  lv_obj_set_style_bg_color(o->shadow, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(o->shadow, LV_OPA_COVER, 0);
+  top = q != NULL ? question_lay(q, NULL, NULL) : UI_OPTIONS_HEAD;
+  h   = 2 + top + count * UI_OPTIONS_ROW + 2;
+  if (q != NULL)
+    {
+      o->cover = lv_obj_create(o->catcher);
+      theme_box(o->cover);
+      lv_obj_set_style_bg_color(o->cover, lv_color_white(), 0);
+      lv_obj_set_style_bg_opa(o->cover, LV_OPA_COVER, 0);
+      lv_obj_set_pos(o->cover, UI_TITLE_X, UI_TITLE_Y);
+      lv_obj_set_size(o->cover, 240 - 2 * UI_TITLE_X,
+                      BLOCK_HEADER_H - 2 - UI_TITLE_Y);
+      ui_options_cover(o, h);
+    }
 
-  o->box = lv_obj_create(s->root);
-  theme_box(o->box);
-  lv_obj_set_style_bg_color(o->box, lv_color_white(), 0);
-  lv_obj_set_style_bg_opa(o->box, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_width(o->box, 2, 0);
-  lv_obj_set_style_border_color(o->box, lv_color_black(), 0);
-  lv_obj_add_flag(o->box, LV_OBJ_FLAG_CLICKABLE);
-
+  o->box = ui_options_frame(s, h, &o->shadow);
   if (q == NULL)
     {
       head = lv_label_create(o->box);
@@ -1842,31 +1917,19 @@ static int ui_options_make(FAR struct screen_s *s,
     {
       /* The question's words, as tall as they need */
 
-      top  = ui_asked_lay(q, NULL);
       head = lv_obj_create(o->box);
       theme_box(head);
       lv_obj_set_pos(head, 0, 0);
       lv_obj_set_size(head, UI_OPTIONS_W - 4, top);
-      ui_asked_lay(q, head);
+      question_lay(q, head, &label);
+      if (label != NULL)
+        {
+          lv_obj_add_flag(label, LV_OBJ_FLAG_CLICKABLE);
+          lv_obj_set_ext_click_area(label, UI_MORE_REACH);
+          lv_obj_add_event_cb(label, ui_options_tapped, LV_EVENT_CLICKED,
+                              (FAR void *)(uintptr_t)UI_OPTIONS_MORE);
+        }
     }
-
-  h = 2 + top + count * UI_OPTIONS_ROW + 2;
-  y = 320 - UI_OPTIONS_FOOT - h;
-  if (q != NULL && y < BLOCK_HEADER_H)
-    {
-      label = lv_obj_create(o->catcher);
-      theme_box(label);
-      lv_obj_set_style_bg_color(label, lv_color_white(), 0);
-      lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
-      lv_obj_set_pos(label, UI_TITLE_X, UI_TITLE_Y);
-      lv_obj_set_size(label, 240 - 2 * UI_TITLE_X,
-                      BLOCK_HEADER_H - 2 - UI_TITLE_Y);
-    }
-
-  lv_obj_set_pos(o->shadow, UI_OPTIONS_X + 4, y + 4);
-  lv_obj_set_size(o->shadow, UI_OPTIONS_W, h);
-  lv_obj_set_pos(o->box, UI_OPTIONS_X, y);
-  lv_obj_set_size(o->box, UI_OPTIONS_W, h);
 
   for (i = 0; i < count; i++)
     {
@@ -1888,7 +1951,7 @@ static int ui_options_make(FAR struct screen_s *s,
           label = lv_label_create(o->rows[i]);
           theme_label(label, &g_ui_small);
           lv_label_set_text(label, caps);
-          lv_obj_align(label, LV_ALIGN_RIGHT_MID, -8, 0);
+          lv_obj_align(label, LV_ALIGN_RIGHT_MID, -UI_OPTIONS_LETTER, 0);
         }
 
       block_rule(o->rows[i], 0, 0, UI_OPTIONS_W - 4, true);
@@ -1927,87 +1990,6 @@ int ui_options_asked(FAR struct screen_s *s,
                      CODE void (*closed)(FAR struct screen_s *s, bool back))
 {
   return ui_options_make(s, q, items, letters, count, chosen, closed);
-}
-
-void ui_options_asked_wrap(FAR char *text, size_t size, bool reason)
-{
-  int32_t width = UI_ASKED_W - (reason ? UI_ASKED_INDENT : 0);
-  FAR char *line = text;
-  FAR char *space = NULL;         /* The line's last space that fits */
-  FAR char *p = text;
-  FAR char *cut;
-
-  for (; ; )
-    {
-      if (*p != ' ' && *p != '\n' && *p != '\0')
-        {
-          p++;
-          continue;
-        }
-
-      /* A word's end: past the edge, the line ends at the space before it */
-
-      if (space != NULL && ui_asked_width(line, p) > width)
-        {
-          *space = '\n';
-          line   = space + 1;
-          space  = NULL;
-        }
-
-      /* A word wider than a line, on one of its own by now: broken where
-       * the line is full
-       */
-
-      if (ui_asked_width(line, p) > width)
-        {
-          cut = ui_asked_break(line, p, width);
-          if (cut == NULL || strlen(text) + 1 >= size)
-            {
-              return;             /* Left for LVGL to break */
-            }
-
-          memmove(cut + 1, cut, strlen(cut) + 1);
-          *cut = '\n';
-          line = cut + 1;
-          p    = line;
-          continue;
-        }
-
-      if (*p == '\0')
-        {
-          return;
-        }
-
-      space = p;
-      if (*p == '\n')
-        {
-          line  = p + 1;
-          space = NULL;
-        }
-
-      p++;
-    }
-}
-
-int ui_options_asked_lines(FAR const char *reason)
-{
-  lv_point_t size;
-
-  if (reason[0] == '\0')
-    {
-      return 0;
-    }
-
-  lv_text_get_size(&size, reason, &g_ui_text, 0, 0,
-                   UI_ASKED_W - UI_ASKED_INDENT, LV_TEXT_FLAG_NONE);
-  return size.y / lv_font_get_line_height(&g_ui_text);
-}
-
-int32_t ui_options_asked_top(FAR const struct ui_question_s *q,
-                             uint8_t count)
-{
-  return 320 - UI_OPTIONS_FOOT -
-         (2 + ui_asked_lay(q, NULL) + count * UI_OPTIONS_ROW + 2);
 }
 
 bool ui_options_open(FAR struct ui_s *ui)

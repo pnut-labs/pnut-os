@@ -496,3 +496,7 @@ msgid_plural "In %d hours"
 msgstr[0] "Za %d godzinę"
 msgstr[1] "Za %d godziny"
 msgstr[2] "Za %d godzin"
+
+#: src/apps/calendar/manifest.toml
+msgid "reminding you before an event starts"
+msgstr "przypominać o wydarzeniach"

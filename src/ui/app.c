@@ -375,16 +375,13 @@ static void app_softkeys(FAR struct screen_s *s)
     }
 }
 
-/* The app's own sheet or menu gone: a permission's sheet that waited for
- * it is asked now
+/* The app's own sheet or menu gone: a permission's sheet, notifications'
+ * too, that waited for it is asked now
  */
 
 static void app_answered(FAR struct screen_s *s)
 {
-  if (s->ui->perm_open)
-    {
-      perm_later(&s->ui->perm);
-    }
+  ui_ask_waiting(s->ui);
 }
 
 /* The views' menu off, the screen's softkeys back: at once (now) for an
