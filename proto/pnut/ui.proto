@@ -225,9 +225,10 @@ message UiWelcome {
   // The view the tile the owner pressed names, in the app's own words
   // (one app behind two tiles: Phone's "dial", "contacts"); empty for
   // none, and for NOTIFIED.  A warm app brought back by such a tile is
-  // sent Welcome again, with only this and the fields above reason, just
-  // before Shown: its screen is then that view's, unless leaving the one
-  // it is on would lose the owner's changes.
+  // sent Welcome again just before Shown, its reason OPENED, with this and
+  // every other field but the token and a notification's: its screen is
+  // then that view's, unless leaving the one it is on would lose the
+  // owner's changes.
   string view = 13 [(nanopb).max_size = 17];
 
   // How the owner writes numbers, for those in an app's own text ("Feels
@@ -576,8 +577,10 @@ message UiHeadline {
     string text = 2 [(nanopb).max_size = 33];
     int64 at = 3;                 // A time, UTC seconds, from 1970 to
                                   // 9999 (MALFORMED otherwise), as a
-                                  // row's: its clock today, once that day
-                                  // has passed its date, with no Show
+                                  // row's: "13:40" today, "22 Sep" on
+                                  // another day of this year, in another
+                                  // year only the year; kept right as the
+                                  // days pass, with no Show
     UiQuantity number = 4;
     uint32 duration = 5;          // Seconds: "3:42", "1:02:05"
   }
@@ -654,12 +657,13 @@ message UiChartNotes {
 // It takes the focus, as an item with an id does: a frame round it.
 // Focused, A and D (Find held too) move the window back and on by its
 // length, a key held one move (its repeats are none), never past the
-// first or the last; so does a tap on its left half and on its right,
-// which focuses it too.  The system UI draws the window and its notes at
-// once, with the key's redraw, and sends VALUE_CHANGED, row the chart's
-// id, number the window's; the app need not answer.  The header shows the
-// window's number in the page's place ("1/2").  The primary action on it
-// is the screen's, as on any item (ROW_OPENED).
+// first or the last; so does a tap on the left half of the drawing and on
+// its right, which focuses it too.  A tap on a note only focuses it.  The
+// system UI draws the window and its notes at once, with the key's redraw,
+// and sends VALUE_CHANGED, row the chart's id, number the window's; the
+// app need not answer.  The header shows the window's number in the page's
+// place ("1/2").  The primary action on it is the screen's, as on any item
+// (ROW_OPENED).
 //
 // An Update replaces all of it, the focus kept.  Once the owner has moved
 // the window, it keeps the one shown, by its number, or shows the last if
@@ -1061,7 +1065,9 @@ message UiGridCell {
 // clock this year, the date before.  Beside a page's number, or what else
 // the template puts in its place (a chart's window, a Month's year), "tag
 // · 1/2".  It replaces a Readout's own tag, drawn while this one is
-// empty.  The title gives it room, cut with an ellipsis.  Empty: no tag.
+// empty.  The title gives it room, cut with an ellipsis, but keeps 48 px,
+// its views' mark in them: past that the tag's words are cut, never its
+// time or the page.  Empty: no tag.
 message UiTag {
   string text = 1 [(nanopb).max_size = 17];
   optional int64 at = 2;          // UTC seconds, from 1970 to 9999
