@@ -497,6 +497,14 @@ struct tpl_number_s
   int64_t max;
 };
 
+/* What a Confirm with answers asks, as the app said it */
+
+struct app_asked_s
+{
+  uint32_t focus;
+  pnut_ui_confirm_t confirm;
+};
+
 struct app_sheet_s
 {
   uint32_t screen;                /* Its id; 0: none open */
@@ -513,8 +521,9 @@ struct app_sheet_s
   struct tpl_date_s date;         /* A Date's */
 
   /* The answers: their ids and letters ('\0': none), their rows, the one
-   * focused; no key and no tap taken before (ms), as of a question's; a sum
-   * of what is asked, to know the same sheet again
+   * focused; no key and no tap taken before (ms), as of a question's; what
+   * is asked, to know the same sheet again, some 0.5 KB of the heap (NULL:
+   * no answers, or no memory for it)
    */
 
   uint32_t answer_ids[APP_ANSWERS];
@@ -523,7 +532,7 @@ struct app_sheet_s
   uint8_t nanswers;
   uint8_t answer;
   uint64_t armed;
-  uint32_t asks;
+  FAR struct app_asked_s *asked;
 
   /* A sheet over the whole screen has the header: the screen's title and
    * icon, given back as it closes

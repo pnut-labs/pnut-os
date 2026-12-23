@@ -12,8 +12,9 @@
  * whatever the app says; the letters follow the options' rule; an answer is
  * chosen by Select, Enter, E, its letter or a tap, and told; Back cancels.
  * New, it takes no key or tap; too long for the screen, its words are cut.
- * What a system UI of an older level makes of it.  The pictures go to
- * SCREENS_DIR.
+ * The same asked again is not a new sheet, while there is memory to know
+ * it by.  What a system UI of an older level makes of it.  The pictures go
+ * to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -66,10 +67,31 @@ static uint32_t g_focus;
 static uint32_t g_armed;          /* 0: as on the device */
 static CODE void (*g_change)(FAR pnut_ui_show_request_t *in);
 static pnut_ui_show_request_t g_show;
+static size_t g_fail;             /* A malloc() of this size fails */
+static FAR void *g_watched;       /* How often this was freed */
+static int g_freed;
 
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* malloc() and free(), the linker's --wrap */
+
+FAR void *__real_malloc(size_t size);
+FAR void *__wrap_malloc(size_t size);
+void __real_free(FAR void *mem);
+void __wrap_free(FAR void *mem);
+
+FAR void *__wrap_malloc(size_t size)
+{
+  return g_fail != 0 && size == g_fail ? NULL : __real_malloc(size);
+}
+
+void __wrap_free(FAR void *mem)
+{
+  g_freed += mem != NULL && mem == g_watched;
+  __real_free(mem);
+}
 
 /* The glass at once, and a question's half a second a tenth of one, but
  * where a test is about them
@@ -814,6 +836,156 @@ static void test_answers_again(void **state)
 }
 
 /****************************************************************************
+ * Name: test_answers_asked
+ *
+ * Description:
+ *   What the sheet asks is kept while it is open and no longer: the same
+ *   sheet shown again keeps it, and it is freed once as another takes its
+ *   place, as it is answered, and as its screen goes with it open.
+ ****************************************************************************/
+
+static void asked_watch(void)
+{
+  g_watched = sheet()->asked;
+  g_freed   = 0;
+}
+
+static void asked_same(void)
+{
+  asked_watch();
+  show_sheet();
+}
+
+static void asked_changed(void)
+{
+  g_seen[0] = sheet()->asked != NULL && sheet()->asked == g_watched &&
+              g_freed == 0;
+  g_last = true;
+  show_sheet();
+}
+
+static void asked_enter(void)
+{
+  g_seen[1] = sheet()->asked != NULL && g_freed == 1;
+  asked_watch();
+  key(KEYMAP_ENTER, true);
+}
+
+static void asked_none(void)
+{
+  g_seen[2] = is_told(ANSWERED, YES) && sheet()->asked == NULL &&
+              g_freed == 1;
+  g_last = false;
+  show_sheet();
+}
+
+static void asked_gone(void)
+{
+  asked_watch();
+  show_screen();
+}
+
+static void asked_look(void)
+{
+  g_seen[3] = sheet()->screen == 0 && g_watched != NULL && g_freed == 1;
+}
+
+static void test_answers_asked(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_screen },
+    { 600, show_sheet },
+    { 750, asked_same },
+    { 900, asked_changed },
+    { 2000, asked_enter },
+    { 2100, asked_none },
+    { 2300, asked_gone },
+    { 2400, asked_look },
+    { 2500, NULL },
+  };
+
+  int i;
+
+  g_change = again_change;
+  g_again  = AGAIN_LABEL;
+  g_last   = false;
+  g_armed  = 400;
+  run(steps, 11);
+  for (i = 0; i < 4; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_answers_memory
+ *
+ * Description:
+ *   No memory to keep what the sheet asks: it is shown all the same, and
+ *   shown again it is new each time, never taken for the one before it, so
+ *   its answers wait; the app at rest, they are taken.
+ ****************************************************************************/
+
+static void memory_show(void)
+{
+  g_fail = sizeof(struct app_asked_s);
+  show_sheet();
+}
+
+static void memory_again(void)
+{
+  g_seen[0] = sheet()->screen == SHEET && sheet()->nanswers == 2 &&
+              sheet()->asked == NULL && g_app.status == PNUT_STATUS_OK;
+  show_sheet();
+}
+
+static void memory_key(void)
+{
+  key('s', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void memory_later(void)
+{
+  g_seen[1] = sheet()->screen == SHEET && sheet()->answer == 0;
+  key(KEYMAP_ENTER, true);
+}
+
+static void memory_told(void)
+{
+  g_seen[2] = is_told(ANSWERED, YES);
+}
+
+static void test_answers_memory(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_screen },
+    { 600, memory_show },
+    { 750, memory_again },
+    { 900, show_sheet },
+    { 1160, memory_key },
+    { 2000, memory_later },
+    { 2100, memory_told },
+    { 2200, NULL },
+  };
+
+  int i;
+
+  g_armed = 400;
+  run(steps, 10);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_answers_long
  *
  * Description:
@@ -1134,6 +1306,7 @@ static int setup(void **state)
   g_focus = 0;
   g_armed = 100;
   g_change = NULL;
+  g_fail = 0;
   g_manifest_name = "Meetings";
   write_manifest(FAKE_NOTES, "calendar", 2, g_templates);
   return 0;
@@ -1156,6 +1329,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_answers_name, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_new, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_again, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_answers_asked, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_answers_memory, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_long, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_answers_kept, setup, fake_teardown),

@@ -289,9 +289,14 @@ $(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
 	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
 
 $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
-$(BUILD)/test_ui_board: TEST_CFLAGS := -Wl,--wrap=malloc
 $(BUILD)/test_ui_pictures: $(PICTURES)
-$(BUILD)/test_ui_pictures: TEST_CFLAGS := -Wl,--wrap=malloc,--wrap=free
+
+# Memory that runs out, and what is freed: the linker's --wrap of malloc()
+# and free(), for the link alone, so that these tests share the objects
+
+$(BUILD)/test_ui_board: LDLIBS += -Wl,--wrap=malloc
+$(BUILD)/test_ui_answers $(BUILD)/test_ui_pictures: \
+  LDLIBS += -Wl,--wrap=malloc,--wrap=free
 
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers

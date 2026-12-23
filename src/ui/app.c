@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pnut/log.h>
@@ -813,6 +814,7 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     }
 
   explicit_bzero(sh->number.field.text, sizeof(sh->number.field.text));
+  free(sh->asked);
   memset(sh, 0, sizeof(*sh));
   if (picker)
     {
@@ -902,55 +904,43 @@ static int app_answers_check(FAR const pnut_ui_show_request_t *in)
   return focus ? 0 : -EINVAL;
 }
 
-/* Whether the sheet shown is a Confirm with answers that is open already
+/* Whether a Show of a sheet is a Confirm with answers that is open already
  * and asks the same: every text, answer and the focus.  A new sheet takes
  * no answer for a while (app_answers_key()), and an app that shows its
- * state whole, again and again, would never let the owner give one.  What
- * it asks is kept as a sum of it (FNV-1a), into sum, 0 for any other sheet:
- * the texts themselves are half a KB.
+ * state whole, again and again, would never let the owner give one.  With
+ * no memory for what the open one asks (app_answers_open()) it is taken for
+ * another, and waits again.
  */
 
-static uint32_t app_sum(uint32_t sum, FAR const void *data, size_t len)
+static bool app_answers_same(FAR const struct app_sheet_s *sh,
+                             FAR const pnut_ui_show_request_t *in)
 {
-  FAR const uint8_t *p = data;
-
-  while (len-- > 0)
-    {
-      sum = (sum ^ *p++) * 16777619u;
-    }
-
-  return sum;
-}
-
-static bool app_answers_same(FAR struct screen_s *s,
-                             FAR const pnut_ui_show_request_t *in,
-                             FAR uint32_t *sum)
-{
-  FAR const struct app_sheet_s *sh = &app_state(s)->sheet;
   FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  FAR const struct app_asked_s *a = sh->asked;
   int i;
 
-  *sum = 0;
-  if (in->which_content != PNUT_UI_SHOW_REQUEST_CONFIRM_TAG ||
-      c->answers_count == 0)
+  if (a == NULL || sh->screen != in->screen ||
+      in->which_content != PNUT_UI_SHOW_REQUEST_CONFIRM_TAG ||
+      a->focus != in->focus ||
+      a->confirm.answers_count != c->answers_count ||
+      strcmp(a->confirm.heading, c->heading) != 0 ||
+      strcmp(a->confirm.question, c->question) != 0 ||
+      strcmp(a->confirm.detail, c->detail) != 0)
     {
       return false;
     }
 
-  *sum = app_sum(2166136261u, &in->focus, sizeof(in->focus));
-  *sum = app_sum(*sum, c->heading, strlen(c->heading) + 1);
-  *sum = app_sum(*sum, c->question, strlen(c->question) + 1);
-  *sum = app_sum(*sum, c->detail, strlen(c->detail) + 1);
   for (i = 0; i < c->answers_count; i++)
     {
-      *sum = app_sum(*sum, &c->answers[i].id, sizeof(c->answers[i].id));
-      *sum = app_sum(*sum, c->answers[i].label,
-                     strlen(c->answers[i].label) + 1);
-      *sum = app_sum(*sum, c->answers[i].letter,
-                     strlen(c->answers[i].letter) + 1);
+      if (a->confirm.answers[i].id != c->answers[i].id ||
+          strcmp(a->confirm.answers[i].label, c->answers[i].label) != 0 ||
+          strcmp(a->confirm.answers[i].letter, c->answers[i].letter) != 0)
+        {
+          return false;
+        }
     }
 
-  return sh->screen == in->screen && sh->asks == *sum;
+  return true;
 }
 
 /* The heading of a Confirm with answers, in capitals, into out: the app's
@@ -1005,7 +995,8 @@ static void app_answers_heading(FAR struct screen_s *s,
 /* A Confirm with answers, in its box, as the system's permission sheets
  * are laid out: what is too long for the screen is cut, the question to 3
  * lines and the detail to what they leave, so that the header is seen, and
- * whose screen it is
+ * whose screen it is.  What it asks is kept while it is open, to know it
+ * should the app show it again.
  */
 
 static void app_answers_open(FAR struct screen_s *s,
@@ -1041,6 +1032,13 @@ static void app_answers_open(FAR struct screen_s *s,
   lv_obj_set_size(sh->box, UI_OPTIONS_W,
                   2 + top + c->answers_count * UI_OPTIONS_ROW + 2);
 
+  sh->asked = malloc(sizeof(*sh->asked));
+  if (sh->asked != NULL)
+    {
+      sh->asked->focus   = in->focus;
+      sh->asked->confirm = *c;
+    }
+
   sh->nanswers = c->answers_count;
   sh->answer   = 0;
   sh->armed    = UI_ARMED_UNDRAWN;
@@ -1072,9 +1070,8 @@ static void app_sheet_open(FAR struct screen_s *s,
   FAR struct app_sheet_s *sh = &st->sheet;
   FAR const pnut_ui_confirm_t *c = &in->content.confirm;
   FAR lv_obj_t *label;
-  uint32_t asks;
 
-  if (app_answers_same(s, in, &asks))
+  if (app_answers_same(sh, in))
     {
       return;
     }
@@ -1103,7 +1100,6 @@ static void app_sheet_open(FAR struct screen_s *s,
     }
 
   sh->screen = in->screen;
-  sh->asks   = asks;
   switch (in->which_content)
     {
       case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
@@ -1810,6 +1806,9 @@ static void app_leave(FAR struct screen_s *s)
     {
       st->tpl->leave(s);
     }
+
+  free(st->sheet.asked);          /* A sheet open as the screen goes */
+  st->sheet.asked = NULL;
 }
 
 /****************************************************************************
