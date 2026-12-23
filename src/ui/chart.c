@@ -286,14 +286,22 @@ static void chart_show(FAR struct chart_s *ch)
   lv_obj_invalidate(ch->plot);
 }
 
-/* A box filled with the ink, its corners relative to the plot; left out
- * while LVGL draws another part of the screen
- */
+/* Whether a box is in the part of the screen LVGL draws now */
+
+static bool chart_drawn(FAR const struct chart_draw_s *d,
+                        FAR const lv_area_t *box)
+{
+  FAR const lv_area_t *clip = &d->layer->_clip_area;
+
+  return box->x1 <= clip->x2 && box->x2 >= clip->x1 &&
+         box->y1 <= clip->y2 && box->y2 >= clip->y1;
+}
+
+/* A box filled with the ink, its corners relative to the plot */
 
 static void chart_box(FAR const struct chart_draw_s *d, int32_t x1,
                       int32_t y1, int32_t x2, int32_t y2, int32_t radius)
 {
-  FAR const lv_area_t *clip = &d->layer->_clip_area;
   lv_draw_rect_dsc_t dsc;
   lv_area_t box;
 
@@ -301,8 +309,7 @@ static void chart_box(FAR const struct chart_draw_s *d, int32_t x1,
   box.y1 = d->area.y1 + y1;
   box.x2 = d->area.x1 + x2;
   box.y2 = d->area.y1 + y2;
-  if (x2 < x1 || y2 < y1 || box.x1 > clip->x2 || box.x2 < clip->x1 ||
-      box.y1 > clip->y2 || box.y2 < clip->y1)
+  if (x2 < x1 || y2 < y1 || !chart_drawn(d, &box))
     {
       return;
     }
@@ -322,6 +329,15 @@ static void chart_text(FAR const struct chart_draw_s *d,
   lv_draw_label_dsc_t dsc;
   lv_area_t box;
 
+  box.x1 = d->area.x1 + x;
+  box.y1 = d->area.y1 + y;
+  box.x2 = d->area.x2;
+  box.y2 = box.y1 + lv_font_get_line_height(font) - 1;
+  if (!chart_drawn(d, &box))
+    {
+      return;
+    }
+
   lv_draw_label_dsc_init(&dsc);
   dsc.color        = d->ink;
   dsc.font         = font;
@@ -329,10 +345,6 @@ static void chart_text(FAR const struct chart_draw_s *d,
   dsc.text         = text;
   dsc.text_local   = true;        /* Its caller's: LVGL copies it */
   dsc.flag         = LV_TEXT_FLAG_EXPAND;
-  box.x1 = d->area.x1 + x;
-  box.y1 = d->area.y1 + y;
-  box.x2 = d->area.x2;
-  box.y2 = box.y1 + lv_font_get_line_height(font) - 1;
   lv_draw_label(d->layer, &dsc, &box);
 }
 

@@ -1947,7 +1947,9 @@ FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
                           size_t size)
 {
   static const char dots[] = "\xe2\x80\xa6";
-  size_t len;
+  int32_t w;
+  size_t len = 0;
+  size_t n;
 
   if (lv_text_get_width(text, strlen(text), font, space) <= room &&
       strlen(text) < size)
@@ -1956,38 +1958,37 @@ FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
       return out;
     }
 
-  /* A character off the end, and the spaces before it, until what is left
-   * and the ellipsis have room
+  /* The characters that leave the ellipsis its room, less the spaces
+   * before it
    */
 
-  len = strnlen(text, size > sizeof(dots) ? size - sizeof(dots) : 0);
-  memcpy(out, text, len);
-  for (; ; )
+  room -= lv_text_get_width(dots, sizeof(dots) - 1, font, space);
+  while (text[len] != '\0')
     {
-      while (len > 0 && ((uint8_t)text[--len] & 0xc0) == 0x80)
+      n = block_utf8_len((uint8_t)text[len]);
+      if (len + n + sizeof(dots) > size || strnlen(text + len, n) < n)
         {
+          break;
         }
 
-      while (len > 0 && text[len - 1] == ' ')
+      w = lv_text_get_width(text + len, n, font, space) + space;
+      if (w > room)
         {
-          len--;
+          break;
         }
 
-      if (len == 0)
-        {
-          out[0] = '\0';
-          return out;
-        }
-
-      memcpy(out + len, dots, sizeof(dots));
-      if (lv_text_get_width(out, len + sizeof(dots) - 1, font, space) <=
-          room)
-        {
-          return out;
-        }
-
-      out[len] = '\0';
+      room -= w;
+      len  += n;
     }
+
+  while (len > 0 && text[len - 1] == ' ')
+    {
+      len--;
+    }
+
+  memcpy(out, text, len);
+  strlcpy(out + len, len > 0 ? dots : "", size - len);
+  return out;
 }
 
 void block_dotted(FAR lv_layer_t *layer, FAR const lv_area_t *area,

@@ -246,7 +246,7 @@ static void test_blocks_header_tag(void **state)
   block_cut("ab\xc5\x81", &g_ui_text, 0, 200, whole, 4);
   assert_string_equal(whole, "");         /* No room for the dots */
   block_cut("abcdef", &g_ui_text, 0, 200, whole, 6);
-  assert_string_equal(whole, "a\xe2\x80\xa6");
+  assert_string_equal(whole, "ab\xe2\x80\xa6");
   lv_deinit();
 }
 
