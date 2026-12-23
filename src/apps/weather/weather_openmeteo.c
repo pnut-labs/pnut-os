@@ -67,6 +67,16 @@
 
 #define OM_CODE_ODD       (WEATHER_NO_CODE - 1)
 
+/* No time is after this, the year 9999's end: with one far past it, the
+ * sums made with times would not hold
+ */
+
+#define OM_TIME_MAX       INT64_C(253402300799)
+
+/* The longest day there is, when the clocks go back */
+
+#define OM_DAY_MAX        (WEATHER_DAY + WEATHER_HOUR)
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -195,7 +205,7 @@ static bool om_time(FAR const struct pnut_json_s *json, FAR int64_t *t)
     }
 
   *t = strtoll(json->value, &end, 10);
-  return end != json->value && *end == '\0' && *t > 0;
+  return end != json->value && *end == '\0' && *t > 0 && *t <= OM_TIME_MAX;
 }
 
 /* A value into its place in the record; one that is null, not a number or
@@ -603,6 +613,32 @@ static void om_codes(FAR struct om_reader_s *r)
     }
 }
 
+/* The days' suns: one that rises on another day, or is up for longer than a
+ * day has, is as none given.  A day starts an hour off where r->day says
+ * when the clocks have changed since the first; near a pole the sun may set
+ * after midnight.
+ */
+
+static void om_suns(FAR struct om_reader_s *r)
+{
+  FAR struct weather_day_s *d;
+  int64_t start;
+  int i;
+
+  for (i = 0; i < WEATHER_DAYS; i++)
+    {
+      d     = &r->w->days[i];
+      start = r->day + (int64_t)i * WEATHER_DAY;
+      if (d->sunrise < start - WEATHER_HOUR ||
+          d->sunrise > start + OM_DAY_MAX || d->sunset < d->sunrise ||
+          d->sunset > d->sunrise + OM_DAY_MAX)
+        {
+          d->sunrise = 0;
+          d->sunset  = 0;
+        }
+    }
+}
+
 /* The source's functions ***************************************************/
 
 static int om_forecast_url(FAR const struct weather_place_s *place,
@@ -696,6 +732,7 @@ static int om_end(FAR void *reader)
     }
 
   om_codes(r);
+  om_suns(r);
 
   /* The first day's date, from its noon: its start may be an hour off
    * midnight when the clocks change there

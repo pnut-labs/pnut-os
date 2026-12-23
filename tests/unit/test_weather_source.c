@@ -93,6 +93,9 @@ static const struct broken_s g_broken[] =
   { "an hour skipped", "hourly/time/20", "1797674400" },
   { "a time null", "hourly/time/20", "null" },
   { "a day skipped", "daily/time/4", "1797980400" },
+  { "a first hour of no date", "hourly/time/0", "9223372036854775807" },
+  { "a first day of no date", "daily/time/0", "9223372036854775000" },
+  { "a now of no date", "current/time", "9223372036854775807" },
   { "hours from later on", "current/time", "1797591600" },
   { "hours long past", "current/time", "1797606000" },
   { "days from tomorrow", "daily/time",
@@ -417,6 +420,73 @@ static void test_source_missing(void **state)
 }
 
 /****************************************************************************
+ * Name: test_source_times
+ *
+ * Description:
+ *   A time past any calendar's is as none given, wherever it stands: none
+ *   is ever reckoned with.  A day's sun of another day's, or up for longer
+ *   than a day has, is left out, the day kept and the other days' suns; a
+ *   sun down after midnight, none all day and no night are as given.
+ ****************************************************************************/
+
+static void sun(FAR const char *rise, FAR const char *set)
+{
+  struct fix_patch_s patches[2];
+
+  patches[0].at   = "daily/sunrise/1";
+  patches[0].with = rise;
+  patches[1].at   = "daily/sunset/1";
+  patches[1].with = set;
+  assert_int_equal(forecast(patches, 2, 0), 0);
+  assert_int_equal(g_w.days[0].sunset, FIX_DAY + 15 * 3600 + 54 * 60);
+  assert_int_equal(g_w.days[2].sunrise, FIX_DAY + 29280 + 2 * 86450);
+}
+
+static void sun_left_out(FAR const char *rise, FAR const char *set)
+{
+  sun(rise, set);
+  assert_int_equal(g_w.days[1].sunrise, 0);
+  assert_int_equal(g_w.days[1].sunset, 0);
+}
+
+static void sun_kept(int64_t rise, int64_t set)
+{
+  char a[24];
+  char b[24];
+
+  snprintf(a, sizeof(a), "%lld", (long long)rise);
+  snprintf(b, sizeof(b), "%lld", (long long)set);
+  sun(a, b);
+  assert_int_equal(g_w.days[1].sunrise, rise);
+  assert_int_equal(g_w.days[1].sunset, set);
+}
+
+static void test_source_times(void **state)
+{
+  static const struct fix_patch_s far =
+  {
+    "current/time", "253402300800"            /* The year 10000 */
+  };
+
+  const int64_t day = FIX_DAY + 86400;
+
+  assert_int_equal(forecast(&far, 1, 0), -EBADMSG);
+  assert_int_equal(g_w.now.at, 0);
+
+  sun_left_out("1797664130", "9223372036854775807");
+  sun_left_out("1797664130", "4102444800");
+  sun_left_out("1", "1797692060");
+  sun_left_out("1797664130", "1797756000");
+  sun_left_out("1797664130", "null");
+  sun_left_out("1797750580", "1797778480");  /* The day after's */
+
+  sun_kept(day + 3 * 3600, day + 86400 + 1800);
+  sun_kept(day, day);
+  sun_kept(day, day + 86400);
+  sun_kept(day + 3600, day + 3600 + 86400 + 3600);
+}
+
+/****************************************************************************
  * Name: test_source_clocks_change
  *
  * Description:
@@ -682,6 +752,7 @@ int main(void)
     cmocka_unit_test(test_source_forecast),
     cmocka_unit_test(test_source_codes),
     cmocka_unit_test(test_source_missing),
+    cmocka_unit_test(test_source_times),
     cmocka_unit_test(test_source_clocks_change),
     cmocka_unit_test(test_source_not_whole),
     cmocka_unit_test(test_source_not_ours),
