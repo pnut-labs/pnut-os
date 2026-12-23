@@ -54,13 +54,16 @@ struct display_config_s
 
 /* What the display tells its owner: a draw went out and the screen took
  * it (full or not; sent: false when nothing changed, nothing sent), or
- * the owner's key or tap came.  Either may be NULL.
+ * the owner's key or tap came; and what it asks before a draw: whether the
+ * field with the keys holds text being typed (redraw_filled()).  Any may be
+ * NULL.
  */
 
 struct display_hooks_s
 {
   CODE void (*drawn)(FAR void *arg, bool full, bool sent);
   CODE void (*input)(FAR void *arg);
+  CODE bool (*filled)(FAR void *arg);
   FAR void *arg;
 };
 
@@ -92,6 +95,8 @@ struct display_s
   uint8_t how;                    /* A redraw_app_e */
   uint32_t gather;                /* ... gathered this long */
   uint32_t spacing;               /* ... the app's screen spaced so */
+  bool answers;                   /* ... in time after the owner's action:
+                                   * its answer */
   struct display_hooks_s hooks;
 };
 
@@ -124,9 +129,19 @@ void display_screen(FAR struct display_s *d);
 
 void display_typing(FAR struct display_s *d, bool typing);
 
+/* The owner's own action, told an app, or run on the system UI's own
+ * screen, which answers it at once (redraw_action(), redraw_answer())
+ */
+
+void display_action(FAR struct display_s *d);
+void display_answer(FAR struct display_s *d);
+
 /* What changes between display_app() and display_app_end() is an app's,
  * nobody's key's: drawn as how says (redraw_app(), RFC 0037 E-paper),
- * LVGL's layout done before the end so all of it is counted
+ * LVGL's layout done before the end so all of it is counted.  Begun in
+ * time after the owner's action, it is the app's answer to it
+ * (redraw_request()).  A quiet change is no answer: the app asks no redraw
+ * for it.
  */
 
 void display_app(FAR struct display_s *d, int how, uint32_t gather,

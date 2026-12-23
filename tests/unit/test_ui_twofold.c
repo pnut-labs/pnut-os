@@ -36,6 +36,12 @@
 
 #define TWOFOLD   "org.pnut.twofold"
 
+/* Fast steering: so many moves, one each so many ms */
+
+#define STEER_MOVES  24
+#define STEER_MS     250
+#define STEER_FIRST  1500
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
@@ -413,6 +419,95 @@ static void test_twofold_played(void **state)
 }
 
 /****************************************************************************
+ * Name: test_twofold_steered
+ *
+ * Description:
+ *   Steered fast, a move each 250 ms for 6 s: every move is played, in
+ *   its order (the game is the one the same moves make), and drawn within
+ *   the key's half second.  Full refreshes come with a move's redraw, five
+ *   partial ones between two of them; none is added for them.  The moves
+ *   wait for no refresh: an update returns at once here, as the device's
+ *   does, whose driver refreshes the panel in a thread of its own.
+ ****************************************************************************/
+
+static const char g_ways[] = "dsaw";
+static int g_steered;
+
+static void steered_mark(void)
+{
+  g_ui.display.redraw.partials = 0;
+  g_at = g_updates;
+  g_fulls_at = g_fulls;
+}
+
+static void steered_key(void)
+{
+  key(g_ways[g_steered++ % 4], false);
+}
+
+static void steered_look(void)
+{
+  int updates = g_updates - g_at;
+  int fulls = g_fulls - g_fulls_at;
+
+  /* A window of 500 ms holds two keys or three: fewer redraws than moves,
+   * the full ones among them; at least five partial ones before each
+   * (more, should the computer stall past an answer's time)
+   */
+
+  g_seen[0] = updates > 0 && updates < STEER_MOVES;
+  g_seen[1] = fulls >= 1 && updates >= fulls * (REDRAW_FULL_AFTER + 1) +
+                                       g_ui.display.redraw.partials;
+}
+
+static void step_add(FAR struct step_s *step, uint32_t at,
+                     CODE void (*run)(void))
+{
+  step->at  = at;
+  step->run = run;
+}
+
+static void test_twofold_steered(void **state)
+{
+  static const int8_t ways[] =
+  {
+    FOLD_RIGHT, FOLD_DOWN, FOLD_LEFT, FOLD_UP
+  };
+
+  static struct step_s steps[STEER_MOVES + 4];
+  struct fold_s game;
+  int n = 0;
+  int i;
+
+  step_add(&steps[n++], 20, played_start);
+  step_add(&steps[n++], STEER_FIRST - 50, steered_mark);
+  for (i = 0; i < STEER_MOVES; i++)
+    {
+      step_add(&steps[n++], STEER_FIRST + i * STEER_MS, steered_key);
+    }
+
+  step_add(&steps[n++], STEER_FIRST + i * STEER_MS + 600, steered_look);
+  step_add(&steps[n++], STEER_FIRST + i * STEER_MS + 700, NULL);
+
+  g_steered = 0;
+  snprintf(g_path, sizeof(g_path), "%s/game", g_dir);
+  g_before = app_module;
+  run(steps, n);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+
+  g_calls = 0;
+  fold_new(&game, 4, first_one, NULL);
+  for (i = 0; i < STEER_MOVES; i++)
+    {
+      fold_move(&game, ways[i % 4], first_one, NULL);
+    }
+
+  assert_int_equal(g_d->game.now.score, game.now.score);
+  assert_memory_equal(g_d->game.now.squares, game.now.squares, 16);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -424,6 +519,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_twofold_five, setup, teardown),
     cmocka_unit_test_setup_teardown(test_twofold_sheets, setup, teardown),
     cmocka_unit_test_setup_teardown(test_twofold_played, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_twofold_steered, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_twofold", tests, NULL, NULL);
