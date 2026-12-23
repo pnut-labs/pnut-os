@@ -461,9 +461,9 @@ static void radio_readable(FAR struct pnut_loop_s *loop, int fd,
  *
  * Description:
  *   Send the packet, on the worker, if the channel is clear, the loop has
- *   not stopped it meanwhile and it has not waited too long.  A driver that cannot look at the channel
- *   sends as it did before there was a call for it: it lets a packet it
- *   hears end first.
+ *   not stopped it meanwhile and it has not waited too long.  A driver
+ *   that cannot look at the channel sends as it did before there was a
+ *   call for it: it lets a packet it hears end first.
  *
  * Returned Value:
  *   Zero (OK) once it is on the air, or while it is not (job_sent false):
