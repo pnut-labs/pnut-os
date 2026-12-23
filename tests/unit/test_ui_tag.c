@@ -384,10 +384,13 @@ static void month_look(void)
 {
   g_seen[0] = right("Work" DOT "2026");
   save("app-tag-month");
-  key(' ', true);
   fresh("Go to", PNUT_UI_SHOW_REQUEST_DATE_TAG);
   g_show.screen = SHEET;
   g_show.sheet = true;
+  g_show.content.date.has_day = true;
+  g_show.content.date.day.year = 2026;
+  g_show.content.date.day.month = 9;
+  g_show.content.date.day.day = 22;
   tag("Work", 0);
   show();
 }
@@ -398,10 +401,6 @@ static void month_refused(void)
               g_app.code == PNUT_UI_ERROR_CODE_MALFORMED &&
               right("Work" DOT "2026");
   tag("", 0);
-  g_show.content.date.has_day = true;
-  g_show.content.date.day.year = 2026;
-  g_show.content.date.day.month = 9;
-  g_show.content.date.day.day = 22;
   g_app.status = -1;
   show();
 }
