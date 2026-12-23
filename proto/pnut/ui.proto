@@ -619,17 +619,37 @@ message UiChartNotes {
 //
 // Above them the days the window spans and, at the right, a few words of
 // the app's (where the data comes from); at the left the scales, the same
-// in every window; under them the times, in the owner's clock (the days of
-// the month for steps of a day or more), a dotted line where a day starts,
-// and a dot at now.  Under it, the window's notes: 3 at most, for two of
-// its windows at most; a window without shows none.
+// in every window; under them the times (the days of the month for steps
+// of a day or more), a dotted line where a day starts, and a dot at now.
+// Under it, the window's notes: 3 at most, for two of its windows at most;
+// a window without shows none.
+//
+// Every time and day the chart writes is in one clock.  With no clock
+// given, it is the phone's own, which follows the owner to another zone.
+// For another place, as in its forecast, the app gives that place's: by
+// zone, its IANA name, and summer time starts and ends among the points as
+// it does there now; or, where the app does not know the zone, by
+// utc_offset, the same for every point, so wrong past the next change
+// there.  A day then starts at midnight there.  Now is an instant: the dot
+// stays at the same point in any clock.  The clock is the chart's alone: a
+// time in the headline or in the tag stays in the phone's.
+//
+// The system UI does not write whose clock it is.  An app that gives
+// another place's says so in its own words, in source, a note or an item
+// ("Times at Sample Ridge"): else the owner takes them for the phone's.
+//
+// A zone is known by its current name ("Asia/Kathmandu"), not by an older
+// one ("Asia/Katmandu").  An app that has the name from elsewhere asks
+// pnut_tz_find() (pnut/tz.h) first, and gives the offset if it is not
+// found.
 //
 // With a step of a whole day, or of several, a point is a day of the
 // calendar (the data used each day), not a moment: the first is the day
-// start is in, in the owner's clock, and the others follow it, each named
+// start is in, in the chart's clock, and the others follow it, each named
 // once, though summer time starts or ends among them; the dot is at
-// today's.  A start at 23:00 or later is the next day's, so that an app may
-// count its days of 86400 s back from today's midnight.
+// today's, the day it is now in that clock.  A start at 23:00 or later is
+// the next day's, so that an app may count its days of 86400 s back from
+// today's midnight.
 //
 // It takes the focus, as an item with an id does: a frame round it.
 // Focused, A and D (Find held too) move the window back and on by its
@@ -649,7 +669,8 @@ message UiChartNotes {
 // 0; a time before 1970 or past the year 9999, of a point or of a place
 // left empty after the last; a window of more than 48;
 // shown, or a note's window, past the last window; two UiChartNotes for
-// one window.
+// one window; a zone the phone does not know; a utc_offset no zone has, less
+// than -43200 (UTC-12) or more than 50400 (UTC+14).
 message UiChart {
   uint32 id = 1;                  // The app's; never 0
   int64 start = 2;                // The first point's time, UTC seconds
@@ -666,6 +687,13 @@ message UiChart {
                                   // is written, or third, and so on
   string source = 9 [(nanopb).max_size = 33];     // At the top right
   repeated UiChartNotes notes = 10 [(nanopb).max_count = 2];
+
+  // The clock of every time and day written; none: the phone's own
+  oneof clock {
+    string zone = 11 [(nanopb).max_size = 40];    // An IANA name, such as
+                                                  // "Asia/Kathmandu"
+    sint32 utc_offset = 12;       // Seconds east of UTC: 20700 for +05:45
+  }
 }
 
 // Items, under a headline and a chart if the app gives them.  All of it,

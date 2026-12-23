@@ -202,8 +202,13 @@ static void test_conversation_fits(void **state)
   in.content.conversation.field.live = true;
   in.content.conversation.field.max = 0xffffffff;
 
+  /* The largest Show there is: a Detail's is larger only as nanopb counts
+   * it (test_chart_fits)
+   */
+
   assert_int_equal(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in),
-                   PNUT_UI_SHOW_REQUEST_SIZE);
+                   PNUT_UI_SHOW_REQUEST_SIZE - PNUT_UI_DETAIL_SIZE +
+                   PNUT_UI_CONVERSATION_SIZE);
   assert_true(PNUT_UI_SHOW_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
 
   memset(&page, 0, sizeof(page));
@@ -426,9 +431,11 @@ static void test_detail_fits(void **state)
  * Description:
  *   A full Detail, twelve items under a headline and a chart, each at its
  *   limits (48 points of a line and of bars, the most a value takes; three
- *   notes for each of two windows), in a Show with every option, view and
- *   the header's tag, fits one message (RFC 0037, about 3.9 KB); so do
- *   the chart's Update and the headline's.
+ *   notes for each of two windows; a zone's name), in a Show with every
+ *   option, view and the header's tag, fits one message (RFC 0037, about
+ *   3.9 KB); so do the chart's Update and the headline's.  An offset in
+ *   the zone's place comes back as it went, UTC's 0 too, which is not the
+ *   phone's own clock.
  ****************************************************************************/
 
 static void fill_series(FAR pnut_ui_series_t *s)
@@ -463,6 +470,8 @@ static void fill_chart(FAR pnut_ui_chart_t *c)
   c->shown = 0xffffffff;
   c->label_every = 0xffffffff;
   FILL(c->source, 's');
+  c->which_clock = PNUT_UI_CHART_ZONE_TAG;
+  FILL(c->clock.zone, 'z');
   c->notes_count = sizeof(c->notes) / sizeof(c->notes[0]);
   assert_int_equal(c->notes_count, 2);
   for (i = 0; i < c->notes_count; i++)
@@ -493,6 +502,27 @@ static void fill_headline(FAR pnut_ui_headline_t *h)
     {
       FILL(h->lines[i], 'l');
     }
+}
+
+/* A chart's offset, encoded and decoded */
+
+static void clock_back(int32_t offset)
+{
+  static uint8_t buf[PNUT_UI_CHART_SIZE];
+  static pnut_ui_chart_t in;
+  static pnut_ui_chart_t out;
+  pb_ostream_t to = pb_ostream_from_buffer(buf, sizeof(buf));
+  pb_istream_t from;
+
+  memset(&in, 0, sizeof(in));
+  memset(&out, 0, sizeof(out));
+  in.which_clock = PNUT_UI_CHART_UTC_OFFSET_TAG;
+  in.clock.utc_offset = offset;
+  assert_true(pb_encode(&to, PNUT_UI_CHART_FIELDS, &in));
+  from = pb_istream_from_buffer(buf, to.bytes_written);
+  assert_true(pb_decode(&from, PNUT_UI_CHART_FIELDS, &out));
+  assert_int_equal(out.which_clock, PNUT_UI_CHART_UTC_OFFSET_TAG);
+  assert_int_equal(out.clock.utc_offset, offset);
 }
 
 static void test_chart_fits(void **state)
@@ -532,15 +562,14 @@ static void test_chart_fits(void **state)
   assert_int_equal(encoded(PNUT_UI_DETAIL_FIELDS, d),
                    PNUT_UI_DETAIL_SIZE - 2 * (48 - 3));
 
-  /* Every bound of nanopb's, and so any Detail, fits: the largest Show is
-   * still a Conversation's
+  /* Every bound of nanopb's, and so any Detail, fits; the largest Show is
+   * still a Conversation's, though nanopb's count of a Detail is over it
    */
 
   show = encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in);
-  assert_int_equal(show, PNUT_UI_SHOW_REQUEST_SIZE -
-                         PNUT_UI_CONVERSATION_SIZE + PNUT_UI_DETAIL_SIZE -
-                         2 * (48 - 3));
-  assert_true(PNUT_UI_DETAIL_SIZE < PNUT_UI_CONVERSATION_SIZE);
+  assert_int_equal(show, PNUT_UI_SHOW_REQUEST_SIZE - 2 * (48 - 3));
+  assert_true(PNUT_UI_DETAIL_SIZE - 2 * (48 - 3) <
+              PNUT_UI_CONVERSATION_SIZE);
   assert_true(PNUT_UI_SHOW_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
 
   memset(&up, 0, sizeof(up));
@@ -557,6 +586,10 @@ static void test_chart_fits(void **state)
   up.change.headline = d->headline;
   assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
               PNUT_UI_UPDATE_REQUEST_SIZE);
+
+  clock_back(0);
+  clock_back(20700);
+  clock_back(-34200);
 }
 
 /****************************************************************************

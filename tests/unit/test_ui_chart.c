@@ -11,13 +11,14 @@
  * others': the headline's values each as the system UI writes them, in the
  * largest font with room, no focus taken, a time dated a day later; the
  * chart's scales, days, times, notes and dot at now, with negative values,
- * one point, all alike, and its days as summer time starts and ends; A and
- * D (Find held too) and taps on its halves moving its window, each move in
- * one partial refresh, never a full one, and told (value changed); the
- * ends; a key held one move; the owner's window kept through the app's
- * Updates.  A headline replaced by an Update: drawn as a Show draws it,
- * only what changed, all else on the screen kept.  The invalid refused,
- * and what a newer app may send skipped.  The pictures go to SCREENS_DIR.
+ * one point, all alike, and its times and days as summer time starts and
+ * ends, in the owner's clock and in another place's; A and D (Find held
+ * too) and taps on its halves moving its window, each move in one partial
+ * refresh, never a full one, and told (value changed); the ends; a key held
+ * one move; the owner's window kept through the app's Updates.  A headline
+ * replaced by an Update: drawn as a Show draws it, only what changed, all
+ * else on the screen kept.  The invalid refused, and what a newer app may
+ * send skipped.  The pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -2291,6 +2292,7 @@ static void test_chart_clock(void **state)
 
 static int32_t g_ticks[PLACES];   /* The axis' ticks: their columns */
 static int32_t g_texts[PLACES];   /* ... the middles of the times */
+static int32_t g_day;             /* The day's dotted line: its column */
 static int g_nticks;
 static int g_ntexts;
 
@@ -2300,7 +2302,8 @@ static bool ink(int32_t x, int32_t y)
 }
 
 /* The axis as drawn: a tick is 3 px down from it, the times 5 px, with 3
- * px at least between two of them
+ * px at least between two of them; and over it the one line dotted down to
+ * it from the days' names, where a day starts (-1: none)
  */
 
 static void axis_look(void)
@@ -2314,10 +2317,16 @@ static void axis_look(void)
   g_chart = *chart();
   display_draw_now(&g_ui.display);
   lv_obj_get_coords(chart()->plot, &a);
+  g_day    = -1;
   g_nticks = 0;
   g_ntexts = 0;
   for (x = 8; x < FAKE_WIDTH - 5; x++)
     {
+      for (y = 18; y < 96 && ink(x, a.y1 + y) == (y % 2 == 0); y++)
+        {
+        }
+
+      g_day = y == 96 ? x : g_day;
       if (ink(x, a.y1 + 97) && ink(x, a.y1 + 98) && ink(x, a.y1 + 99))
         {
           assert_true(g_nticks < PLACES);
@@ -2392,12 +2401,310 @@ static void test_chart_times(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart_place
+ *
+ * Description:
+ *   A chart in another place's clock, a quarter of an hour off (+05:45),
+ *   the owner's in Warsaw: its times and days are that place's, a day
+ *   starting at its midnight, 20:15 here; the dot stays at the point it is
+ *   at in the owner's clock.  By the zone's name or by its offset, the same
+ *   picture.  The ends of what an offset may be, and UTC's 0.
+ ****************************************************************************/
+
+/* 24 points with nothing drawn over the axis, a tick at each */
+
+static FAR pnut_ui_chart_t *bare(int64_t start, uint32_t step,
+                                 FAR const char *zone)
+{
+  FAR pnut_ui_detail_t *d = fresh("weather", "Sample Ridge");
+
+  d->has_chart = true;
+  d->chart.id = CHART_ID;
+  d->chart.start = start;
+  d->chart.step = step;
+  d->chart.label_every = 1;
+  d->chart.has_bars = true;
+  d->chart.bars.values_count = 24;
+  if (zone != NULL)
+    {
+      d->chart.which_clock = PNUT_UI_CHART_ZONE_TAG;
+      strcpy(d->chart.clock.zone, zone);
+    }
+
+  return &d->chart;
+}
+
+static void offset(FAR pnut_ui_chart_t *c, int32_t seconds)
+{
+  memset(&c->clock, 0, sizeof(c->clock));
+  c->which_clock = PNUT_UI_CHART_UTC_OFFSET_TAG;
+  c->clock.utc_offset = seconds;
+}
+
+static void test_chart_place(void **state)
+{
+  FAR pnut_ui_chart_t *c = &forecast()->chart;
+  int32_t gap;
+
+  /* What an app says in its own words: whose times they are, and its
+   * notes' in the same clock
+   */
+
+  c->which_clock = PNUT_UI_CHART_ZONE_TAG;
+  strcpy(c->clock.zone, "Asia/Kathmandu");
+  strcpy(c->source, "Times at Sample Ridge");
+  memset(c->notes, 0, sizeof(c->notes));
+  c->notes_count = 0;
+  charts_note(c, 0, 1, "Rain", "19:45\xe2\x80\x93" "01:45 \xc2\xb7 "
+                               "4 mm, most at 22:45");
+  charts_note(c, 0, 1, "Wind", "W 5 m/s \xc2\xb7 gusts 12 m/s at 22:45");
+  charts_note(c, 0, 1, "Sun", "Sets 18:02 \xc2\xb7 rises 05:49");
+  run_show("app-chart-place");
+  assert_int_equal(g_chart.times[0], 17 * 60 + 45);
+  assert_int_equal(g_chart.times[7], 45);
+  assert_true(g_chart.starts == 1ull << 7);
+  assert_string_equal(g_chart.days, "Tue 22 \xe2\x80\x93 Wed 23");
+  assert_int_equal(g_chart.now, 0);
+  memcpy(g_was, g_frame, sizeof(g_was));
+
+  offset(c, 20700);
+  run_show("app-chart-place");
+  assert_memory_equal(g_was, g_frame, sizeof(g_was));
+
+  /* Its midnight, 45 min before the point at 00:45 */
+
+  bare(CHARTS_HOUR + 3600, 3600, "Asia/Kathmandu");
+  run_axis();
+  assert_int_equal(g_nticks, 24);
+  assert_int_equal(g_chart.times[6], 45);
+  gap = g_ticks[6] - g_ticks[5];
+  assert_in_range(g_ticks[6] - g_day, gap * 3 / 4 - 1, gap * 3 / 4 + 1);
+
+  /* 02:00 of the day after, and 00:00 of the same one, where here it is
+   * 14:00; UTC's
+   */
+
+  c = bare(CHARTS_HOUR, 3600, NULL);
+  offset(c, 14 * 3600);
+  run_axis();
+  assert_int_equal(g_chart.times[0], 2 * 60);
+  assert_string_equal(g_chart.days, "Wed 23 \xe2\x80\x93 Thu 24");
+  assert_int_equal(g_chart.now, 0);
+  offset(c, -12 * 3600);
+  run_axis();
+  assert_int_equal(g_chart.times[0], 0);
+  assert_string_equal(g_chart.days, "Tue 22");
+  assert_int_equal(g_chart.now, 0);
+  offset(c, 0);
+  run_axis();
+  assert_int_equal(g_chart.times[0], 12 * 60);
+}
+
+/****************************************************************************
+ * Name: test_chart_place_changes
+ *
+ * Description:
+ *   The clock changes there, not here: New York's, 8 March 2026, when it
+ *   has no 02:00, and 1 November, when 01:00 comes twice; by its offset
+ *   nothing changes.  Lord Howe's change of half an hour.  Cairo's, 24
+ *   April 2026, skips midnight itself: the day starts at 01:00, and so its
+ *   line.  A day that starts before the change, its first point after it:
+ *   the line is where midnight was.
+ ****************************************************************************/
+
+#define MAR_7_NY    1772938800LL  /* 7 Mar 2026, 22:00 in New York */
+#define OCT_31_NY   1793498400LL  /* 31 Oct 2026, 22:00 there */
+#define OCT_31_NY18 1793484000LL  /* 31 Oct 2026, 18:00 there */
+#define OCT_4_LHI   1791034200LL  /* 4 Oct 2026, 00:00 on Lord Howe */
+#define APR_23_CAI  1776974400LL  /* 23 Apr 2026, 22:00 in Cairo */
+
+static void test_chart_place_changes(void **state)
+{
+  int32_t gap;
+
+  bare(MAR_7_NY, 1800, "America/New_York");
+  run_axis();
+  assert_int_equal(g_chart.times[0], 22 * 60);
+  assert_true(g_chart.starts == 1ull << 4);
+  assert_int_equal(g_chart.times[7], 60 + 30);
+  assert_int_equal(g_chart.times[8], 3 * 60);
+  assert_int_equal(g_day, g_ticks[4]);
+
+  bare(OCT_31_NY, 1800, "America/New_York");
+  run_axis();
+  assert_int_equal(g_chart.times[0], 22 * 60);
+  assert_true(g_chart.starts == 1ull << 4);
+  assert_int_equal(g_chart.times[7], 60 + 30);
+  assert_int_equal(g_chart.times[8], 60);
+  assert_int_equal(g_chart.times[9], 60 + 30);
+  assert_int_equal(g_chart.times[10], 2 * 60);
+
+  offset(bare(OCT_31_NY, 1800, NULL), -4 * 3600);
+  run_axis();
+  assert_int_equal(g_chart.times[0], 22 * 60);
+  assert_int_equal(g_chart.times[8], 2 * 60);
+
+  bare(OCT_4_LHI, 1800, "Australia/Lord_Howe");
+  run_axis();
+  assert_int_equal(g_chart.times[0], 0);
+  assert_int_equal(g_chart.times[3], 60 + 30);
+  assert_int_equal(g_chart.times[4], 2 * 60 + 30);
+  assert_true(g_chart.starts == 0);
+
+  bare(APR_23_CAI, 3600, "Africa/Cairo");
+  run_axis();
+  assert_int_equal(g_chart.times[1], 23 * 60);
+  assert_int_equal(g_chart.times[2], 60);
+  assert_true(g_chart.starts == 1ull << 2);
+  assert_int_equal(g_day, g_ticks[2]);
+
+  /* 22:00, then 01:00, the second one: midnight was two hours before */
+
+  bare(OCT_31_NY18, 4 * 3600, "America/New_York")->bars.values_count = 5;
+  run_axis();
+  assert_int_equal(g_nticks, 5);
+  assert_int_equal(g_chart.times[1], 22 * 60);
+  assert_int_equal(g_chart.times[2], 60);
+  gap = g_ticks[2] - g_ticks[1];
+  assert_in_range(g_ticks[2] - g_day, gap / 2 - 1, gap / 2 + 1);
+}
+
+/****************************************************************************
+ * Name: test_chart_place_days
+ *
+ * Description:
+ *   A point a day, in another place's clock: from its midnight, when here
+ *   it is the evening before, each day of its calendar is named once,
+ *   though summer time starts or ends there among them.  The dot is at the
+ *   day it is there: at 20:30 here, the next one.
+ ****************************************************************************/
+
+#define OCT_23_KTM  1792692900LL  /* 23 Oct 2026, 00:00 in Kathmandu */
+#define MAR_4_NY    1772600400LL  /* 4 Mar 2026, 00:00 in New York */
+#define OCT_29_NY   1793246400LL  /* 29 Oct 2026, 00:00 there */
+
+static void place_days(int64_t start, FAR const char *zone, int first,
+                       int last)
+{
+  int i;
+
+  bare(start, CHARTS_DAY, zone)->bars.values_count = 8;
+  run_axis();
+  assert_true(g_chart.daily);
+  for (i = 0; i < 8; i++)
+    {
+      assert_int_equal(g_chart.times[i], (first + i - 1) % last + 1);
+    }
+}
+
+static void test_chart_place_days(void **state)
+{
+  place_days(OCT_23_KTM, "Asia/Kathmandu", 23, 31);
+  assert_string_equal(g_chart.days, "23 Oct \xe2\x80\x93 30 Oct");
+  place_days(OCT_23_KTM, NULL, 22, 31);
+  place_days(MAR_4_NY, "America/New_York", 4, 31);
+  place_days(OCT_29_NY, "America/New_York", 29, 31);
+  assert_string_equal(g_chart.days, "29 Oct \xe2\x80\x93 5 Nov");
+
+  g_now = CHARTS_HOUR + 6 * 3600 + 1800;  /* 18:30 UTC, 00:15 there */
+  place_days(CHARTS_HOUR - 2 * CHARTS_DAY, "Asia/Kathmandu", 20, 30);
+  assert_int_equal(g_chart.now, 3);
+  place_days(CHARTS_HOUR - 2 * CHARTS_DAY, NULL, 20, 30);
+  assert_int_equal(g_chart.now, 2);
+  g_now = FAKE_NOW;
+}
+
+/****************************************************************************
+ * Name: test_chart_place_stays
+ *
+ * Description:
+ *   The owner goes to another zone: a chart in its own place's clock keeps
+ *   its times, and nothing of it is drawn; an Update without a clock gives
+ *   it the owner's, which then follows.  The dot goes on with the minutes
+ *   in either.
+ ****************************************************************************/
+
+static void owner_zone(FAR const char *zone, FAR const char *rule)
+{
+  pnut_time_change_t change;
+
+  memset(&change, 0, sizeof(change));
+  strcpy(change.zone, zone);
+  strcpy(change.rule, rule);
+  assert_int_equal(pnut_time_change_publish(g_time, &change), 0);
+}
+
+static void stays_moved(void)
+{
+  g_seen[0] = chart()->times[0] == 17 * 60 + 45 && chart()->now == 0;
+  updates_mark();
+  owner_zone("America/New_York", "EST5EDT,M3.2.0,M11.1.0");
+}
+
+static void stays_later(void)
+{
+  g_seen[1] = chart()->times[0] == 17 * 60 + 45 && g_upd_bottom >= 0 &&
+              g_upd_bottom < BLOCK_HEADER_H;    /* The header's clock */
+  g_now += 3600;
+  owner_zone("America/New_York", "EST5EDT,M3.2.0,M11.1.0");
+}
+
+static void stays_update(void)
+{
+  g_seen[2] = chart()->times[0] == 17 * 60 + 45 && chart()->now == 1;
+  g_update.change.chart = g_show.content.detail.chart;
+  g_update.change.chart.which_clock = 0;
+  update_chart();
+}
+
+static void stays_owner(void)
+{
+  g_seen[3] = g_app.status == PNUT_STATUS_OK &&
+              chart()->times[0] == 8 * 60 && chart()->now == 1;
+  owner_zone("Europe/Warsaw", FAKE_RULE);
+}
+
+static void stays_follows(void)
+{
+  g_seen[4] = chart()->times[0] == 14 * 60 && chart()->now == 1;
+}
+
+static void test_chart_place_stays(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 1000, stays_moved },
+    { 1600, stays_later },
+    { 2200, stays_update },
+    { 2300, stays_owner },
+    { 2400, stays_follows },
+    { 2500, NULL },
+  };
+
+  FAR pnut_ui_chart_t *c = &forecast()->chart;
+  int i;
+
+  c->which_clock = PNUT_UI_CHART_ZONE_TAG;
+  strcpy(c->clock.zone, "Asia/Kathmandu");
+  run_steps(steps, 9);
+  g_now = FAKE_NOW;
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_chart_refused
  *
  * Description:
  *   Refused, invalid with MALFORMED: a headline with five decimals, or a
  *   time before 1970 or past the year 9999; a chart that does not hold
- *   together, in a Show and in an Update; a focus on nothing.  An Update
+ *   together, in a Show and in an Update, one in a zone the phone does not
+ *   know or an offset no zone has too; a focus on nothing.  An Update
  *   of another chart, of an item by the chart's id, or of a chart on a
  *   Detail without one, too.  None of them takes the screen shown before
  *   off.
@@ -2470,6 +2777,32 @@ static void spoil(FAR pnut_ui_chart_t *c)
         c->start = CHARTS_LAST - 47 * 86400 - 3599;
         break;
 
+      case 14:
+        c->which_clock = PNUT_UI_CHART_ZONE_TAG;  /* No name */
+        break;
+
+      case 15:
+        c->which_clock = PNUT_UI_CHART_ZONE_TAG;  /* An old name */
+        strcpy(c->clock.zone, "Asia/Katmandu");
+        break;
+
+      case 16:
+        c->which_clock = PNUT_UI_CHART_ZONE_TAG;
+        strcpy(c->clock.zone, "asia/kathmandu");
+        break;
+
+      case 17:
+        offset(c, 14 * 3600 + 1);
+        break;
+
+      case 18:
+        offset(c, -12 * 3600 - 1);
+        break;
+
+      case 19:
+        offset(c, INT32_MIN);
+        break;
+
       default:
         c->line.values_count = 30;        /* Its last window's rest */
         c->bars.values_count = 30;
@@ -2478,7 +2811,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
     }
 }
 
-#define BAD_CHARTS  15
+#define BAD_CHARTS  21
 
 static void refused_show(void)
 {
@@ -3145,6 +3478,13 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chart_clock, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_days, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_times, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_place, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_place_changes, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_place_days, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_place_stays, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_refused, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_too_large, setup,

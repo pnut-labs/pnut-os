@@ -18,6 +18,11 @@
  * place for each of its points, the point in its middle; a chart that ends
  * inside its last window leaves the rest of it empty.
  *
+ * Its times and its days are the owner's clock's, or another place's, where
+ * the app names its zone or gives its offset (chart_local()): all of them,
+ * so that a day starts at midnight there.  Now is the same instant in
+ * either.
+ *
  * The window moves without the app (tpl_detail.c): what depends on it is
  * worked out once, as it is shown (chart_show()), and only drawn after.
  */
@@ -80,6 +85,11 @@
 #define CHART_HOUR      3600
 #define CHART_DAY       86400
 
+/* The offsets real zones have: UTC-12 to UTC+14 */
+
+#define CHART_WEST_MAX  (12 * CHART_HOUR)
+#define CHART_EAST_MAX  (14 * CHART_HOUR)
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -124,6 +134,47 @@ static bool chart_series_ok(FAR const pnut_ui_series_t *series)
     }
 
   return series->decimals <= CHART_DECIMALS;
+}
+
+/* The clock an app gives a chart, another place's: by the name of its zone,
+ * whose summer time it follows, or by an offset that stays; none, the
+ * owner's (tz not used).  false for a zone the phone does not know, or an
+ * offset no zone has.
+ */
+
+static bool chart_clock(FAR const pnut_ui_chart_t *in,
+                        FAR struct pnut_tz_s *tz)
+{
+  FAR const char *rule;
+
+  memset(tz, 0, sizeof(*tz));
+  switch (in->which_clock)
+    {
+      case PNUT_UI_CHART_ZONE_TAG:
+        rule = pnut_tz_find(in->clock.zone);
+        return rule != NULL && pnut_tz_parse(rule, tz) == 0;
+
+      case PNUT_UI_CHART_UTC_OFFSET_TAG:
+        tz->std_off = in->clock.utc_offset;
+        return tz->std_off >= -CHART_WEST_MAX &&
+               tz->std_off <= CHART_EAST_MAX;
+
+      default:
+        return true;
+    }
+}
+
+/* The clock a chart is in, and a time in it */
+
+static FAR const struct pnut_tz_s *chart_tz(FAR const struct chart_s *ch)
+{
+  return ch->placed ? &ch->tz : &ch->status->tz;
+}
+
+static void chart_local(FAR const struct chart_s *ch, int64_t at,
+                        FAR struct tm *tm)
+{
+  pnut_tz_local(chart_tz(ch), (time_t)at, tm, NULL);
 }
 
 static int32_t chart_width(FAR const char *text, FAR const lv_font_t *font,
@@ -194,7 +245,7 @@ static int64_t chart_noon(FAR const struct chart_s *ch, int64_t at)
 {
   struct tm tm;
 
-  status_local(ch->status, (time_t)at, &tm);
+  chart_local(ch, at, &tm);
   return at - tm.tm_hour * CHART_HOUR - tm.tm_min * 60 - tm.tm_sec +
          CHART_DAY / 2;
 }
@@ -214,10 +265,9 @@ static int64_t chart_first(FAR const struct chart_s *ch)
 
 /* A point's time, counted from the window's first */
 
-static time_t chart_time(FAR const struct chart_s *ch, int i)
+static int64_t chart_time(FAR const struct chart_s *ch, int i)
 {
-  return (time_t)(ch->first + (int64_t)ch->in.step *
-                  (ch->window * ch->per + i));
+  return ch->first + (int64_t)ch->in.step * (ch->window * ch->per + i);
 }
 
 /* The place of the window at now: its last point not later, while the
@@ -308,7 +358,7 @@ static void chart_show(FAR struct chart_s *ch)
   ch->starts = 0;
   for (i = 0; i < ch->per; i++)
     {
-      status_local(ch->status, chart_time(ch, i), &tm);
+      chart_local(ch, chart_time(ch, i), &tm);
       ch->times[i] = ch->daily ? tm.tm_mday : tm.tm_hour * 60 + tm.tm_min;
       if (i > 0 && !ch->daily && tm.tm_mday != day)
         {
@@ -318,9 +368,9 @@ static void chart_show(FAR struct chart_s *ch)
       day = tm.tm_mday;
     }
 
-  status_local(ch->status, chart_time(ch, 0), &from);
-  status_local(ch->status,
-               chart_time(ch, (left < ch->per ? left : ch->per) - 1), &to);
+  chart_local(ch, chart_time(ch, 0), &from);
+  chart_local(ch, chart_time(ch, (left < ch->per ? left : ch->per) - 1),
+              &to);
   describe_days(&from, &to,
                 ch->daily || (int64_t)ch->in.step * (ch->per - 1) >=
                              7 * CHART_DAY, ch->days, sizeof(ch->days));
@@ -703,13 +753,22 @@ static bool chart_above(FAR const struct chart_draw_s *d, int32_t low,
   return false;
 }
 
-/* Where the day of a place starts: as long before it as its clock says */
+/* Where the day of a place starts: at its midnight, or, on a day whose
+ * midnight the clock skips as summer time starts, as that day begins
+ */
 
 static int32_t chart_day_x(FAR const struct chart_draw_s *d, int i)
 {
-  int64_t before = (int64_t)d->ch->times[i] * 60;
+  int64_t at = chart_time(d->ch, i);
   int64_t step = d->ch->in.step;
+  int64_t before;
+  struct tm tm;
 
+  chart_local(d->ch, at, &tm);
+  tm.tm_hour = 0;
+  tm.tm_min  = 0;
+  tm.tm_sec  = 0;
+  before = at - pnut_tz_utc(chart_tz(d->ch), &tm);
   return chart_x(d, i, before < step ? -before : -step, step);
 }
 
@@ -751,7 +810,7 @@ static void chart_day_starts(FAR const struct chart_draw_s *d, int32_t low,
         }
 
       end = j < ch->per ? chart_day_x(d, j) - CHART_GAP : d->right;
-      status_local(ch->status, chart_time(ch, i), &tm);
+      chart_local(ch, chart_time(ch, i), &tm);
       name = describe_weekday_name(tm.tm_wday);
       w = CHART_GAP + chart_width(name, &g_ui_small, 0);
       if (x + w <= end && !chart_above(d, low, top, x, x + w, foot))
@@ -972,11 +1031,13 @@ bool chart_ok(FAR const pnut_ui_chart_t *in)
   uint32_t count = chart_count(in);
   uint32_t per = in->window != 0 ? in->window : count;
   uint32_t windows;
+  struct pnut_tz_s tz;
   int64_t last;
   int i;
   int j;
 
   if (in->id == 0 || count == 0 || in->step == 0 || per > CHART_POINTS ||
+      !chart_clock(in, &tz) ||
       (in->has_line && !chart_series_ok(&in->line)) ||
       (in->has_bars && !chart_series_ok(&in->bars)))
     {
@@ -1056,6 +1117,8 @@ void chart_set(FAR struct chart_s *ch, FAR const pnut_ui_chart_t *in,
   ch->per     = in->window != 0 ? in->window : count;
   ch->windows = (count + ch->per - 1) / ch->per;
   ch->daily   = in->step >= CHART_DAY;
+  ch->placed  = in->which_clock != 0;
+  chart_clock(in, &ch->tz);
   ch->first   = chart_first(ch);
   window      = window != 0 ? window : in->shown != 0 ? in->shown : 1;
   ch->window  = (window < ch->windows ? window : ch->windows) - 1;
@@ -1084,7 +1147,7 @@ void chart_tick(FAR struct chart_s *ch)
   int at;
 
   ch->first = chart_first(ch);    /* In the zone as it is now */
-  status_local(ch->status, chart_time(ch, 0), &tm);
+  chart_local(ch, chart_time(ch, 0), &tm);
   at = ch->daily ? tm.tm_mday : tm.tm_hour * 60 + tm.tm_min;
   if (at != ch->times[0] || chart_now(ch) != ch->now)
     {
