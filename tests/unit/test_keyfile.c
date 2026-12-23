@@ -629,6 +629,32 @@ static void test_keyfile_forget(void **state)
   assert_int_equal(look(), 1);
 }
 
+/* What was sealed before is forgotten too: a save after it writes nothing,
+ * until the new list is sealed
+ */
+
+static void test_keyfile_forget_sealed(void **state)
+{
+  struct pnut_keyfile_s kf;
+  size_t len = two_keys();
+
+  begin(&kf);
+  assert_int_equal(pnut_keyfile_read(&kf), 0);
+  assert_int_equal(pnut_keyfile_set(&kf, "third", g_short, 16), 0);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  pnut_keyfile_forget(&kf);
+  assert_int_equal(pnut_keyfile_save(&kf), -EINVAL);
+  assert_int_equal(slurp(g_path, g_now), len);
+  assert_memory_equal(g_now, g_file, len);
+
+  assert_int_equal(pnut_keyfile_set(&kf, "new", g_short, 16), 0);
+  assert_int_equal(pnut_keyfile_save(&kf), -EINVAL);
+  assert_int_equal(pnut_keyfile_seal(&kf), 0);
+  assert_int_equal(pnut_keyfile_save(&kf), 0);
+  pnut_keyfile_deinit(&kf);
+  assert_int_equal(look(), 1);
+}
+
 static void test_keyfile_list(void **state)
 {
   static const uint8_t none[PNUT_KEY_MAX];
@@ -1395,6 +1421,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_keyfile_cut, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_foreign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_forget, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_keyfile_forget_sealed, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_list, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_spoiled, setup, teardown),
     cmocka_unit_test_setup_teardown(test_keyfile_given, setup, teardown),

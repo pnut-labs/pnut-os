@@ -14,6 +14,7 @@
  ****************************************************************************/
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -121,6 +122,8 @@ struct pnut_keyfile_s
                                    * be lost: it may be written */
   bool beside;                    /* The only copy is <path>.new: a rename
                                    * failed with the old file gone */
+  atomic_bool stale;              /* What is sealed was forgotten: not to
+                                   * be saved */
 };
 
 /****************************************************************************
@@ -217,7 +220,10 @@ int pnut_keyfile_read(FAR struct pnut_keyfile_s *kf);
 
 /* Empty the list, wiped, and let the next save write over whatever file is
  * there: for the owner who agreed to lose the keys of one that does not
- * open, or wants new ones.  The file itself stays until then.
+ * open, or wants new ones.  The file itself stays until then, and what was
+ * sealed before is not saved any more: a save that has not begun fails with
+ * -EINVAL until the new list is sealed.  One that a worker is writing now
+ * ends as it began; the next writes over it.
  */
 
 void pnut_keyfile_forget(FAR struct pnut_keyfile_s *kf);
@@ -281,8 +287,9 @@ int pnut_keyfile_seal(FAR struct pnut_keyfile_s *kf);
  *   ones.  It writes the flash: on a worker.
  *
  * Returned Value:
- *   Zero (OK); -EINVAL when nothing was sealed; another negated errno
- *   value when it could not be written: it may be tried again.
+ *   Zero (OK); -EINVAL when nothing was sealed, or it was forgotten since
+ *   (pnut_keyfile_forget()); another negated errno value when it could not
+ *   be written: it may be tried again.
  *
  ****************************************************************************/
 
