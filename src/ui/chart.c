@@ -937,6 +937,7 @@ bool chart_ok(FAR const pnut_ui_chart_t *in)
   uint32_t count = chart_count(in);
   uint32_t per = in->window != 0 ? in->window : count;
   uint32_t windows;
+  int64_t last;
   int i;
   int j;
 
@@ -948,13 +949,17 @@ bool chart_ok(FAR const pnut_ui_chart_t *in)
     }
 
   /* The time of each place of its windows is written, of those past the
-   * last point too
+   * last point too; of whole days, up to an hour later (chart_first())
    */
 
   windows = (count + per - 1) / per;
-  if (in->start < 0 ||
-      in->start > DESCRIBE_TIME_MAX -
-                  (int64_t)in->step * (windows * per - 1) ||
+  last = (int64_t)in->step * (windows * per - 1);
+  if (in->step % CHART_DAY == 0)
+    {
+      last += CHART_HOUR;
+    }
+
+  if (in->start < 0 || in->start > DESCRIBE_TIME_MAX - last ||
       in->shown > windows)
     {
       return false;

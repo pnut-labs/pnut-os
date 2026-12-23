@@ -162,6 +162,12 @@ static FAR const char *tpl_detail_at(FAR struct screen_s *s, int64_t at)
   return value;
 }
 
+/* A headline's value and its lines each have a text of the system UI's */
+
+#if BLOCK_HEADLINE_LINES >= UI_TEXTS
+#  error "A headline has more lines than there are texts"
+#endif
+
 /* The headline's block, made last in the column */
 
 static void tpl_detail_headline(FAR struct screen_s *s,
@@ -169,7 +175,6 @@ static void tpl_detail_headline(FAR struct screen_s *s,
 {
   FAR struct tpl_detail_s *t = tpl_detail_of(s);
   FAR char *value = s->ui->texts[0];
-  FAR char *text = s->ui->text_long;
   FAR const char *lines[BLOCK_HEADLINE_LINES];
   char unit[sizeof(h->value.number.unit) * 4];
   char bold[sizeof(h->bold) * 4];
@@ -204,7 +209,7 @@ static void tpl_detail_headline(FAR struct screen_s *s,
   for (i = 0; i < BLOCK_HEADLINE_LINES; i++)
     {
       lines[i] = i < h->lines_count ?
-                 app_text(h->lines[i], text + i * UI_TEXT_MAX,
+                 app_text(h->lines[i], s->ui->texts[1 + i],
                           UI_TEXT_MAX) : "";
     }
 
