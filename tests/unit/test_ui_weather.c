@@ -70,7 +70,10 @@
 /* A screen: its name, how the state comes to it, keys pressed on it; and
  * whether its picture is kept, in English or in each language.  Every one
  * is looked at in every language; in one that is CUT, kept in English, a
- * row's name is too long for its line, and the system's dots are right.
+ * row's name is too long for its line, and the system's dots are right; in
+ * one that is NAMED, kept in each, a place's name is too long for the
+ * header beside its tag, and is what gives way there (the design note):
+ * Places has it whole.
  */
 
 enum kept_e
@@ -78,7 +81,8 @@ enum kept_e
   LOOKED = 0,
   KEPT,
   EACH,
-  CUT
+  CUT,
+  NAMED
 };
 
 struct scene_s
@@ -439,6 +443,23 @@ static void st_now_units(void)
   other_units();
 }
 
+/* A name as long as the title takes one */
+
+static void st_now_long(void)
+{
+  begin();
+  g_d->place = 1;
+  strcpy(g_d->prefs.places[0].name, "Exampleton Mockville");
+}
+
+static void st_now_long_old(void)
+{
+  st_now_long();
+  aged(24 * 3600);
+  g_d->spots[1].w = g_d->spots[WEATHER_HERE].w;
+  g_d->online = false;
+}
+
 /* The haven with neither feels-like nor wind given */
 
 static void st_now_calm(void)
@@ -672,6 +693,12 @@ static void st_places_long(void)
   g_d->screen = WEATHERAPP_PLACES;
 }
 
+static void st_places_named(void)
+{
+  st_now_long();
+  g_d->screen = WEATHERAPP_PLACES;
+}
+
 static void st_places_here_off(void)
 {
   begin();
@@ -899,8 +926,9 @@ static void look_at(FAR lv_obj_t *obj, FAR const char *name)
 }
 
 /* Two labels in a row apart: the header's title, the views' mark after it
- * and the page, before which the app's tag is whole.  44 is where the title
- * starts, 22 what the battery's meter takes.
+ * and the page, before which the app's tag is whole; where a place's name
+ * is to give way to it, that it does.  44 is where the title starts, 22
+ * what the battery's meter takes.
  */
 
 #define HEAD_ROOM    (FAKE_WIDTH - 44 - 22)
@@ -917,7 +945,11 @@ static void look_apart(FAR const char *name)
                  (block_header_text(header, BLOCK_HEADER_VIEWS)[0] != '\0' ?
                   16 : 0);
 
-  if (used > HEAD_ROOM)
+  if (g_scenes[g_at].kept == NAMED)
+    {
+      assert_true(used > HEAD_ROOM);
+    }
+  else if (used > HEAD_ROOM)
     {
       bad("the title has no room by %d: %s", (int)(used - HEAD_ROOM), title);
     }
@@ -1190,7 +1222,8 @@ static void scenes_tick(FAR struct pnut_loop_s *loop,
                  g_lang != NULL ? g_lang : "", g_lang != NULL ? "-" : "",
                  scene->name);
         display_draw_now(&g_ui.display);
-        if (scene->kept == EACH || (scene->kept != LOOKED && g_lang == NULL))
+        if (scene->kept == EACH || scene->kept == NAMED ||
+            (scene->kept != LOOKED && g_lang == NULL))
           {
             save(name);
           }
@@ -1304,7 +1337,8 @@ static int teardown(void **state)
  *   Now: as it is most days, its Options, its places; old and offline; its
  *   days alone left, as text; each line that says how it stands; a place
  *   whose clocks are its own, with that to say too; snow, far below zero;
- *   no rain, and less to say of the air; other units.
+ *   no rain, and less to say of the air; a place's name as long as the
+ *   title takes, new and old; other units.
  ****************************************************************************/
 
 static void test_weather_now(void **state)
@@ -1328,6 +1362,8 @@ static void test_weather_now(void **state)
     { "now-snow", st_now_ridge, NULL, KEPT },
     { "now-dry", st_now_dry, NULL, LOOKED },
     { "now-calm", st_now_calm, NULL, KEPT },
+    { "now-long", st_now_long, NULL, NAMED },
+    { "now-long-old", st_now_long_old, NULL, NAMED },
     { "now-units", st_now_units, NULL, LOOKED }
   };
 
@@ -1435,8 +1471,8 @@ static void test_weather_days(void **state)
  *
  * Description:
  *   Places, its Options, as many as there may be, a name longer than its
- *   row; Here off; a place removed; the search's Form, its sheet, what it
- *   found, each way it does not.
+ *   row, and one whole that Now's header cuts; Here off; a place removed;
+ *   the search's Form, its sheet, what it found, each way it does not.
  ****************************************************************************/
 
 static void test_weather_places(void **state)
@@ -1446,6 +1482,7 @@ static void test_weather_places(void **state)
     { "places", st_places, NULL, EACH },
     { "places-options", st_places, k_options, KEPT },
     { "places-long", st_places_long, NULL, CUT },
+    { "places-named", st_places_named, NULL, LOOKED },
     { "places-here-off", st_places_here_off, NULL, KEPT },
     { "remove", st_remove, NULL, KEPT },
     { "full", st_note_full, NULL, KEPT },
