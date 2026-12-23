@@ -41,7 +41,7 @@
  * what Welcome tells of lists
  */
 
-#define HOST_LEVEL      5
+#define HOST_LEVEL      6
 #define HOST_ICON_SET   1
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
@@ -358,6 +358,12 @@ void host_home(FAR struct host_s *h);
  */
 
 void host_top(FAR struct host_s *h);
+
+/* A Welcome with what it says of the system UI and of the owner, the same
+ * for every app; it is opened for no reason of its own yet
+ */
+
+void host_welcome_fill(FAR pnut_ui_event_t *ev);
 
 /* An event for the open app, or for an app, sent as its credit allows.
  * -ENOTCONN when there is none, or it is not connected; -ENOSPC when

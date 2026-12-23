@@ -650,6 +650,109 @@ static void test_describe_stamp(void **state)
   assert_string_equal(buf, "2025");
 }
 
+/* An app's numbers: the decimals it gives, kept; a minus sign, on a value
+ * under 1 too; its unit as given; the largest there is.  A duration: its
+ * hours only when it has any.
+ */
+
+static void test_describe_number(void **state)
+{
+  char buf[48];
+
+  describe_number(0, 0, "", buf, sizeof(buf));
+  assert_string_equal(buf, "0");
+  describe_number(45, 1, " mm", buf, sizeof(buf));
+  assert_string_equal(buf, "4.5 mm");
+  describe_number(40, 1, " mm", buf, sizeof(buf));
+  assert_string_equal(buf, "4.0 mm");
+  describe_number(-5, 2, "\xc2\xb0", buf, sizeof(buf));
+  assert_string_equal(buf, "\xe2\x88\x92" "0.05\xc2\xb0");
+  describe_number(INT64_MIN, 4, "", buf, sizeof(buf));
+  assert_string_equal(buf, "\xe2\x88\x92" "922337203685477.5808");
+  assert_int_equal(describe_number(123456, 0, "", buf, 4), 3);
+  assert_string_equal(buf, "123");
+
+  /* Never cut inside a character: a unit of 2 bytes, the minus of 3 */
+
+  assert_int_equal(describe_number(4, 0, "\xc2\xb0" "C", buf, 4), 3);
+  assert_string_equal(buf, "4\xc2\xb0");
+  assert_int_equal(describe_number(4, 0, "\xc2\xb0" "C", buf, 3), 1);
+  assert_string_equal(buf, "4");
+  assert_int_equal(describe_number(-4, 0, "", buf, 3), 0);
+  assert_string_equal(buf, "");
+
+  describe_duration(0, buf, sizeof(buf));
+  assert_string_equal(buf, "0:00");
+  describe_duration(3599, buf, sizeof(buf));
+  assert_string_equal(buf, "59:59");
+  describe_duration(3725, buf, sizeof(buf));
+  assert_string_equal(buf, "1:02:05");
+}
+
+/* The days a chart spans: by their weekdays, or by their months; one alone
+ * once, but not the same day a year later
+ */
+
+static void test_describe_days(void **state)
+{
+  struct tm from;
+  struct tm to;
+  char buf[48];
+
+  memset(&from, 0, sizeof(from));
+  from.tm_year = 126;
+  from.tm_yday = 264;
+  from.tm_mon  = 8;
+  from.tm_mday = 22;
+  from.tm_wday = 2;
+  to = from;
+  describe_days(&from, &to, false, buf, sizeof(buf));
+  assert_string_equal(buf, "Tue 22");
+
+  to.tm_yday = 265;
+  to.tm_mday = 23;
+  to.tm_wday = 3;
+  describe_days(&from, &to, false, buf, sizeof(buf));
+  assert_string_equal(buf, "Tue 22 \xe2\x80\x93 Wed 23");
+  describe_days(&from, &to, true, buf, sizeof(buf));
+  assert_string_equal(buf, "22 Sep \xe2\x80\x93 23 Sep");
+  assert_int_equal(describe_days(&from, &to, true, buf, 10), 7);
+  assert_string_equal(buf, "22 Sep ");    /* Not half the dash */
+
+  to = from;
+  to.tm_year = 127;
+  to.tm_wday = 3;
+  describe_days(&from, &to, false, buf, sizeof(buf));
+  assert_string_equal(buf, "Tue 22 \xe2\x80\x93 Wed 22");
+}
+
+/* The times an app may give: from 0 to the year 9999's last second */
+
+static void test_describe_time_ok(void **state)
+{
+  assert_true(describe_time_ok(0));
+  assert_true(describe_time_ok(253402300799LL));
+  assert_false(describe_time_ok(-1));
+  assert_false(describe_time_ok(253402300800LL));
+  assert_false(describe_time_ok(INT64_MIN));
+  assert_false(describe_time_ok(INT64_MAX));
+}
+
+/* Whether a font draws a text whole: the Numerals a temperature, not a
+ * percent sign nor a letter; the text all of it, not what is not UTF-8
+ */
+
+static void test_describe_text_draws(void **state)
+{
+  assert_true(describe_text_draws(&g_ui_num_m,
+                                  "\xe2\x88\x92" "4.5\xc2\xb0"));
+  assert_false(describe_text_draws(&g_ui_num_m, "72 %"));
+  assert_false(describe_text_draws(&g_ui_num_m, "4\xc2\xb0" "C"));
+  assert_true(describe_text_draws(&g_ui_text, "72 % \xc4\x85"));
+  assert_false(describe_text_draws(&g_ui_text, "\xc4"));
+  assert_true(describe_text_draws(&g_ui_num_m, ""));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -670,6 +773,10 @@ int main(void)
     cmocka_unit_test(test_describe_wifi_failure),
     cmocka_unit_test(test_describe_sim_state),
     cmocka_unit_test(test_describe_stamp),
+    cmocka_unit_test(test_describe_number),
+    cmocka_unit_test(test_describe_days),
+    cmocka_unit_test(test_describe_time_ok),
+    cmocka_unit_test(test_describe_text_draws),
   };
 
   return cmocka_run_group_tests_name("ui_describe", tests, NULL, NULL);

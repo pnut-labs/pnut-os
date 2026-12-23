@@ -25,6 +25,7 @@
 #include <lvgl/lvgl.h>
 
 #include "blocks.h"
+#include "describe.h"
 #include "icons.h"
 #include "keymap.h"
 #include "list.h"
@@ -156,6 +157,98 @@ static void test_blocks_header(void **state)
   assert_string_equal(block_header_text(header, BLOCK_HEADER_PAGE), "");
   block_header_page(header, 1, 4);
   assert_string_equal(block_header_text(header, BLOCK_HEADER_PAGE), "2/4");
+  lv_deinit();
+}
+
+/* The title and what is at its right: the title whole while it has room,
+ * else cut at a character with an ellipsis, spaces before it off, and kept
+ * whole for block_header_text(); room given back once the tag goes; with
+ * the views' mark, the mark's too.  A tag's words are cut before its time
+ * and the page.  The same tag again draws nothing.
+ */
+
+static int32_t cut_width(FAR lv_obj_t *header)
+{
+  FAR const char *cut = block_header_text(header, BLOCK_HEADER_TITLE_CUT);
+
+  return lv_text_get_width(cut, strlen(cut), &g_ui_text_bold, 0);
+}
+
+static void test_blocks_header_tag(void **state)
+{
+  static const char title[] =
+    "Prze\xc5\x82\xc4\x99" "cz Przyk\xc5\x82" "adowa";
+
+  static const char dots[] = "\xe2\x80\xa6";
+  FAR const char *text;
+  lv_obj_t *header;
+  char whole[48];
+  int32_t w;
+  size_t i;
+
+  header = block_header(start(), UI_ICON_WEATHER, title);
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_TITLE_CUT),
+                      title);
+
+  block_header_tag_at(header, "as of", "13:40");
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_PAGE),
+                      "as of 13:40");
+  block_header_page(header, 0, 2);
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_PAGE),
+                      "as of 13:40 \xc2\xb7 1/2");
+  text = block_header_text(header, BLOCK_HEADER_TITLE_CUT);
+  assert_string_equal(text + strlen(text) - 3, dots);
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_TITLE), title);
+
+  /* 240 less the edges, the icon, the tag and the gaps: in that room */
+
+  text = block_header_text(header, BLOCK_HEADER_PAGE);
+  w = lv_text_get_width(text, strlen(text), &g_ui_small, 0);
+  assert_true(cut_width(header) <= 240 - 2 * 21 - 22 - 6 - w);
+  assert_true(cut_width(header) > 240 - 2 * 21 - 22 - 6 - w - 16);
+  i = cut_width(header);
+  block_header_views(header, true);
+  assert_true(cut_width(header) <= (int32_t)i - 8);
+  block_header_views(header, false);
+  assert_int_equal(cut_width(header), i);
+
+  lv_refr_now(NULL);
+  g_invalidated = 0;
+  block_header_tag_at(header, "as of", "13:40");
+  block_header_title(header, title);
+  assert_int_equal(g_invalidated, 0);
+
+  block_header_page_text(header, "2026");
+  block_header_tag(header, "WWWWWWWWWWWWWWWW");
+  text = block_header_text(header, BLOCK_HEADER_PAGE);
+  assert_non_null(strstr(text, "W\xe2\x80\xa6 \xc2\xb7 2026"));
+  assert_true(cut_width(header) > 0);
+
+  block_header_tag(header, "");
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_PAGE), "2026");
+  block_header_page_text(header, "");
+  assert_string_equal(block_header_text(header, BLOCK_HEADER_TITLE_CUT),
+                      title);
+
+  /* Cut at every width: a character whole, or nothing */
+
+  for (w = 0; w < 200; w++)
+    {
+      block_cut("\xc5\x81\xc3\xb3" "d\xc5\xba i \xc5\x81", &g_ui_text, 0, w,
+                whole, sizeof(whole));
+      assert_true(lv_text_get_width(whole, strlen(whole), &g_ui_text, 0) <=
+                  w);
+      assert_true(describe_text_draws(&g_ui_text, whole));
+      assert_null(strstr(whole, " \xe2\x80\xa6"));
+    }
+
+  assert_string_equal(whole, "\xc5\x81\xc3\xb3" "d\xc5\xba i \xc5\x81");
+  block_cut("ab\xc5\x81", &g_ui_text, 0, 200, whole, 4);
+  assert_string_equal(whole, "");         /* No room for the dots */
+  block_cut("abcdef", &g_ui_text, 0, 200, whole, 6);
+  assert_string_equal(whole, "ab\xe2\x80\xa6");
+  block_cut("ab\xc5\x81" "def", &g_ui_text, 0, 200, whole, 7);
+  assert_string_equal(whole, "ab\xe2\x80\xa6");      /* None of its half */
   lv_deinit();
 }
 
@@ -673,6 +766,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test(test_blocks_header),
+    cmocka_unit_test(test_blocks_header_tag),
     cmocka_unit_test(test_blocks_same_text),
     cmocka_unit_test(test_blocks_header_same),
     cmocka_unit_test(test_blocks_field),

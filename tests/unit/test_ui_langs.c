@@ -44,8 +44,10 @@
 #include "pnut/time.topics.h"
 #include "pnut/wifi.topics.h"
 
+#include "app.h"
 #include "callscr.h"
 #include "describe.h"
+#include "fake_charts.h"
 #include "full.h"
 #include "input.h"
 #include "keymap.h"
@@ -85,6 +87,7 @@ static FAR struct pnut_publisher_s *g_wifi;
 static FAR struct pnut_publisher_s *g_time;
 static FAR struct pnut_publisher_s *g_battery;
 static FAR const char *g_lang;    /* The language of the run */
+static pnut_ui_show_request_t g_show;
 
 /****************************************************************************
  * Private Functions
@@ -577,6 +580,169 @@ static void test_langs_call(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_chart
+ *
+ * Description:
+ *   An app's headline and chart in Polish and in French, the app's words
+ *   as long as they get: the numbers with a comma, which Welcome gives
+ *   the apps too, the days' names, the labels in capitals, their letters
+ *   with accents too; what has no room cut on its line.  The system UI's
+ *   own words are the pack's; the app's are made up here.
+ ****************************************************************************/
+
+static void chart_show_detail(FAR const char *title, FAR const char *tag)
+{
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  strcpy(g_show.title, title);
+  g_show.has_tag = true;
+  strcpy(g_show.tag.text, tag);
+  g_show.tag.has_at = true;
+  g_show.tag.at = CHARTS_HOUR - 1200;
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
+}
+
+static void img_headline(void)
+{
+  FAR pnut_ui_detail_t *d = &g_show.content.detail;
+
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      chart_show_detail("Schronisko na Przyk\xc5\x82" "adowej Prze\xc5\x82"
+                        "\xc4\x99" "czy", "prognoza z");
+      charts_headline(&d->headline, "wx-freezing",
+                      "Marzn\xc4\x85" "ca m\xc5\xbc" "awka od 16:00 do "
+                      "p\xc3\xb3\xc5\xba" "nej nocy",
+                      "Odczuwalna \xe2\x88\x92" "6\xc2\xb0, wiatr "
+                      "zach\xc3\xb3" "d 14 m/s",
+                      "Przyk\xc5\x82" "adowe dane", "");
+      charts_text(&d->items[0], 1, "Dzi\xc5\x9b w nocy",
+                  "\xe2\x88\x92" "4\xc2\xb0 \xc2\xb7 Marzn\xc4\x85" "cy "
+                  "deszcz 4 mm, do 22:00", "chevron-right");
+      charts_text(&d->items[1], 2, "Jutro, \xc5\x9b" "r. 23",
+                  "2\xc2\xb0 \xe2\x88\x92" "3\xc2\xb0 \xc2\xb7 Przelotne "
+                  "opady, porywy 14 m/s", "chevron-right");
+      charts_text(&d->items[2], 3, "Nast\xc4\x99pne dni",
+                  "czw. 24 \xe2\x80\x93 czw. 1 \xc2\xb7 "
+                  "\xc5\x9bnieg w niedziel\xc4\x99", "chevron-right");
+    }
+  else
+    {
+      chart_show_detail("Refuge du Col de l\xe2\x80\x99" "Exemple",
+                        "pr\xc3\xa9vu \xc3\xa0");
+      charts_headline(&d->headline, "wx-freezing",
+                      "Bruine vergla\xc3\xa7" "ante d\xc3\xa8s 16:00 et "
+                      "la nuit",
+                      "Ressenti \xe2\x88\x92" "6\xc2\xb0, vent d\xe2\x80"
+                      "\x99ouest 14 m/s",
+                      "Donn\xc3\xa9" "es d\xe2\x80\x99" "exemple", "");
+      charts_text(&d->items[0], 1, "Cette nuit",
+                  "\xe2\x88\x92" "4\xc2\xb0 \xc2\xb7 Pluie vergla"
+                  "\xc3\xa7" "ante 4 mm, fin 22:00", "chevron-right");
+      charts_text(&d->items[1], 2, "Demain, mer. 23",
+                  "2\xc2\xb0 \xe2\x88\x92" "3\xc2\xb0 \xc2\xb7 Averses, "
+                  "rafales 14 m/s", "chevron-right");
+      charts_text(&d->items[2], 3, "Journ\xc3\xa9" "es \xc3\xa0 venir",
+                  "jeu. 24 \xe2\x80\x93 jeu. 1 \xc2\xb7 neige dimanche",
+                  "chevron-right");
+    }
+
+  d->has_headline = true;
+  d->headline.which_value = PNUT_UI_HEADLINE_NUMBER_TAG;
+  d->headline.value.number.value = -35;
+  d->headline.value.number.decimals = 1;
+  strcpy(d->headline.value.number.unit, "\xc2\xb0");
+  d->items_count = 3;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("headline");
+}
+
+static void img_chart(void)
+{
+  FAR pnut_ui_detail_t *d = &g_show.content.detail;
+
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      chart_show_detail("Najbli\xc5\xbcsze 24 godziny", "z");
+      charts_forecast(&d->chart, 9);
+      strcpy(d->chart.source, "Przyk\xc5\x82" "adowe dane pogodowe");
+      charts_note(&d->chart, 0, 2, "Wilgotno\xc5\x9b\xc4\x87 i \xc5\x9bnieg",
+                  "05:00\xe2\x80\x93" "08:00 \xc2\xb7 1 mm, najwi\xc4\x99"
+                  "cej o 07:00 rano");
+    }
+  else
+    {
+      chart_show_detail("Prochaines 24 heures", "\xc3\xa0");
+      charts_forecast(&d->chart, 9);
+      strcpy(d->chart.source, "Donn\xc3\xa9" "es m\xc3\xa9t\xc3\xa9o "
+                              "d\xe2\x80\x99" "exemple");
+      charts_note(&d->chart, 0, 2, "Pr\xc3\xa9" "cipitations \xc3\xa0 "
+                  "l\xe2\x80\x99" "aube",
+                  "05:00\xe2\x80\x93" "08:00 \xc2\xb7 1 mm, surtout "
+                  "vers 07:00 du matin");
+    }
+
+  d->has_chart = true;
+  d->chart.shown = 2;
+  strcpy(d->chart.bars.unit, " mm");
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("chart");
+}
+
+static void test_langs_chart(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_headline },
+    { 1500, img_chart },
+    { 1600, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  static FAR const char * const days[] =
+  {
+    "\xc5\x9br. 23 \xe2\x80\x93 czw. 24", "mer. 23 \xe2\x80\x93 jeu. 24"
+  };
+
+  static pnut_ui_event_t welcome;
+  struct tm from;
+  struct tm to;
+  char text[48];
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 4);
+      describe_number(-1050, 2, " mm", text, sizeof(text));
+      assert_string_equal(text, "\xe2\x88\x92" "10,50 mm");
+
+      /* An app writes its own the same way: Welcome gives it the comma */
+
+      host_welcome_fill(&welcome);
+      assert_string_equal(welcome.kind.welcome.decimal_sign, ",");
+
+      memset(&from, 0, sizeof(from));
+      from.tm_mday = 23;
+      from.tm_wday = 3;
+      to = from;
+      to.tm_mday = 24;
+      to.tm_wday = 4;
+      to.tm_yday = 1;
+      describe_days(&from, &to, false, text, sizeof(text));
+      assert_string_equal(text, days[i]);
+    }
+
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -684,6 +850,7 @@ int main(void)
     cmocka_unit_test(test_langs_french),
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
+    cmocka_unit_test(test_langs_chart),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

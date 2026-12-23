@@ -299,6 +299,16 @@ msgid "%s, %d %s %d"
 msgstr "%s, %d %s %d"
 
 #: src/ui/text.h
+msgctxt "weekday-day"
+msgid "%s %d"
+msgstr "%s %d"
+
+#: src/ui/text.h
+msgctxt "decimal-separator"
+msgid "."
+msgstr ","
+
+#: src/ui/text.h
 msgid "FOLDER · %u APP"
 msgid_plural "FOLDER · %u APPS"
 msgstr[0] "FOLDER · %u APLIKACJA"

@@ -41,6 +41,7 @@
 #include "app.h"
 #include "apptpl.h"
 #include "host.h"
+#include "text.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -1048,27 +1049,6 @@ static void host_resume_keep(FAR struct host_s *h, FAR const char *id,
   r->order = ++h->resume_orders;
   r->len = len;
   memcpy(r->token, token, len);
-}
-
-/* A Welcome's fields that say what the system UI is */
-
-static void host_welcome_fill(FAR pnut_ui_event_t *ev)
-{
-  memset(ev, 0, sizeof(*ev));
-  ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
-  ev->kind.welcome.level = HOST_LEVEL;
-  ev->kind.welcome.icon_set = HOST_ICON_SET;
-  ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
-  ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
-  ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;
-
-  /* The owner's language and region come with Languages (#88) */
-
-  ev->kind.welcome.languages_count = 1;
-  strlcpy(ev->kind.welcome.languages[0], "en",
-          sizeof(ev->kind.welcome.languages[0]));
-  ev->kind.welcome.clock24 = true;
-  ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
 }
 
 static void host_welcome(FAR struct host_app_s *app)
@@ -2146,6 +2126,38 @@ static void host_service_change(FAR struct pnut_service_change_reader_s
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+void host_welcome_fill(FAR pnut_ui_event_t *ev)
+{
+  memset(ev, 0, sizeof(*ev));
+  ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev->kind.welcome.level = HOST_LEVEL;
+  ev->kind.welcome.icon_set = HOST_ICON_SET;
+  ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
+  ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
+  ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;
+
+  /* The owner's language and region come with Languages (#88) */
+
+  ev->kind.welcome.languages_count = 1;
+  strlcpy(ev->kind.welcome.languages[0], "en",
+          sizeof(ev->kind.welcome.languages[0]));
+  ev->kind.welcome.clock24 = true;
+
+  /* The region's units, metric until one is chosen (RFC 0017); the
+   * decimal sign of the language in use
+   */
+
+  ev->kind.welcome.has_units = true;
+  ev->kind.welcome.units.temperature =
+    PNUT_UI_UNITS_TEMPERATURE_CELSIUS;
+  ev->kind.welcome.units.speed = PNUT_UI_UNITS_SPEED_METRES_PER_SECOND;
+  ev->kind.welcome.units.length = PNUT_UI_UNITS_LENGTH_METRIC;
+  ev->kind.welcome.units.pressure = PNUT_UI_UNITS_PRESSURE_HECTOPASCALS;
+  strlcpy(ev->kind.welcome.decimal_sign, UI_T_DECIMAL,
+          sizeof(ev->kind.welcome.decimal_sign));
+  ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+}
 
 int host_open(FAR struct host_s *h, FAR struct ui_s *ui,
               FAR struct pnut_loop_s *loop, FAR const char *apps,

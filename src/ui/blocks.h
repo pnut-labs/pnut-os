@@ -55,8 +55,8 @@
 
 #define BLOCK_ID_LEAD       0x4000
 
-/* A level's bar tapped (block_level()): on its left half this, on its
- * right half the other, or'ed with the row's id
+/* A level's bar, or a chart's plot, tapped (block_halves()): on its left
+ * half this, on its right half the other, or'ed with the row's id
  */
 
 #define BLOCK_ID_LESS       0x1000
@@ -81,7 +81,8 @@ enum block_header_part_e
   BLOCK_HEADER_ICON,
   BLOCK_HEADER_NOTES,             /* The indicator: apps' icons, moon */
   BLOCK_HEADER_BANNER,            /* "Sender: text", or "" when none */
-  BLOCK_HEADER_VIEWS              /* The title's mark ▾, or "" */
+  BLOCK_HEADER_VIEWS,             /* The title's mark ▾, or "" */
+  BLOCK_HEADER_TITLE_CUT          /* The title as drawn */
 };
 
 struct notif_view_s;
@@ -147,11 +148,20 @@ void block_header_icon(FAR lv_obj_t *header, FAR const char *icon);
 void block_header_page(FAR lv_obj_t *header, uint16_t page,
                        uint16_t npages);    /* Shown from two pages */
 
-/* ... or, in the page's place, a few words (a Readout's language and
- * decimal separator)
+/* ... or, in the page's place, what a template puts there (a Month's
+ * year)
+ */
+
+void block_header_page_text(FAR lv_obj_t *header, FAR const char *text);
+
+/* The header's tag, a few words, before the page: "tag · 1/2".  With a
+ * time after its words: too wide, the words are cut, never the time nor
+ * the page.  The title is cut to the room both leave it.
  */
 
 void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
+void block_header_tag_at(FAR lv_obj_t *header, FAR const char *text,
+                         FAR const char *time);
 
 /* The screen's views (Cat-Chrome): the title marked ▾, and a tap on it
  * the screen's, BLOCK_ID_VIEWS (the rest of the header's stays the
@@ -160,8 +170,9 @@ void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
 
 void block_header_views(FAR lv_obj_t *header, bool on);
 
-/* The header's state, for tests: a part's text, a meter's lit steps
- * (the battery's or the signal's), whether Wi-Fi's icon shows
+/* The header's state, for tests: a part's text (the title's whole, or as
+ * drawn, cut to its room), a meter's lit steps (the battery's or the
+ * signal's), whether Wi-Fi's icon shows
  */
 
 FAR const char *block_header_text(FAR lv_obj_t *header, int part);
@@ -283,6 +294,7 @@ FAR lv_obj_t *block_heading(FAR lv_obj_t *parent, FAR const char *text);
 void block_heading_set(FAR lv_obj_t *heading, FAR const char *text);
 FAR lv_obj_t *block_info(FAR lv_obj_t *parent, FAR const char *label,
                          FAR const char *value);
+void block_info_label(FAR lv_obj_t *info, FAR const char *label);
 void block_info_set(FAR lv_obj_t *info, FAR const char *value);
 
 /* An item of an app's detail (Cat-Detail), 40 px: a label in capitals
@@ -293,6 +305,23 @@ void block_info_set(FAR lv_obj_t *info, FAR const char *value);
 FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
                          FAR const char *label, FAR const char *value,
                          FAR const char *icon);
+
+/* A headline of an app's detail (UiHeadline), BLOCK_HEADLINE_H high: an
+ * icon's glyph (44 px) or NULL, a large value, a bold line under it, and
+ * BLOCK_HEADLINE_LINES lines of text, each cut to one line; an empty part
+ * leaves its room, but the icon's, which the texts take.  The value is in
+ * the largest font that draws all of it whole: the Numerals M, big,
+ * large's bold, the text's bold, cut in the last.  It takes no focus.  Its
+ * value is set again in place, drawn only where it changed.
+ */
+
+#define BLOCK_HEADLINE_H      100
+#define BLOCK_HEADLINE_LINES  3
+
+FAR lv_obj_t *block_headline(FAR lv_obj_t *parent, FAR const char *icon,
+                             FAR const char *value, FAR const char *bold,
+                             FAR const char * const *lines);
+void block_headline_set(FAR lv_obj_t *head, FAR const char *value);
 
 /* A level of an app's detail (UiLevel), 40 px: a label in capitals over a
  * bar of max steps (1 to BLOCK_LEVEL_MAX), value of them filled, and the
@@ -326,6 +355,10 @@ FAR lv_obj_t *block_form_text_label(FAR lv_obj_t *row);
 /* Any object tapped as a block of an id: its screen is told */
 
 void block_tappable(FAR lv_obj_t *obj, uint16_t id);
+
+/* ... its halves told apart: the id with BLOCK_ID_LESS or BLOCK_ID_MORE */
+
+void block_halves(FAR lv_obj_t *obj, uint16_t id);
 
 /* A row's height other than 40 px, its rule moved to its foot
  * (Cat-Choice's 52 px)
@@ -391,10 +424,32 @@ void block_text_focus(FAR struct block_text_s *t, bool focused);
 FAR lv_obj_t *block_rule(FAR lv_obj_t *parent, int32_t x, int32_t y,
                          int32_t w, bool dotted);
 
+/* ... a dotted one drawn by an object that draws itself: across an area,
+ * at y
+ */
+
+void block_dotted(FAR lv_layer_t *layer, FAR const lv_area_t *area,
+                  int32_t y, lv_color_t ink);
+
 uint16_t block_id(FAR lv_obj_t *item);
 
-/* The current item: inverted, its name bold */
+/* Text as wide as room in a font, its letters space apart, into out of
+ * size bytes: whole, or cut after a character, an ellipsis after it; ""
+ * where not even that has room.  out is returned.
+ */
 
+FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
+                          int32_t space, int32_t room, FAR char *out,
+                          size_t size);
+
+/* The current item: inverted, its name bold; one that shows it itself
+ * (block_marked(): a chart, by a frame) only has this state, and is drawn
+ * again
+ */
+
+#define BLOCK_STATE_FOCUSED  LV_STATE_USER_2
+
+void block_marked(FAR lv_obj_t *item);
 void block_focus(FAR lv_obj_t *item, bool focused);
 
 /* A label's text, changed only if it differs: the same text again draws
