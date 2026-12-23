@@ -79,7 +79,7 @@ under it. The whole site, listed for language models:
 | `tests/unit/` | the unit tests (cmocka) and the shared fakes |
 | `tests/screens/` | the system UI's screens as images |
 | `tests/tools/` | the tests of the Python tools |
-| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
+| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkpictures.py` (a Board's pictures, from a drawing in text), `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
 | `tools/device/` | `nsh.py`, `uiscreen.py`: the phone's serial console |
 | `nuttx/`, `apps/` | submodules: the forks of NuttX and nuttx-apps |
 | `build/` | everything the build makes; never committed |
