@@ -674,8 +674,8 @@ static void test_line_taken(void **state)
  * Description:
  *   Texts and squares go in the order they were made, one at a time: a
  *   square, a text, a square, each once the one before is answered; a key
- *   typed after the last square puts the text after it.  With 8 squares
- *   waiting a text has room, and a ninth square none.
+ *   typed after the last square puts the text after it.  Behind a text
+ *   submitted and one more, 8 squares have room, and a ninth none.
  ****************************************************************************/
 
 static void order_make(void)
@@ -703,22 +703,21 @@ static void order_full(void)
   int i;
 
   g_seen[1] = is_told(3, CHOSEN, GAME_NONE, 23) && board()->asked != 0;
+  type("b");
+  key(KEYMAP_ENTER, true);
+  type("c");
   for (i = 0; i < 9; i++)
     {
       tap_square(30 + i);
     }
-
-  type("b");
-  key(KEYMAP_ENTER, true);
-  type("c");
 }
 
 static void order_waits(void)
 {
   g_seen[2] = board()->nwaiting == TPL_BOARD_ACTS && told(4) == NULL &&
-              board()->waiting[7].square == 38 &&
-              board()->waiting[8].kind == TPL_BOARD_SUBMIT &&
-              board()->waiting[9].kind == TPL_BOARD_LIVE;
+              board()->waiting[0].kind == TPL_BOARD_SUBMIT &&
+              board()->waiting[1].kind == TPL_BOARD_LIVE &&
+              board()->waiting[9].square == 38;
 }
 
 static void test_line_order(void **state)
@@ -1154,7 +1153,7 @@ static void test_line_sheet(void **state)
  *
  * Description:
  *   The header's menu of views over the board: its keys are its own.
- *   Closed, the line has them again, as a Board's: Space shows the cursor.
+ *   Closed, the line has them again, as a Board's with nothing typed in it.
  ****************************************************************************/
 
 static void views_show(void)
@@ -1185,8 +1184,9 @@ static void views_open(void)
 
 static void views_close(void)
 {
-  g_seen[1] = strcmp(chip(), "") == 0;
+  g_seen[1] = strcmp(chip(), "") == 0 && !ui_top(&g_ui)->typing;
   key(KEYMAP_F3, true);
+  g_seen[3] = ui_top(&g_ui)->board && ui_top(&g_ui)->idle;
   key('c', false);
   key(' ', false);
 }
@@ -1212,7 +1212,7 @@ static void test_line_views(void **state)
   int i;
 
   run(steps, 7);
-  for (i = 0; i < 3; i++)
+  for (i = 0; i < 4; i++)
     {
       assert_true(g_seen[i]);
     }
