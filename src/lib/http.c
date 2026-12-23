@@ -740,21 +740,19 @@ static int http_connect(FAR struct pnut_http_s *http,
   hints.ai_socktype = SOCK_STREAM;
   snprintf(port, sizeof(port), "%u", parts->port);
 
-  ret = getaddrinfo(parts->host, port, &hints, &res);
-  if (ret == 0 && http_left(http, 0) == -ETIMEDOUT)
-    {
-      freeaddrinfo(res);
-      return -ETIMEDOUT;
-    }
+  /* The deadline passed or the get cancelled meanwhile: said before
+   * what the lookup found, or that it found nothing
+   */
 
-  if (http->cancelled)
+  ret = getaddrinfo(parts->host, port, &hints, &res);
+  if (http_left(http, 0) == -ETIMEDOUT || http->cancelled)
     {
       if (ret == 0)
         {
           freeaddrinfo(res);
         }
 
-      return -ECANCELED;
+      return http->cancelled ? -ECANCELED : -ETIMEDOUT;
     }
 
   if (ret != 0)

@@ -114,9 +114,10 @@ static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
 
 static uint16_t g_other_port;
 
-/* LOOKUP_HOST's lookups, all told */
+/* LOOKUP_HOST's lookups, all told; how long each takes, in ms */
 
 static int g_lookups;
+static int g_lookup_ms;
 
 /* connect()'s calls, all told */
 
@@ -384,6 +385,7 @@ static int teardown(void **state)
 {
   g_lookup = NULL;
   g_nlookup = 0;
+  g_lookup_ms = 0;
   g_other_port = 0;
   pnut_http_deinit(&g_http);
   return 0;
@@ -1359,6 +1361,43 @@ static void test_http_deadline(void **state)
   fake_server_end(s);
 }
 
+/* A lookup that returns past the deadline: that is what the get says,
+ * whether the name was found or not, and nothing is connected; a name not
+ * found in time is said to have no address
+ */
+
+static void test_http_deadline_lookup(void **state)
+{
+  static const struct lookup_s list[] =
+  {
+    {PUBLIC_HOST, 0}
+  };
+
+  int connects = g_connects;
+
+  g_lookup_ms = 60;
+
+  client(2000, 2000);
+  pnut_http_deadline(&g_http, 20);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ETIMEDOUT);
+
+  client(2000, 2000);
+  g_lookup = list;
+  g_nlookup = 1;
+  pnut_http_deadline(&g_http, 20);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ETIMEDOUT);
+
+  client(2000, 2000);
+  g_lookup = NULL;
+  g_nlookup = 0;
+  pnut_http_deadline(&g_http, 2000);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ENXIO);
+  assert_int_equal(g_connects, connects);
+}
+
 /* Cancelled from another thread: a reader waiting for the body, and a
  * caller waiting for the headers, return at once, and every call after
  */
@@ -1881,7 +1920,8 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
 /* getaddrinfo(), wrapped: LOOKUP_HOST's addresses are its list's, in
  * that order, at the port asked for, with nothing looked up; without a
- * list, the name is unknown.  Any other name is looked up as it is.
+ * list, the name is unknown; either after g_lookup_ms.  Any other name is
+ * looked up as it is.
  */
 
 int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
@@ -1900,6 +1940,11 @@ int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
     }
 
   g_lookups++;
+  if (g_lookup_ms > 0)
+    {
+      sleep_ms(g_lookup_ms);
+    }
+
   if (g_lookup == NULL || g_nlookup == 0)
     {
       return EAI_NONAME;
@@ -1983,6 +2028,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_timeout, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_deadline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_deadline_lookup, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel_headers, setup,
                                     teardown),
