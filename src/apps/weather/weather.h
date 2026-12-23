@@ -43,6 +43,14 @@
 #define WEATHER_HOUR         3600
 #define WEATHER_DAY          86400
 
+/* The offsets zones have, UTC-12 to UTC+14 in quarters of an hour, as the
+ * system UI's chart takes them (UiChart, pnut/ui.proto)
+ */
+
+#define WEATHER_OFFSET_MIN   (-12 * WEATHER_HOUR)
+#define WEATHER_OFFSET_MAX   (14 * WEATHER_HOUR)
+#define WEATHER_OFFSET_STEP  900
+
 /* Not given */
 
 #define WEATHER_NO_TEMP      INT16_MIN
@@ -170,9 +178,10 @@ void weather_clear(FAR struct weather_s *w);
  *   Whether a forecast just read is whole enough to take the last good
  *   one's place, whichever service it came from.  It is when it has now's
  *   temperature and code, every hour's temperature, rain and code, every
- *   day's high, low, rain and code, the first hour is now's and the first
- *   day the one now is in, there.  The rest (chances, winds, feels-like,
- *   the sun, new snow) may be missing: the screens leave it out.
+ *   day's high, low, rain and code, its offset is one that zones have, the
+ *   first hour is now's and the first day the one now is in, there.  The
+ *   rest (chances, winds, feels-like, the sun, new snow) may be missing:
+ *   the screens leave it out.
  *
  * Input Parameters:
  *   w     - The forecast.

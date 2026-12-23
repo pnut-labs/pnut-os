@@ -8,11 +8,11 @@
 
 /* Now and Next 24 hours, each made in two ways from the same texts: with a
  * Detail's headline, its chart and the header's tag (RFC 0037, catalogue
- * level 6), and in items alone, as text, for an older system UI and for
- * what those blocks do not show.  Each has the same items in every state,
- * so that a new forecast replaces them, the headline and the chart in
- * their places, and the owner's focus and menu stay as they are; what the
- * forecast does not have is a dash.
+ * level 6), and in items alone, as text, for an older system UI, and Now
+ * for a forecast whose hours have passed.  Each has the same items in every
+ * state, so that a new forecast replaces them, the headline and the chart
+ * in their places, and the owner's focus and menu stay as they are; what
+ * the forecast does not have is a dash.
  */
 
 /****************************************************************************
@@ -157,7 +157,7 @@ static void now_headline(FAR struct weatherapp_s *d,
 
   strlcpy(h->lines[n], weather_source_find(w->source)->credit,
           sizeof(h->lines[n]));
-  if (weatherapp_zone(d, n > 1, text, sizeof(text))[0] != '\0')
+  if (weatherapp_zone(d, 0, n > 1, text, sizeof(text))[0] != '\0')
     {
       if (n > 1)
         {
@@ -249,12 +249,13 @@ static FAR const char *now_note(FAR struct weatherapp_s *d,
                                      C_("note", "Rain");
 }
 
-/* Whether the place's clock is the phone's, now and in every hour the
- * chart's windows have room for
+/* The first instant at which the place's clock is not the phone's: now, or
+ * one of the hours the screen has room for, when one of the two clocks is
+ * changed before it; 0 if they are the same all along
  */
 
-static bool now_same_clock(FAR struct weatherapp_s *d,
-                           FAR const struct weather_window_s *win)
+static int64_t now_apart(FAR struct weatherapp_s *d,
+                         FAR const struct weather_window_s *win)
 {
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
   int64_t at = weatherapp_clock(d);
@@ -268,24 +269,48 @@ static bool now_same_clock(FAR struct weatherapp_s *d,
       pnut_tz_local(&d->tz, (time_t)at, &tm, &phone);
       if (weather_local(w, at, &tm) != phone)
         {
-          return false;
+          return at;
         }
 
       at = w->start + (int64_t)(win->first + i) * WEATHER_HOUR;
     }
 
-  return true;
+  return 0;
+}
+
+/* The chart's clock is the place's: its zone, so that the hours after a
+ * change of its clocks are right, or else the forecast's offset
+ */
+
+static void now_place_clock(FAR const struct weather_s *w,
+                            FAR pnut_ui_chart_t *c)
+{
+  struct pnut_tz_s tz;
+
+  if (weather_zone(w, &tz))
+    {
+      c->which_clock = PNUT_UI_CHART_ZONE_TAG;
+      strlcpy(c->clock.zone, w->zone, sizeof(c->clock.zone));
+    }
+  else
+    {
+      c->which_clock = PNUT_UI_CHART_UTC_OFFSET_TAG;
+      c->clock.utc_offset = w->offset;
+    }
 }
 
 /* The chart of the forecast's hours in all: the temperature as a line,
  * rain, or snow melted, as bars, each window with its notes, the owner's
  * window first.  At its right where it is from, and that it is old, as
- * every screen says.  Every hour has both values (weather_check()).
+ * every screen says.  In the owner's time, or in the place's if the two are
+ * apart (now_apart()): whose it is then, the first note says, right under
+ * the hours; at the right it does not fit beside the days in every
+ * language.  Every hour has both values (weather_check()).
  */
 
 static void now_chart(FAR struct weatherapp_s *d,
                       FAR const struct weather_window_s *all,
-                      FAR const struct pnut_units_s *units)
+                      FAR const struct pnut_units_s *units, int64_t apart)
 {
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
   FAR pnut_ui_chart_t *c = &d->show.content.detail.chart;
@@ -293,6 +318,7 @@ static void now_chart(FAR struct weatherapp_s *d,
   FAR const struct weather_hour_s *hours = &w->hours[all->first];
   FAR pnut_ui_note_t *note;
   struct weather_window_s win;
+  char zone[WEATHER_TEXT_MAX];
   int windows = NOW_WINDOWS(all->count);
   int i;
   int k;
@@ -312,6 +338,11 @@ static void now_chart(FAR struct weatherapp_s *d,
   c->window      = NOW_WINDOW;
   c->shown       = d->window;
   c->label_every = NOW_LABELS;
+  if (apart != 0)
+    {
+      now_place_clock(w, c);
+    }
+
   if (weatherapp_age(d) == WEATHER_AGE_NEW)
     {
       strlcpy(c->source, credit, sizeof(c->source));
@@ -335,6 +366,7 @@ static void now_chart(FAR struct weatherapp_s *d,
   c->line.values_count = all->count;
   c->bars.values_count = all->count;
   c->notes_count = windows;
+  weatherapp_zone(d, apart, false, zone, sizeof(zone));
   for (k = 0; k < windows; k++)
     {
       weather_window(w, c->start + (int64_t)k * NOW_WINDOW * WEATHER_HOUR,
@@ -347,6 +379,11 @@ static void now_chart(FAR struct weatherapp_s *d,
           strlcpy(note->label, now_note(d, &win, units, i, note->value,
                                         sizeof(note->value)),
                   sizeof(note->label));
+          if (i == 0 && zone[0] != '\0')
+            {
+              strlcat(note->label, NOW_DOT, sizeof(note->label));
+              strlcat(note->label, zone, sizeof(note->label));
+            }
         }
     }
 }
@@ -439,7 +476,8 @@ void weatherapp_build_now(FAR struct weatherapp_s *d)
   if (!headed)
     {
       weatherapp_item(d, WEATHERAPP_ITEM_DATA, _("Forecast by"),
-                      weatherapp_credit(d, text, sizeof(text)), NOW_OPENS);
+                      weatherapp_credit(d, 0, text, sizeof(text)),
+                      NOW_OPENS);
     }
 
   weatherapp_option(d, WEATHERAPP_OPT_HOURS);
@@ -456,8 +494,10 @@ void weatherapp_build_hours(FAR struct weatherapp_s *d)
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
   int64_t now = weatherapp_clock(d);
   int64_t from = d->tomorrow ? weather_tomorrow(w, now) : now;
+  bool charted = d->level >= WEATHERAPP_LEVEL_BLOCKS;
   struct weather_window_s win;
   struct pnut_units_s units;
+  int64_t apart;
 
   weatherapp_units(d, &units);
   if (d->tomorrow)
@@ -469,13 +509,10 @@ void weatherapp_build_hours(FAR struct weatherapp_s *d)
       strlcpy(d->show.title, _("Next 24 hours"), sizeof(d->show.title));
     }
 
-  /* The system UI writes a chart's times in the owner's clock: a place with
-   * another has its hours as text, in its own.  The second condition goes
-   * once a chart can say whose clock it is in.
-   */
-
-  weather_window(w, from, d->tomorrow ? NOW_WINDOW : WEATHER_HOURS, &win);
-  if (d->level >= WEATHERAPP_LEVEL_BLOCKS && now_same_clock(d, &win))
+  weather_window(w, from, d->tomorrow || !charted ? NOW_WINDOW :
+                                                    WEATHER_HOURS, &win);
+  apart = now_apart(d, &win);
+  if (charted)
     {
       if (!d->tomorrow)
         {
@@ -487,14 +524,13 @@ void weatherapp_build_hours(FAR struct weatherapp_s *d)
                   sizeof(d->show.title));
         }
 
-      now_chart(d, &win, &units);
+      now_chart(d, &win, &units, apart);
       now_tag(d, true);
-      weatherapp_data(d, WEATHERAPP_ITEM_SOURCE);
+      weatherapp_data(d, apart, WEATHERAPP_ITEM_SOURCE);
     }
   else
     {
-      weather_window(w, from, NOW_WINDOW, &win);
-      weatherapp_data(d, WEATHERAPP_ITEM_SOURCE);
+      weatherapp_data(d, apart, WEATHERAPP_ITEM_SOURCE);
       now_steps(d, &win, &units);
     }
 

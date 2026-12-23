@@ -24,6 +24,7 @@
 #include <time.h>
 
 #include <pnut/compiler.h>
+#include <pnut/tz.h>
 
 #include "weather.h"
 
@@ -185,9 +186,16 @@ int weather_age(FAR const struct weather_s *w, int64_t now);
 
 bool weather_due(FAR const struct weather_s *w, int64_t now);
 
-/* The place's wall time at an instant, by its zone where the library
- * knows it (so that hours after a change of the clocks are right), else
- * by the forecast's offset; its offset then
+/* Whether the place's clock is its zone's, whose rule is then in tz: the
+ * library knows the zone by its name, and it says what the service did for
+ * its own now.  If not, the clock is the forecast's offset, all along.
+ */
+
+bool weather_zone(FAR const struct weather_s *w, FAR struct pnut_tz_s *tz);
+
+/* The place's wall time at an instant, by its zone (weather_zone()), so
+ * that hours after a change of the clocks are right, or else by the
+ * forecast's offset; its offset then
  */
 
 int32_t weather_local(FAR const struct weather_s *w, int64_t at,

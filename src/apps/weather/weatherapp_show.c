@@ -520,7 +520,7 @@ static void show_day(FAR struct weatherapp_s *d, int i)
       weatherapp_item(d, 0, C_("note", "Sun"), text, "");
     }
 
-  weatherapp_data(d, 0);
+  weatherapp_data(d, 0, 0);
   d->show.middle_off = true;
 }
 
@@ -1098,26 +1098,26 @@ FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
   return buf;
 }
 
-FAR char *weatherapp_zone(FAR struct weatherapp_s *d, bool brief,
-                          FAR char *buf, size_t size)
+FAR char *weatherapp_zone(FAR struct weatherapp_s *d, int64_t at,
+                          bool brief, FAR char *buf, size_t size)
 {
-  int64_t now = weatherapp_clock(d);
   int32_t offset;
   struct tm tm;
 
-  pnut_tz_local(&d->tz, (time_t)now, &tm, &offset);
-  return weather_zone_text(&weatherapp_spot(d)->w, now, offset, brief, buf,
+  at = at != 0 ? at : weatherapp_clock(d);
+  pnut_tz_local(&d->tz, (time_t)at, &tm, &offset);
+  return weather_zone_text(&weatherapp_spot(d)->w, at, offset, brief, buf,
                            size);
 }
 
-FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
-                            size_t size)
+FAR char *weatherapp_credit(FAR struct weatherapp_s *d, int64_t at,
+                            FAR char *buf, size_t size)
 {
   char zone[32];
 
   strlcpy(buf, weather_source_find(weatherapp_spot(d)->w.source)->credit,
           size);
-  if (weatherapp_zone(d, false, zone, sizeof(zone))[0] != '\0')
+  if (weatherapp_zone(d, at, false, zone, sizeof(zone))[0] != '\0')
     {
       strlcat(buf, SHOW_DOT, size);
       strlcat(buf, zone, size);
@@ -1126,7 +1126,7 @@ FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
   return buf;
 }
 
-void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id)
+void weatherapp_data(FAR struct weatherapp_s *d, int64_t at, uint32_t id)
 {
   char label[WEATHER_TEXT_MAX];
   char text[WEATHER_TEXT_MAX];
@@ -1134,13 +1134,13 @@ void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id)
   char zone[32];
 
   weatherapp_state(d, true, label, sizeof(label));
-  weatherapp_credit(d, text, sizeof(text));
+  weatherapp_credit(d, at, text, sizeof(text));
   show_stamp(d, weatherapp_spot(d)->w.fetched, stamp, sizeof(stamp));
   if (label[0] == '\0')
     {
       weatherapp_as_of(d, label, sizeof(label));
     }
-  else if (weatherapp_zone(d, false, zone, sizeof(zone))[0] == '\0')
+  else if (weatherapp_zone(d, at, false, zone, sizeof(zone))[0] == '\0')
     {
       strlcat(text, SHOW_DOT, sizeof(text));
       strlcat(text, stamp, sizeof(text));

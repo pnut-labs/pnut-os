@@ -317,26 +317,33 @@ bool weather_due(FAR const struct weather_s *w, int64_t now)
                      now < w->fetched - WEATHER_CLOCK_SLACK);
 }
 
+bool weather_zone(FAR const struct weather_s *w, FAR struct pnut_tz_s *tz)
+{
+  FAR const char *rule = w->zone[0] != '\0' ? pnut_tz_find(w->zone) : NULL;
+  int32_t offset;
+  struct tm tm;
+
+  if (rule == NULL || pnut_tz_parse(rule, tz) != OK)
+    {
+      return false;
+    }
+
+  pnut_tz_local(tz, (time_t)w->now.at, &tm, &offset);
+  return offset == w->offset;
+}
+
 int32_t weather_local(FAR const struct weather_s *w, int64_t at,
                       FAR struct tm *tm)
 {
-  FAR const char *rule;
   struct pnut_tz_s tz;
   int32_t offset;
   time_t t;
 
-  /* The zone's rule, if it says what the service did for its own now */
-
-  rule = w->zone[0] != '\0' ? pnut_tz_find(w->zone) : NULL;
-  if (rule != NULL && pnut_tz_parse(rule, &tz) == OK)
+  if (weather_zone(w, &tz))
     {
-      pnut_tz_local(&tz, (time_t)w->now.at, tm, &offset);
-      if (offset == w->offset)
-        {
-          pnut_tz_local(&tz, (time_t)at, tm, &offset);
-          tm->tm_zone = NULL;     /* It would point into tz */
-          return offset;
-        }
+      pnut_tz_local(&tz, (time_t)at, tm, &offset);
+      tm->tm_zone = NULL;         /* It would point into tz */
+      return offset;
     }
 
   t = (time_t)(at + w->offset);

@@ -543,9 +543,39 @@ static void st_now_zone_old(void)
   g_d->online = false;
 }
 
-/* A place at UTC+5:45, its forecast two days old */
+/* A place at UTC+5:45, its zone one the phone knows */
 
 static void st_hours_zone(void)
+{
+  st_now_zone();
+  strcpy(g_d->spots[1].w.zone, "Asia/Kathmandu");
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_zone_failed(void)
+{
+  st_hours_zone();
+  g_d->spots[1].fail   = WEATHER_FAIL_NETWORK;
+  g_d->spots[1].failed = g_now;
+}
+
+static void st_tomorrow_zone(void)
+{
+  st_hours_zone();
+  g_d->tomorrow = true;
+}
+
+/* ... and one it does not, its forecast 14 hours old, offline */
+
+static void st_hours_zone_old(void)
+{
+  st_now_zone_old();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+/* ... or two days */
+
+static void st_text_zone(void)
 {
   st_now_zone();
   g_d->place = WEATHER_HERE;
@@ -558,7 +588,7 @@ static void st_hours_zone(void)
 
 static void st_day_zone(void)
 {
-  st_hours_zone();
+  st_text_zone();
   g_d->screen = WEATHERAPP_DAY;
   g_d->date   = 20261221;
 }
@@ -983,6 +1013,22 @@ static void look_line(FAR const char *name, FAR const char *text,
     }
 }
 
+/* A label's, in the capitals it is drawn in */
+
+static void look_caps(FAR const char *name, FAR const char *text,
+                      int32_t room)
+{
+  char caps[128];
+  int32_t w;
+
+  full_caps(caps, sizeof(caps), text);
+  w = lv_text_get_width(caps, strlen(caps), &g_ui_small, THEME_CAPS_SPACE);
+  if (room > 0 && w > room)
+    {
+      bad("%d px of %d: %s", (int)w, (int)room, caps);
+    }
+}
+
 static void look_blocks(FAR const char *name,
                         FAR const pnut_ui_detail_t *dt)
 {
@@ -1005,6 +1051,7 @@ static void look_blocks(FAR const char *name,
         {
           look_line(name, dt->chart.notes[k].notes[i].value, &g_ui_text,
                     g_item_plain);
+          look_caps(name, dt->chart.notes[k].notes[i].label, g_item_plain);
         }
     }
 }
@@ -1377,8 +1424,9 @@ static void test_weather_now(void **state)
  *   Next 24 hours: its chart, both windows, the second with a part of its
  *   hours too; what is under it; from an old forecast, one window; being
  *   updated, not updated, and for another area, which the header says;
- *   snow, far below zero; no rain; other units; as text for a place in
- *   another zone; all of tomorrow; no hour left.
+ *   snow, far below zero; no rain; other units; a place in another zone,
+ *   in its own time, new, not updated and old; all of tomorrow, there too;
+ *   no hour left.
  ****************************************************************************/
 
 static void test_weather_hours(void **state)
@@ -1398,10 +1446,14 @@ static void test_weather_hours(void **state)
     { "hours-snow", st_hours_ridge, NULL, KEPT },
     { "hours-dry", st_hours_dry, NULL, KEPT },
     { "hours-units", st_hours_units, NULL, KEPT },
-    { "hours-zone", st_hours_zone, NULL, KEPT },
-    { "hours-zone-end", st_hours_zone, k_end, LOOKED },
+    { "hours-zone", st_hours_zone, NULL, EACH },
+    { "hours-zone-2", st_hours_zone, k_window, LOOKED },
+    { "hours-zone-end", st_hours_zone, k_end, KEPT },
+    { "hours-zone-failed", st_hours_zone_failed, NULL, LOOKED },
+    { "hours-zone-old", st_hours_zone_old, NULL, EACH },
     { "tomorrow", st_tomorrow, NULL, KEPT },
     { "tomorrow-end", st_tomorrow, k_end, LOOKED },
+    { "tomorrow-zone", st_tomorrow_zone, NULL, KEPT },
     { "hours-passed", st_hours_passed, NULL, KEPT }
   };
 
@@ -1434,6 +1486,8 @@ static void test_weather_text(void **state)
     { "text-hours", st_hours, NULL, KEPT },
     { "text-hours-end", st_hours, k_end, LOOKED },
     { "text-hours-old", st_hours_old, NULL, LOOKED },
+    { "text-hours-zone", st_text_zone, NULL, KEPT },
+    { "text-hours-zone-end", st_text_zone, k_end, LOOKED },
     { "text-tomorrow", st_tomorrow, NULL, LOOKED },
     { "text-tomorrow-end", st_tomorrow, k_end, LOOKED }
   };
@@ -1765,10 +1819,11 @@ static void widest_weeks(void)
   textdomain(UI_DOMAIN);
 }
 
-/* All there is to say of how the forecast stands, in the headline: with a
+/* All there is to say of how the forecast stands, in the headline, with a
  * place's zone too, the longest a zone is; in the header over the chart, on
- * each day tomorrow may be; and that it is old, on the chart beside its
- * days, in every week
+ * each day tomorrow may be, and in another zone, which the chart's first
+ * note then says, of snow or rain; and that it is old, on the chart beside
+ * its days, in every week
  */
 
 static void widest_states(void)
@@ -1839,6 +1894,20 @@ static void widest_states(void)
           widest_look("chart");
           assert_true(g_d->show.content.detail.has_chart);
           look_head("chart");
+          for (busy = 0; busy < 4; busy++)
+            {
+              w->offset  = zones[1 + busy % 2];
+              w->zone[0] = '\0';
+              if (busy == 2)
+                {
+                  w->hours[WEATHER_HOURS - 24].code = 73;       /* Snow */
+                }
+
+              widest_look("chart, another zone");
+              assert_int_not_equal(g_d->show.content.detail.chart
+                                   .which_clock, 0);
+              look_head("chart, another zone");
+            }
         }
     }
 

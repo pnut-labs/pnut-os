@@ -56,8 +56,9 @@
 #define WEATHERAPP_UI         "ui"
 #define WEATHERAPP_LOCATION   "location"
 
-/* The catalogue level of the headline, the chart and the header's tag
- * (RFC 0037): on a system UI below it, Now and Next 24 hours are text
+/* The catalogue level of the headline, the chart, with the clock it may be
+ * given, and the header's tag (RFC 0037): on a system UI below it, Now and
+ * Next 24 hours are text
  */
 
 #define WEATHERAPP_LEVEL_BLOCKS  6
@@ -473,8 +474,8 @@ void weatherapp_units(FAR struct weatherapp_s *d,
  * "" for as it should be, or with busy, that it is being updated, if so:
  * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40";
  * whose the times are, "Times in UTC+4", in brief "UTC+4", "" for a place
- * whose clocks are the phone's; the service's name for its credit, with
- * that
+ * whose clocks are the phone's at the instant at, 0 for now; the service's
+ * name for its credit, with that
  */
 
 uint8_t weatherapp_stands(FAR struct weatherapp_s *d);
@@ -482,17 +483,18 @@ FAR char *weatherapp_state(FAR struct weatherapp_s *d, bool busy,
                            FAR char *buf, size_t size);
 FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
-FAR char *weatherapp_zone(FAR struct weatherapp_s *d, bool brief,
-                          FAR char *buf, size_t size);
-FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
-                            size_t size);
+FAR char *weatherapp_zone(FAR struct weatherapp_s *d, int64_t at,
+                          bool brief, FAR char *buf, size_t size);
+FAR char *weatherapp_credit(FAR struct weatherapp_s *d, int64_t at,
+                            FAR char *buf, size_t size);
 
 /* Item id of a screen with the forecast's hours: how it stands, or its
- * time, over the credit.  Its time is there always: by the credit, or in
- * the line over it where a place's zone has that room.
+ * time, over the credit (at: weatherapp_credit()'s).  Its time is there
+ * always: by the credit, or in the line over it where a place's zone has
+ * that room.
  */
 
-void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id);
+void weatherapp_data(FAR struct weatherapp_s *d, int64_t at, uint32_t id);
 
 /* Now and Next 24 hours, into d->show; the forecast's hours, or for Now
  * at least its days, are there

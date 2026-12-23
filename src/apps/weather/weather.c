@@ -85,6 +85,12 @@ int weather_check(FAR const struct weather_s *w, int64_t clock)
       return -EBADMSG;
     }
 
+  if (w->offset < WEATHER_OFFSET_MIN || w->offset > WEATHER_OFFSET_MAX ||
+      w->offset % WEATHER_OFFSET_STEP != 0)
+    {
+      return -EBADMSG;
+    }
+
   for (i = 0; i < WEATHER_HOURS; i++)
     {
       if (w->hours[i].temp == WEATHER_NO_TEMP ||

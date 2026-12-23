@@ -402,13 +402,13 @@ FAR char *weather_day_name(FAR const struct weather_s *w, int i,
   return weather_date_text(dates_add(w->date, i), buf, size);
 }
 
-FAR char *weather_zone_text(FAR const struct weather_s *w, int64_t now,
+FAR char *weather_zone_text(FAR const struct weather_s *w, int64_t at,
                             int32_t phone, bool brief, FAR char *buf,
                             size_t size)
 {
   struct tm tm;
   char zone[24];
-  int32_t offset = weather_local(w, now, &tm);
+  int32_t offset = weather_local(w, at, &tm);
   uint32_t minutes = (offset < 0 ? -offset : offset) / 60;
 
   buf[0] = '\0';

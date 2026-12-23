@@ -707,7 +707,8 @@ static void test_rules_sun(void **state)
  *   A forecast over the night its place's clocks change: the hours after
  *   it by the new time, tonight to 06:00 of it, the dates right.  The
  *   zone is any the library has, an hour east with a summer time; one
- *   that does not agree with the service's offset is not used.
+ *   that does not agree with the service's offset is not used, nor one the
+ *   library does not know: the offset stays.
  ****************************************************************************/
 
 static void test_rules_clocks_change(void **state)
@@ -765,10 +766,13 @@ static void test_rules_clocks_change(void **state)
                    change - 2 * 3600);
   assert_int_equal(weather_tomorrow(&g_w, change), change + 21 * 3600);
 
+  assert_true(weather_zone(&g_w, &tz));
   g_w.offset = -3600;
+  assert_false(weather_zone(&g_w, &tz));
   assert_int_equal(weather_local(&g_w, change, &tm), -3600);
   g_w.offset = 3600;
   strcpy(g_w.zone, "Made/Up");
+  assert_false(weather_zone(&g_w, &tz));
   assert_int_equal(weather_local(&g_w, change, &tm), 3600);
   assert_int_equal(tm.tm_hour, 2);
 }

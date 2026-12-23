@@ -31,6 +31,7 @@
 #include <pnut/http.h>
 
 #include "weather_fixture.h"
+#include "weather_rules.h"
 #include "weather_source.h"
 
 /****************************************************************************
@@ -64,6 +65,7 @@ static struct weather_matches_s g_m;
 static const struct broken_s g_broken[] =
 {
   { "no offset", "utc_offset_seconds", NULL },
+  { "an offset no zone has", "utc_offset_seconds", "3601" },
   { "no now", "current", NULL },
   { "no hours", "hourly", NULL },
   { "no days", "daily", NULL },
@@ -603,6 +605,35 @@ static void test_source_stale(void **state)
 }
 
 /****************************************************************************
+ * Name: test_source_offset
+ *
+ * Description:
+ *   A forecast whose UTC offset no zone has is refused: west of UTC-12,
+ *   east of UTC+14, or not in quarters of an hour (minutes given for
+ *   seconds).  The system UI would take no chart in such a clock.
+ ****************************************************************************/
+
+static void test_source_offset(void **state)
+{
+  static const int32_t offsets[] =
+  {
+    -12 * 3600, -(9 * 3600 + 1800), 0, 20700, 14 * 3600,
+    -12 * 3600 - 900, 14 * 3600 + 900, 345, 20701, -3601
+  };
+
+  size_t i;
+
+  assert_int_equal(forecast(NULL, 0, 0), 0);
+  g_w.zone[0] = '\0';
+  for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
+    {
+      g_w.offset = offsets[i];
+      g_w.date   = weather_date(&g_w, g_w.now.at);
+      assert_int_equal(weather_check(&g_w, FIX_NOW), i < 5 ? 0 : -EBADMSG);
+    }
+}
+
+/****************************************************************************
  * Name: test_source_search
  *
  * Description:
@@ -748,6 +779,7 @@ int main(void)
     cmocka_unit_test(test_source_not_whole),
     cmocka_unit_test(test_source_not_ours),
     cmocka_unit_test(test_source_stale),
+    cmocka_unit_test(test_source_offset),
     cmocka_unit_test(test_source_search),
     cmocka_unit_test(test_source_search_none),
     cmocka_unit_test(test_source_table),

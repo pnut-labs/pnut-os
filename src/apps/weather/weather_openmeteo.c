@@ -394,7 +394,7 @@ static int om_top(FAR struct om_reader_s *r, FAR const char *key)
 
   if (strcmp(key, "utc_offset_seconds") == 0)
     {
-      if (om_number(json, 0, -16 * WEATHER_HOUR, 16 * WEATHER_HOUR, &v))
+      if (pnut_json_fixed(json, 0, &v) == OK)
         {
           r->w->offset = v;
           r->offset = true;
