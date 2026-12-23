@@ -117,7 +117,7 @@ struct perm_ask_s
  * internet for:", the app's reasons, and what the system says itself: a
  * text; of the hosts, those the text has room for, the others counted
  * ("and 3 more"); and a text after them.  Every host, a line each, is what
- * the sheet's H lists.
+ * the sheet's H lists, and what an Allow is for; "any" is one of them.
  */
 
 struct perm_words_s
@@ -165,7 +165,9 @@ int perm_start(FAR struct perm_s *p, FAR struct ui_s *ui,
 void perm_stop(FAR struct perm_s *p);
 
 /* Whether a manifest names the permission: its internet entry, with its
- * hosts, or approximate location, each with a reason
+ * hosts, each a domain, or "any" alone; or approximate location; each with
+ * a reason.  An entry with any other host names nothing: it is never asked
+ * about, and none of it kept.
  */
 
 bool perm_names(FAR const pnut_app_manifest_t *m, int kind);
@@ -184,15 +186,15 @@ int perm_stands(FAR struct perm_s *p, FAR const char *app, int kind,
                 FAR const pnut_app_manifest_t *m);
 
 /* The owner's answer for app, from the sheet or from Settings: kept, and
- * written, the internet's Allow with the hosts of its manifest; an app
- * connected is told (Permission).  0, or a negated errno value: -ENOSPC
- * with no slot left, nor one of an app with no manifest any more to take
- * (told all the same, kept for nothing), the file's errors (kept for this
- * run).
+ * written, the internet's Allow with the hosts its sheet had, one a line
+ * (its words' list; NULL for none); an app connected is told
+ * (Permission).  0, or a negated errno value: -ENOSPC with no slot left,
+ * nor one of an app with no manifest any more to take (told all the same,
+ * kept for nothing), the file's errors (kept for this run).
  */
 
 int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
-             int answer);
+             int answer, FAR const char *hosts);
 
 /* An app asks (the Ask method): out is the answer that stands; or, not
  * answered, ASK, and when it is open, the sheet to come once its screen is
@@ -229,12 +231,13 @@ void perm_later(FAR struct perm_s *p);
 
 void perm_gone(FAR struct perm_s *p, FAR const struct host_app_s *app);
 
-/* The sheet over a screen, for app's permission as its manifest has it:
- * Allow, Don't allow; PERM_NOTIFY's Allow, Allow quietly, Don't allow,
- * for an app with no manifest too.  chosen is told the answer's index,
- * closed (or NULL) that it went unanswered, as ui_options_asked() does.
- * For an app's ask, Notifications' question, and Settings.  0, or a
- * negated errno value, logged: no sheet.
+/* The sheet over a screen, for app's permission as its manifest has it,
+ * the hosts an update added first: Allow, Don't allow; PERM_NOTIFY's
+ * Allow, Allow quietly, Don't allow, for an app with no manifest too.
+ * chosen is told the answer's index, closed (or NULL) that it went
+ * unanswered, as ui_options_asked() does.  For an app's ask,
+ * Notifications' question, and Settings.  0, or a negated errno value,
+ * logged: no sheet.
  */
 
 int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
@@ -257,7 +260,7 @@ int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
  * before it; then the last reason is left out, all but the first; then
  * the last hosts, counted on a line of their own, all but the first.
  * What else the system says is never cut, nor any host shortened: -E2BIG
- * when it does not fit the screen, 0 otherwise.
+ * when it does not fit under the status bar, 0 otherwise.
  */
 
 int perm_fit(FAR struct perm_words_s *w, uint8_t count);

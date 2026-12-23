@@ -15,10 +15,12 @@
  * manifest does not name is refused; an app not open is not asked; a
  * sheet waits for the app's own options and its own sheet, and takes no
  * key while it is new; no answer is highlighted until the owner moves to
- * one, and a key from the developer's shell neither highlights one nor
- * allows; a second task of the app's changes nothing; the app's reasons, a
- * list, cut to what fits, its hosts counted then, and listed by H.  A fake
- * app and a fake Service states on one loop with the ui module.
+ * one, a key held since before the sheet does nothing, and a key from the
+ * developer's shell neither highlights one nor allows; a second task of
+ * the app's changes nothing; the app's reasons, a list, cut to what fits,
+ * its hosts counted then, those an update added first, and listed by H;
+ * a host that is none is never asked about.  A fake app and a fake Service
+ * states on one loop with the ui module.
  */
 
 /****************************************************************************
@@ -455,6 +457,11 @@ static void key_back(void)
   key(KEYMAP_BACKSPACE, true);
 }
 
+static void key_h(void)
+{
+  key('h', false);
+}
+
 static void net_allowed(void)
 {
   FAR const pnut_ui_permission_t *p;
@@ -780,6 +787,44 @@ static void test_perm_refused(void **state)
 }
 
 /****************************************************************************
+ * Name: test_perm_bad_host
+ *
+ * Description:
+ *   A manifest with a host that is none, not made by tools/app-manifest: a
+ *   line feed in it would be a line of the answers' file, another app's.
+ *   Denied, as a permission it does not name, no sheet, nothing written.
+ ****************************************************************************/
+
+static void bad_host_refused(void)
+{
+  assert_int_equal(g_ask_status, PNUT_STATUS_DENIED);
+  assert_int_equal(g_ask_code, PNUT_UI_ERROR_CODE_NOT_LISTED);
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(access(g_file, F_OK), -1);
+}
+
+static void test_perm_bad_host(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 600, bad_host_refused },
+    { 700, NULL },
+  };
+
+  static FAR const char * const hosts[2] =
+  {
+    "x.example.com", "x.example.com\norg.example.other yy any"
+  };
+
+  manifest_perms(1, hosts, 2, false);
+  run(STEPS(steps));
+}
+
+/****************************************************************************
  * Name: test_perm_kept
  *
  * Description:
@@ -897,7 +942,7 @@ static void full_taken(void)
 {
   char buf[4096];
 
-  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED), 0);
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED, NULL), 0);
   assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), DENIED);
   assert_int_equal(perm_answer(&g_ui.perm, "org.example.a00", INTERNET),
                    ALLOWED);
@@ -912,7 +957,7 @@ static void full_taken(void)
   /* Every slot's app has a manifest now: none to take */
 
   assert_int_equal(perm_set(&g_ui.perm, "org.example.last", INTERNET,
-                            DENIED), -ENOSPC);
+                            DENIED, NULL), -ENOSPC);
   assert_int_equal(perm_answer(&g_ui.perm, "org.example.last", INTERNET),
                    ASK);
   assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), DENIED);
@@ -955,7 +1000,7 @@ static void test_perm_full(void **state)
 
 static void unwritten_deny(void)
 {
-  assert_true(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED) < 0);
+  assert_true(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED, NULL) < 0);
   assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), DENIED);
 }
 
@@ -1256,6 +1301,91 @@ static void test_perm_new_takes_no_key(void **state)
 }
 
 /****************************************************************************
+ * Name: test_perm_held
+ *
+ * Description:
+ *   S held on the app's list since before the sheet came: its repeats
+ *   highlight no answer.  Back pressed while the sheet was new, and held:
+ *   its repeats do not close it.  One held on the list of hosts closes that
+ *   alone.  Pressed anew, it closes the sheet.
+ ****************************************************************************/
+
+static void hold_s(void)
+{
+  input_key(&g_input, 's', false, true);
+}
+
+static void held_no_answer(void)
+{
+  assert_true(sheet(NET_TITLE));
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
+  input_key(&g_input, 's', false, false);
+}
+
+static void hold_back(void)
+{
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void held_nothing(void)
+{
+  FAR const pnut_ui_permission_t *p;
+
+  assert_null(g_ui.options.list_box);
+  assert_true(sheet(NET_TITLE));
+  assert_int_equal(permissions(&p), 0);
+  assert_false(perm_away(&g_ui.perm, NOTES, INTERNET));
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+}
+
+static void held_list(void)
+{
+  assert_non_null(g_ui.options.list_box);
+  hold_back();
+}
+
+static void held_anew(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(perm_away(&g_ui.perm, NOTES, INTERNET));
+}
+
+static void test_perm_held(void **state)
+{
+  static const struct step_s before[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 250, hold_s },
+    { 300, ask_internet },
+    { 4000, held_no_answer },
+    { 4100, NULL },
+  };
+
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 500, hold_back },                   /* While it is new */
+    { 4000, held_nothing },
+    { 4100, key_h },
+    { 4300, held_list },
+    { 8000, held_nothing },
+    { 8100, key_back },
+    { 8300, held_anew },
+    { 8400, NULL },
+  };
+
+  g_question_armed = 500;
+  manifest_perms(1, g_eight, 8, false);
+  run(STEPS(before));
+  run(STEPS(steps));
+}
+
+/****************************************************************************
  * Name: test_perm_home
  *
  * Description:
@@ -1426,7 +1556,8 @@ static void second_first(void)
 {
   assert_string_equal(g_ui.host.slots[0].id, NOTES);
   assert_int_equal(g_ui.host.slots[0].state, HOST_STOPPING);
-  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, ALLOWED), 0);
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, ALLOWED,
+                            "sync.example.com\nfiles.example.org"), 0);
 }
 
 static void test_perm_second_task(void **state)
@@ -1560,7 +1691,7 @@ static void test_perm_app_leaves(void **state)
 
 static void settings_deny(void)
 {
-  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED), 0);
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, DENIED, NULL), 0);
 }
 
 static void settings_told(void)
@@ -1615,7 +1746,8 @@ static void settings_allow(void)
 {
   assert_int_equal(g_asks, 2);
   assert_int_equal(g_ui.perm.npending, 2);
-  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, ALLOWED), 0);
+  assert_int_equal(perm_set(&g_ui.perm, NOTES, INTERNET, ALLOWED,
+                            "sync.example.com\nfiles.example.org"), 0);
   assert_int_equal(g_ui.perm.npending, 1);
   key_back();
 }
@@ -1865,11 +1997,6 @@ static void many_sheet(void)
   save("perm-hosts");
 }
 
-static void key_h(void)
-{
-  key('h', false);
-}
-
 static void many_list(void)
 {
   int i;
@@ -2066,11 +2193,12 @@ static void test_perm_hosts_long(void **state)
  *
  * Description:
  *   An Allow kept for the hosts the manifest named then.  An update that
- *   names one more: asked again, with the new list, and in Settings not
- *   answered; Back keeps the old answer in the file, and it still does not
- *   stand.  An update that drops one, or names one under a domain allowed,
- *   asks nothing; nor does any after Don't allow.  "any" is covered by
- *   "any" alone.
+ *   names one more: asked again, with the new list, the new one first, and
+ *   in Settings not answered; Back keeps the old answer in the file, and it
+ *   still does not stand.  An update that drops one, or names one under a
+ *   domain allowed, asks nothing; nor does any after Don't allow.  "any" is
+ *   covered by "any" alone.  An Allow is for the hosts its sheet had, an
+ *   update meanwhile or not.
  ****************************************************************************/
 
 static void update_sheet(void)
@@ -2079,7 +2207,7 @@ static void update_sheet(void)
   assert_true(g_ask_coming);
   assert_true(sheet(NET_TITLE));
   assert_true(shown_in(g_ui.options.box,
-                       "Only sync.example.com,\nfiles.example.org."));
+                       "Only files.example.org,\nsync.example.com."));
 }
 
 static void update_unanswered(void)
@@ -2095,6 +2223,60 @@ static void update_allowed(void)
 {
   assert_int_equal(g_ask_answer, ALLOWED);
   assert_false(ui_options_open(&g_ui));
+}
+
+/* Three hosts more, the manifest's last: first on the sheet and in the
+ * list, the others after them, in the manifest's order
+ */
+
+static void added_sheet(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_true(sheet(NET_TITLE));
+  assert_int_equal(g_ui.perm.words.shown, 5);
+  assert_true(shown_in(g_ui.options.box, "and 3 more"));
+  assert_string_equal(g_ui.perm.words.named,
+                      "videos.pages.example.net, accounts.example.com, "
+                      "search.example.org, sync.notes.example.com, "
+                      "share.notes.example.org");
+  save("perm-hosts-added");
+}
+
+static void added_list(void)
+{
+  assert_string_equal(g_ui.options.list,
+                      "videos.pages.example.net\naccounts.example.com\n"
+                      "search.example.org\nsync.notes.example.com\n"
+                      "share.notes.example.org\ntiles.maps.example.net\n"
+                      "files.eu-west.example.com\nimages.pages.example.org");
+  key_back();
+}
+
+static void added_kept(void)
+{
+  assert_int_equal(perm_answer(&g_ui.perm, NOTES, INTERNET), ALLOWED);
+  ask(INTERNET);
+}
+
+/* The app updated under its sheet: what the owner allowed is what they saw
+ */
+
+static void updated_under(void)
+{
+  assert_true(shown_in(g_ui.options.box,
+                       "Only sync.example.com,\nfiles.example.org."));
+  manifest_perms(1, g_eight, 8, true);
+  key_y();
+}
+
+static void updated_kept(void)
+{
+  char buf[128];
+
+  read_file(buf, sizeof(buf));
+  assert_string_equal(buf,
+                      NOTES " y- sync.example.com,files.example.org\n");
+  ask(INTERNET);
 }
 
 static void any_sheet(void)
@@ -2148,6 +2330,33 @@ static void test_perm_update(void **state)
     { 700, NULL },
   };
 
+  static const struct step_s added[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 600, added_sheet },
+    { 3000, key_h },
+    { 3200, added_list },
+    { 5800, key_y },
+    { 6000, added_kept },
+    { 6200, update_allowed },
+    { 6300, NULL },
+  };
+
+  static const struct step_s under[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 3000, updated_under },
+    { 3200, updated_kept },
+    { 3500, again_sheet },
+    { 3600, NULL },
+  };
+
   static FAR const char * const any[1] =
   {
     "any"
@@ -2178,6 +2387,18 @@ static void test_perm_update(void **state)
   manifest_perms(1, any, 1, true);
   rewrite_file(NOTES " y- sync.example.com,files.example.org\n");
   run(STEPS(site));
+
+  /* Three more, at the end of eight */
+
+  manifest_perms(1, g_eight, 8, true);
+  rewrite_file(NOTES " y- share.notes.example.org,sync.notes.example.com,"
+                     "tiles.maps.example.net,files.eu-west.example.com,"
+                     "images.pages.example.org\n");
+  run(STEPS(added));
+
+  manifest_perms(1, g_few, 2, true);
+  assert_int_equal(unlink(g_file), 0);
+  run(STEPS(under));
 }
 
 /****************************************************************************
@@ -2542,7 +2763,8 @@ static void test_perm_lora(void **state)
  *
  * Description:
  *   A sheet's words from a manifest: a permission it does not name, or
- *   names with no reason, has none; "any" is every site, no host named;
+ *   names with no reason, or with a host that is none, has none; "any" is
+ *   every site, no host named, and only alone;
  *   notifications' reasons, and an app's that gives none, or has no
  *   manifest: its id for a name.
  ****************************************************************************/
@@ -2554,11 +2776,30 @@ static void test_perm_words(void **state)
     "any"
   };
 
+  static FAR const char * const bad[][2] =
+  {
+    { "a.example.com", "" },
+    { "a.example.com", "any" },
+    { "a.example.com", "b.example.org,any" },
+    { "a.example.com", "b.example.org\nc.example.net" },
+    { "a.example.com b.example.org", "c.example.net" },
+  };
+
   static pnut_app_manifest_t m;
   static struct perm_words_s w;
+  size_t i;
 
   memset(&m, 0, sizeof(m));
   strcpy(m.name, "Notes");
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      internet(&m, 1, bad[i], 2);
+      assert_false(perm_names(&m, INTERNET));
+      assert_int_equal(perm_words(&m, NOTES, INTERNET, &w), -ENOENT);
+    }
+
+  memset(&m.internet, 0, sizeof(m.internet));
+  m.has_internet = false;
   assert_int_equal(perm_words(&m, NOTES, INTERNET, &w), -ENOENT);
   assert_int_equal(perm_words(&m, NOTES, LOCATION, &w), -ENOENT);
   internet(&m, 0, g_few, 1);
@@ -2738,15 +2979,6 @@ static void test_perm_words_cut(void **state)
 
   memset(w.after, 'W', sizeof(w.after) - 1);
   assert_int_equal(perm_fit(&w, 2), -E2BIG);
-
-  /* Hosts that are none, their bytes drawn as \xNN: nor these */
-
-  for (i = 0; i < 8; i++)
-    {
-      memset(m.internet.hosts[i], '\1', 63);
-    }
-
-  assert_int_equal(perm_words(&m, NOTES, INTERNET, &w), -E2BIG);
 }
 
 /****************************************************************************
@@ -2754,9 +2986,11 @@ static void test_perm_words_cut(void **state)
  *
  * Description:
  *   A manifest's limits (tools/app-manifest) in every font pack: three
- *   reasons of 40 characters, eight hosts.  The sheet keeps off the status
- *   bar, the first reason and the notice whole; the hosts it has no room
- *   for are counted, right, and all are listed.
+ *   reasons of 40 characters, eight hosts, then eight of the longest.  The
+ *   sheet keeps off the status bar, the first reason and the notice whole;
+ *   the hosts it has no room for are counted, right, and all are listed.
+ *   Under the longest name too, of the widest letter, it keeps off it, or
+ *   does not come.
  ****************************************************************************/
 
 static void test_perm_words_limits(void **state)
@@ -2765,7 +2999,10 @@ static void test_perm_words_limits(void **state)
   static pnut_app_manifest_t m;
   static struct perm_words_s w;
   char more[PERM_MORE_MAX];
+  int refused = 0;
+  int ret;
   int i;
+  int k;
 
   memset(&m, 0, sizeof(m));
   strcpy(m.name, "Trail Notes");
@@ -2777,10 +3014,32 @@ static void test_perm_words_limits(void **state)
       assert_int_equal(strlen(m.internet.reasons[i]), 40);
     }
 
-  for (i = 0; i < THEME_PACKS; i++)
+  for (i = 0; i < 3 * THEME_PACKS; i++)
     {
-      g_theme_pack = &g_theme_packs[i];
-      assert_int_equal(perm_words(&m, NOTES, INTERNET, &w), 0);
+      g_theme_pack = &g_theme_packs[i % THEME_PACKS];
+      if (i == THEME_PACKS)
+        {
+          for (k = 0; k < 8; k++)
+            {
+              memset(m.internet.hosts[k], 'w', 59);
+              strcpy(&m.internet.hosts[k][59], ".com");
+              m.internet.hosts[k][0] = '1' + k;
+            }
+        }
+      else if (i == 2 * THEME_PACKS)
+        {
+          memset(m.name, 'W', 32);
+          m.name[32] = '\0';
+        }
+
+      ret = perm_words(&m, NOTES, INTERNET, &w);
+      if (ret == -E2BIG && i >= 2 * THEME_PACKS)
+        {
+          refused++;
+          continue;
+        }
+
+      assert_int_equal(ret, 0);
       assert_in_range(w.nreasons, 1, 3);
       assert_in_range(w.shown, 1, 8);
       snprintf(more, sizeof(more), w.shown < 8 ? "and %d more" : "",
@@ -2790,6 +3049,7 @@ static void test_perm_words_limits(void **state)
       assert_true(top_of(&w) >= 30);
     }
 
+  assert_int_equal(refused, 1);   /* In ttyp0, every letter as wide */
   g_theme_pack = pack;
 }
 
@@ -2862,6 +3122,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_perm_back, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_perm_bad_host, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_not_open, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_before_screen, setup,
@@ -2874,6 +3135,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_perm_new_takes_no_key, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_perm_held, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_home, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_sim_pin, setup, teardown),
     cmocka_unit_test_setup_teardown(test_perm_second_task, setup, teardown),

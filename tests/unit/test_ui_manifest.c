@@ -378,6 +378,46 @@ static void test_manifest_good_id(void **state)
 }
 
 /****************************************************************************
+ * Name: test_manifest_good_host
+ *
+ * Description:
+ *   A host as tools/app-manifest takes one, up to the 63 bytes the message
+ *   has; nothing that would be a line, a name or an answer of its own in
+ *   the permissions' file, or on the sheet.
+ ****************************************************************************/
+
+static void test_manifest_good_host(void **state)
+{
+  static FAR const char * const bad[] =
+  {
+    "", ".", "a", "localhost", "any", ".a.b", "a.b.", "a..b", "-a.com",
+    "a-.com", "a.-com", "a.com-", "192.0.2.1", "a.1", "Api.example.com",
+    "a_b.example.com", "a.example.com:80", "http://a.example.com",
+    "a.example.com,any", "a.example.com,", ",a.example.com",
+    "a.example.com b.example.org", " a.example.com", "a.example.com ",
+    "a.example.com\norg.example.other yy any", "a.example.com\n",
+    "a\x01.example.com", "\xc3\xa0.example.com"
+  };
+
+  char host[65];
+  size_t i;
+
+  assert_true(manifest_good_host("example.com"));
+  assert_true(manifest_good_host("api.eu-west-1.example.com"));
+  assert_true(manifest_good_host("9.4a.example.c0"));
+  memset(host, 'a', sizeof(host));
+  strcpy(&host[59], ".com");
+  assert_true(manifest_good_host(host));
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      if (manifest_good_host(bad[i]))
+        {
+          fail_msg("taken for a host: %s", bad[i]);
+        }
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -392,6 +432,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_manifest_network, setup,
                                     teardown),
     cmocka_unit_test(test_manifest_good_id),
+    cmocka_unit_test(test_manifest_good_host),
   };
 
   return cmocka_run_group_tests_name("ui_manifest", tests, NULL, NULL);

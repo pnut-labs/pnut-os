@@ -570,6 +570,16 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
       return;                     /* Meant for the screen beneath */
     }
 
+  /* A held key's repeat: pressed for the screen beneath, maybe, or for the
+   * list just closed
+   */
+
+  if (o->question && ui->config.input != NULL &&
+      input_repeated(ui->config.input))
+    {
+      return;
+    }
+
   if (o->list_box != NULL)
     {
       ui_list_key(o, action, ch);

@@ -15,11 +15,11 @@
  * it first needs one (host.c); the sheet comes over its own screen, only
  * while that screen is on top, and names what the app's manifest gives:
  * its name, its reasons, a list that ends the system's sentence ("Notes
- * wants to use the internet for:"), its hosts, counted when there is no
- * room for all, and then listed by H.  Notifications' own sheet is made
- * here too.  Settings opens the same sheets for an answer changed there
- * (scr_notif_set.c), so that an app is never allowed the internet without
- * its hosts and the notice in view.
+ * wants to use the internet for:"), its hosts, those an update added
+ * first, counted when there is no room for all, and then listed by H.
+ * Notifications' own sheet is made here too.  Settings opens the same
+ * sheets for an answer changed there (scr_notif_set.c), so that an app is
+ * never allowed the internet without its hosts and the notice in view.
  *
  * The owner's answers are the system UI's own, kept in a file as the
  * font's choice is: Allow and Don't allow are kept until Settings changes
@@ -67,6 +67,8 @@
 #define PERM_LINE_MAX (PERM_LINE + 32)
 
 #define PERM_CUT      "\xe2\x80\xa6"   /* An ellipsis: a reason cut */
+
+#define PERM_ANY      "any"            /* For a host: every site */
 
 #define PERM_BIT(k)   (1u << ((k) - PERM_INTERNET))
 
@@ -272,57 +274,58 @@ static int perm_save(FAR struct perm_s *p)
   return ret;
 }
 
-/* A manifest's hosts as they are kept with an Allow, from the heap; NULL
- * for none, or no memory
+/* Whether a host is one of those kept with an Allow, or under one (a
+ * domain covers the names under it): "any" only if any was allowed
  */
 
-static FAR char *perm_hosts_of(FAR const pnut_app_manifest_t *m)
+static bool perm_covers(FAR const char *kept, FAR const char *host)
 {
-  size_t size = PERM_HOSTS * PERM_HOST_MAX + 1;
-  FAR char *hosts = m->has_internet && m->internet.hosts_count > 0 ?
-                    calloc(1, size) : NULL;
-  pb_size_t i;
+  char one[PERM_HOST_MAX];
+  FAR const char *hosts = one;
+  size_t len;
 
-  for (i = 0; hosts != NULL && i < m->internet.hosts_count; i++)
+  while (kept != NULL && *kept != '\0')
     {
-      strlcat(hosts, i > 0 ? "," : "", size);
-      strlcat(hosts, m->internet.hosts[i], size);
+      len = strcspn(kept, ",");
+      if (len < sizeof(one))      /* A longer one is none of ours */
+        {
+          memcpy(one, kept, len);
+          one[len] = '\0';
+          if (pnut_http_host_allowed(&hosts, 1, host))
+            {
+              return true;
+            }
+        }
+
+      kept += len;
+      kept += *kept == ',';
     }
 
-  return hosts;
+  return false;
 }
 
-/* Whether every host a manifest names is one of those kept, or under one
- * (a domain covers the names under it): "any" only if any was allowed
+/* The hosts an Allow kept does not cover put first, those an update of the
+ * app added, since the question is about them (RFC 0015); the rest in the
+ * manifest's order, and all of them with no Allow kept
  */
 
-static bool perm_covers(FAR const char *kept,
-                        FAR const pnut_app_manifest_t *m)
+static void perm_added_first(FAR const char *kept,
+                             FAR pnut_app_internet_t *net)
 {
-  FAR const char *hosts[PERM_HOSTS];
-  FAR char *copy = kept != NULL ? strdup(kept) : NULL;
-  FAR char *next = copy;
-  bool covers = copy != NULL;
-  size_t n = 0;
+  char host[PERM_HOST_MAX];
+  pb_size_t added = 0;
   pb_size_t i;
 
-  while (next != NULL && n < PERM_HOSTS)
+  for (i = 0; i < net->hosts_count; i++)
     {
-      hosts[n++] = next;
-      next = strchr(next, ',');
-      if (next != NULL)
+      if (!perm_covers(kept, net->hosts[i]))
         {
-          *next++ = '\0';
+          strlcpy(host, net->hosts[i], sizeof(host));
+          memmove(net->hosts[added + 1], net->hosts[added],
+                  (i - added) * sizeof(net->hosts[0]));
+          strlcpy(net->hosts[added++], host, sizeof(net->hosts[0]));
         }
     }
-
-  for (i = 0; covers && i < m->internet.hosts_count; i++)
-    {
-      covers = pnut_http_host_allowed(hosts, n, m->internet.hosts[i]);
-    }
-
-  free(copy);
-  return covers;
 }
 
 static void perm_tell(FAR struct perm_s *p, FAR const char *app, int kind,
@@ -451,7 +454,8 @@ static void perm_chosen(FAR struct screen_s *s, int index)
       pnut_log(&s->ui->module, PNUT_LOG_INFO, "app %s %s permission %d",
                a.app->id, index == 0 ? "allowed" : "denied", a.kind);
       ret = perm_set(p, a.app->id, a.kind,
-                     index == 0 ? PERM_ALLOWED : PERM_DENIED);
+                     index == 0 ? PERM_ALLOWED : PERM_DENIED,
+                     p->words.list);
       if (ret < 0)
         {
           pnut_log(&s->ui->module, PNUT_LOG_WARNING,
@@ -577,44 +581,51 @@ static void perm_hosts(FAR struct perm_words_s *w, uint8_t shown)
     }
 }
 
-/* The hosts a manifest names, or that it is any site; then the notice that
- * the connection is not encrypted.  -E2BIG for hosts that are no domains,
- * whose bytes drawn as \xNN take more room than eight domains do.
+/* Whether the hosts a manifest names are ones to ask about: each a domain,
+ * whose bytes can be nothing else on the sheet or in the file; or "any",
+ * alone
  */
 
-static int perm_internet(FAR const pnut_app_internet_t *net,
-                         FAR struct perm_words_s *w)
+static bool perm_hosts_ok(FAR const pnut_app_internet_t *net)
 {
-  char host[UI_TEXT_MAX];
-  bool any = false;
-  bool cut = false;
+  pb_size_t i;
+
+  if (net->hosts_count == 1 && strcmp(net->hosts[0], PERM_ANY) == 0)
+    {
+      return true;
+    }
+
+  for (i = 0; i < net->hosts_count && manifest_good_host(net->hosts[i]); i++)
+    {
+    }
+
+  return i > 0 && i == net->hosts_count;
+}
+
+/* The hosts a manifest names, or that it is any site; then the notice that
+ * the connection is not encrypted
+ */
+
+static void perm_internet(FAR const pnut_app_internet_t *net,
+                          FAR struct perm_words_s *w)
+{
   pb_size_t i;
 
   strlcpy(w->after, UI_T_NET_PLAIN, sizeof(w->after));
   for (i = 0; i < net->hosts_count; i++)
     {
-      any |= strcmp(net->hosts[i], "any") == 0;
-      app_text(net->hosts[i], host, sizeof(host));
       strlcat(w->list, i > 0 ? "\n" : "", sizeof(w->list));
-      cut |= strlcat(w->list, host, sizeof(w->list)) >= sizeof(w->list);
+      strlcat(w->list, net->hosts[i], sizeof(w->list));
     }
 
-  /* "any" covers every host: none is named */
-
-  if (any)
+  if (strcmp(w->list, PERM_ANY) == 0)
     {
       strlcpy(w->text, UI_T_NET_ANY, sizeof(w->text));
-      return 0;
-    }
-
-  if (cut)
-    {
-      return -E2BIG;
+      return;                     /* None to name */
     }
 
   w->nhosts = net->hosts_count;
   perm_hosts(w, w->nhosts);
-  return 0;
 }
 
 /* One more of the app's reasons, in its own catalogue */
@@ -711,8 +722,8 @@ bool perm_names(FAR const pnut_app_manifest_t *m, int kind)
   switch (kind)
     {
       case PERM_INTERNET:
-        return m->has_internet && m->internet.hosts_count > 0 &&
-               m->internet.reasons_count > 0;
+        return m->has_internet && m->internet.reasons_count > 0 &&
+               perm_hosts_ok(&m->internet);
 
       case PERM_LOCATION:
         return m->has_location && m->location.approximate_count > 0;
@@ -735,16 +746,25 @@ int perm_stands(FAR struct perm_s *p, FAR const char *app, int kind,
 {
   FAR struct perm_app_s *a = perm_find(p, app);
   int answer = perm_answer(p, app, kind);
+  pb_size_t i;
 
-  return answer == PERM_ALLOWED && kind == PERM_INTERNET &&
-         !perm_covers(a->hosts, m) ? PERM_ASK : answer;
+  for (i = 0; answer == PERM_ALLOWED && kind == PERM_INTERNET &&
+              i < m->internet.hosts_count; i++)
+    {
+      if (!perm_covers(a->hosts, m->internet.hosts[i]))
+        {
+          return PERM_ASK;
+        }
+    }
+
+  return answer;
 }
 
 int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
-             int answer)
+             int answer, FAR const char *hosts)
 {
   FAR struct perm_app_s *a;
-  FAR pnut_app_manifest_t *m;
+  FAR char *end;
   int ret = 0;
   int i;
 
@@ -763,22 +783,20 @@ int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
       a->answer[kind - PERM_INTERNET] = answer;
       a->away &= ~PERM_BIT(kind);
 
-      /* An Allow of the internet is for the hosts the sheet had, those of
-       * the manifest; not read, none is known, and it is asked again
+      /* An Allow of the internet is for the hosts its sheet had; with no
+       * memory for them none is known, and it is asked again
        */
 
       if (kind == PERM_INTERNET)
         {
           free(a->hosts);
-          a->hosts = NULL;
-          m = answer == PERM_ALLOWED ? malloc(sizeof(*m)) : NULL;
-          if (m != NULL && p->ui->config.apps != NULL &&
-              manifest_decode(p->ui->config.apps, app, m) == 0)
+          a->hosts = answer == PERM_ALLOWED && hosts != NULL ?
+                     strdup(hosts) : NULL;
+          end = a->hosts;
+          while (end != NULL && (end = strchr(end, '\n')) != NULL)
             {
-              a->hosts = perm_hosts_of(m);
+              *end = ',';
             }
-
-          free(m);
         }
 
       perm_tidy(a);
@@ -912,6 +930,7 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
                CODE void (*closed)(FAR struct screen_s *s, bool back))
 {
   FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
+  FAR struct perm_app_s *a = perm_find(p, app);
   FAR const char *items[3];
   struct ui_question_s q;
   uint8_t count = 0;
@@ -927,6 +946,11 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
 
   if (ret == 0)
     {
+      if (kind == PERM_INTERNET)
+        {
+          perm_added_first(a != NULL ? a->hosts : NULL, &m->internet);
+        }
+
       ret = perm_words(m, app, kind, &p->words);
     }
 
@@ -965,7 +989,6 @@ int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
   FAR const char *title;
   char name[UI_TEXT_MAX];
   pb_size_t i;
-  int ret = 0;
 
   if (kind != PERM_NOTIFY && !perm_names(m, kind))
     {
@@ -982,7 +1005,7 @@ int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
             perm_reason(w, app, m->internet.reasons[i]);
           }
 
-        ret = perm_internet(&m->internet, w);
+        perm_internet(&m->internet, w);
         break;
 
       case PERM_LOCATION:
@@ -1009,7 +1032,7 @@ int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
 
   app_name(m->name[0] != '\0' ? m->name : app, name, sizeof(name));
   snprintf(w->title, sizeof(w->title), title, name);
-  return ret < 0 ? ret : perm_fit(w, kind == PERM_NOTIFY ? 3 : 2);
+  return perm_fit(w, kind == PERM_NOTIFY ? 3 : 2);
 }
 
 int perm_fit(FAR struct perm_words_s *w, uint8_t count)
@@ -1045,7 +1068,7 @@ int perm_fit(FAR struct perm_words_s *w, uint8_t count)
       perm_question(w, count, &q);
     }
 
-  return question_top(&q, count) < 0 ? -E2BIG : 0;
+  return question_top(&q, count) < UI_QUESTION_TOP ? -E2BIG : 0;
 }
 
 void perm_question(FAR const struct perm_words_s *w, uint8_t count,

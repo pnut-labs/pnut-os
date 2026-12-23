@@ -1098,7 +1098,8 @@ static void test_set_permission_not_written(void **state)
 
 static void langs_answer(void)
 {
-  assert_true(perm_set(&g_ui.perm, POD, PERM_LOCATION, PERM_DENIED) < 0);
+  assert_true(perm_set(&g_ui.perm, POD, PERM_LOCATION, PERM_DENIED,
+                       NULL) < 0);
   pod_open();
 }
 

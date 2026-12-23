@@ -626,7 +626,8 @@ static void nset_perm_chosen(FAR struct screen_s *s, int index)
   int ret;
 
   ret = perm_set(&s->ui->perm, st->arg.app, st->kind,
-                 index == 0 ? PERM_ALLOWED : PERM_DENIED);
+                 index == 0 ? PERM_ALLOWED : PERM_DENIED,
+                 s->ui->perm.words.list);
   if (ret < 0)
     {
       pnut_log(&s->ui->module, PNUT_LOG_WARNING, "Permission not kept: %d",

@@ -96,4 +96,13 @@ void manifest_any(FAR struct manifest_s *m);
 
 bool manifest_good_id(FAR const char *id);
 
+/* A host an app talks to: a domain's name as tools/app-manifest takes it,
+ * lowercase letters, digits and hyphens in labels parted by dots, at least
+ * two of them, none starting or ending with a hyphen, the last not all
+ * digits (an address).  Checked here too, whatever made the manifest: the
+ * name goes on a sheet, and in a file of lines (perm.c).  "any" is none.
+ */
+
+bool manifest_good_host(FAR const char *host);
+
 #endif /* __PNUT_OS_UI_MANIFEST_H */
