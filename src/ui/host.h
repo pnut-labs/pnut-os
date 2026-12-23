@@ -126,12 +126,14 @@ struct host_app_s
   FAR struct pnut_timer_s *busy;  /* Nothing drawn: the UI's Busy */
   FAR struct pnut_timer_s *due;   /* Its Open's deadline, or its Stop's */
   FAR struct pnut_timer_s *owe;   /* An answer owed: Back, a page, Shown,
-                                   * its first screen, a Board's square or
-                                   * text */
+                                   * its first screen, a Grid's move, a
+                                   * Board's square or text */
   bool afresh;                    /* A page asked, or a Board's next square
                                    * or text told, while a Show or Rows of
                                    * its was drawn: owed afresh */
   bool back;                      /* Back's answer is among those owed */
+  bool move;                      /* ... and that to its Grid's move, or to
+                                   * what its Board told */
   FAR struct pnut_timer_s *stall; /* Events waiting with no credit */
   uint8_t wait;                   /* What the UI's Busy says */
   bool closed;                    /* The owner closed it: its place is
@@ -389,12 +391,12 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev);
 
 FAR struct host_app_s *host_app(FAR struct host_s *h);
 
-/* For a Board (tpl_board.c): the serial of the next square chosen, move or
- * text told, never 0.  The open app answered with a board, during its
- * Update: what it was told and owed an answer to, whose time ends (Back's,
- * if owed too, goes on, from now); or, back set, Back, if it was owed.  A
- * set of pictures of the open app's, let go with pictures_put():
- * pictures_get()'s errors.
+/* For a Board (tpl_board.c) and a Grid (tpl_grid.c): the serial of the next
+ * square chosen, move or text a Board tells, never 0.  The open app
+ * answered with a board or a grid, during its Update: what it was told and
+ * owed an answer to, whose time ends; or, back set, Back, if it was owed.
+ * The other of the two, if owed too, goes on, from now.  A set of pictures
+ * of the open app's, let go with pictures_put(): pictures_get()'s errors.
  */
 
 uint32_t host_serial(FAR struct host_s *h);

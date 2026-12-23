@@ -1040,6 +1040,11 @@ static void app_sheet_open(FAR struct screen_s *s,
       tpl_board_drop(s, true);    /* Its squares were for the board */
     }
 
+  if (st->tpl == &g_tpl_grid)
+    {
+      tpl_grid_drop(s, true);
+    }
+
   sh->screen = in->screen;
   switch (in->which_content)
     {
@@ -2283,6 +2288,11 @@ void app_unseen(FAR struct ui_s *ui)
   if (s != NULL && app_state(s)->tpl == &g_tpl_board)
     {
       tpl_board_drop(s, false);
+    }
+
+  if (s != NULL && app_state(s)->tpl == &g_tpl_grid)
+    {
+      tpl_grid_drop(s, false);
     }
 }
 

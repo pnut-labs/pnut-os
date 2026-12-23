@@ -1156,9 +1156,10 @@ static void board_event(FAR struct screen_s *s, uint16_t id)
 
 /* The app's board.  One that names what was told answers it: a full refresh
  * due may come with it, once it leaves no piece picked up (RFC 0019), but
- * never with a text's as it is typed; and the next that waits goes.  One
- * that names none is the answer to Back, if that is owed and nothing told
- * is; else the app's own.
+ * never with a text's as it is typed; and the next that waits goes.  Any
+ * other is the answer to Back, if that is owed, whatever else is: Back has
+ * no serial for it to name, and an app that sends boards is not hung.  Else
+ * it is the app's own.
  */
 
 static int board_update(FAR struct screen_s *s,

@@ -751,6 +751,12 @@ void tpl_board_carry(FAR struct screen_s *s,
                      FAR const pnut_ui_show_request_t *in,
                      FAR const struct tpl_board_keep_s *keep);
 
+/* The Grid's: the move that waits dropped, and with ended the answer owed
+ * ended too, as the Board's
+ */
+
+void tpl_grid_drop(FAR struct screen_s *s, bool ended);
+
 /* The Form's text row being typed, committed, not submitted (a sheet
  * comes over it)
  */

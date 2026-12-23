@@ -1498,6 +1498,85 @@ static void test_board_slow(void **state)
 }
 
 /****************************************************************************
+ * Name: test_board_back_between
+ *
+ * Description:
+ *   Two squares tapped, then Back, before the app answers any.  It answers
+ *   them in turn: the first square, by its serial, which lets the second
+ *   go; Back, by a board that names no serial, or the serial of the square
+ *   answered already.  Back's wait is over with that, and the second
+ *   square's goes on: "Waiting for" once its time is up, and nothing more
+ *   once it is answered.
+ ****************************************************************************/
+
+static bool g_late;               /* Back's answer names the old serial */
+
+static void between_taps(void)
+{
+  mark();
+  tap_square(SQ("c3"));
+  tap_square(SQ("d4"));
+  key(KEYMAP_F3, true);
+}
+
+static void between_back(void)
+{
+  g_seen[0] = back_count() == 1 && board()->asked != 0;
+  answer(g_late ? told(0)->serial : 0);
+}
+
+static void between_goes_on(void)
+{
+  g_seen[1] = !waiting_up();      /* 500 ms of its own, from Back's answer */
+}
+
+static void between_waiting(void)
+{
+  g_seen[2] = waiting_up();
+}
+
+static void between_done(void)
+{
+  g_seen[3] = !waiting_up() && g_game.at[SQ("d4")] == 'w' &&
+              board()->asked == 0;
+}
+
+static void test_board_back_between(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 300, between_taps },
+    { 350, play },
+    { 600, between_back },
+    { 1000, between_goes_on },
+    { 1250, between_waiting },
+    { 1300, play },
+    { 2000, between_done },
+    { 2100, NULL },
+  };
+
+  int i;
+  int j;
+
+  ui_times_default(&g_times);
+  g_times.busy = 500;
+  for (i = 0; i < 2; i++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      game_start(&g_game, false);
+      g_late = i > 0;
+      run(steps, 11);
+      for (j = 0; j < 4; j++)
+        {
+          assert_true(g_seen[j]);
+        }
+    }
+}
+
+/****************************************************************************
  * Name: test_board_changed
  *
  * Description:
@@ -1988,6 +2067,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_board_covered, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_back, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_back_between, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_by_hand, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_slow, setup, fake_teardown),

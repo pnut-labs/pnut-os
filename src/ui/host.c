@@ -494,6 +494,7 @@ static void host_unowe(FAR struct host_app_s *app)
   FAR struct host_s *h = app->host;
 
   app->back = false;
+  app->move = false;
   if (app->owe != NULL)
     {
       pnut_timer_cancel(h->loop, app->owe);
@@ -2816,7 +2817,7 @@ static void host_cursor(FAR struct host_app_s *app)
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
-  bool board;
+  bool move;
   bool by_hand;
 
   if (!app->connected)
@@ -2858,23 +2859,25 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
       display_action(&app->host->ui->display);
     }
 
-  /* An answer owed to what the open app is sent; what a Board tells is,
-   * when it names a serial
+  /* An answer owed to what the open app is sent; a Grid's move is, and what
+   * a Board tells when it names a serial
    */
 
-  board = host_input(ev, PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN) ||
-          host_input(ev, PNUT_UI_INPUT_ACTION_PIECE_MOVED) ||
-          (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG &&
-           ev->kind.text.serial != 0);
+  move = host_input(ev, PNUT_UI_INPUT_ACTION_MOVE) ||
+         host_input(ev, PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN) ||
+         host_input(ev, PNUT_UI_INPUT_ACTION_PIECE_MOVED) ||
+         (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+          ev->kind.text.serial != 0);
   if (app->state == HOST_OPEN &&
       (ev->which_kind == PNUT_UI_EVENT_WELCOME_TAG ||
        ev->which_kind == PNUT_UI_EVENT_SHOWN_TAG ||
-       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || board ||
+       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || move ||
        host_input(ev, PNUT_UI_INPUT_ACTION_BACK)))
     {
       host_owe(app);
-      app->afresh |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || board;
+      app->afresh |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || move;
       app->back   |= host_input(ev, PNUT_UI_INPUT_ACTION_BACK);
+      app->move   |= move;
     }
 
   host_flush(app);
@@ -2961,18 +2964,19 @@ uint32_t host_serial(FAR struct host_s *h)
 void host_answered(FAR struct host_s *h, bool back)
 {
   FAR struct host_app_s *app = host_app(h);
-  bool owed;
+  bool other;
 
   if (app == NULL || (back && !app->back))
     {
       return;
     }
 
-  owed = !back && app->back;
+  other = back ? app->move : app->back;
   host_unowe(app);
-  if (owed)
+  if (other)
     {
-      app->back = true;
+      app->back = !back;
+      app->move = back;
       host_owe(app);
     }
 }

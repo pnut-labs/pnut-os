@@ -1089,8 +1089,9 @@ static void test_ghosts_late(void **state)
     { "the options opened", key_options, NULL, TOOK_PARTIAL },
     { "an option not answered", key_u, NULL, TOOK_PARTIAL },
     { "its answer, late", NULL, answer_grid, TOOK_PARTIAL },
-    { "a move with a quiet change", key_a, answer_grid_quiet,
+    { "an option with a quiet change", key_u, answer_grid_quiet,
       TOOK_PARTIAL },
+    { "a move, its answer quiet", key_a, answer_grid_quiet, TOOK_FULL },
     { "a move, answered", key_d, answer_grid, TOOK_FULL },
   };
 
@@ -1121,7 +1122,7 @@ static void test_ghosts_waiting(void **state)
       TOOK_FULL },
   };
 
-  cases_run(show_grid, cases, 7);
+  cases_run(show_grid, cases, 8);
 }
 
 /****************************************************************************

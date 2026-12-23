@@ -68,8 +68,8 @@ bool app_filled(FAR struct screen_s *s);
 void app_drawn(FAR struct screen_s *s, uint64_t armed);
 
 /* The app's screen is no longer in view, under "Waiting for" or a screen of
- * the system UI's own: a Board's squares that wait are dropped, chosen for
- * a board the owner does not see
+ * the system UI's own: a Board's squares that wait are dropped, and a
+ * Grid's move, made for a board the owner does not see
  */
 
 void app_unseen(FAR struct ui_s *ui);
