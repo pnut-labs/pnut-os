@@ -351,6 +351,11 @@ $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 
+# Weather's: a made-up forecast they share
+
+$(BUILD)/test_weather_source: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_source: TEST_SRCS := weather_fixture.c
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
