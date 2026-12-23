@@ -1406,6 +1406,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
 
       case 6:
         c->window = 49;
+        c->notes_count = 1;               /* None past its one window */
         break;
 
       case 7:
