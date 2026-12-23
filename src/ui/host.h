@@ -27,6 +27,7 @@
 
 #include "applist.h"
 #include "manifest.h"
+#include "pictures.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -41,7 +42,7 @@
  * what Welcome tells of lists
  */
 
-#define HOST_LEVEL      6
+#define HOST_LEVEL      7
 #define HOST_ICON_SET   1
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
@@ -125,9 +126,10 @@ struct host_app_s
   FAR struct pnut_timer_s *busy;  /* Nothing drawn: the UI's Busy */
   FAR struct pnut_timer_s *due;   /* Its Open's deadline, or its Stop's */
   FAR struct pnut_timer_s *owe;   /* An answer owed: Back, a page, Shown,
-                                   * its first screen */
-  bool paged;                     /* A page asked while a Show or Rows of
-                                   * its was drawn: owed afresh */
+                                   * its first screen, a Board's square */
+  bool afresh;                    /* A page asked, or a Board's next square
+                                   * told, while a Show or Rows of its was
+                                   * drawn: owed afresh */
   bool back;                      /* Back's answer is among those owed */
   FAR struct pnut_timer_s *stall; /* Events waiting with no credit */
   uint8_t wait;                   /* What the UI's Busy says */
@@ -252,6 +254,11 @@ struct host_s
 
   uint32_t text_serials;
   pnut_ui_text_chunk_t chunk;
+
+  /* The Boards' squares told: the last serial given; the apps' pictures */
+
+  uint32_t square_serials;
+  struct pictures_cache_s pictures;
 };
 
 /****************************************************************************
@@ -380,6 +387,18 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev);
 /* The open app, or NULL */
 
 FAR struct host_app_s *host_app(FAR struct host_s *h);
+
+/* For a Board (tpl_board.c): the serial of the next square chosen or move
+ * told, never 0.  The open app answered with a board, during its Update:
+ * the square it was asked about, whose time ends (Back's, if owed too, goes
+ * on, from now); or, back set, Back, if it was owed.  A set of pictures of
+ * the open app's, let go with pictures_put(): pictures_get()'s errors.
+ */
+
+uint32_t host_serial(FAR struct host_s *h);
+void host_answered(FAR struct host_s *h, bool back);
+int host_pictures(FAR struct host_s *h, FAR const char *name,
+                  FAR struct pictures_s **set);
 
 /* An Editor's text sent up to an app (UiEdited): kept for its ReadText
  * under a new serial, in place of the one before, and the event sent.

@@ -176,6 +176,12 @@ struct ui_config_s
   FAR const char *apps;
   FAR const char *services;
 
+  /* The built-in apps' own files (RFC 0010), a folder for each by its id:
+   * the pictures of its Boards; NULL: none
+   */
+
+  FAR const char *files;
+
   /* The apps' timings; who 0: all the defaults */
 
   struct ui_times_s times;

@@ -43,6 +43,10 @@
 
 #define UI_APPS      "/etc/apps"
 
+/* ... and their own files, a folder for each by its id (RFC 0010) */
+
+#define UI_FILES     "/usr/lib/apps"
+
 /* The font pack chosen in Settings › Font (RFC 0010: the program's own) */
 
 #define UI_FONT      "/var/lib/ui/font"
@@ -162,6 +166,7 @@ int main(int argc, FAR char *argv[])
   uconfig.injected    = CONFIG_PNUT_UI_KEYS_DEVICE;
 #endif
   uconfig.apps        = UI_APPS;
+  uconfig.files       = UI_FILES;
   uconfig.font        = UI_FONT;
   uconfig.notifications = "notifications";
   uconfig.alarms      = UI_ALARMS;

@@ -135,6 +135,8 @@ app_template(FAR const pnut_ui_show_request_t *in)
         return &g_tpl_month;
       case PNUT_UI_SHOW_REQUEST_GRID_TAG:
         return &g_tpl_grid;
+      case PNUT_UI_SHOW_REQUEST_BOARD_TAG:
+        return &g_tpl_board;
 
       default:
         return NULL;
@@ -364,7 +366,9 @@ static void app_softkeys(FAR struct screen_s *s)
                                 UI_T_OPTIONS : "",
                                 st->middle_off ? "" : middle,
                                 st->tpl == &g_tpl_editor ?
-                                tpl_editor_right(s) : UI_T_BACK);
+                                tpl_editor_right(s) :
+                                st->tpl == &g_tpl_board ?
+                                tpl_board_right(s) : UI_T_BACK);
     }
 
   /* Under an open sheet, or the views' menu, whose own softkeys show */
@@ -839,6 +843,11 @@ static void app_sheet_open(FAR struct screen_s *s,
   if (st->tpl == &g_tpl_readout)
     {
       tpl_readout_typing(s, false);   /* The sheet's keys steer */
+    }
+
+  if (st->tpl == &g_tpl_board)
+    {
+      tpl_board_drop(s, true);    /* Its squares were for the board */
     }
 
   sh->screen = in->screen;
@@ -1562,6 +1571,14 @@ void app_middle_changed(FAR struct screen_s *s)
     }
 }
 
+void app_right_changed(FAR struct screen_s *s)
+{
+  if (app_state(s)->keys != NULL)     /* Not yet, as the screen is built */
+    {
+      app_softkeys(s);
+    }
+}
+
 bool app_primary_on(FAR struct screen_s *s)
 {
   return !app_state(s)->middle_off;
@@ -1609,7 +1626,9 @@ FAR const char *app_icon(FAR const char *name)
 int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
 {
   FAR const struct app_tpl_s *tpl = app_template(in);
+  struct tpl_board_keep_s keep;
   FAR struct screen_s *s;
+  bool kept = false;
   int ret;
 
   /* A sheet: a Confirm or a Busy over the app's screen, with an id of its
@@ -1707,7 +1726,11 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
    */
 
   s = app_screen(ui);
-  if (s == NULL)
+  if (s != NULL)
+    {
+      kept = tpl_board_keep(s, in, &keep);
+    }
+  else
     {
       s = app_opening_screen(ui, host_app(&ui->host));
     }
@@ -1732,6 +1755,10 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
     {
       ui_remove(ui, s);
       ret = -ENOMEM;
+    }
+  else if (ret == 0 && s != NULL && kept)
+    {
+      tpl_board_carry(s, in, &keep);
     }
 
   return ret;
@@ -1911,6 +1938,16 @@ bool app_filled(FAR struct screen_s *s)
     }
 
   return s->typing;
+}
+
+void app_unseen(FAR struct ui_s *ui)
+{
+  FAR struct screen_s *s = app_screen(ui);
+
+  if (s != NULL && app_state(s)->tpl == &g_tpl_board)
+    {
+      tpl_board_drop(s, false);
+    }
 }
 
 void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app)

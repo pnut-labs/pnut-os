@@ -25,6 +25,8 @@
 #include "blocks.h"
 #include "chart.h"
 #include "list.h"
+#include "pictures.h"
+#include "squares.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -370,6 +372,69 @@ struct tpl_grid_s
   FAR lv_obj_t *cells[TPL_GRID_CELLS];
 };
 
+/* The Board's (UiBoard): the board as the app last gave it, made whole (a
+ * letter and marks for every square), and a second one to make the next in
+ * and compare; its pixels, and the image LVGL draws of them; the pictures;
+ * the labels' characters; the cursor's square and whether it shows.
+ *
+ * The square chosen or the move sent and not answered, its serial (0:
+ * none), and until when its answer is in time for a full refresh due;
+ * those that wait, the first the next to go.
+ */
+
+#define TPL_BOARD_SQUARES  (SQUARES_SIDE * SQUARES_SIDE)
+#define TPL_BOARD_WAITING  8
+
+struct tpl_board_act_s
+{
+  uint8_t from;                   /* A drag's, from 1; 0: a square chosen */
+  uint8_t square;                 /* From 1 */
+  bool by_hand;                   /* A person's own key or touch made it */
+};
+
+struct tpl_board_s
+{
+  pnut_ui_board_t in;
+  pnut_ui_board_t next;
+  struct squares_s squares;
+  lv_image_dsc_t image;
+  FAR struct pictures_s *set;
+  uint32_t row_labels[SQUARES_SIDE];
+  uint32_t column_labels[SQUARES_SIDE];
+  uint8_t cursor;                 /* From 0 */
+  bool shown;
+  uint32_t asked;
+  uint64_t answer_by;
+  struct tpl_board_act_s waiting[TPL_BOARD_WAITING];
+  uint8_t nwaiting;
+  bool pressed;                   /* A finger down on the squares: where, */
+  lv_point_t press;
+  struct tpl_board_act_s drag;    /* ... and what it dragged, let go */
+  FAR lv_obj_t *area;
+  FAR lv_obj_t *pic;
+  FAR lv_obj_t *line;
+  FAR lv_obj_t *left;
+  FAR lv_obj_t *icon;
+  FAR lv_obj_t *after;
+  FAR lv_obj_t *right;
+};
+
+/* What a Board keeps when the app shows the same screen again: its cursor;
+ * and, when that Show answers the square sent, those that wait, and
+ * whether the answer may bring a full refresh due
+ */
+
+struct tpl_board_keep_s
+{
+  uint8_t cursor;
+  bool shown;
+  bool answered;
+  bool counts;
+  uint64_t answer_by;
+  struct tpl_board_act_s waiting[TPL_BOARD_WAITING];
+  uint8_t nwaiting;
+};
+
 /* What a key or a tap did to a Date sheet */
 
 #define TPL_DATE_OTHER   0        /* Not its own: Cancel, Back from days */
@@ -474,6 +539,7 @@ struct app_scr_s
       struct tpl_readout_s readout;
       struct tpl_month_s month;
       struct tpl_grid_s grid;
+      struct tpl_board_s board;
     } t;
 };
 
@@ -514,6 +580,7 @@ extern const struct app_tpl_s g_tpl_editor;
 extern const struct app_tpl_s g_tpl_readout;
 extern const struct app_tpl_s g_tpl_month;
 extern const struct app_tpl_s g_tpl_grid;
+extern const struct app_tpl_s g_tpl_board;
 
 /****************************************************************************
  * Public Function Prototypes
@@ -613,6 +680,21 @@ uint32_t tpl_readout_focused(FAR struct screen_s *s);
 bool tpl_readout_filled(FAR struct screen_s *s);
 void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
+/* The Board's: the right softkey's label.  Its squares that wait dropped,
+ * as the board is no longer in view; with ended, the answer owed ended too
+ * (a sheet over it).  The app showing the same screen again: what the old
+ * one keeps, whether it keeps anything, given to the new.
+ */
+
+FAR const char *tpl_board_right(FAR struct screen_s *s);
+void tpl_board_drop(FAR struct screen_s *s, bool ended);
+bool tpl_board_keep(FAR struct screen_s *old,
+                    FAR const pnut_ui_show_request_t *in,
+                    FAR struct tpl_board_keep_s *keep);
+void tpl_board_carry(FAR struct screen_s *s,
+                     FAR const pnut_ui_show_request_t *in,
+                     FAR const struct tpl_board_keep_s *keep);
+
 /* The Form's text row being typed, committed, not submitted (a sheet
  * comes over it)
  */
@@ -632,6 +714,12 @@ void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 /* The middle softkey's label changed with the focus (a List's opens) */
 
 void app_middle_changed(FAR struct screen_s *s);
+
+/* The right softkey's label changed with an app's request, never from a
+ * key's or a tap's handler: the softkeys are made again at once
+ */
+
+void app_right_changed(FAR struct screen_s *s);
 bool app_primary_on(FAR struct screen_s *s);
 
 /* The primary action off, or on as the app last gave it, made so by the
