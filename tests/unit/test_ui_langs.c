@@ -856,6 +856,7 @@ static void img_apps(void)
     { "org.pnut.messages", PERM_NOTIFY, "perm-messages", true },
     { "org.pnut.phone", PERM_NOTIFY, "perm-phone", false },
     { "org.pnut.reminders", PERM_NOTIFY, "perm-reminders", false },
+    { "org.pnut.netradio", PERM_INTERNET, "perm-radio", true },
   };
 
   static pnut_app_manifest_t m;

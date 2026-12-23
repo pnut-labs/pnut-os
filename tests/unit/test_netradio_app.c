@@ -11,8 +11,9 @@
  * publishing the audio topic), the network topic, and a directory of the
  * test's own on 127.0.0.1: its views and rows, playing and stopping as
  * Audio's remote, the stream that plays when it starts, Wi-Fi only, the
- * directory unreached, the search, the favourites, its place.  Every
- * station is made up; nothing reaches the internet.
+ * directory unreached, the search, the favourites, its place; the
+ * internet asked for once, before the first request, and gone without.
+ * Every station is made up; nothing reaches the internet.
  */
 
 /****************************************************************************
@@ -98,6 +99,14 @@ static int g_nrows;
 static pnut_ui_resume_request_t g_resume;
 static int g_resumes;
 static int g_leaves;
+
+/* Ask's answer, and whether a sheet follows it; how many asks.  Allowed
+ * before, unless a test says otherwise.
+ */
+
+static int g_ask_answer;
+static bool g_ask_coming;
+static int g_asks;
 
 /* The fake Audio: what it was asked, how it answers, its topic */
 
@@ -325,8 +334,24 @@ static void ui_leave(FAR struct pnut_ui_server_s *server,
   ui_ok(req, pnut_ui_leave_reply);
 }
 
+static void ui_ask(FAR struct pnut_ui_server_s *server,
+                   FAR const struct pnut_request_s *req,
+                   FAR const pnut_ui_ask_request_t *in, FAR void *arg)
+{
+  pnut_ui_ask_reply_t out;
+
+  assert_int_equal(in->kind,
+                   PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET);
+  g_asks++;
+  memset(&out, 0, sizeof(out));
+  out.answer = g_ask_answer;
+  out.coming = g_ask_coming;
+  pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
 static const struct pnut_ui_handlers_s g_ui_handlers =
 {
+  .ask     = ui_ask,
   .open    = ui_open,
   .show    = ui_show,
   .update  = ui_update,
@@ -697,6 +722,9 @@ static int setup(void **state)
   memset(&g_token, 0, sizeof(g_token));
   g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
   g_refused = g_refuse_shows = 0;
+  g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_ALLOWED;
+  g_ask_coming = false;
+  g_asks = 0;
   g_nstreams = g_nstops = 0;
   g_handle = 7;
   g_given = 0;
@@ -989,6 +1017,7 @@ static void test_app_popular(void **state)
   assert_string_equal(rows[4].detail, "32 kbps");
   assert_int_equal(rows[0].which_value, 0);
 
+  assert_int_equal(g_asks, 1);            /* Allowed before: at once */
   assert_int_equal(g_leaves, 1);
   assert_memory_equal(g_server->request[0], "GET /json/servers ", 18);
   assert_non_null(strstr(g_server->request[1], "GET /json/stations/search?"
@@ -2978,6 +3007,340 @@ static void test_app_pending_replaced(void **state)
 }
 
 /****************************************************************************
+ * Name: test_app_internet_once
+ *
+ * Description:
+ *   The internet not answered yet: the app asks as it opens on Popular,
+ *   its first need, and shows it Busy under the sheet; no request goes out
+ *   meanwhile.  Allowed: the directory is read, and a station played, as
+ *   ever, with no other ask.
+ ****************************************************************************/
+
+static void ask_sheet(void)
+{
+  g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_ASK;
+  g_ask_coming = true;
+}
+
+static void permission(int answer)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_PERMISSION_TAG;
+  ev.kind.permission.kind = PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET;
+  ev.kind.permission.answer = answer;
+  push(&ev);
+}
+
+static void once_waits(void)
+{
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nshows, 1);
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_BUSY_TAG);
+  assert_false(g_app->job.running);
+  assert_int_equal(g_server->request[0][0], '\0');
+}
+
+static void allow(void)
+{
+  permission(PNUT_UI_ANSWER_UI_ANSWER_ALLOWED);
+}
+
+static void once_listed(void)
+{
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(g_show.content.list.count, 5);
+  open_first();
+}
+
+static void test_app_internet_once(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 500, once_waits },
+    { 600, allow },
+    { 1500, once_listed },
+    { 1800, topic_playing },
+    { 2000, NULL },
+  };
+
+  ask_sheet();
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+}
+
+/****************************************************************************
+ * Name: test_app_internet_back
+ *
+ * Description:
+ *   Closed with Back: an Empty says that Radio can't use the internet, and
+ *   where to allow it.  Search says so too, its words kept, and Popular
+ *   again: each need asks, the system UI answers that no sheet comes, and
+ *   nothing is asked over and over.  Favourites work all the same.  On top
+ *   again after the owner opened it anew, it asks, the same Empty under
+ *   the sheet; allowed, the directory is read.
+ ****************************************************************************/
+
+static int g_asks_seen;
+
+static void back_on_sheet(void)
+{
+  g_ask_coming = false;           /* No sheet more in this visit */
+  permission(PNUT_UI_ANSWER_UI_ANSWER_ASK);
+}
+
+static void see_denied(void)
+{
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_string_equal(g_show.content.empty.heading,
+                      "Radio can\xe2\x80\x99t use the internet");
+  assert_string_equal(g_show.content.empty.text,
+                      "Allow it in Settings: Notifications, then Radio.");
+  assert_true(g_show.middle_off);
+}
+
+static void denied_popular(void)
+{
+  see_denied();
+  assert_int_equal(g_asks, 1);
+  view(NETRADIO_SCR_POPULAR, NETRADIO_VIEW_SEARCH);
+}
+
+static void denied_words(void)
+{
+  text("jazz");
+}
+
+static void denied_search(void)
+{
+  see_denied();
+  assert_int_equal(g_show.screen, NETRADIO_SCR_SEARCH);
+  assert_int_equal(g_asks, 2);
+  view(NETRADIO_SCR_SEARCH, NETRADIO_VIEW_FAVOURITES);
+}
+
+static void denied_favourites(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  assert_string_equal(g_show.content.empty.heading, "No favourites yet");
+  assert_int_equal(g_asks, 2);
+  view(NETRADIO_SCR_FAVOURITES, NETRADIO_VIEW_POPULAR);
+}
+
+static void denied_again(void)
+{
+  see_denied();
+  assert_int_equal(g_asks, 3);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+}
+
+static void opened_anew(void)
+{
+  ask_sheet();
+  g_asks_seen = g_nshows;
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void asked_anew(void)
+{
+  see_denied();
+  assert_int_equal(g_asks, 4);
+  assert_int_equal(g_nshows, g_asks_seen + 1);
+  assert_false(g_app->job.running);
+  assert_int_equal(g_server->request[0][0], '\0');
+  allow();
+}
+
+static void test_app_internet_back(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 500, back_on_sheet },
+    { 700, denied_popular },
+    { 900, denied_words },
+    { 1100, denied_search },
+    { 1300, denied_favourites },
+    { 1500, denied_again },
+    { 1700, opened_anew },
+    { 1900, asked_anew },
+    { 2800, NULL },
+  };
+
+  ask_sheet();
+  directory(2);
+  answer_five(1);
+  fake_server_go(g_server);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_asks, 4);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_POPULAR);
+  assert_int_equal(g_show.which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+}
+
+/****************************************************************************
+ * Name: test_app_internet_play
+ *
+ * Description:
+ *   A favourite played is the first need, the app opened on Favourites,
+ *   which needs nothing: asked then, Playing under the sheet, nothing
+ *   asked of Audio before Allow, and once after it.  Refused: Playing says
+ *   why, and Play again asks again, for nothing.  Allowed in Settings
+ *   while it plays nothing, Play plays.
+ ****************************************************************************/
+
+static void one_favourite(void)
+{
+  write_text(g_favs, "pnut-radio favourites 1\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+}
+
+static void play_favourite(void)
+{
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void play_waits(void)
+{
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstreams, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+}
+
+static void play_allow(void)
+{
+  play_waits();
+  allow();
+}
+
+static void refuse(void)
+{
+  play_waits();
+  g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_DENIED;
+  g_ask_coming = false;
+  permission(PNUT_UI_ANSWER_UI_ANSWER_DENIED);
+}
+
+static void see_not_allowed(void)
+{
+  assert_int_equal(g_nstreams, 0);
+  assert_string_equal(item(&g_show, "Now"),
+                      "Can\xe2\x80\x99t play this station");
+  assert_string_equal(item(&g_show, "Why"),
+                      "Radio can\xe2\x80\x99t use the internet");
+}
+
+static void play_again(void)
+{
+  see_not_allowed();
+  enter_playing();
+}
+
+static void settings_allow(void)
+{
+  see_not_allowed();
+  assert_int_equal(g_asks, 2);
+  allow();
+}
+
+static void settings_allowed(void)
+{
+  assert_int_equal(g_nstreams, 0);
+  enter_playing();
+}
+
+static void test_app_internet_play(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, play_favourite },
+    { 600, play_allow },
+    { 900, topic_playing },
+    { 1100, NULL },
+  };
+
+  static const struct step_s refused[] =
+  {
+    { 400, play_favourite },
+    { 600, refuse },
+    { 800, play_again },
+    { 1000, settings_allow },
+    { 1200, settings_allowed },
+    { 1500, topic_playing },
+    { 1700, NULL },
+  };
+
+  ask_sheet();
+  one_favourite();
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(g_streams[0].url, "http://kiwi.example:8000/jazz");
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+
+  /* Again, from the start */
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  ask_sheet();
+  one_favourite();
+  run(refused, sizeof(refused) / sizeof(refused[0]));
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+}
+
+/****************************************************************************
+ * Name: test_app_internet_revoked
+ *
+ * Description:
+ *   Don't allow chosen in Settings while a station plays: its stream is
+ *   stopped, and none is asked for again.
+ ****************************************************************************/
+
+static void revoke_now(void)
+{
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_int_equal(g_nstops, 0);
+  g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_DENIED;
+  permission(PNUT_UI_ANSWER_UI_ANSWER_DENIED);
+}
+
+static void see_revoked(void)
+{
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], g_given);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+  enter_playing();
+}
+
+static void test_app_internet_revoked(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, play_favourite },
+    { 700, topic_playing },
+    { 900, revoke_now },
+    { 1200, see_revoked },
+    { 1500, NULL },
+  };
+
+  one_favourite();
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(item(&g_show, "Why"),
+                      "Radio can\xe2\x80\x99t use the internet");
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -3022,6 +3385,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_search_enter, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_pending_replaced, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_once, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_back, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_play, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_revoked, setup,
                                     teardown),
   };
 

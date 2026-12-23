@@ -211,6 +211,7 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -250,14 +251,16 @@ $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
 
 PACKS ?= $(ROOT)/build/packs
 
-$(BUILD)/test_ui_langs: fake_gettext.c $(BUILD)/apps/.stamp
+$(BUILD)/test_ui_langs: fake_gettext.c
 $(BUILD)/test_ui_langs: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
-  -DPACKS_DIR=\"$(PACKS)\" -DAPPS_DIR=\"$(BUILD)/apps\"
+  -DPACKS_DIR=\"$(PACKS)\"
 
 # The built-in apps' own manifests, encoded as for the device
-# (tools/stage-etc.sh): their permissions' sheets drawn
+# (tools/stage-etc.sh), in APPS_DIR: their permissions' sheets drawn
+
+$(BUILD)/test_ui_langs $(BUILD)/test_ui_radio: $(BUILD)/apps/.stamp
 
 PYTHON ?= python3
 APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
