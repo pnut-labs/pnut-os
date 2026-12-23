@@ -536,6 +536,25 @@ static void test_rules_tonight(void **state)
 }
 
 /****************************************************************************
+ * Name: test_rules_tomorrow
+ *
+ * Description:
+ *   Midnight there, from any time of the day before it.
+ ****************************************************************************/
+
+static void test_rules_tomorrow(void **state)
+{
+  struct weather_window_s win;
+
+  assert_int_equal(weather_tomorrow(&g_w, FIX_NOW), SAT(0));
+  assert_int_equal(weather_tomorrow(&g_w, SAT(0) - 1), SAT(0));
+  assert_int_equal(weather_tomorrow(&g_w, SAT(0)), SAT(24));
+  weather_window(&g_w, weather_tomorrow(&g_w, FIX_NOW), 24, &win);
+  assert_int_equal(win.first, 10);
+  assert_int_equal(win.count, 24);
+}
+
+/****************************************************************************
  * Name: test_rules_half_hour
  *
  * Description:
@@ -740,6 +759,12 @@ static void test_rules_clocks_change(void **state)
   weather_local(&g_w, g_w.start + (win.first + win.count) * 3600, &tm);
   assert_int_equal(tm.tm_hour, 6);
 
+  /* The day of the change has 23 hours */
+
+  assert_int_equal(weather_tomorrow(&g_w, change - 3 * 3600),
+                   change - 2 * 3600);
+  assert_int_equal(weather_tomorrow(&g_w, change), change + 21 * 3600);
+
   g_w.offset = -3600;
   assert_int_equal(weather_local(&g_w, change, &tm), -3600);
   g_w.offset = 3600;
@@ -765,6 +790,7 @@ int main(void)
     cmocka_unit_test_setup(test_rules_window, setup),
     cmocka_unit_test_setup(test_rules_window_says, setup),
     cmocka_unit_test_setup(test_rules_tonight, setup),
+    cmocka_unit_test_setup(test_rules_tomorrow, setup),
     cmocka_unit_test_setup(test_rules_half_hour, setup),
     cmocka_unit_test_setup(test_rules_days, setup),
     cmocka_unit_test_setup(test_rules_sun, setup),

@@ -595,6 +595,11 @@ void weather_tonight(FAR const struct weather_s *w, int64_t now,
                                 WEATHER_HOUR), out);
 }
 
+int64_t weather_tomorrow(FAR const struct weather_s *w, int64_t now)
+{
+  return rules_wall(w, dates_days(weather_date(w, now)) + 1, 0);
+}
+
 void weather_day_facts(FAR const struct weather_s *w, int i,
                        FAR struct weather_day_facts_s *out)
 {

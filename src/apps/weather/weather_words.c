@@ -74,7 +74,7 @@ static const struct words_code_s g_words[] =
   { 81, N_("Showers") },
   { 82, N_("Heavy showers") },
   { 85, N_("Snow showers") },
-  { 86, N_("Heavy snow showers") },
+  { 86, N_("Snow squalls") },
   { 95, N_("Thunderstorm") },
   { 96, N_("Storm with hail") },
   { 97, N_("Heavy storm") },
@@ -778,6 +778,48 @@ FAR char *weather_window_sun(FAR const struct weather_s *w,
   return buf;
 }
 
+FAR char *weather_step_name(FAR const struct weather_s *w, int64_t at,
+                            int64_t now, FAR char *buf, size_t size)
+{
+  uint32_t date = weather_date(w, at);
+  char clock[8];
+
+  weather_clock_text(w, at, clock, sizeof(clock));
+  if (date == weather_date(w, now))
+    {
+      strlcpy(buf, clock, size);
+      return buf;
+    }
+
+  snprintf(buf, size, "%s %s",
+           pnut_weekday_name(dates_wday(dates_days(date)),
+                             PNUT_DAYNAME_SHORT), clock);
+  return buf;
+}
+
+FAR char *weather_step_text(FAR const struct weather_s *w,
+                            FAR const struct weather_window_s *win,
+                            FAR const struct pnut_units_s *units,
+                            FAR char *buf, size_t size)
+{
+  char text[WEATHER_TEXT_MAX];
+
+  buf[0] = '\0';
+  if (win->count == 0)
+    {
+      return buf;
+    }
+
+  words_add(buf, size, "%s",
+            weather_temp_text(units, w->hours[win->first].temp, text,
+                              sizeof(text)));
+  words_add(buf, size, "%s", win->kind == WEATHER_DRY ?
+            weather_word(win->code, win->day) :
+            words_short(units, win->kind, win->amount, text,
+                        sizeof(text)));
+  return buf;
+}
+
 FAR char *weather_state_text(FAR const struct weather_s *w, int64_t now,
                              bool online, int fail, int64_t failed,
                              FAR char *buf, size_t size)
@@ -846,8 +888,8 @@ FAR const char *weather_fail_text(int fail)
         return _("The weather service has a problem. Try again later.");
 
       case WEATHER_FAIL_ANSWER:
-        return _("What came back was no forecast. Does this Wi-Fi network "
-                 "ask you to sign in?");
+        return _("The answer was not the weather service's. Does this Wi-Fi "
+                 "network ask you to sign in?");
 
       case WEATHER_FAIL_TIME:
         return _("The forecast is for another time. Check the phone's date "

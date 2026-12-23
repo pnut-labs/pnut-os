@@ -184,6 +184,19 @@ FAR char *weather_window_sun(FAR const struct weather_s *w,
                              FAR const struct weather_window_s *win,
                              FAR char *buf, size_t size);
 
+/* A window's hours, a few at a time: the name of a step, its start, "16:00",
+ * with the weekday on another day than now's, "Sat 01:00"; and what it
+ * says, the temperature as it starts and the sky or what falls in it,
+ * "4° · Rain 1 mm"
+ */
+
+FAR char *weather_step_name(FAR const struct weather_s *w, int64_t at,
+                            int64_t now, FAR char *buf, size_t size);
+FAR char *weather_step_text(FAR const struct weather_s *w,
+                            FAR const struct weather_window_s *win,
+                            FAR const struct pnut_units_s *units,
+                            FAR char *buf, size_t size);
+
 /* How it stands ************************************************************/
 
 /****************************************************************************

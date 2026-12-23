@@ -377,6 +377,18 @@ $(BUILD)/test_weather_fetch: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync \
   -Wl,--wrap=pnut_job_submit_drop
 
+# ... and the app's: the same server in the service's place; its fake system
+# UI takes a List as the system UI does (applist.c)
+
+$(BUILD)/test_weather_app: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_app: fake_server.c fake_server.h
+$(BUILD)/test_weather_app: $(UI)/applist.c $(UI)/applist.h
+$(BUILD)/test_weather_app: TEST_SRCS := weather_fixture.c fake_server.c \
+  $(UI)/applist.c
+$(BUILD)/test_weather_app: TEST_CFLAGS := -I$(UI) \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=pnut_job_submit_drop
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \

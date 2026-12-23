@@ -313,6 +313,48 @@ static void test_words_window(void **state)
 }
 
 /****************************************************************************
+ * Name: test_words_steps
+ *
+ * Description:
+ *   A window three hours at a time: the time alone today, the weekday too
+ *   on another day; the temperature as the step starts, what falls in it
+ *   or the sky, by day and by night; nothing past the forecast.
+ ****************************************************************************/
+
+static FAR const char *step(int64_t at)
+{
+  struct weather_window_s win;
+
+  weather_window(&g_w, at, 3, &win);
+  return weather_step_text(&g_w, &win, &g_units, g_buf, sizeof(g_buf));
+}
+
+static FAR const char *step_name(int64_t at)
+{
+  return weather_step_name(&g_w, at, FIX_NOW, g_buf, sizeof(g_buf));
+}
+
+static void test_words_steps(void **state)
+{
+  assert_string_equal(step_name(HOUR(14)), "14:00");
+  assert_string_equal(step_name(HOUR(23)), "23:00");
+  assert_string_equal(step_name(SAT(2)), "Sat 02:00");
+
+  hours(0, WEATHER_HOURS, 0, 0);
+  hours(3, 4, 61, 10);
+  g_w.hours[0].temp = 40;
+  g_w.hours[3].temp = -20;
+  g_w.hours[9].temp = 5;
+  assert_string_equal(step(HOUR(14)), "4" DEG DOT "Sunny");
+  assert_string_equal(step(HOUR(17)), MINUS "2" DEG DOT "Rain 1 mm");
+  assert_string_equal(step(HOUR(23)), "1" DEG DOT "Clear");
+  assert_string_equal(step(HOUR(62)), "");
+
+  slot("pl");
+  assert_string_equal(step_name(SAT(2)), "sob. 02:00");
+}
+
+/****************************************************************************
  * Name: test_words_days
  *
  * Description:
@@ -443,7 +485,7 @@ static void test_words_codes(void **state)
   assert_string_equal(weather_word(61, true), "Light rain");
   assert_string_equal(weather_word(65, true), "Heavy rain");
   assert_string_equal(weather_word(67, true), "Heavy freezing rain");
-  assert_string_equal(weather_word(86, true), "Heavy snow showers");
+  assert_string_equal(weather_word(86, true), "Snow squalls");
   assert_string_equal(weather_word(97, true), "Heavy storm");
   assert_string_equal(weather_kind_word(WEATHER_SNOW, false), "Snow");
   assert_string_equal(weather_kind_word(WEATHER_SNOW, true), "snow");
@@ -562,7 +604,7 @@ static void test_words_polish(void **state)
 static void test_words_french(void **state)
 {
   slot("fr");
-  assert_string_equal(change(FIX_NOW), "Pluie \xc3\xa0 partir de 16:00");
+  assert_string_equal(change(FIX_NOW), "Pluie d\xc3\xa8s 16:00");
   assert_string_equal(feels(FIX_NOW), "Ressenti 1" DEG DOT "vent 5 m/s O");
   assert_string_equal(tonight(FIX_NOW), "0" DEG DOT
                       "Pluie 3 mm, jusqu\xe2\x80\x99\xc3\xa0 22:00");
@@ -571,10 +613,10 @@ static void test_words_french(void **state)
   assert_string_equal(days(2),
                       "dim. 20 " DASH " dim. 27" DOT "neige lun.");
   assert_string_equal(state_text(HOUR(24 * 3 + 15), true, WEATHER_OK),
-                      "Vieille de 3 jours");
+                      "Date de 3 jours");
   g_w.fetched = FIX_START + 86400;
   assert_string_equal(state_text(HOUR(62), true, WEATHER_OK),
-                      "Vieille de 1 jour");
+                      "Date de 1 jour");
 }
 
 /****************************************************************************
@@ -677,6 +719,7 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_words_now, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_window, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_words_steps, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_days, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_state, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_codes, setup, teardown),

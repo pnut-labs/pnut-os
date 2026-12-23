@@ -1,0 +1,3064 @@
+/****************************************************************************
+ * pnut-os/tests/unit/test_weather_app.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Mateusz Pianka
+ *
+ ****************************************************************************/
+
+/* The Weather app (weatherapp.c; RFC 0037, the note of 2026-12-18) on a
+ * real loop, against a fake system UI that keeps the glass as the app's
+ * Shows and Updates make it, the focus on it with it; a fake Location; the
+ * network and time topics; and a server of the test's own on 127.0.0.1 in
+ * the service's place, so that nothing leaves the computer.  What is asked
+ * of whom, when, and what is not; how it goes on when any of it fails or
+ * is refused.  Every place, position and forecast is made up
+ * (weather_fixture.h).
+ *
+ * A test is written as it goes, one thing after the other: its body runs
+ * beside the loop on a stack of its own (AWAIT), and nothing of it runs
+ * while the loop does.
+ */
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <errno.h>
+#include <netdb.h>
+#include <poll.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+
+#include <cmocka.h>
+
+#include <pnut/loop.h>
+#include <pnut/msg.h>
+#include <pnut/timer.h>
+#include <pnut/worker.h>
+
+#include "applist.h"
+#include "dates.h"
+#include "fake_server.h"
+#include "pnut_internal.h"
+#include "weather_fixture.h"
+#include "weather_rules.h"
+#include "weather_store.h"
+#include "weatherapp.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7, TEST-NET-3 */
+#define RULE         "CET-1CEST,M3.5.0,M10.5.0/3"
+
+#define NOW          WEATHERAPP_NOW
+#define HOURS        WEATHERAPP_HOURS
+#define DAYS         WEATHERAPP_DAYS
+#define DAY          WEATHERAPP_DAY
+#define PLACES       WEATHERAPP_PLACES
+#define ADD          WEATHERAPP_ADD
+#define FOUND        WEATHERAPP_FOUND
+#define SETTINGS     WEATHERAPP_SETTINGS
+#define ABOUT        WEATHERAPP_ABOUT
+
+#define ASK          PNUT_UI_ANSWER_UI_ANSWER_ASK
+#define ALLOWED      PNUT_UI_ANSWER_UI_ANSWER_ALLOWED
+#define DENIED       PNUT_UI_ANSWER_UI_ANSWER_DENIED
+
+#define DOT          " \xc2\xb7 "
+#define DEG          "\xc2\xb0"
+#define DASH         "\xe2\x80\x93"
+
+/* Here, in the open ocean: a point of Location's rough grid, and another
+ * far from it
+ */
+
+#define HERE_LAT     (-120500000)
+#define HERE_LON     (-1110000000)
+#define FAR_LAT      (-110500000)
+
+#define STACK        (512 * 1024)
+
+/* Wait for something to come true, the loop running meanwhile */
+
+#define AWAIT(expr) \
+  do \
+    { \
+      uint64_t end_ = ms_now() + 8000; \
+      while (!(expr)) \
+        { \
+          if (ms_now() > end_) \
+            { \
+              fail_msg("line %d: never came: %s", __LINE__, #expr); \
+            } \
+          pause_test(); \
+        } \
+    } \
+  while (0)
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* What the fake Location answers */
+
+enum where_e
+{
+  WHERE_OK = 0,
+  WHERE_SILENT,                   /* No answer: it looks for one */
+  WHERE_NO_RECEIVER,
+  WHERE_NO_POSITION,
+  WHERE_BUSY
+};
+
+/* A way it fails, and what the screen says of it */
+
+struct fails_s
+{
+  enum where_e where;
+  FAR const char *says;
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+static FAR struct pnut_loop_s *g_loop;
+static FAR struct weatherapp_s *g_app;
+static int64_t g_now;
+static char g_top[32];
+static char g_dir[64];
+
+/* The test's body, beside the loop */
+
+static ucontext_t g_loop_ctx;
+static ucontext_t g_test_ctx;
+static CODE void (*g_body)(void);
+static bool g_over;
+static bool g_running;
+static FAR char *g_stack;
+
+/* The fake system UI: Welcome's words; the glass (its screen, the sheet
+ * over it, the row or item focused); how many Shows and Updates made it;
+ * the permissions, and the one whose sheet is up; when it was last asked
+ * anything
+ */
+
+static struct pnut_ui_server_s g_ui;
+static struct pnut_stream_s g_stream;
+static bool g_streaming;
+static uint32_t g_level;
+static int g_reason;
+static uint32_t g_icon_set;
+static pnut_ui_welcome_token_t g_token;
+static pnut_ui_show_request_t g_glass;
+static pnut_ui_show_request_t g_sheet;
+static uint32_t g_focus;
+static int g_shows;
+static int g_updates;
+static int g_sheets;
+static int g_updating;            /* Times it said Updating... */
+static int g_refuse;              /* So many next Shows or Updates */
+static int g_answers[APPPERM_KINDS + 1];
+static int g_asks[APPPERM_KINDS + 1];
+static int g_asking;
+static uint32_t g_ask_screen;     /* The screen it was asked over */
+static int g_leaves;
+static uint64_t g_last_ms;
+
+/* The fake Location */
+
+static struct pnut_location_server_s g_location;
+static bool g_no_location;
+static enum where_e g_where;
+static int32_t g_lat;
+static int g_locates;
+static pnut_location_current_request_t g_located;
+static struct pnut_request_s g_location_req;
+
+/* The topics */
+
+static FAR struct pnut_publisher_s *g_net_pub;
+static FAR struct pnut_publisher_s *g_time_pub;
+static int g_link;
+static int g_source;
+
+/* The service: its port, 0 for no way to it; the connections made; a
+ * name's lookup held until the pipe is written
+ */
+
+static FAR struct fake_server_s *g_server;
+static uint16_t g_port;
+static int g_connects;
+static int g_hold[2];
+static bool g_holding;
+static int g_held;
+static struct addrinfo g_ai;
+static struct sockaddr_in g_sa;
+static int g_submit_fails;        /* So many next jobs refused */
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+int __real_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len);
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res);
+void __wrap_freeaddrinfo(FAR struct addrinfo *res);
+int __real_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
+                                pnut_job_run_t run, pnut_job_done_t done,
+                                pnut_job_drop_t drop, FAR void *arg);
+int __wrap_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
+                                pnut_job_run_t run, pnut_job_done_t done,
+                                pnut_job_drop_t drop, FAR void *arg);
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+static uint64_t ms_now(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void pause_test(void)
+{
+  assert_int_equal(swapcontext(&g_test_ctx, &g_loop_ctx), 0);
+}
+
+/* The service's names are at PUBLIC_ADDR, which is the server's */
+
+int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
+                       FAR const struct addrinfo *hints,
+                       FAR struct addrinfo **res)
+{
+  struct pollfd pfd;
+
+  if (__atomic_load_n(&g_holding, __ATOMIC_SEQ_CST))
+    {
+      __atomic_add_fetch(&g_held, 1, __ATOMIC_SEQ_CST);
+      pfd.fd = g_hold[0];
+      pfd.events = POLLIN;
+      poll(&pfd, 1, 8000);
+    }
+
+  memset(&g_ai, 0, sizeof(g_ai));
+  memset(&g_sa, 0, sizeof(g_sa));
+  g_sa.sin_family = AF_INET;
+  g_sa.sin_port = htons(atoi(service));
+  g_sa.sin_addr.s_addr = htonl(PUBLIC_ADDR);
+  g_ai.ai_family = AF_INET;
+  g_ai.ai_socktype = SOCK_STREAM;
+  g_ai.ai_addr = (FAR struct sockaddr *)&g_sa;
+  g_ai.ai_addrlen = sizeof(g_sa);
+  *res = &g_ai;
+  return 0;
+}
+
+void __wrap_freeaddrinfo(FAR struct addrinfo *res)
+{
+}
+
+int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
+{
+  struct sockaddr_in in;
+
+  if (addr->sa_family != AF_INET)
+    {
+      return __real_connect(fd, addr, len);   /* A service's socket */
+    }
+
+  memcpy(&in, addr, sizeof(in));
+  __atomic_add_fetch(&g_connects, 1, __ATOMIC_SEQ_CST);
+  if (g_port != 0 && ntohl(in.sin_addr.s_addr) == PUBLIC_ADDR)
+    {
+      in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      in.sin_port = htons(g_port);
+      return __real_connect(fd, (FAR struct sockaddr *)&in, sizeof(in));
+    }
+
+  errno = ENETUNREACH;
+  return -1;
+}
+
+int __wrap_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
+                                pnut_job_run_t run, pnut_job_done_t done,
+                                pnut_job_drop_t drop, FAR void *arg)
+{
+  if (g_submit_fails > 0)
+    {
+      g_submit_fails--;
+      return -EBUSY;
+    }
+
+  return __real_pnut_job_submit_drop(loop, run, done, drop, arg);
+}
+
+static int connects(void)
+{
+  return __atomic_load_n(&g_connects, __ATOMIC_SEQ_CST);
+}
+
+static int64_t clock_now(FAR void *arg)
+{
+  return g_now;
+}
+
+/****************************************************************************
+ * The fake system UI
+ ****************************************************************************/
+
+static void ui_ready(FAR struct pnut_stream_s *stream, FAR void *arg)
+{
+}
+
+static void ui_closed(FAR struct pnut_stream_s *stream, int status,
+                      FAR void *arg)
+{
+  g_streaming = false;
+}
+
+static void push(FAR const pnut_ui_event_t *ev)
+{
+  assert_true(g_streaming);
+  assert_int_equal(pnut_ui_open_push(&g_ui, &g_stream, ev), 0);
+}
+
+static void ui_open(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_open_request_t *in, FAR void *arg)
+{
+  pnut_ui_event_t ev;
+
+  g_level = in->level;
+  assert_int_equal(pnut_ui_open_accept(server, req, &g_stream, ui_ready,
+                                       ui_closed, NULL), 0);
+  g_streaming = true;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev.kind.welcome.level = 5;
+  ev.kind.welcome.icon_set = g_icon_set;
+  ev.kind.welcome.reason = g_reason;
+  ev.kind.welcome.token = g_token;
+  push(&ev);
+}
+
+/* Whether a Show holds together, as the system UI has it: a List its own
+ * check; a Detail's and a Form's ids apart, the focus among them; options
+ * each with a letter of its own that steers nothing, 7 beside views
+ */
+
+static bool show_ok(FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_detail_t *dt = &in->content.detail;
+  FAR const pnut_ui_form_t *f = &in->content.form;
+  bool found = in->focus == 0;
+  int i;
+  int j;
+
+  for (i = 0; i < in->options_count; i++)
+    {
+      if (strlen(in->options[i].letter) != 1 ||
+          strchr("wasdqe", in->options[i].letter[0]) != NULL)
+        {
+          return false;
+        }
+
+      for (j = 0; j < i; j++)
+        {
+          if (in->options[i].letter[0] == in->options[j].letter[0])
+            {
+              return false;
+            }
+        }
+    }
+
+  if (in->has_views && in->options_count > 7)
+    {
+      return false;
+    }
+
+  switch (in->which_content)
+    {
+      case PNUT_UI_SHOW_REQUEST_LIST_TAG:
+        return applist_check(in->content.list.count, in->content.list.rows,
+                             in->content.list.rows_count, in->focus) == 0;
+
+      case PNUT_UI_SHOW_REQUEST_DETAIL_TAG:
+        for (i = 0; i < dt->items_count; i++)
+          {
+            found = found || dt->items[i].id == in->focus;
+            for (j = 0; dt->items[i].id != 0 && j < i; j++)
+              {
+                if (dt->items[i].id == dt->items[j].id)
+                  {
+                    return false;
+                  }
+              }
+          }
+
+        return found;
+
+      case PNUT_UI_SHOW_REQUEST_FORM_TAG:
+        for (i = 0; i < f->rows_count; i++)
+          {
+            found = found || f->rows[i].id == in->focus;
+          }
+
+        return found && f->rows_count > 0;
+
+      default:
+        return true;
+    }
+}
+
+static uint32_t first_focus(FAR const pnut_ui_show_request_t *in)
+{
+  int i;
+
+  if (in->focus != 0)
+    {
+      return in->focus;
+    }
+
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG &&
+      in->content.list.rows_count > 0)
+    {
+      return in->content.list.rows[0].id;
+    }
+
+  for (i = 0; in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+              i < in->content.detail.items_count; i++)
+    {
+      if (in->content.detail.items[i].id != 0)
+        {
+          return in->content.detail.items[i].id;
+        }
+    }
+
+  return in->which_content == PNUT_UI_SHOW_REQUEST_FORM_TAG ?
+         in->content.form.rows[0].id : 0;
+}
+
+static bool refused(FAR const struct pnut_request_s *req)
+{
+  g_last_ms = ms_now();
+  if (g_refuse > 0)
+    {
+      g_refuse--;
+      pnut_ui_fail(&g_ui, req, PNUT_STATUS_INVALID,
+                   PNUT_UI_ERROR_CODE_MALFORMED, "refused");
+      return true;
+    }
+
+  return false;
+}
+
+static void ui_show(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_show_request_t *in, FAR void *arg)
+{
+  pnut_ui_reply_t out;
+
+  if (refused(req))
+    {
+      return;
+    }
+
+  assert_true(show_ok(in));
+  memset(&out, 0, sizeof(out));
+  if (in->sheet)
+    {
+      assert_int_not_equal(in->screen, g_glass.screen);
+      g_sheet = *in;
+      g_sheets++;
+    }
+  else
+    {
+      g_glass = *in;
+      g_focus = first_focus(in);
+      g_shows++;
+      memset(&g_sheet, 0, sizeof(g_sheet));     /* It goes with it */
+    }
+
+  pnut_ui_show_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+/* A change in its place on the glass, the focus kept: one that finds none
+ * is refused, and the test fails
+ */
+
+static void ui_update(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_update_request_t *in,
+                      FAR void *arg)
+{
+  FAR pnut_ui_detail_t *dt = &g_glass.content.detail;
+  FAR pnut_ui_list_t *l = &g_glass.content.list;
+  FAR pnut_ui_form_t *f = &g_glass.content.form;
+  pnut_ui_reply_t out;
+  bool found = false;
+  int i;
+
+  if (refused(req))
+    {
+      return;
+    }
+
+  g_updates++;
+  assert_int_equal(in->screen, g_glass.screen);
+  switch (in->which_change)
+    {
+      case PNUT_UI_UPDATE_REQUEST_TITLE_TAG:
+        strcpy(g_glass.title, in->change.title);
+        found = true;
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_VIEWS_TAG:
+        g_glass.views = in->change.views;
+        found = true;
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_MIDDLE_TAG:
+        strcpy(g_glass.middle, in->change.middle.label);
+        g_glass.middle_off = in->change.middle.off;
+        found = true;
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_ITEM_TAG:
+        for (i = 0; g_glass.which_content ==
+                    PNUT_UI_SHOW_REQUEST_DETAIL_TAG && i < dt->items_count;
+             i++)
+          {
+            if (in->change.item.id != 0 &&
+                dt->items[i].id == in->change.item.id)
+              {
+                dt->items[i] = in->change.item;
+                found = true;
+                g_updating += strcmp(in->change.item.label,
+                                     "Updating\xe2\x80\xa6") == 0;
+              }
+          }
+
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_ROW_TAG:
+        for (i = 0; g_glass.which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG &&
+                    i < l->rows_count; i++)
+          {
+            if (l->rows[i].id == in->change.row.id)
+              {
+                l->rows[i] = in->change.row;
+                found = true;
+              }
+          }
+
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_FORM_ROW_TAG:
+        for (i = 0; g_glass.which_content == PNUT_UI_SHOW_REQUEST_FORM_TAG &&
+                    i < f->rows_count; i++)
+          {
+            if (f->rows[i].id == in->change.form_row.id)
+              {
+                f->rows[i] = in->change.form_row;
+                found = true;
+              }
+          }
+
+        break;
+
+      default:
+        break;
+    }
+
+  assert_true(found);
+  memset(&out, 0, sizeof(out));
+  pnut_ui_update_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void ui_ask(FAR struct pnut_ui_server_s *server,
+                   FAR const struct pnut_request_s *req,
+                   FAR const pnut_ui_ask_request_t *in, FAR void *arg)
+{
+  pnut_ui_ask_reply_t out;
+
+  g_last_ms = ms_now();
+  assert_int_equal(g_asking, 0);  /* One at a time */
+  g_asks[in->kind]++;
+  g_ask_screen = g_glass.screen;
+  memset(&out, 0, sizeof(out));
+  out.answer = g_answers[in->kind];
+  if (out.answer == ASK)
+    {
+      out.coming = true;
+      g_asking = in->kind;
+    }
+
+  pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void ui_resume(FAR struct pnut_ui_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_ui_resume_request_t *in, FAR void *arg)
+{
+  pnut_ui_reply_t out;
+
+  g_token.size = in->token.size;
+  memcpy(g_token.bytes, in->token.bytes, in->token.size);
+  memset(&out, 0, sizeof(out));
+  pnut_ui_resume_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static void ui_leave(FAR struct pnut_ui_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_ui_leave_request_t *in, FAR void *arg)
+{
+  pnut_ui_reply_t out;
+
+  g_leaves++;
+  memset(&out, 0, sizeof(out));
+  pnut_ui_leave_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_ui_handlers_s g_ui_handlers =
+{
+  .open   = ui_open,
+  .show   = ui_show,
+  .update = ui_update,
+  .ask    = ui_ask,
+  .resume = ui_resume,
+  .leave  = ui_leave
+};
+
+/****************************************************************************
+ * The fake Location, and the topics
+ ****************************************************************************/
+
+static void location_answer(FAR const struct pnut_request_s *req)
+{
+  pnut_location_current_reply_t out;
+
+  switch (g_where)
+    {
+      case WHERE_OK:
+        memset(&out, 0, sizeof(out));
+        out.fresh = true;
+        out.has_position = true;
+        out.position.lat = g_lat;
+        out.position.lon = HERE_LON;
+        out.position.approximate = true;
+        pnut_location_current_reply(&g_location, req, PNUT_STATUS_OK, &out);
+        break;
+
+      case WHERE_NO_RECEIVER:
+        pnut_location_fail(&g_location, req, PNUT_STATUS_UNAVAILABLE,
+                           PNUT_LOCATION_ERROR_CODE_NO_RECEIVER, "none");
+        break;
+
+      case WHERE_NO_POSITION:
+        pnut_location_fail(&g_location, req, PNUT_STATUS_TIMEOUT,
+                           PNUT_LOCATION_ERROR_CODE_NO_POSITION, "none");
+        break;
+
+      case WHERE_BUSY:
+        pnut_location_fail(&g_location, req, PNUT_STATUS_BUSY,
+                           PNUT_LOCATION_ERROR_CODE_BUSY, "busy");
+        break;
+
+      default:
+        break;
+    }
+}
+
+static void location_current(FAR struct pnut_location_server_s *server,
+                             FAR const struct pnut_request_s *req,
+                             FAR const pnut_location_current_request_t *in,
+                             FAR void *arg)
+{
+  g_locates++;
+  g_located = *in;
+  g_location_req = *req;
+  location_answer(req);
+}
+
+static const struct pnut_location_handlers_s g_location_handlers =
+{
+  .current = location_current
+};
+
+static void link_is(int link)
+{
+  pnut_network_info_t msg;
+
+  g_link = link;
+  memset(&msg, 0, sizeof(msg));
+  msg.link = link;
+  assert_int_equal(pnut_network_info_publish(g_net_pub, &msg), 0);
+}
+
+static void time_is(int source)
+{
+  pnut_time_change_t msg;
+
+  g_source = source;
+  memset(&msg, 0, sizeof(msg));
+  strcpy(msg.zone, "Example/Zone");
+  strcpy(msg.rule, RULE);
+  msg.source = source;
+  assert_int_equal(pnut_time_change_publish(g_time_pub, &msg), 0);
+}
+
+/****************************************************************************
+ * The owner
+ ****************************************************************************/
+
+static void act(uint32_t screen, int action, uint32_t row, uint32_t option)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = screen;
+  ev.kind.input.action = action;
+  ev.kind.input.row = row;
+  ev.kind.input.option = option;
+  ev.kind.input.by_hand = true;
+  push(&ev);
+}
+
+/* Keys on the glass as it is: E or a tap on a row, Enter on one that acts,
+ * an option by its letter, Back
+ */
+
+static void open_row(uint32_t row)
+{
+  g_focus = row;
+  act(g_glass.screen, PNUT_UI_INPUT_ACTION_ROW_OPENED, row, 0);
+}
+
+static void middle(uint32_t row)
+{
+  assert_false(g_glass.middle_off);
+  g_focus = row != 0 ? row : g_focus;
+  act(g_glass.screen, PNUT_UI_INPUT_ACTION_MIDDLE, row, 0);
+}
+
+static void back(void)
+{
+  act(g_glass.screen, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
+}
+
+static bool has_option(char letter)
+{
+  int i;
+
+  for (i = 0; i < g_glass.options_count; i++)
+    {
+      if (g_glass.options[i].letter[0] == letter)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+static void option(char letter)
+{
+  uint32_t row = g_glass.which_content == PNUT_UI_SHOW_REQUEST_EMPTY_TAG ?
+                 0 : g_focus;
+  int i;
+
+  for (i = 0; i < g_glass.options_count; i++)
+    {
+      if (g_glass.options[i].letter[0] == letter)
+        {
+          act(g_glass.screen, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, row,
+              g_glass.options[i].id);
+          return;
+        }
+    }
+
+  fail_msg("no option %c on screen %u", letter, (unsigned)g_glass.screen);
+}
+
+static void view(uint32_t id)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = g_glass.screen;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VIEW_CHOSEN;
+  ev.kind.input.view = id;
+  push(&ev);
+}
+
+static void switched(uint32_t row, bool on)
+{
+  pnut_ui_event_t ev;
+  int i;
+
+  for (i = 0; i < g_glass.content.form.rows_count; i++)
+    {
+      if (g_glass.content.form.rows[i].id == row)
+        {
+          g_glass.content.form.rows[i].value.on = on;
+        }
+    }
+
+  g_focus = row;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = g_glass.screen;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  ev.kind.input.row = row;
+  ev.kind.input.which_value = PNUT_UI_INPUT_ON_TAG;
+  ev.kind.input.value.on = on;
+  push(&ev);
+}
+
+/* The sheet answered by its own keys: it closes */
+
+static void answer(int action, uint32_t row)
+{
+  uint32_t screen = g_sheet.screen;
+
+  assert_int_not_equal(screen, 0);
+  memset(&g_sheet, 0, sizeof(g_sheet));
+  act(screen, action, row, 0);
+}
+
+static void type(FAR const char *text, bool submitted)
+{
+  pnut_ui_event_t ev;
+
+  strcpy(g_glass.content.form.rows[0].value.text, text);
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen = g_glass.screen;
+  ev.kind.text.row = WEATHERAPP_ROW_WORDS;
+  ev.kind.text.submitted = submitted;
+  ev.kind.text.by_hand = true;
+  strcpy(ev.kind.text.text, text);
+  push(&ev);
+}
+
+/* The permission's sheet answered, or one changed in Settings */
+
+static void permit(int kind, int a)
+{
+  pnut_ui_event_t ev;
+
+  g_answers[kind] = a;
+  g_asking = g_asking == kind ? 0 : g_asking;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_PERMISSION_TAG;
+  ev.kind.permission.kind = kind;
+  ev.kind.permission.answer = a;
+  push(&ev);
+}
+
+static void event(pb_size_t kind)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = kind;
+  push(&ev);
+}
+
+/****************************************************************************
+ * The glass
+ ****************************************************************************/
+
+static bool on(uint32_t screen)
+{
+  return g_glass.screen == screen;
+}
+
+static bool detail(uint32_t screen)
+{
+  return on(screen) &&
+         g_glass.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
+}
+
+/* An Empty in a screen's place, its heading this */
+
+static bool empty(FAR const char *heading)
+{
+  return g_glass.which_content == PNUT_UI_SHOW_REQUEST_EMPTY_TAG &&
+         strcmp(g_glass.content.empty.heading, heading) == 0;
+}
+
+static bool empty_says(FAR const char *part)
+{
+  return g_glass.which_content == PNUT_UI_SHOW_REQUEST_EMPTY_TAG &&
+         strstr(g_glass.content.empty.text, part) != NULL;
+}
+
+static FAR const pnut_ui_item_t *item(uint32_t id)
+{
+  static const pnut_ui_item_t none;
+  int i;
+
+  for (i = 0; g_glass.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+              i < g_glass.content.detail.items_count; i++)
+    {
+      if (g_glass.content.detail.items[i].id == id)
+        {
+          return &g_glass.content.detail.items[i];
+        }
+    }
+
+  return &none;
+}
+
+static bool label(uint32_t id, FAR const char *text)
+{
+  return strcmp(item(id)->label, text) == 0;
+}
+
+static bool value(uint32_t id, FAR const char *text)
+{
+  return strcmp(item(id)->value.text, text) == 0;
+}
+
+static FAR const pnut_ui_row_t *row(uint32_t id)
+{
+  static const pnut_ui_row_t none;
+  int i;
+
+  for (i = 0; g_glass.which_content == PNUT_UI_SHOW_REQUEST_LIST_TAG &&
+              i < g_glass.content.list.rows_count; i++)
+    {
+      if (g_glass.content.list.rows[i].id == id)
+        {
+          return &g_glass.content.list.rows[i];
+        }
+    }
+
+  return &none;
+}
+
+static bool sheet(uint32_t id)
+{
+  return g_sheet.screen == id;
+}
+
+static bool note(FAR const char *question)
+{
+  return sheet(WEATHERAPP_NOTE) &&
+         strcmp(g_sheet.content.confirm.question, question) == 0;
+}
+
+/* Nothing asked of the system UI for a while: the app has nothing more to
+ * say or do for now
+ */
+
+static void settle(void)
+{
+  g_last_ms = ms_now();
+  AWAIT(ms_now() - g_last_ms > 80 && !weather_fetch_busy(&g_app->fetch) &&
+        !g_app->saving);
+}
+
+/* ... with a fetch the test holds */
+
+static void settle_held(void)
+{
+  g_last_ms = ms_now();
+  AWAIT(ms_now() - g_last_ms > 80);
+  assert_true(weather_fetch_busy(&g_app->fetch));
+}
+
+/****************************************************************************
+ * The files
+ ****************************************************************************/
+
+static bool exists(FAR const char *what)
+{
+  char path[128];
+  struct stat st;
+
+  snprintf(path, sizeof(path), "%s/%s", g_dir, what);
+  return stat(path, &st) == 0;
+}
+
+static void saved_place(FAR struct weather_place_s *place, uint8_t id,
+                        FAR const char *name, int lat)
+{
+  fix_place(place);
+  place->id  = id;
+  place->lat = lat;
+  strcpy(place->name, name);
+}
+
+/* Kept before the app starts: Here on, and so many places, "Exampleton 1"
+ * on, 1 degree apart
+ */
+
+static void keep_places(bool here, int n)
+{
+  static struct weather_prefs_s prefs;
+  char name[24];
+  int i;
+
+  weather_prefs_default(&prefs);
+  prefs.here = here;
+  for (i = 0; i < n; i++)
+    {
+      snprintf(name, sizeof(name), "Exampleton %d", i + 1);
+      saved_place(&prefs.places[i], i + 1, name, FIX_LAT + 100 * i);
+    }
+
+  prefs.count = n;
+  assert_int_equal(weather_store_write_prefs(g_dir, &prefs), 0);
+}
+
+/* ... and a forecast of a place, fetched so many seconds before now */
+
+static void keep_forecast(uint8_t id, int lat, int32_t age)
+{
+  static struct weather_s w;
+
+  fix_weather(&w);
+  w.fetched -= age;
+  w.start   -= age / 3600 * 3600;
+  w.now.at  -= age;
+  if (id == WEATHER_HERE)
+    {
+      w.lat = -1205;
+      w.lon = -11100;
+      w.height = WEATHER_NO_HEIGHT;
+    }
+
+  w.lat = lat;
+  w.now.temp = 123;               /* Told from a new one */
+  w.date = weather_date(&w, w.start);
+  assert_int_equal(weather_store_write(g_dir, id, &w), 0);
+}
+
+/* The service's answers, each connection's in turn */
+
+static void serve(int conns)
+{
+  g_server = fake_server_new(conns);
+}
+
+static void serve_forecast(int conn)
+{
+  static char json[FIX_JSON_MAX];
+  size_t len = fix_json(json, NULL, 0);
+
+  fake_server_reply(g_server, conn, "HTTP/1.1 200 OK\r\n"
+                    "Content-Length: %zu\r\n\r\n%s", len, json);
+}
+
+static void serve_places(int conn, int n)
+{
+  char json[2048] = "{\"results\":[";
+  int i;
+
+  for (i = 0; i < n; i++)
+    {
+      snprintf(json + strlen(json), sizeof(json) - strlen(json),
+               "%s{\"id\":%d,\"name\":\"Mockhaven\",\"latitude\":-2%d.5,"
+               "\"longitude\":-110.25,\"elevation\":%d.0,"
+               "\"admin1\":\"Sample %d\",\"country\":\"Testland\"}",
+               i > 0 ? "," : "", i + 1, i, 120 * i, i);
+    }
+
+  strcat(json, n > 0 ? "]}" : "");
+  fake_server_reply(g_server, conn, "HTTP/1.1 200 OK\r\n\r\n%s",
+                    n > 0 ? json : "{\"generationtime_ms\":0.5}");
+}
+
+static void serving(void)
+{
+  fake_server_go(g_server);
+  g_port = g_server->port;
+}
+
+/****************************************************************************
+ * The runs
+ ****************************************************************************/
+
+static void body(void)
+{
+  g_body();
+  g_over = true;
+  pnut_loop_stop(g_loop, 0);
+  pause_test();
+}
+
+static void resume_test(FAR struct pnut_loop_s *loop,
+                        FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  if (!g_over)
+    {
+      assert_int_equal(swapcontext(&g_loop_ctx, &g_test_ctx), 0);
+    }
+}
+
+/* The end of a run.  One left from inside the loop, as cmocka leaves it
+ * when a test fails, stops its modules here, as the loop would have.
+ */
+
+static void run_end(void)
+{
+  if (g_loop == NULL)
+    {
+      return;
+    }
+
+  if (g_running)
+    {
+      g_running = false;
+      pnut_module_stopall(g_loop);
+    }
+
+  pnut_topic_unadvertise(g_net_pub);
+  pnut_topic_unadvertise(g_time_pub);
+  if (!g_no_location)
+    {
+      pnut_location_close(&g_location);
+    }
+
+  pnut_ui_close(&g_ui);
+  if (g_server != NULL)
+    {
+      fake_server_end(g_server);
+      g_server = NULL;
+    }
+
+  pnut_loop_destroy(g_loop);
+  g_loop = NULL;
+  assert_int_equal(weatherapp_finish(g_app), 0);
+  free(g_app);
+  free(g_stack);
+}
+
+/* The app from its start to its end, or to the body's: the body beside it */
+
+static void run(CODE void (*fn)(void))
+{
+  struct pnut_loop_config_s config;
+
+  g_body  = fn;
+  g_over  = false;
+  g_stack = malloc(STACK);
+  assert_non_null(g_stack);
+  assert_int_equal(getcontext(&g_test_ctx), 0);
+  g_test_ctx.uc_stack.ss_sp   = g_stack;
+  g_test_ctx.uc_stack.ss_size = STACK;
+  g_test_ctx.uc_link = &g_loop_ctx;
+  makecontext(&g_test_ctx, body, 0);
+
+  g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  weatherapp_init(g_app);
+  g_app->dir = g_dir;
+  g_app->now = clock_now;
+
+  pnut_loop_defaults(&config);
+  config.rundir    = g_top;
+  config.timers    = 32;
+  config.workers   = 1;
+  config.jobs      = WEATHERAPP_JOBS;
+  config.stacksize = 131072;
+  assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+  assert_int_equal(pnut_ui_serve(g_loop, WEATHERAPP_UI, 0, &g_ui_handlers,
+                                 NULL, &g_ui), 0);
+  if (!g_no_location)
+    {
+      assert_int_equal(pnut_location_serve(g_loop, WEATHERAPP_LOCATION, 0,
+                                           &g_location_handlers, NULL,
+                                           &g_location), 0);
+    }
+
+  assert_int_equal(pnut_network_info_advertise(g_loop, &g_net_pub), 0);
+  assert_int_equal(pnut_time_change_advertise(g_loop, &g_time_pub), 0);
+  link_is(g_link);
+  time_is(g_source);
+  assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 2, 2, resume_test, NULL, NULL),
+                   0);
+  g_running = true;
+  pnut_loop_run(g_loop);
+  g_running = false;
+  run_end();
+
+  /* Not the app gone before its time */
+
+  assert_true(g_over || g_leaves > 0);
+}
+
+static int setup(void **state)
+{
+  strcpy(g_top, "/tmp/pnut-wapp-XXXXXX");
+  assert_non_null(mkdtemp(g_top));
+  snprintf(g_dir, sizeof(g_dir), "%s/data", g_top);
+  g_now = FIX_NOW;
+  g_streaming = false;
+  g_level = 0;
+  g_reason = PNUT_UI_WELCOME_REASON_OPENED;
+  g_icon_set = 1;
+  memset(&g_token, 0, sizeof(g_token));
+  memset(&g_glass, 0, sizeof(g_glass));
+  memset(&g_sheet, 0, sizeof(g_sheet));
+  memset(g_answers, 0, sizeof(g_answers));
+  memset(g_asks, 0, sizeof(g_asks));
+  g_updating = 0;
+  g_shows = g_updates = g_sheets = g_refuse = g_asking = g_leaves = 0;
+  g_no_location = false;
+  g_where = WHERE_OK;
+  g_lat = HERE_LAT;
+  g_locates = 0;
+  g_link = PNUT_NETWORK_INFO_LINK_WIFI;
+  g_source = PNUT_TIME_INFO_SOURCE_NTP;
+  g_server = NULL;
+  g_port = 0;
+  g_connects = 0;
+  g_held = 0;
+  g_holding = false;
+  g_submit_fails = 0;
+  assert_int_equal(pipe(g_hold), 0);
+  return 0;
+}
+
+static int teardown(void **state)
+{
+  char cmd[64];
+
+  run_end();                      /* A test failed inside the loop */
+  close(g_hold[0]);
+  close(g_hold[1]);
+  snprintf(cmd, sizeof(cmd), "rm -rf %s", g_top);
+  assert_int_equal(system(cmd), 0);
+  return 0;
+}
+
+static void allowed(void)
+{
+  g_answers[APPPERM_INTERNET] = ALLOWED;
+  g_answers[APPPERM_LOCATION] = ALLOWED;
+}
+
+/****************************************************************************
+ * Name: test_first_open
+ *
+ * Description:
+ *   Opened for the first time: No place yet, and nothing asked of anyone.
+ *   Use my area asks for the rough location, once the screen is there;
+ *   allowed, Location is asked for a rough position, 60 s at most; with
+ *   it, the internet's permission; allowed, one request, which says the
+ *   area and no height; then Now, with the forecast, its time and its
+ *   credit, kept for the next time.
+ ****************************************************************************/
+
+static void first_open(void)
+{
+  AWAIT(empty("No place yet"));
+  settle();
+  assert_int_equal(g_level, 5);
+  assert_int_equal(g_asks[APPPERM_LOCATION] + g_asks[APPPERM_INTERNET], 0);
+  assert_int_equal(g_locates, 0);
+  assert_string_equal(g_glass.middle, "My area");
+  assert_true(has_option('n') && has_option('g') && has_option('i'));
+  assert_false(has_option('u') || has_option('h') || has_option('m'));
+  assert_false(exists("forecast-0") || exists("places"));
+
+  middle(0);
+  AWAIT(g_asking == APPPERM_LOCATION);
+  assert_true(empty("Finding your area\xe2\x80\xa6"));
+  settle();
+  assert_int_equal(g_locates, 0);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 0);
+
+  g_where = WHERE_SILENT;
+  permit(APPPERM_LOCATION, ALLOWED);
+  AWAIT(g_locates == 1);
+  assert_false(g_located.precise);
+  assert_int_equal(g_located.timeout_s, 60);
+  assert_int_equal(g_located.max_age_s, 1800);
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 0);
+
+  g_where = WHERE_OK;
+  location_answer(&g_location_req);
+  AWAIT(g_asking == APPPERM_INTERNET);
+  AWAIT(empty("Getting the forecast\xe2\x80\xa6"));
+  settle();
+  assert_int_equal(connects(), 0);
+
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(connects(), 1);
+  assert_non_null(strstr(g_server->request[0], "latitude=-12.05&"));
+  assert_non_null(strstr(g_server->request[0], "longitude=-111.00"));
+  assert_null(strstr(g_server->request[0], "elevation"));
+  assert_string_equal(g_glass.title, "Here");
+  assert_false(g_glass.has_views);
+  assert_true(label(WEATHERAPP_ITEM_NOW, "Now"));
+  assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 16:00"));
+  assert_string_equal(item(WEATHERAPP_ITEM_NOW)->icon, "wx-cloudy");
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_true(value(WEATHERAPP_ITEM_AIR, "Feels 1" DEG DOT "wind 5 m/s W"));
+  assert_true(label(WEATHERAPP_ITEM_TOMORROW, "Tomorrow, Sat 19"));
+  assert_true(value(WEATHERAPP_ITEM_DATA, "Open-Meteo.com"));
+  assert_int_equal(g_locates, 1);
+  assert_true(exists("forecast-0") && exists("places"));
+}
+
+static void test_first_open(void **state)
+{
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(first_open);
+}
+
+/****************************************************************************
+ * Name: test_opened_again
+ *
+ * Description:
+ *   A forecast of the last hour: shown at once, and nothing asked, neither
+ *   a permission, nor a position, nor the service.  Update asks for all of
+ *   it, the permissions answered at once this time, and says so meanwhile.
+ ****************************************************************************/
+
+static void opened_again(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_updates, 0);
+  assert_int_equal(g_asks[APPPERM_LOCATION] + g_asks[APPPERM_INTERNET], 0);
+  assert_int_equal(g_locates + connects(), 0);
+  assert_true(value(WEATHERAPP_ITEM_NOW, "12" DEG DOT "Rain from 16:00"));
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 13:15"));
+
+  allowed();
+  g_focus = WEATHERAPP_ITEM_DAYS;
+  option('u');
+  AWAIT(g_updating == 1);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Now"));
+  settle();
+  assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 16:00"));
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_int_equal(connects(), 1);
+  assert_int_equal(g_locates, 1);
+
+  /* Every change in its place: the owner's focus where it was */
+
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+}
+
+static void test_opened_again(void **state)
+{
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 3000);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(opened_again);
+}
+
+/****************************************************************************
+ * Name: test_focus_kept
+ *
+ * Description:
+ *   A new forecast while the owner is on Next days, and on Next 24 hours,
+ *   further down: the rows and items change in their places, no screen is
+ *   shown again, though the new one has a day more.
+ ****************************************************************************/
+
+static void focus_days(void)
+{
+  AWAIT(detail(NOW));
+  option('y');
+  AWAIT(on(DAYS));
+  settle_held();
+  assert_int_equal(g_glass.content.list.rows_count, 11);
+  assert_string_equal(row(1)->title, "Today");
+  assert_string_equal(row(WEATHERAPP_ROW_CREDIT)->detail,
+                      "Old forecast");
+  g_focus = 7;
+  g_shows = 0;
+  g_updates = 0;
+  fake_server_open(g_server);
+  AWAIT(strcmp(row(WEATHERAPP_ROW_CREDIT)->detail, "As of 14:05") == 0);
+  settle();
+  assert_int_equal(g_shows, 0);
+  assert_true(g_updates > 5);
+  assert_int_equal(g_focus, 7);
+  assert_int_equal(g_glass.content.list.rows_count, 11);
+  assert_string_equal(row(1)->detail, "Rain 4 mm");
+  assert_string_equal(row(WEATHERAPP_ROW_CREDIT + 1)->detail,
+                      "~ is less sure");
+
+  /* Opened again, all ten */
+
+  back();
+  AWAIT(on(NOW));
+  option('y');
+  AWAIT(on(DAYS));
+  assert_int_equal(g_glass.content.list.rows_count, 12);
+}
+
+static void focus_hours(void)
+{
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  settle_held();
+  assert_int_equal(g_glass.content.detail.items_count, 12);
+  g_focus = WEATHERAPP_ITEM_STEP + 6;
+  g_shows = 0;
+  fake_server_open(g_server);
+  AWAIT(label(WEATHERAPP_ITEM_SOURCE, "As of 14:05"));
+  settle();
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_STEP + 6);
+}
+
+/* A forecast whose last byte waits until the test opens the gate */
+
+static void gated_forecast(void)
+{
+  static char json[FIX_JSON_MAX];
+  size_t len = fix_json(json, NULL, 0);
+
+  serve(1);
+  fake_server_reply(g_server, 0, "HTTP/1.1 200 OK\r\n"
+                    "Content-Length: %zu\r\n\r\n%s", len + 2, json);
+  fake_server_body(g_server, 0, " ", 1, 2, 1);
+  serving();
+}
+
+static void test_focus_kept(void **state)
+{
+  allowed();
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 86400);
+  gated_forecast();
+  run(focus_days);
+}
+
+static void test_focus_hours(void **state)
+{
+  allowed();
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 86400);
+  gated_forecast();
+  run(focus_hours);
+}
+
+/****************************************************************************
+ * Name: test_location_refused
+ *
+ * Description:
+ *   The rough location refused: Here says so and where to change it, and
+ *   nothing is asked of Location or the service; the saved places work.
+ *   Closed with Back: it says what it is for, and asks again when the
+ *   owner does what needs it, not by itself.  Allowed later in Settings:
+ *   it goes on at once.  Refused there while Here is shown: its forecast
+ *   stays, says why it is not renewed, and Update asks for nothing.
+ ****************************************************************************/
+
+static void location_refused(void)
+{
+  AWAIT(empty("No place yet"));
+  middle(0);
+  AWAIT(g_asking == APPPERM_LOCATION);
+  permit(APPPERM_LOCATION, ASK);
+  AWAIT(empty("No position"));
+  settle();
+  assert_true(empty_says("needs your rough location"));
+  assert_string_equal(g_glass.middle, "My area");
+  assert_int_equal(g_asks[APPPERM_LOCATION], 1);
+
+  /* Behind and back: not asked by itself */
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(empty("No position"));
+  settle();
+  assert_int_equal(g_asks[APPPERM_LOCATION], 1);
+
+  middle(0);
+  AWAIT(g_asks[APPPERM_LOCATION] == 2);
+  permit(APPPERM_LOCATION, DENIED);
+  AWAIT(empty_says("Settings, Notifications, Weather"));
+  assert_true(empty("No position"));
+  assert_string_equal(g_glass.middle, "Places");
+  option('u');
+  settle();
+  assert_int_equal(g_asks[APPPERM_LOCATION], 2);
+  assert_int_equal(g_locates + connects(), 0);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 0);
+
+  /* The places are there; one saved would work without it */
+
+  middle(0);
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(on(NOW));
+
+  g_answers[APPPERM_INTERNET] = ALLOWED;
+  permit(APPPERM_LOCATION, ALLOWED);
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 1);
+
+  permit(APPPERM_LOCATION, DENIED);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "No position" DOT "not allowed"));
+  assert_true(detail(NOW));
+  option('u');
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_NOW, "No position" DOT "not allowed"));
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 1);
+}
+
+static void test_location_refused(void **state)
+{
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(location_refused);
+}
+
+/* The area kept from the last time is the owner's position too: with the
+ * rough location refused since, it is not sent
+ */
+
+static void area_not_sent(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "No position" DOT "not allowed"));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 12:05"));
+  assert_int_equal(g_asks[APPPERM_LOCATION], 1);
+  assert_int_equal(g_locates + connects(), 0);
+}
+
+static void test_area_not_sent(void **state)
+{
+  g_answers[APPPERM_LOCATION] = DENIED;
+  g_answers[APPPERM_INTERNET] = ALLOWED;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  run(area_not_sent);
+}
+
+/****************************************************************************
+ * Name: test_internet_refused
+ *
+ * Description:
+ *   The internet refused, or its sheet closed: no connection is made, the
+ *   screen says why, Try again asks where the owner may still be asked; a
+ *   search says so too.  Refused in Settings with a forecast on its way:
+ *   it ends there, and the one kept stays.
+ ****************************************************************************/
+
+static void internet_refused(void)
+{
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, ASK);
+  AWAIT(empty_says("from the internet"));
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 1);
+  assert_string_equal(g_glass.middle, "Try again");
+  middle(0);
+  AWAIT(g_asks[APPPERM_INTERNET] == 2);
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(empty_says("may not use the internet"));
+  assert_string_equal(g_glass.middle, "Places");
+  settle();
+  assert_int_equal(connects(), 0);
+
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  type("Mockhaven", true);
+  AWAIT(note("Weather may not use the internet"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  assert_true(on(ADD));
+  assert_string_equal(g_glass.content.form.rows[0].value.text, "Mockhaven");
+  assert_int_equal(connects(), 0);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+}
+
+static void test_internet_refused(void **state)
+{
+  keep_places(false, 1);
+  run(internet_refused);
+}
+
+static void internet_withdrawn(void)
+{
+  AWAIT(detail(NOW));
+  AWAIT(weather_fetch_busy(&g_app->fetch) && connects() == 1);
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(!weather_fetch_busy(&g_app->fetch));
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Internet not allowed"));
+  fake_server_open(g_server);
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 12:05"));
+  assert_int_equal(connects(), 1);
+}
+
+static void test_internet_withdrawn(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 7200);
+  gated_forecast();
+  run(internet_withdrawn);
+}
+
+/****************************************************************************
+ * Name: test_no_position
+ *
+ * Description:
+ *   Each way Location fails says its own reason, and nothing is sent; Try
+ *   again asks it once more.  Not there at all, it is given up.  With the
+ *   area of the last time known, the forecast is for that, and says that
+ *   it is.
+ ****************************************************************************/
+
+static void no_position(void)
+{
+  static const struct fails_s fails[] =
+  {
+    { WHERE_NO_POSITION, "No satellites heard" },
+    { WHERE_NO_RECEIVER, "receiver isn't working" },
+    { WHERE_BUSY, "Other apps" }
+  };
+
+  size_t i;
+
+  for (i = 0; i < sizeof(fails) / sizeof(fails[0]); i++)
+    {
+      AWAIT(empty("No position") && empty_says(fails[i].says));
+      settle();
+      assert_int_equal(g_locates, i + 1);
+      assert_int_equal(g_asks[APPPERM_INTERNET] + connects(), 0);
+      assert_string_equal(g_glass.middle, "Try again");
+      if (i + 1 < sizeof(fails) / sizeof(fails[0]))
+        {
+          g_where = fails[i + 1].where;
+        }
+      else
+        {
+          g_where = WHERE_OK;
+        }
+
+      middle(0);
+    }
+
+  AWAIT(g_asks[APPPERM_INTERNET] == 1);
+  assert_int_equal(g_locates, 4);
+}
+
+static void test_no_position(void **state)
+{
+  g_answers[APPPERM_LOCATION] = ALLOWED;
+  g_where = WHERE_NO_POSITION;
+  keep_places(true, 0);
+  run(no_position);
+}
+
+static void location_gone(void)
+{
+  uint64_t start = ms_now();
+
+  AWAIT(empty("Finding your area\xe2\x80\xa6"));
+  AWAIT(empty("No position") && empty_says("isn't answering"));
+  assert_true(ms_now() - start < 6500);
+  option('p');
+  AWAIT(on(PLACES));
+  middle(WEATHERAPP_ROW_PLACE(1));
+  AWAIT(detail(NOW));
+  assert_string_equal(g_glass.title, "Exampleton 1");
+}
+
+static void test_location_gone(void **state)
+{
+  allowed();
+  g_no_location = true;
+  keep_places(true, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  run(location_gone);
+}
+
+static void last_area(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "No position" DOT "no signal") &&
+        label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(connects(), 1);
+  assert_non_null(strstr(g_server->request[0], "latitude=-12.05&"));
+}
+
+static void test_last_area(void **state)
+{
+  allowed();
+  g_where = WHERE_NO_POSITION;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(last_area);
+}
+
+/****************************************************************************
+ * Name: test_on_screen
+ *
+ * Description:
+ *   Location is asked only while the app is on the screen: behind, its
+ *   connection closes, and the receiver goes off; on top again, it is
+ *   asked again.  Another place shown lets go of it too.
+ ****************************************************************************/
+
+static void on_screen(void)
+{
+  AWAIT(g_locates == 1);
+  assert_true(pnut_endpoint_open(&g_location_req.from));
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+  settle();
+  assert_int_equal(g_locates, 1);
+
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(g_locates == 2);
+  option('p');
+  AWAIT(on(PLACES));
+  middle(WEATHERAPP_ROW_PLACE(1));
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_locates, 2);
+
+  back();
+  AWAIT(g_leaves == 1);
+}
+
+static void test_on_screen(void **state)
+{
+  allowed();
+  g_where = WHERE_SILENT;
+  keep_places(true, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  run(on_screen);
+}
+
+/****************************************************************************
+ * Name: test_moved
+ *
+ * Description:
+ *   Here is somewhere else than its last forecast: the one for the area
+ *   known is asked for at once, then another for the new one.  Without a
+ *   link, the kept one says that it is for where the phone last was; an
+ *   area near it does not.
+ ****************************************************************************/
+
+static void moved(void)
+{
+  AWAIT(g_locates == 1 && connects() == 1);
+  settle_held();
+  g_where = WHERE_OK;
+  location_answer(&g_location_req);
+  AWAIT(connects() == 2);
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(connects(), 2);
+  assert_non_null(strstr(g_server->request[0], "latitude=-12.05&"));
+  assert_non_null(strstr(g_server->request[1], "latitude=-11.05&"));
+  assert_true(label(WEATHERAPP_ITEM_NOW, "Now"));
+  assert_int_equal(g_app->spots[WEATHER_HERE].w.lat, -1105);
+}
+
+static void test_moved(void **state)
+{
+  allowed();
+  g_where = WHERE_SILENT;
+  g_lat = FAR_LAT;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(2);
+  fake_server_reply(g_server, 0, "HTTP/1.1 200 OK\r\n\r\n{");
+  g_server->stall[0] = false;
+  fake_server_body(g_server, 0, " ", 1, 2, 1);
+  serve_forecast(1);
+  serving();
+  run(moved);
+}
+
+/* The forecast of the last area came before the position did, and the app
+ * went behind: back again, it still looks for where it is
+ */
+
+static void moved_behind(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(g_locates, 1);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+  g_where = WHERE_OK;
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(connects() == 2);
+  settle();
+  assert_int_equal(g_locates, 2);
+  assert_non_null(strstr(g_server->request[1], "latitude=-11.05&"));
+}
+
+static void test_moved_behind(void **state)
+{
+  allowed();
+  g_where = WHERE_SILENT;
+  g_lat = FAR_LAT;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(2);
+  serve_forecast(0);
+  serve_forecast(1);
+  serving();
+  run(moved_behind);
+}
+
+static void moved_offline(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "For where you last were"));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 12:05"));
+  assert_int_equal(connects(), 0);
+
+  g_lat = HERE_LAT + 500000;      /* The next square: near enough */
+  g_now += 1801;
+  option('u');
+  AWAIT(g_locates == 2);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:35"));
+}
+
+static void test_moved_offline(void **state)
+{
+  allowed();
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  g_lat = FAR_LAT;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  run(moved_offline);
+}
+
+/****************************************************************************
+ * Name: test_offline
+ *
+ * Description:
+ *   No link and nothing kept: it comes when the phone is online, and the
+ *   internet's permission is not asked before there is one; a link up, it
+ *   goes on by itself.  Mobile data is a link too.
+ ****************************************************************************/
+
+static void offline(void)
+{
+  AWAIT(empty("No forecast yet"));
+  settle();
+  assert_true(empty_says("when the phone is online"));
+  assert_true(has_option('u'));
+  assert_true(g_glass.middle_off);
+  assert_int_equal(g_asks[APPPERM_INTERNET] + connects(), 0);
+  link_is(PNUT_NETWORK_INFO_LINK_MOBILE);
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(detail(NOW));
+}
+
+static void test_offline(void **state)
+{
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(offline);
+}
+
+/****************************************************************************
+ * Name: test_no_time
+ *
+ * Description:
+ *   The clock not set, or put at the time saved before the power went:
+ *   nothing is asked, and no forecast is shown whose age is not known; the
+ *   time come, it goes on.
+ ****************************************************************************/
+
+static void no_time(void)
+{
+  AWAIT(empty("Waiting for the time"));
+  settle();
+  option('u');
+  settle();
+  time_is(PNUT_TIME_INFO_SOURCE_SAVED);
+  settle();
+  assert_true(empty("Waiting for the time"));
+  assert_int_equal(g_locates + connects(), 0);
+  assert_int_equal(g_asks[APPPERM_LOCATION], 0);
+  time_is(PNUT_TIME_INFO_SOURCE_NETWORK);
+  AWAIT(detail(NOW) && label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(connects(), 1);
+}
+
+static void test_no_time(void **state)
+{
+  allowed();
+  g_source = PNUT_TIME_INFO_SOURCE_NONE;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(no_time);
+}
+
+/****************************************************************************
+ * Name: test_service_fails
+ *
+ * Description:
+ *   The service answers badly: with nothing kept, the screen says what is
+ *   wrong and Try again asks once more, by hand alone; with a forecast
+ *   kept, it stays, with the time the update failed.
+ ****************************************************************************/
+
+static void service_fails(void)
+{
+  AWAIT(empty_says("The weather service has a problem"));
+  settle();
+  assert_int_equal(connects(), 1);
+  assert_string_equal(g_glass.middle, "Try again");
+  middle(0);
+  AWAIT(empty_says("needs https"));
+  settle();
+  middle(0);
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(connects(), 3);
+
+  option('u');
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:05"));
+  settle();
+  assert_int_equal(connects(), 4);
+  assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 16:00"));
+  assert_int_equal(g_sheets, 0);
+}
+
+static void test_service_fails(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  serve(4);
+  fake_server_reply(g_server, 0, "HTTP/1.1 503 Down\r\n\r\nx");
+  fake_server_reply(g_server, 1, "HTTP/1.1 301 Moved\r\n"
+                    "Location: https://api.open-meteo.com/\r\n\r\n");
+  serve_forecast(2);
+  fake_server_reply(g_server, 3, "HTTP/1.1 200 OK\r\n\r\n<html>Sign in");
+  serving();
+  run(service_fails);
+}
+
+/****************************************************************************
+ * Name: test_old
+ *
+ * Description:
+ *   A forecast over 12 hours old says so on every screen; over 48 hours,
+ *   only its days are left, everywhere, and lead to them; past its last
+ *   day there is none.  Time passes while the app is on the screen.
+ ****************************************************************************/
+
+static void old(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Old forecast" DOT "offline"));
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 17 Dec 14:05"));
+  assert_true(value(WEATHERAPP_ITEM_TONIGHT, "3" DEG DOT "Partly cloudy") ||
+              item(WEATHERAPP_ITEM_TONIGHT)->value.text[0] != '\0');
+  option('h');
+  AWAIT(detail(HOURS));
+  assert_true(label(WEATHERAPP_ITEM_SOURCE, "Old forecast" DOT "offline"));
+  assert_true(value(WEATHERAPP_ITEM_SOURCE,
+                    "Open-Meteo.com" DOT "17 Dec 14:05"));
+  option('y');
+  AWAIT(on(DAYS));
+  assert_string_equal(row(WEATHERAPP_ROW_CREDIT)->detail,
+                      "Old forecast" DOT "offline");
+  assert_string_equal(row(WEATHERAPP_ROW_CREDIT + 1)->detail,
+                      "Old forecast" DOT "offline");
+  open_row(3);
+  AWAIT(detail(DAY));
+  assert_string_equal(g_glass.content.detail.items[5].label,
+                      "Old forecast" DOT "offline");
+  back();
+  AWAIT(on(DAYS));
+  back();
+  AWAIT(on(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  assert_string_equal(row(WEATHERAPP_ROW_PLACE(1))->detail,
+                      "Old forecast" DOT "offline");
+  back();
+  AWAIT(on(NOW));
+
+  /* Three days old: no hours */
+
+  g_now += 2 * 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "3 days old" DOT "offline"));
+  assert_true(value(WEATHERAPP_ITEM_TONIGHT, DASH));
+  assert_null(strstr(item(WEATHERAPP_ITEM_NOW)->value.text, "12" DEG));
+  assert_null(strstr(item(WEATHERAPP_ITEM_TOMORROW)->value.text, DASH));
+  open_row(WEATHERAPP_ITEM_TONIGHT);
+  AWAIT(on(DAYS));
+  assert_string_equal(g_glass.middle, "");
+  assert_false(row(1)->acts);
+  assert_int_equal(g_glass.content.list.rows_count, 9);
+  open_row(1);
+  AWAIT(on(DAY));
+  back();
+  AWAIT(on(DAYS));
+  back();
+  AWAIT(on(NOW));
+
+  /* Its last day over */
+
+  g_now += 7 * 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(empty("No forecast yet"));
+}
+
+static void test_old(void **state)
+{
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 86400);
+  run(old);
+}
+
+static void hours_passed(void)
+{
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  g_now += 2 * 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(empty("Its hours have passed"));
+  assert_string_equal(g_glass.middle, "Days");
+  middle(0);
+  AWAIT(on(DAYS));
+}
+
+static void test_hours_passed(void **state)
+{
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  run(hours_passed);
+}
+
+/****************************************************************************
+ * Name: test_next_hour
+ *
+ * Description:
+ *   On the screen as the forecast's next hour comes: what is said of now
+ *   follows, in its place.
+ ****************************************************************************/
+
+static void next_hour(void)
+{
+  AWAIT(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 16:00"));
+  settle();
+  g_shows = 0;
+  g_now = FIX_START + 2 * 3600 + 1;
+  AWAIT(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain until 22:00"));
+  assert_int_equal(g_shows, 0);
+}
+
+static void test_next_hour(void **state)
+{
+  static struct weather_s w;
+
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  g_now = FIX_START + 2 * 3600 - 1;
+  keep_places(false, 1);
+  fix_weather(&w);
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  run(next_hour);
+}
+
+/****************************************************************************
+ * Name: test_screens
+ *
+ * Description:
+ *   From screen to screen and back: Now's items and options, the middle
+ *   softkey on each, today and tomorrow to their hours, a later day to its
+ *   own figures; Back from Now leaves.  The options are the note's, and
+ *   nothing of what is not built yet.
+ ****************************************************************************/
+
+static void screens(void)
+{
+  FAR const char *letters = "hypugi";
+  int i;
+
+  AWAIT(detail(NOW));
+  assert_int_equal(g_glass.options_count, 6);
+  for (i = 0; i < 6; i++)
+    {
+      assert_int_equal(g_glass.options[i].letter[0], letters[i]);
+    }
+
+  assert_string_equal(g_glass.middle, "");        /* The Detail's: Open */
+
+  /* Tonight: the hours from now; Days there, and back to Now */
+
+  open_row(WEATHERAPP_ITEM_TONIGHT);
+  AWAIT(detail(HOURS));
+  assert_string_equal(g_glass.title, "Next 24 hours");
+  assert_string_equal(g_glass.middle, "Days");
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_RAIN);
+  assert_true(has_option('y') && has_option('p') && has_option('u'));
+  assert_true(label(WEATHERAPP_ITEM_SOURCE, "As of 14:05"));
+  assert_true(value(WEATHERAPP_ITEM_SOURCE, "Open-Meteo.com"));
+  assert_true(value(WEATHERAPP_ITEM_RAIN,
+                    "16:00" DASH "13:00, on and off" DOT "6 mm"));
+  assert_true(label(WEATHERAPP_ITEM_STEP, "14:00"));
+  assert_true(label(WEATHERAPP_ITEM_STEP + 1, "17:00"));
+  assert_true(value(WEATHERAPP_ITEM_STEP + 1, "3" DEG DOT "Rain 3 mm"));
+  assert_string_equal(item(WEATHERAPP_ITEM_STEP + 1)->icon, "wx-rain");
+  assert_true(label(WEATHERAPP_ITEM_STEP + 7, "Sat 11:00"));
+  back();
+  AWAIT(on(NOW));
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_TONIGHT);
+
+  /* Tomorrow: all of it */
+
+  open_row(WEATHERAPP_ITEM_TOMORROW);
+  AWAIT(detail(HOURS));
+  assert_string_equal(g_glass.title, "Tomorrow, Sat 19");
+  assert_true(label(WEATHERAPP_ITEM_STEP, "Sat 00:00"));
+  assert_true(label(WEATHERAPP_ITEM_STEP + 7, "Sat 21:00"));
+  open_row(WEATHERAPP_ITEM_STEP);
+  AWAIT(on(DAYS));
+
+  /* The days: hours for the first two, their own figures for the rest */
+
+  assert_string_equal(g_glass.title, "Exampleton 1");
+  assert_string_equal(g_glass.middle, "Hours");
+  assert_true(has_option('h') && has_option('p') && has_option('u'));
+  assert_int_equal(g_glass.content.list.rows_count, 12);
+  assert_true(row(1)->acts && row(2)->acts);
+  assert_false(row(3)->acts || row(WEATHERAPP_ROW_CREDIT)->acts);
+  assert_string_equal(row(2)->title, "Sat 19");
+  assert_string_equal(row(2)->lead, "wx-showers-day");
+  assert_string_equal(row(4)->detail, "Light snow 2 cm");
+  assert_string_equal(row(6)->value.text, "~3" DEG " \xe2\x88\x92" "2" DEG);
+  assert_int_equal(g_glass.content.list.rows[5].id, WEATHERAPP_ROW_CREDIT);
+  assert_int_equal(g_glass.content.list.rows[11].id,
+                   WEATHERAPP_ROW_CREDIT + 1);
+  assert_string_equal(row(WEATHERAPP_ROW_CREDIT)->title, "Open-Meteo.com");
+  middle(2);
+  AWAIT(detail(HOURS));
+  assert_string_equal(g_glass.title, "Tomorrow, Sat 19");
+  back();
+  AWAIT(on(DAYS));
+  assert_int_equal(g_focus, 2);
+
+  open_row(4);
+  AWAIT(detail(DAY));
+  assert_string_equal(g_glass.title, "Mon 21" DOT "Exampleton 1");
+  assert_true(g_glass.middle_off);
+  assert_int_equal(g_glass.content.detail.items_count, 6);
+  assert_string_equal(g_glass.content.detail.items[0].value.text,
+                      "2" DEG ", \xe2\x88\x92" "2" DEG);
+  assert_string_equal(g_glass.content.detail.items[2].label, "Snow");
+  assert_string_equal(g_glass.content.detail.items[5].value.text,
+                      "Open-Meteo.com");
+  back();
+  AWAIT(on(DAYS));
+  assert_int_equal(g_focus, 4);
+  open_row(7);
+  AWAIT(detail(DAY));
+  assert_non_null(strstr(g_glass.content.detail.items[0].value.text,
+                         "less sure"));
+  back();
+  AWAIT(on(DAYS));
+  open_row(WEATHERAPP_ROW_CREDIT);
+  AWAIT(detail(ABOUT));
+  assert_string_equal(g_glass.content.detail.items[0].value.text,
+                      "Open-Meteo.com");
+  assert_string_equal(g_glass.content.detail.items[1].value.text,
+                      "CC BY 4.0");
+  assert_string_equal(g_glass.content.detail.items[2].label, "Places");
+  assert_string_equal(g_glass.content.detail.items[2].value.text,
+                      "GeoNames");
+  back();
+  AWAIT(on(DAYS));
+  back();
+  AWAIT(on(NOW));
+  option('i');
+  AWAIT(on(ABOUT));
+  back();
+  AWAIT(on(NOW));
+  open_row(WEATHERAPP_ITEM_DATA);
+  AWAIT(on(ABOUT));
+  back();
+  AWAIT(on(NOW));
+  settle();
+  back();
+  AWAIT(g_leaves == 1);
+}
+
+static void test_screens(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(screens);
+}
+
+/****************************************************************************
+ * Name: test_search
+ *
+ * Description:
+ *   A place searched for by name: the sheet while it is looked up; the
+ *   ones found, told apart by region and height; the one chosen saved,
+ *   shown, its forecast asked for with its height.  Found again, it is not
+ *   saved twice.  None found, too few letters: a sheet says so, over the
+ *   Form, its text as it was.
+ ****************************************************************************/
+
+static void search(void)
+{
+  FAR const pnut_ui_choice_t *c = &g_glass.content.choice;
+
+  AWAIT(empty("No place yet"));
+  option('n');
+  AWAIT(on(ADD));
+  type("m", true);
+  AWAIT(note("Type more of the name"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+
+  type(" Mockhaven ", true);
+  AWAIT(g_asking == APPPERM_INTERNET);
+  assert_int_equal(g_ask_screen, ADD);
+  assert_int_equal(connects(), 0);
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(on(FOUND));
+  assert_int_equal(g_sheets, 2);      /* The note, then Looking up */
+  assert_non_null(strstr(g_server->request[0], "name=Mockhaven HTTP"));
+  assert_non_null(strstr(g_server->request[0],
+                         "Host: geocoding-api.open-meteo.com"));
+  assert_int_equal(c->items_count, 3);
+  assert_string_equal(c->items[1].title, "Mockhaven");
+  assert_string_equal(c->items[1].detail, "Sample 1, Testland" DOT "120 m");
+  assert_string_equal(c->note, "Places: GeoNames");
+
+  act(FOUND, PNUT_UI_INPUT_ACTION_CHOICE_MADE, 2, 0);
+  AWAIT(detail(NOW));
+  settle();
+  assert_string_equal(g_glass.title, "Mockhaven");
+  assert_non_null(strstr(g_server->request[1], "latitude=-21.50&"));
+  assert_non_null(strstr(g_server->request[1], "elevation=120"));
+  assert_int_equal(g_app->prefs.count, 1);
+  assert_int_equal(g_asks[APPPERM_LOCATION], 0);
+  assert_true(exists("places") && exists("forecast-1"));
+
+  /* The same again; Here was not chosen, so Places offers it */
+
+  option('p');
+  AWAIT(on(PLACES));
+  assert_string_equal(row(WEATHERAPP_ROW_PLACE(0))->detail, "Use my area");
+  option('n');
+  AWAIT(on(ADD));
+  type("Mockhaven", true);
+  AWAIT(on(FOUND));
+  back();
+  AWAIT(on(ADD));
+  assert_string_equal(g_glass.content.form.rows[0].value.text, "Mockhaven");
+  type("Mockhaven", true);
+  AWAIT(on(FOUND));
+  act(FOUND, PNUT_UI_INPUT_ACTION_CHOICE_MADE, 1, 0);
+  AWAIT(on(NOW));
+  assert_int_equal(g_app->prefs.count, 1);
+
+  option('p');
+  AWAIT(on(PLACES));
+  open_row(WEATHERAPP_ROW_ADD);
+  AWAIT(on(ADD));
+  assert_string_equal(g_glass.content.form.rows[0].value.text, "");
+  back();
+  AWAIT(on(PLACES));
+}
+
+static void test_search(void **state)
+{
+  serve(4);
+  serve_places(0, 3);
+  serve_forecast(1);
+  fake_server_reply(g_server, 2, "HTTP/1.1 200 OK\r\n\r\n%s",
+                    "{\"results\":[{\"name\":\"Mockhaven\",\"latitude\":"
+                    "-21.5,\"longitude\":-110.25,\"elevation\":120.0,"
+                    "\"country\":\"Testland\"}]}");
+  fake_server_reply(g_server, 3, "%s", g_server->reply[2]);
+  serving();
+  run(search);
+}
+
+static void search_fails(void)
+{
+  AWAIT(detail(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  type("Zzyzx", true);
+  AWAIT(note("No place found"));
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  assert_true(on(ADD) && sheet(0));
+  type("Mockhaven", true);
+  AWAIT(note("The search failed"));
+  assert_non_null(strstr(g_sheet.content.confirm.detail,
+                         "too many requests"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  settle();
+  type("Mockhaven", true);
+  AWAIT(note("Search needs a connection"));
+  assert_int_equal(connects(), 2);
+}
+
+static void test_search_fails(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  serve(2);
+  serve_places(0, 0);
+  fake_server_reply(g_server, 1, "HTTP/1.1 429 Slow down\r\n\r\nx");
+  serving();
+  run(search_fails);
+}
+
+/****************************************************************************
+ * Name: test_search_cancelled
+ *
+ * Description:
+ *   A search whose name's lookup does not end: the sheet is there at once,
+ *   Cancel gives the Form back at once, and the app goes on, though its
+ *   worker is held; its answer, once it comes, is nobody's.  Another one
+ *   meanwhile waits its turn.  Behind and back during a search, its sheet
+ *   is there again; answered behind, what it found is.
+ ****************************************************************************/
+
+static void search_cancelled(void)
+{
+  uint64_t start;
+
+  AWAIT(detail(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  __atomic_store_n(&g_holding, true, __ATOMIC_SEQ_CST);
+  start = ms_now();
+  type("Mockhaven", true);
+  AWAIT(sheet(WEATHERAPP_BUSY));
+  assert_true(ms_now() - start < 200);
+  assert_true(g_sheet.content.busy.cancel);
+  AWAIT(__atomic_load_n(&g_held, __ATOMIC_SEQ_CST) == 1);
+
+  start = ms_now();
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  AWAIT(!weather_fetch_busy(&g_app->fetch));
+  back();
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(on(NOW));
+  option('y');
+  AWAIT(on(DAYS));
+  assert_true(ms_now() - start < 200);
+
+  /* The lookup ends: no answer is given to a screen that is gone */
+
+  assert_int_equal(write(g_hold[1], "x", 1), 1);
+  __atomic_store_n(&g_holding, false, __ATOMIC_SEQ_CST);
+  settle();
+  assert_true(on(DAYS) && sheet(0));
+  assert_int_equal(connects(), 0);
+
+  back();
+  AWAIT(on(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  assert_string_equal(g_glass.content.form.rows[0].value.text, "Mockhaven");
+  type("Mockhaven", true);
+  AWAIT(sheet(WEATHERAPP_BUSY) && connects() == 1);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle_held();
+  memset(&g_sheet, 0, sizeof(g_sheet));
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(on(ADD) && sheet(WEATHERAPP_BUSY));
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle_held();
+  g_shows = 0;
+  fake_server_open(g_server);
+  AWAIT(!weather_fetch_busy(&g_app->fetch));
+  settle();
+  assert_int_equal(g_shows, 0);       /* Nothing drawn from behind */
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(on(FOUND) && sheet(0));
+}
+
+static void test_search_cancelled(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  serve(1);
+  serve_places(0, 2);
+  fake_server_body(g_server, 0, " ", 1, 2, 1);
+  serving();
+  run(search_cancelled);
+}
+
+/****************************************************************************
+ * Name: test_search_first
+ *
+ * Description:
+ *   A search while a forecast is on its way: the search goes first, and
+ *   the forecast is asked for again after it.
+ ****************************************************************************/
+
+static void search_first(void)
+{
+  AWAIT(connects() == 1);
+  settle_held();
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  type("Zzyzx", true);
+  AWAIT(note("No place found"));
+  AWAIT(connects() == 3);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  back();
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(detail(NOW));
+  settle();
+  assert_non_null(strstr(g_server->request[1], "name=Zzyzx"));
+  assert_non_null(strstr(g_server->request[2], "/v1/forecast?"));
+}
+
+static void test_search_first(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  serve(3);
+  fake_server_reply(g_server, 0, "HTTP/1.1 200 OK\r\n\r\n{");
+  fake_server_body(g_server, 0, " ", 1, 2, 1);
+  serve_places(1, 0);
+  serve_forecast(2);
+  serving();
+  run(search_first);
+}
+
+/****************************************************************************
+ * Name: test_places
+ *
+ * Description:
+ *   Places: each with its weather by its last forecast, nothing asked for
+ *   the list; Show on them and Open on Add a place; moved to the top;
+ *   removed, once asked, with its forecast's file; five at most; Here not
+ *   removed; the header's views to switch between them.
+ ****************************************************************************/
+
+static void places(void)
+{
+  AWAIT(detail(NOW));
+  assert_true(g_glass.has_views);
+  assert_int_equal(g_glass.views.views_count, 6);
+  assert_int_equal(g_glass.views.view, 1);
+  assert_string_equal(g_glass.views.views[0].label, "Here");
+  assert_string_equal(g_glass.views.views[2].label, "Exampleton 2");
+  view(3);
+  AWAIT(strcmp(g_glass.title, "Exampleton 2") == 0);
+  assert_int_equal(g_glass.views.view, 3);
+  settle();
+  assert_int_equal(connects(), 0);
+
+  option('p');
+  AWAIT(on(PLACES));
+  settle();
+  assert_string_equal(g_glass.title, "Places" DOT "Open-Meteo.com");
+  assert_string_equal(g_glass.middle, "Show");
+  assert_int_equal(g_glass.content.list.rows_count, 7);
+  assert_int_equal(g_focus, WEATHERAPP_ROW_PLACE(2));
+  assert_string_equal(row(1)->title, "Here");
+  assert_string_equal(row(1)->lead, "pin");
+  assert_string_equal(row(1)->detail, "Your area" DOT "a few km");
+  assert_string_equal(row(1)->value.text, "12" DEG);
+  assert_string_equal(row(3)->lead, "wx-cloudy");
+  assert_string_equal(row(3)->detail, "Rain from 16:00");
+  assert_string_equal(row(3)->value.text, "12" DEG);
+  assert_string_equal(row(4)->detail, "Mock Coast, Testland");
+  assert_string_equal(row(4)->value.text, "");
+  assert_true(row(3)->acts);
+  assert_false(row(WEATHERAPP_ROW_ADD)->acts);
+
+  /* No room for a sixth */
+
+  option('n');
+  AWAIT(note("5 places at most. Remove one first."));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+
+  g_focus = WEATHERAPP_ROW_PLACE(3);
+  option('t');
+  AWAIT(g_glass.content.list.rows[1].id == WEATHERAPP_ROW_PLACE(3));
+  assert_int_equal(g_focus, WEATHERAPP_ROW_PLACE(3));
+
+  g_focus = WEATHERAPP_ROW_PLACE(0);
+  option('x');
+  AWAIT(note("Here isn't a saved place"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  g_focus = WEATHERAPP_ROW_ADD;
+  option('x');
+  settle();
+  assert_true(sheet(0));
+
+  /* The one shown removed: refused first, then for good */
+
+  g_focus = WEATHERAPP_ROW_PLACE(2);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+  assert_string_equal(g_sheet.content.confirm.question,
+                      "Remove Exampleton 2?");
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  assert_int_equal(g_app->prefs.count, 5);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  AWAIT(g_glass.content.list.rows_count == 6);
+  settle();
+  assert_false(exists("forecast-2"));
+  back();
+  AWAIT(on(NOW));
+  assert_string_equal(g_glass.title, "Here");
+  assert_int_equal(g_glass.views.views_count, 5);
+}
+
+static void test_places(void **state)
+{
+  allowed();
+  keep_places(true, 5);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  keep_forecast(1, FIX_LAT, 0);
+  keep_forecast(2, FIX_LAT + 100, 0);
+  run(places);
+}
+
+/* ... as another run finds them */
+
+static void places_kept(void)
+{
+  AWAIT(detail(NOW));
+  assert_int_equal(g_app->prefs.count, 1);
+  option('p');
+  AWAIT(on(PLACES));
+  g_focus = WEATHERAPP_ROW_PLACE(1);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+
+  /* The worker held, and the app stopped: the removal is not lost */
+
+  g_submit_fails = 1000;
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  AWAIT(g_glass.content.list.rows_count == 2);
+  event(PNUT_UI_EVENT_STOP_TAG);
+  AWAIT(g_leaves == 1);
+}
+
+static void test_places_kept(void **state)
+{
+  struct weather_prefs_s prefs;
+
+  allowed();
+  keep_places(true, 1);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  keep_forecast(1, FIX_LAT, 0);
+  run(places_kept);
+  assert_int_equal(weather_store_read_prefs(g_dir, &prefs), 0);
+  assert_int_equal(prefs.count, 0);
+  assert_true(prefs.here);
+  assert_false(exists("forecast-1"));
+}
+
+/****************************************************************************
+ * Name: test_settings
+ *
+ * Description:
+ *   Here turned off: its area and its forecast's file go, the first saved
+ *   place is shown; on again, it is asked for.  A unit of Weather's own:
+ *   its screens follow at once, the phone's again as it was.
+ ****************************************************************************/
+
+static void settings(void)
+{
+  AWAIT(detail(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  assert_int_equal(g_glass.content.form.rows_count, 4);
+  assert_true(g_glass.content.form.rows[0].value.on);
+  assert_string_equal(g_glass.content.form.rows[1].value.text,
+                      "The phone's" DOT DEG "C");
+  settle();
+  g_shows = 0;
+
+  open_row(WEATHERAPP_ROW_UNIT(WEATHER_TEMPERATURE));
+  AWAIT(sheet(WEATHERAPP_UNIT));
+  assert_int_equal(g_sheet.content.choice.items_count, 3);
+  assert_int_equal(g_sheet.content.choice.chosen, 1);
+  assert_string_equal(g_sheet.content.choice.items[2].title, DEG "F");
+  answer(PNUT_UI_INPUT_ACTION_CHOICE_MADE,
+         g_sheet.content.choice.items[2].id);
+  AWAIT(strcmp(g_glass.content.form.rows[1].value.text, DEG "F") == 0);
+  settle();
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_focus, WEATHERAPP_ROW_UNIT(WEATHER_TEMPERATURE));
+  open_row(WEATHERAPP_ROW_UNIT(WEATHER_SPEED));
+  AWAIT(sheet(WEATHERAPP_UNIT));
+  assert_int_equal(g_sheet.content.choice.items_count, 5);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  back();
+  AWAIT(detail(NOW));
+  assert_true(value(WEATHERAPP_ITEM_NOW, "54" DEG DOT "Rain from 16:00"));
+
+  option('g');
+  AWAIT(on(SETTINGS));
+  switched(WEATHERAPP_ROW_HERE, false);
+  settle();
+  assert_false(exists("forecast-0"));
+  assert_int_equal(g_focus, WEATHERAPP_ROW_HERE);
+  back();
+  AWAIT(on(NOW));
+  assert_string_equal(g_glass.title, "Exampleton 1");
+  assert_false(g_glass.has_views);
+  assert_int_equal(g_locates, 0);
+
+  option('p');
+  AWAIT(on(PLACES));
+  assert_string_equal(row(1)->detail, "Use my area");
+  assert_string_equal(row(1)->value.text, "");
+  g_where = WHERE_SILENT;
+  middle(1);
+  AWAIT(empty("Finding your area\xe2\x80\xa6"));
+  AWAIT(g_locates == 1);
+  assert_true(g_app->prefs.here);
+}
+
+static void test_settings(void **state)
+{
+  allowed();
+  keep_places(true, 1);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  keep_forecast(1, FIX_LAT, 0);
+  run(settings);
+}
+
+static void here_off_alone(void)
+{
+  AWAIT(detail(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  switched(WEATHERAPP_ROW_HERE, false);
+  settle();
+  back();
+  AWAIT(empty("No place yet"));
+  option('g');
+  AWAIT(on(SETTINGS));
+  switched(WEATHERAPP_ROW_HERE, true);
+  AWAIT(g_asks[APPPERM_LOCATION] == 1);
+}
+
+static void test_here_off_alone(void **state)
+{
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  run(here_off_alone);
+}
+
+/****************************************************************************
+ * Name: test_resumed
+ *
+ * Description:
+ *   Stopped behind, the app is back where it was: the place, the day, the
+ *   search's text; a token that does not hold, or a place gone since,
+ *   opens it as ever.
+ ****************************************************************************/
+
+static void resumed_leave(void)
+{
+  AWAIT(detail(NOW));
+  view(3);
+  AWAIT(strcmp(g_glass.title, "Exampleton 2") == 0);
+  option('y');
+  AWAIT(on(DAYS));
+  open_row(4);
+  AWAIT(on(DAY));
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  event(PNUT_UI_EVENT_STOP_TAG);
+  AWAIT(g_leaves == 1);
+}
+
+static void resumed_day(void)
+{
+  AWAIT(detail(DAY));
+  assert_string_equal(g_glass.title, "Mon 21" DOT "Exampleton 2");
+  back();
+  AWAIT(on(DAYS));
+}
+
+static void resumed_form(void)
+{
+  AWAIT(on(ADD));
+  assert_string_equal(g_glass.content.form.rows[0].value.text, "Mock");
+}
+
+static void resumed_now(void)
+{
+  AWAIT(detail(NOW));
+  assert_string_equal(g_glass.title, "Here");
+}
+
+static void test_resumed(void **state)
+{
+  static const uint8_t form[] =
+  {
+    1, 0, FOUND, 0, 0, 0, 0, 0, 'M', 'o', 'c', 'k', '\0'
+  };
+
+  size_t i;
+
+  keep_places(true, 2);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  keep_forecast(2, FIX_LAT + 100, 0);
+  run(resumed_leave);
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  run(resumed_day);
+
+  memcpy(g_token.bytes, form, sizeof(form));
+  g_token.size = sizeof(form);
+  run(resumed_form);
+
+  /* Each a token of another version, place, screen or length */
+
+  for (i = 0; i < 5; i++)
+    {
+      memcpy(g_token.bytes, form, sizeof(form));
+      g_token.size = i == 3 ? 5 : i == 4 ? sizeof(form) - 1 : sizeof(form);
+      if (i < 3)
+        {
+          g_token.bytes[i] = i == 1 ? 4 : 99;
+        }
+
+      run(resumed_now);
+    }
+}
+
+/****************************************************************************
+ * Name: test_refused_show
+ *
+ * Description:
+ *   A screen or a change the system UI does not take: the next one is the
+ *   whole screen, and the app does not ask over and over.  The loop's
+ *   jobs all taken: what was to be asked is, a little later.
+ ****************************************************************************/
+
+static void refused_show(void)
+{
+  AWAIT(g_refuse == 0);
+  settle();
+  assert_int_equal(g_shows, 0);
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(detail(NOW));
+  settle();
+  g_shows = 0;
+  g_refuse = 1;
+  g_submit_fails = 2;
+  option('u');
+  AWAIT(g_updating == 0 && label(WEATHERAPP_ITEM_NOW,
+                                 "Updating\xe2\x80\xa6"));
+  assert_int_equal(g_shows, 1);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Now"));
+  assert_int_equal(g_submit_fails, 0);
+}
+
+static void test_refused_show(void **state)
+{
+  allowed();
+  g_refuse = 1;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(refused_show);
+}
+
+/****************************************************************************
+ * Name: test_old_icons
+ *
+ * Description:
+ *   A system UI whose icons do not know the weather: none is named.
+ ****************************************************************************/
+
+static void old_icons(void)
+{
+  AWAIT(detail(NOW));
+  assert_string_equal(item(WEATHERAPP_ITEM_NOW)->icon, "chevron-right");
+  option('y');
+  AWAIT(on(DAYS));
+  assert_string_equal(row(1)->lead, "");
+  back();
+  AWAIT(on(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  assert_string_equal(row(WEATHERAPP_ROW_PLACE(1))->lead, "weather");
+}
+
+static void test_old_icons(void **state)
+{
+  g_icon_set = 0;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  run(old_icons);
+}
+
+/****************************************************************************
+ * Name: test_other_zone
+ *
+ * Description:
+ *   A place whose clocks are not the phone's: the credit's line says whose
+ *   the times are; the forecast's own time is the phone's.
+ ****************************************************************************/
+
+static void other_zone(void)
+{
+  AWAIT(detail(NOW));
+  assert_true(value(WEATHERAPP_ITEM_DATA,
+                    "Open-Meteo.com" DOT "Times in UTC+4"));
+  assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 19:00"));
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+}
+
+static void test_other_zone(void **state)
+{
+  static struct weather_s w;
+
+  keep_places(false, 1);
+  fix_weather(&w);
+  w.offset = 4 * 3600;
+  w.zone[0] = '\0';
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  run(other_zone);
+}
+
+/****************************************************************************
+ * Name: test_log
+ *
+ * Description:
+ *   Nothing the app logs at the level of a phone in use names a place, a
+ *   position, the service's address or a search's words.
+ ****************************************************************************/
+
+static void test_log(void **state)
+{
+  static const char * const never[] =
+  {
+    "Mockhaven", "Exampleton", "12.05", "1205", "111", "open-meteo",
+    "21.5", "Sample"
+  };
+
+  static CODE void (* const runs[])(void **) =
+  {
+    test_search, test_service_fails, test_last_area
+  };
+
+  static char log[65536];
+  FAR FILE *f = tmpfile();
+  ssize_t len;
+  size_t i;
+  int out;
+
+  assert_non_null(f);
+  fflush(stderr);
+  out = dup(STDERR_FILENO);
+  assert_true(dup2(fileno(f), STDERR_FILENO) >= 0);
+  for (i = 0; i < sizeof(runs) / sizeof(runs[0]); i++)
+    {
+      runs[i](state);
+      teardown(state);
+      setup(state);
+    }
+
+  fflush(stderr);
+  assert_true(dup2(out, STDERR_FILENO) >= 0);
+  close(out);
+  rewind(f);
+  len = fread(log, 1, sizeof(log) - 1, f);
+  fclose(f);
+  assert_true(len > 0);
+  log[len] = '\0';
+  assert_non_null(strstr(log, "forecast asked, place 1"));
+  for (i = 0; i < sizeof(never) / sizeof(never[0]); i++)
+    {
+      if (strstr(log, never[i]) != NULL)
+        {
+          fail_msg("the log says \"%s\"", never[i]);
+        }
+    }
+}
+
+/****************************************************************************
+ * Name: test_manifest
+ *
+ * Description:
+ *   The manifest's hosts are the source's, no more and no fewer: what the
+ *   permission's sheet names is what the app reaches; rough location
+ *   alone.
+ ****************************************************************************/
+
+static void test_manifest(void **state)
+{
+  static char toml[4096];
+  FAR const struct weather_source_s *s = weather_source();
+  char host[80];
+  FAR char *hosts;
+  FAR char *end;
+  FILE *f;
+  size_t n = 0;
+  size_t i;
+
+  f = fopen(ETC_DIR "/../src/apps/weather/manifest.toml", "r");
+  assert_non_null(f);
+  toml[fread(toml, 1, sizeof(toml) - 1, f)] = '\0';
+  fclose(f);
+  hosts = strstr(toml, "\nhosts = [");
+  assert_non_null(hosts);
+  end = strchr(hosts + 1, '\n');
+  assert_non_null(end);
+  *end = '\0';
+  for (i = 0; i < s->nhosts; i++)
+    {
+      snprintf(host, sizeof(host), "\"%s\"", s->hosts[i]);
+      assert_non_null(strstr(hosts, host));
+    }
+
+  for (i = 0; hosts[i] != '\0'; i++)
+    {
+      n += hosts[i] == '"';
+    }
+
+  assert_int_equal(n, 2 * s->nhosts);
+  *end = '\n';
+  assert_non_null(strstr(toml, "id = \"" WEATHER_APP_ID "\""));
+  assert_non_null(strstr(toml, "\napproximate = "));
+  assert_null(strstr(toml, "\nprecise"));
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+int main(void)
+{
+  const struct CMUnitTest tests[] =
+  {
+    cmocka_unit_test_setup_teardown(test_first_open, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_opened_again, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_focus_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_focus_hours, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_location_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_area_not_sent, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_internet_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_internet_withdrawn, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_no_position, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_location_gone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_last_area, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_on_screen, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_moved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_moved_behind, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_moved_offline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_offline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_no_time, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_service_fails, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_old, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_hours_passed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_next_hour, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_screens, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_search, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_search_fails, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_search_cancelled, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_search_first, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_places, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_places_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_settings, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_here_off_alone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_resumed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_refused_show, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_old_icons, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_other_zone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_log, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_manifest, setup, teardown)
+  };
+
+  return cmocka_run_group_tests_name("weather_app", tests, NULL, NULL);
+}

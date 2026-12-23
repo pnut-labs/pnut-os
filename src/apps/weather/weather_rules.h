@@ -236,6 +236,10 @@ void weather_window(FAR const struct weather_s *w, int64_t from, int hours,
 void weather_tonight(FAR const struct weather_s *w, int64_t now,
                      FAR struct weather_window_s *out);
 
+/* When tomorrow starts there, UTC: its hours are the window from then */
+
+int64_t weather_tomorrow(FAR const struct weather_s *w, int64_t now);
+
 /* Day i of days[]; and, from day from on, the one whose weather is said
  * for them all ("snow on Mon"): the first of the kind said first, among
  * the days that are sure, else among the others; -1 with nothing to fall

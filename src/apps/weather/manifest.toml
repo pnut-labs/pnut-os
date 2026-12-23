@@ -1,0 +1,24 @@
+# The Weather app's manifest (RFC 0037), encoded by tools/app-manifest into
+# /etc/apps/org.pnut.weather.manifest.  Its hosts are the service's
+# (weather_source.h names the same: test_weather_app checks); its location is the
+# rough one alone, a few km, with no height.
+
+id = "org.pnut.weather"
+icon = "weather"
+name = "Weather"
+templates = [
+  "ui_template_list",
+  "ui_template_detail",
+  "ui_template_confirm",
+  "ui_template_empty",
+  "ui_template_busy",
+  "ui_template_form",
+  "ui_template_choice",
+]
+
+[internet]
+reason = "Gets forecasts, and finds places by name."
+hosts = ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+
+[location]
+approximate = "Shows the forecast for where you are."

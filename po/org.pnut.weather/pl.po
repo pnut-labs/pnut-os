@@ -62,7 +62,7 @@ msgstr "Marznący deszcz"
 
 #: src/apps/weather/weather_words.c
 msgid "Heavy freezing rain"
-msgstr "Silny marznący deszcz"
+msgstr "Silna gołoledź"
 
 #: src/apps/weather/weather_words.c
 msgid "Light snow"
@@ -82,7 +82,7 @@ msgstr "Śnieg ziarnisty"
 
 #: src/apps/weather/weather_words.c
 msgid "Light showers"
-msgstr "Lekkie przelotne opady"
+msgstr "Lekkie opady"
 
 #: src/apps/weather/weather_words.c
 msgid "Showers"
@@ -90,15 +90,15 @@ msgstr "Przelotne opady"
 
 #: src/apps/weather/weather_words.c
 msgid "Heavy showers"
-msgstr "Silne przelotne opady"
+msgstr "Ulewy"
 
 #: src/apps/weather/weather_words.c
 msgid "Snow showers"
 msgstr "Przelotny śnieg"
 
 #: src/apps/weather/weather_words.c
-msgid "Heavy snow showers"
-msgstr "Obfity przelotny śnieg"
+msgid "Snow squalls"
+msgstr "Śnieżyce"
 
 #: src/apps/weather/weather_words.c
 msgid "Thunderstorm"
@@ -259,7 +259,7 @@ msgstr "Dzisiaj"
 
 #: src/apps/weather/weather_words.c
 msgid "Times in %s"
-msgstr "Godziny według %s"
+msgstr "Czas %s"
 
 #: src/apps/weather/weather_words.c
 msgctxt "change"
@@ -401,8 +401,8 @@ msgid "The weather service has a problem. Try again later."
 msgstr "Serwis pogody ma problem. Spróbuj później."
 
 #: src/apps/weather/weather_words.c
-msgid "What came back was no forecast. Does this Wi-Fi network ask you to sign in?"
-msgstr "Odpowiedź nie była prognozą. Czy ta sieć Wi-Fi wymaga logowania?"
+msgid "The answer was not the weather service's. Does this Wi-Fi network ask you to sign in?"
+msgstr "To nie była odpowiedź serwisu pogody. Czy ta sieć Wi-Fi wymaga logowania?"
 
 #: src/apps/weather/weather_words.c
 msgid "The forecast is for another time. Check the phone's date and time."
@@ -422,3 +422,403 @@ msgid_plural "%d places at most. Remove one first."
 msgstr[0] "Najwyżej %d miejsce. Najpierw usuń jedno."
 msgstr[1] "Najwyżej %d miejsca. Najpierw usuń jedno."
 msgstr[2] "Najwyżej %d miejsc. Najpierw usuń jedno."
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "day"
+msgid "Tomorrow, %s"
+msgstr "Jutro, %s"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Now"
+msgstr "Teraz"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Tonight"
+msgstr "Dziś w nocy"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Next days"
+msgstr "Kolejne dni"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Forecast by"
+msgstr "Źródło prognozy"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Next 24 hours"
+msgstr "Najbliższe 24 godziny"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Snow"
+msgstr "Śnieg"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Rain"
+msgstr "Opady"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Wind"
+msgstr "Wiatr"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Sun"
+msgstr "Słońce"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Days"
+msgstr "Dni"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Places"
+msgstr "Miejsca"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Update"
+msgstr "Aktualizuj"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Settings"
+msgstr "Ustawienia"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "About"
+msgstr "O aplikacji"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Add a place"
+msgstr "Dodaj miejsce"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Move to top"
+msgstr "Przenieś na górę"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Remove"
+msgstr "Usuń"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Temperature"
+msgstr "Temperatura"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Wind"
+msgstr "Wiatr"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Rain, snow, heights"
+msgstr "Opady, wysokości"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The phone's · %s"
+msgstr "Jak w telefonie · %s"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "stamp"
+msgid "%d %s %d"
+msgstr "%d %s %d"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "stamp"
+msgid "%d %s %02d:%02d"
+msgstr "%d %s %02d:%02d"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "position"
+msgid "no signal"
+msgstr "brak sygnału"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "position"
+msgid "no receiver"
+msgstr "brak odbiornika"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "position"
+msgid "busy"
+msgstr "zajęte"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "position"
+msgid "no answer"
+msgstr "bez odzewu"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No satellites heard within a minute. By a window or outside works best."
+msgstr "Przez minutę nie było sygnału satelitów. Najlepiej spróbować przy oknie lub na dworze."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The phone's satellite receiver isn't working."
+msgstr "Odbiornik satelitarny telefonu nie działa."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Other apps are using the position. Try again in a minute."
+msgstr "Inne aplikacje korzystają z pozycji. Spróbuj za minutę."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The phone's Location isn't answering. Try again."
+msgstr "Lokalizacja telefonu nie odpowiada. Spróbuj ponownie."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "My area"
+msgstr "Okolica"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Try again"
+msgstr "Ponów"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No place yet"
+msgstr "Nie ma jeszcze miejsc"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Use your area, or add a place by name."
+msgstr "Użyj swojej okolicy albo dodaj miejsce po nazwie."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Waiting for the time"
+msgstr "Czekam na godzinę"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Forecasts show once the phone knows what time it is."
+msgstr "Prognozy pojawią się, gdy telefon pozna aktualny czas."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No position"
+msgstr "Brak pozycji"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather may not use your location. To allow it: Settings, Notifications, Weather."
+msgstr "Pogoda nie ma zgody na lokalizację. Aby ją dać: Ustawienia, Powiadomienia, Weather."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The forecast for Here needs your rough location."
+msgstr "Prognoza dla okolicy wymaga przybliżonej lokalizacji."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Finding your area…"
+msgstr "Szukam okolicy…"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "It can take a minute. By a window or outside works best."
+msgstr "To może potrwać minutę. Najlepiej przy oknie lub na dworze."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No forecast yet"
+msgstr "Nie ma jeszcze prognozy"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather may not use the internet. To allow it: Settings, Notifications, Weather."
+msgstr "Pogoda nie ma zgody na internet. Aby ją dać: Ustawienia, Powiadomienia, Weather."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather gets its forecasts from the internet."
+msgstr "Pogoda pobiera prognozy z internetu."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "It comes when the phone is online."
+msgstr "Pojawi się, gdy telefon będzie w sieci."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Getting the forecast…"
+msgstr "Pobieram prognozę…"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Hours"
+msgstr "Godziny"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "~ is less sure"
+msgstr "~ znaczy: mniej pewne"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "less sure"
+msgstr "mniej pewne"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "High, low"
+msgstr "Najwyższa, najniższa"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather"
+msgstr "Pogoda"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Use my area"
+msgstr "Użyj mojej okolicy"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Your area · a few km"
+msgstr "Twoja okolica · kilka km"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "title"
+msgid "Places · %s"
+msgstr "Miejsca, %s"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Search by name"
+msgstr "Szukaj po nazwie"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "place"
+msgid "Show"
+msgstr "Pokaż"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Its name"
+msgstr "Nazwa"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Which one?"
+msgstr "Które?"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Places: %s"
+msgstr "Miejsca: %s"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Here uses my location"
+msgstr "Tutaj: moja lokalizacja"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Its licence"
+msgstr "Licencja"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No place found"
+msgstr "Nie znaleziono miejsca"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Check the spelling, or try a larger place nearby."
+msgstr "Sprawdź pisownię albo poszukaj większej miejscowości obok."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Search needs a connection"
+msgstr "Szukanie wymaga połączenia"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The places you saved work without one."
+msgstr "Zapisane miejsca działają bez niego."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Type more of the name"
+msgstr "Wpisz więcej liter nazwy"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Two letters at least."
+msgstr "Co najmniej dwie litery."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather may not use the internet"
+msgstr "Pogoda nie ma zgody na internet"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "To allow it: Settings, Notifications, Weather."
+msgstr "Aby ją dać: Ustawienia, Powiadomienia, Weather."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The last search isn't over yet"
+msgstr "Poprzednie szukanie jeszcze trwa"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Try again in a moment."
+msgstr "Spróbuj za chwilę."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "On a place you no longer need: Options, Remove."
+msgstr "Na niepotrzebnym miejscu: Opcje, Usuń."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Here isn't a saved place"
+msgstr "Tutaj nie jest zapisanym miejscem"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "To turn it off: Settings, Here uses my location."
+msgstr "Aby wyłączyć: Ustawienia, Tutaj: moja lokalizacja."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The search failed"
+msgstr "Szukanie się nie udało"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "As the phone's"
+msgstr "Jak w telefonie"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Its hours have passed"
+msgstr "Jej godziny już minęły"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "This forecast has only its days left. A new one comes when the phone is online."
+msgstr "Z tej prognozy zostały tylko dni. Nowa pojawi się, gdy telefon będzie w sieci."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Not in this forecast"
+msgstr "Nie ma go w tej prognozie"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The new forecast has other days."
+msgstr "Nowa prognoza ma inne dni."
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Here"
+msgstr "Tutaj"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Updating…"
+msgstr "Aktualizacja…"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "For where you last were"
+msgstr "Dla poprzedniego miejsca"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "No position · %s"
+msgstr "Brak pozycji · %s"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "position"
+msgid "not allowed"
+msgstr "brak zgody"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Internet not allowed"
+msgstr "Brak zgody na internet"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "As of %s"
+msgstr "Stan z %s"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Looking up…"
+msgstr "Szukam…"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Remove %s?"
+msgstr "Usunąć %s?"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Its forecast goes with it."
+msgstr "Jego prognoza też zniknie."
+
+#~ msgid "Heavy snow showers"
+#~ msgstr "Obfity przelotny śnieg"
+
+#~ msgid "What came back was no forecast. Does this Wi-Fi network ask you to sign in?"
+#~ msgstr "Odpowiedź nie była prognozą. Czy ta sieć Wi-Fi wymaga logowania?"
