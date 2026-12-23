@@ -210,6 +210,7 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -272,6 +273,20 @@ $(BUILD)/test_daynames: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
+
+# The Board's pictures: made-up apps' sets, drawn in text in pictures/,
+# their files made as a built-in app's are (tools/mkpictures.py)
+
+PYTHON   ?= python3
+PICTURES := $(patsubst pictures/%.txt,$(BUILD)/pictures/%.pic, \
+              $(wildcard pictures/*.txt))
+
+$(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
+                                      $(ROOT)/tools/mkpictures.py
+	@mkdir -p $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
+
+$(BUILD)/test_ui_pictures: $(PICTURES)
 
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
