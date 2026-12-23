@@ -229,6 +229,7 @@ struct tpl_readout_s
   char accept[sizeof(((FAR pnut_ui_readout_t *)0)->accept)];
   bool live;
   bool typing;                    /* Typed since the last echo */
+  bool edited;                    /* ... since the line was submitted */
   bool big;
   bool group;                     /* Digits alone drawn in threes */
   FAR struct pnut_timer_s *echo;
@@ -603,11 +604,13 @@ bool tpl_date_valid(FAR const pnut_ui_day_t *day);
 
 #define TPL_DATE_TAP  0x200       /* Its blocks' ids, apart from others */
 
-/* A Readout's: the row focused's id (0: none); its line has the keys, or
- * no longer (a sheet over it, and gone)
+/* A Readout's: the row focused's id (0: none); whether its line holds text
+ * typed since it was last submitted (the result an app carries on into it
+ * is not); its line has the keys, or no longer (a sheet over it, and gone)
  */
 
 uint32_t tpl_readout_focused(FAR struct screen_s *s);
+bool tpl_readout_filled(FAR struct screen_s *s);
 void tpl_readout_typing(FAR struct screen_s *s, bool typing);
 
 /* The Form's text row being typed, committed, not submitted (a sheet
@@ -653,11 +656,12 @@ FAR const char *app_icon(FAR const char *name);
  * each tenth
  */
 
-/* The Conversation's: the bubble focused's id (0: the composer); a page
- * of older bubbles, as asked
+/* The Conversation's: the bubble focused's id (0: the composer); whether
+ * the composer holds text; a page of older bubbles, as asked
  */
 
 uint32_t tpl_conv_focused(FAR struct screen_s *s);
+bool tpl_conv_filled(FAR struct screen_s *s);
 void tpl_conv_bubbles(FAR struct screen_s *s,
                       FAR const pnut_ui_bubbles_request_t *in);
 
