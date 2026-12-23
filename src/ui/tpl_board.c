@@ -1188,7 +1188,7 @@ static int board_update(FAR struct screen_s *s,
       host_answered(&s->ui->host, false);
       board_next(s, b);
     }
-  else if (b->asked == 0)
+  else
     {
       host_answered(&s->ui->host, true);
     }

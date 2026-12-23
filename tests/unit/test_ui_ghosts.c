@@ -1077,7 +1077,8 @@ static void test_ghosts_grid(void **state)
  *   An app that answers late, or never: nothing drawn, or the options
  *   closed, in a partial refresh; the late answer's is partial too, and
  *   the full one comes with the next move answered in time.  A quiet
- *   change is no answer.
+ *   change is no answer to an option; a move's, which the app owes, is
+ *   drawn at once all the same.
  ****************************************************************************/
 
 static void test_ghosts_late(void **state)
@@ -1095,7 +1096,7 @@ static void test_ghosts_late(void **state)
     { "a move, answered", key_d, answer_grid, TOOK_FULL },
   };
 
-  cases_run(show_grid, cases, 7);
+  cases_run(show_grid, cases, 8);
 }
 
 /****************************************************************************
@@ -1122,7 +1123,7 @@ static void test_ghosts_waiting(void **state)
       TOOK_FULL },
   };
 
-  cases_run(show_grid, cases, 8);
+  cases_run(show_grid, cases, 7);
 }
 
 /****************************************************************************
