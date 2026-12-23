@@ -240,34 +240,29 @@ message UiWelcome {
   UiUnits units = 16;
 }
 
-// The owner's units (RFC 0017: the region's; until a region is chosen,
-// metric), one for each kind of measure.  0 in any: not given
+// The owner's units, one for each kind of measure: metric, until a region
+// is chosen (RFC 0017).  0 in any: not given.  Other units come as new
+// values with the regions that use them, so an app writes metric for a
+// value it does not know.
 message UiUnits {
   enum Temperature {
     TEMPERATURE_NONE = 0;
     CELSIUS = 1;                  // °C
-    FAHRENHEIT = 2;               // °F
   }
 
   enum Speed {
     SPEED_NONE = 0;
     METRES_PER_SECOND = 1;        // m/s
-    KILOMETRES_PER_HOUR = 2;      // km/h
-    MILES_PER_HOUR = 3;           // mph
-    KNOTS = 4;                    // kn
   }
 
   enum Length {
     LENGTH_NONE = 0;
     METRIC = 1;                   // mm, m, km, by what is measured
-    IMPERIAL = 2;                 // in, ft, mi
   }
 
   enum Pressure {
     PRESSURE_NONE = 0;
     HECTOPASCALS = 1;             // hPa
-    INCHES_OF_MERCURY = 2;        // inHg
-    MILLIMETRES_OF_MERCURY = 3;   // mmHg
   }
 
   Temperature temperature = 1;
