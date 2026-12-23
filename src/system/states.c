@@ -1454,7 +1454,8 @@ static void states_who_is(FAR struct pnut_services_server_s *server,
           memset(&states->out.who, 0, sizeof(states->out.who));
           if (programs_listed(states->config.shells, name))
             {
-              states->out.who.shell = true;
+              states->out.who.shell     = true;
+              states->out.who.permitted = in->permission[0] != '\0';
               pnut_services_who_reply(server, req, PNUT_STATUS_OK,
                                       &states->out.who);
               return;
@@ -1478,6 +1479,8 @@ static void states_who_is(FAR struct pnut_services_server_s *server,
 
   memset(&states->out.who, 0, sizeof(states->out.who));
   strlcpy(states->out.who.name, name, sizeof(states->out.who.name));
+  states->out.who.permitted = programs_permits(&states->programs, name,
+                                               in->permission);
   pnut_services_who_reply(server, req, PNUT_STATUS_OK, &states->out.who);
 }
 
