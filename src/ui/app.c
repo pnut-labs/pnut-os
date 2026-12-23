@@ -1422,6 +1422,10 @@ static void app_status(FAR struct screen_s *s, uint8_t what)
   if ((what & STATUS_TIME) != 0)
     {
       app_tag_draw(s);
+      if (app_state(s)->tpl == &g_tpl_detail)
+        {
+          tpl_detail_tick(s);
+        }
     }
 }
 

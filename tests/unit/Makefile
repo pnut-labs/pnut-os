@@ -149,6 +149,7 @@ UIGEN   := $(ROOT)/build/ui
 UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
 UI_SRCS += $(wildcard $(UIGEN)/*.c)
 UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
+UI_HDRS += fake_charts.h
 
 LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
 LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
@@ -187,6 +188,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_radio
 SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
+SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens

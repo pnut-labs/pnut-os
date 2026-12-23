@@ -23,6 +23,7 @@
 
 #include "applist.h"
 #include "blocks.h"
+#include "chart.h"
 #include "list.h"
 #include "ui.h"
 
@@ -52,22 +53,28 @@ struct tpl_list_s
   bool opens;
 };
 
-/* The Detail template's: its items, in a column that scrolls; an item's
- * block is numbered by its index + 1 when the app numbered the item; a
- * level's value and max as drawn (max 0: not a level)
+/* The Detail template's: its headline, its chart, and its items, in a
+ * column that scrolls; an item's block is numbered by its index + 1 when
+ * the app numbered the item, the chart's by TPL_DETAIL_CHART + 1, past
+ * theirs; a level's value and max as drawn (max 0: not a level); whether
+ * the owner moved the chart's window since the Show
  */
 
 #define TPL_DETAIL_ITEMS \
   (sizeof(((FAR pnut_ui_detail_t *)0)->items) / \
    sizeof(((FAR pnut_ui_detail_t *)0)->items[0]))
+#define TPL_DETAIL_CHART  ((int)TPL_DETAIL_ITEMS)
 
 struct tpl_detail_s
 {
   struct list_s list;
-  uint32_t ids[TPL_DETAIL_ITEMS];
-  uint8_t values[TPL_DETAIL_ITEMS];
-  uint8_t maxes[TPL_DETAIL_ITEMS];
+  uint32_t ids[TPL_DETAIL_ITEMS + 1];
+  uint8_t values[TPL_DETAIL_ITEMS + 1];
+  uint8_t maxes[TPL_DETAIL_ITEMS + 1];
   uint8_t count;
+  bool headed;                    /* A headline, or a chart, on top */
+  bool moved;
+  struct chart_s chart;           /* No block: none */
 };
 
 /* A Busy's parts, on its screen or its sheet: the heading, the bar of
@@ -511,6 +518,12 @@ extern const struct app_tpl_s g_tpl_grid;
 /* A Readout's own tag, in the header while the app gives that none */
 
 void app_own_tag(FAR struct screen_s *s, FAR const char *tag);
+
+/* A minute passed, or the zone changed: a Detail's chart drawn again where
+ * it changes it
+ */
+
+void tpl_detail_tick(FAR struct screen_s *s);
 
 /* For the templates: an event about the screen to the app; whether the
  * primary action is on; an app's text as drawn, into out of size bytes; an

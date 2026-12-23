@@ -16,6 +16,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -492,6 +493,11 @@ FAR const char *describe_month_name(int mon, bool full)
                                      PNUT_DAYNAME_SHORT);
 }
 
+FAR const char *describe_weekday_name(int wday)
+{
+  return describe_weekday(wday);
+}
+
 FAR const char *describe_initial(int i)
 {
   /* From Monday; the library's, as struct tm's, from Sunday */
@@ -580,6 +586,75 @@ size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
       snprintf(buf, size, UI_T_DAY, at->tm_mday,
                describe_month(at->tm_mon)) :
       snprintf(buf, size, "%d", at->tm_year + 1900);
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
+                     bool dates, FAR char *buf, size_t size)
+{
+  FAR const struct tm *at = from;
+  char days[2][24];
+  int n;
+  int i;
+
+  for (i = 0; i < 2; i++, at = to)
+    {
+      if (dates)
+        {
+          snprintf(days[i], sizeof(days[i]), UI_T_DAY, at->tm_mday,
+                   describe_month(at->tm_mon));
+        }
+      else
+        {
+          snprintf(days[i], sizeof(days[i]), UI_T_WEEKDAY_DAY,
+                   describe_weekday(at->tm_wday), at->tm_mday);
+        }
+    }
+
+  if (from->tm_year == to->tm_year && from->tm_yday == to->tm_yday)
+    {
+      return describe_put(buf, size, days[0], NULL, NULL);
+    }
+
+  n = snprintf(buf, size, UI_T_CALL_SPAN, days[0], days[1]);
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+size_t describe_number(int64_t value, unsigned int decimals,
+                       FAR const char *unit, FAR char *buf, size_t size)
+{
+  uint64_t rest = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+  FAR const char *sign = value < 0 ? "\xe2\x88\x92" : "";
+  uint64_t one = 1;
+  unsigned int i;
+  int n;
+
+  for (i = 0; i < decimals && i < 9; i++)
+    {
+      one *= 10;
+    }
+
+  if (one == 1)
+    {
+      n = snprintf(buf, size, "%s%" PRIu64 "%s", sign, rest, unit);
+    }
+  else
+    {
+      n = snprintf(buf, size, "%s%" PRIu64 "%s%0*" PRIu64 "%s", sign,
+                   rest / one, UI_T_DECIMAL, (int)i, rest % one, unit);
+    }
+
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+size_t describe_duration(uint32_t seconds, FAR char *buf, size_t size)
+{
+  unsigned int h = seconds / 3600;
+  unsigned int m = seconds / 60 % 60;
+  unsigned int s = seconds % 60;
+  int n = h > 0 ? snprintf(buf, size, "%u:%02u:%02u", h, m, s) :
+                  snprintf(buf, size, "%u:%02u", m, s);
+
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 

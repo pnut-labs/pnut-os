@@ -21,6 +21,13 @@
  * on it is the screen's, as on any item; a tap on it elsewhere only
  * focuses it.  The app may replace an item (Update): a level the same as
  * drawn draws nothing.
+ *
+ * Above the items, a headline (UiHeadline), which takes no focus, and a
+ * chart (UiChart, chart.c), the first to take it.  Focused, A and D move
+ * the chart's window as they step a level: at once, a key held one move,
+ * the app told (value changed, with the window's number), the header's
+ * page showing it.  The window the owner moved to stays through the app's
+ * Updates of the chart, until its next Show.
  */
 
 /****************************************************************************
@@ -32,6 +39,7 @@
 
 #include "apptpl.h"
 #include "blocks.h"
+#include "describe.h"
 #include "keymap.h"
 #include "text.h"
 
@@ -62,6 +70,140 @@ static void tpl_detail_open(FAR struct screen_s *s)
     {
       app_input(s, PNUT_UI_INPUT_ACTION_ROW_OPENED, t->ids[i], 0);
     }
+}
+
+/* Focus an item or the chart.  The first of them brings the headline over
+ * it back into view, where both have room: of a chart, whose notes may
+ * need more than the screen, its plot.
+ */
+
+static void tpl_detail_focus(FAR struct screen_s *s, FAR lv_obj_t *row)
+{
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
+  FAR lv_obj_t *first;
+  uint32_t i = 0;
+
+  if (row == t->list.focus)
+    {
+      return;
+    }
+
+  list_focus(&t->list, row);
+  s->focus = tpl_detail_focused(s) + 1;
+  if (!t->headed)
+    {
+      return;
+    }
+
+  while ((first = lv_obj_get_child(t->list.box, i)) != row &&
+         block_id(first) == 0)
+    {
+      i++;
+    }
+
+  if (first == row)
+    {
+      lv_obj_scroll_to_y(t->list.box, 0, LV_ANIM_OFF);
+      lv_obj_scroll_to_view(row == t->chart.block ? t->chart.plot : row,
+                            LV_ANIM_OFF);
+    }
+}
+
+/* The chart shows a window: its number in the header, in the page's place,
+ * from two on; and the column, if the window has fewer notes and is
+ * scrolled past its end, scrolled back to it
+ */
+
+static void tpl_detail_page(FAR struct screen_s *s)
+{
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
+
+  lv_obj_update_layout(t->list.box);
+  lv_obj_readjust_scroll(t->list.box, LV_ANIM_OFF);
+  if (s->header != NULL)
+    {
+      block_header_page(s->header, t->chart.window, t->chart.windows);
+    }
+}
+
+/* Whether a headline holds together: something in it, a number's decimals
+ * no more than are written
+ */
+
+static bool tpl_detail_headline_ok(FAR const pnut_ui_headline_t *h)
+{
+  bool any = h->icon[0] != '\0' || h->bold[0] != '\0';
+  int i;
+
+  for (i = 0; i < h->lines_count; i++)
+    {
+      any = any || h->lines[i][0] != '\0';
+    }
+
+  switch (h->which_value)
+    {
+      case PNUT_UI_HEADLINE_TEXT_TAG:
+        return any || h->value.text[0] != '\0';
+
+      case PNUT_UI_HEADLINE_NUMBER_TAG:
+        return h->value.number.decimals <= CHART_DECIMALS;
+
+      default:
+        return any || h->which_value != 0;
+    }
+}
+
+/* The headline's block, made last in the column */
+
+static void tpl_detail_headline(FAR struct screen_s *s,
+                                FAR const pnut_ui_headline_t *h)
+{
+  FAR const struct ui_status_s *status = &s->ui->status;
+  FAR char *value = s->ui->texts[0];
+  FAR char *text = s->ui->text_long;
+  FAR const char *lines[BLOCK_HEADLINE_LINES];
+  char unit[sizeof(h->value.number.unit) * 4];
+  char bold[sizeof(h->bold) * 4];
+  struct tm now;
+  struct tm at;
+  int i;
+
+  value[0] = '\0';
+  switch (h->which_value)
+    {
+      case PNUT_UI_HEADLINE_TEXT_TAG:
+        app_text(h->value.text, value, UI_TEXT_MAX);
+        break;
+
+      case PNUT_UI_HEADLINE_AT_TAG:
+        status_local(status, status_now(status), &now);
+        status_local(status, (time_t)h->value.at, &at);
+        describe_when(&now, &at, value, UI_TEXT_MAX);
+        break;
+
+      case PNUT_UI_HEADLINE_NUMBER_TAG:
+        app_text(h->value.number.unit, unit, sizeof(unit));
+        describe_number(h->value.number.value, h->value.number.decimals,
+                        unit, value, UI_TEXT_MAX);
+        break;
+
+      case PNUT_UI_HEADLINE_DURATION_TAG:
+        describe_duration(h->value.duration, value, UI_TEXT_MAX);
+        break;
+
+      default:
+        break;                    /* None, or a newer system UI's */
+    }
+
+  for (i = 0; i < BLOCK_HEADLINE_LINES; i++)
+    {
+      lines[i] = i < h->lines_count ?
+                 app_text(h->lines[i], text + i * UI_TEXT_MAX,
+                          UI_TEXT_MAX) : "";
+    }
+
+  block_headline(tpl_detail_of(s)->list.box, app_icon(h->icon), value,
+                 app_text(h->bold, bold, sizeof(bold)), lines);
 }
 
 /* Whether an item holds together: a level's max 1 to BLOCK_LEVEL_MAX,
@@ -136,12 +278,57 @@ static void tpl_detail_step(FAR struct screen_s *s, int i, int by)
   app_send_input(s, &in);
 }
 
+/* The chart's window moved by one, back or on: drawn, then sent, as a
+ * level's step; nothing past the first or the last
+ */
+
+static void tpl_detail_window(FAR struct screen_s *s, int by)
+{
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
+  pnut_ui_input_t in;
+
+  if (!chart_move(&t->chart, by))
+    {
+      return;
+    }
+
+  t->moved = true;
+  tpl_detail_page(s);
+
+  memset(&in, 0, sizeof(in));
+  in.action       = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  in.row          = t->ids[TPL_DETAIL_CHART];
+  in.which_value  = PNUT_UI_INPUT_NUMBER_TAG;
+  in.value.number = t->chart.window + 1;
+  app_send_input(s, &in);
+}
+
+/* A and D, or a tap on its left or right half, on what has the focus */
+
+static void tpl_detail_side(FAR struct screen_s *s, int i, int by)
+{
+  if (i == TPL_DETAIL_CHART)
+    {
+      tpl_detail_window(s, by);
+    }
+  else
+    {
+      tpl_detail_step(s, i, by);
+    }
+}
+
 static int tpl_detail_check(FAR const pnut_ui_show_request_t *in)
 {
   FAR const pnut_ui_detail_t *d = &in->content.detail;
-  bool found = in->focus == 0;
+  bool found = in->focus == 0 || (d->has_chart && d->chart.id == in->focus);
   int i;
   int j;
+
+  if ((d->has_headline && !tpl_detail_headline_ok(&d->headline)) ||
+      (d->has_chart && !chart_ok(&d->chart)))
+    {
+      return -EINVAL;
+    }
 
   for (i = 0; i < d->items_count; i++)
     {
@@ -156,6 +343,11 @@ static int tpl_detail_check(FAR const pnut_ui_show_request_t *in)
             {
               return -EINVAL;     /* Two items of one id */
             }
+        }
+
+      if (d->has_chart && d->items[i].id == d->chart.id)
+        {
+          return -EINVAL;         /* The chart's (never 0) */
         }
 
       found = found || (in->focus != 0 && d->items[i].id == in->focus);
@@ -173,22 +365,42 @@ static int tpl_detail_build(FAR struct screen_s *s,
   int i;
 
   list_init(&t->list, s->root);
+  t->headed = d->has_headline || d->has_chart;
+  if (d->has_headline)
+    {
+      tpl_detail_headline(s, &d->headline);
+    }
+
+  if (d->has_chart)
+    {
+      t->ids[TPL_DETAIL_CHART] = d->chart.id;
+      chart_make(&t->chart, t->list.box, TPL_DETAIL_CHART + 1,
+                 &s->ui->status);
+      chart_set(&t->chart, &d->chart, 0);
+      tpl_detail_page(s);
+    }
+
   t->count = d->items_count;
   for (i = 0; i < d->items_count; i++)
     {
       row = tpl_detail_block(s, i, &d->items[i]);
       if (in->focus != 0 && d->items[i].id == in->focus)
         {
-          list_focus(&t->list, row);
+          tpl_detail_focus(s, row);
         }
     }
 
+  /* The one named, or the first: the chart, if there is one */
+
   if (t->list.focus == NULL)
     {
-      list_move(&t->list, 1);
+      row = list_beside(&t->list, 1);
+      if (row != NULL)
+        {
+          tpl_detail_focus(s, row);
+        }
     }
 
-  s->focus = tpl_detail_focused(s) + 1;
   return 0;
 }
 
@@ -197,12 +409,18 @@ static bool tpl_detail_key(FAR struct screen_s *s, uint8_t action,
 {
   FAR struct tpl_detail_s *t = tpl_detail_of(s);
   FAR struct input_s *in = s->ui->config.input;
+  FAR lv_obj_t *row;
 
   switch (action)
     {
       case UI_ACT_UP:
       case UI_ACT_DOWN:
-        if (!list_move(&t->list, action == UI_ACT_DOWN ? 1 : -1))
+        row = list_beside(&t->list, action == UI_ACT_DOWN ? 1 : -1);
+        if (row != NULL)
+          {
+            tpl_detail_focus(s, row);
+          }
+        else
           {
             /* Items that take no focus beyond: a row more of them */
 
@@ -211,18 +429,18 @@ static bool tpl_detail_key(FAR struct screen_s *s, uint8_t action,
                                      BLOCK_ROW_H, LV_ANIM_OFF);
           }
 
-        s->focus = tpl_detail_focused(s) + 1;
         return true;
 
-      /* A level focused: a step, but not a held key's repeats, each of
-       * which would be sent faster than an app answers
+      /* A level focused: a step; the chart: its window; but not a held
+       * key's repeats, each of which would be sent faster than an app
+       * answers
        */
 
       case UI_ACT_LEFT:
       case UI_ACT_RIGHT:
         if (in == NULL || !input_repeated(in))
           {
-            tpl_detail_step(s, tpl_detail_focused(s),
+            tpl_detail_side(s, tpl_detail_focused(s),
                             action == UI_ACT_RIGHT ? 1 : -1);
           }
 
@@ -238,8 +456,9 @@ static bool tpl_detail_key(FAR struct screen_s *s, uint8_t action,
     }
 }
 
-/* A tap on an item that takes the focus: focused, and opened; on a level,
- * focused only, and on its bar's halves stepped
+/* A tap on an item that takes the focus: focused, and opened; on a level
+ * or the chart, focused only, and on its bar's or its plot's halves
+ * stepped
  */
 
 static void tpl_detail_event(FAR struct screen_s *s, uint16_t id)
@@ -253,20 +472,39 @@ static void tpl_detail_event(FAR struct screen_s *s, uint16_t id)
       return;
     }
 
-  list_focus(&t->list, row);
-  s->focus = n;
+  tpl_detail_focus(s, row);
   if (n != id)
     {
-      tpl_detail_step(s, n - 1, (id & BLOCK_ID_MORE) != 0 ? 1 : -1);
+      tpl_detail_side(s, n - 1, (id & BLOCK_ID_MORE) != 0 ? 1 : -1);
     }
-  else if (t->maxes[n - 1] == 0)
+  else if (t->maxes[n - 1] == 0 && n - 1 != TPL_DETAIL_CHART)
     {
       tpl_detail_open(s);
     }
 }
 
+/* The chart of that id replaced in place: the focus kept, and the window
+ * the owner moved to, or the last if there are fewer now
+ */
+
+static int tpl_detail_update_chart(FAR struct screen_s *s,
+                                   FAR const pnut_ui_chart_t *in)
+{
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
+
+  if (t->chart.block == NULL || in->id != t->ids[TPL_DETAIL_CHART] ||
+      !chart_ok(in))
+    {
+      return -EINVAL;
+    }
+
+  chart_set(&t->chart, in, t->moved ? t->chart.window + 1 : 0);
+  tpl_detail_page(s);
+  return 0;
+}
+
 /* An Update: the item of that id replaced, the focus kept; a level that
- * stays one set in place, drawn only where it changed
+ * stays one set in place, drawn only where it changed; or the chart
  */
 
 static int tpl_detail_update(FAR struct screen_s *s,
@@ -278,6 +516,11 @@ static int tpl_detail_update(FAR struct screen_s *s,
   FAR lv_obj_t *row;
   bool focused;
   int i;
+
+  if (in->which_change == PNUT_UI_UPDATE_REQUEST_CHART_TAG)
+    {
+      return tpl_detail_update_chart(s, &in->change.chart);
+    }
 
   if (in->which_change != PNUT_UI_UPDATE_REQUEST_ITEM_TAG ||
       item->id == 0 || !tpl_detail_ok(item))
@@ -307,7 +550,7 @@ static int tpl_detail_update(FAR struct screen_s *s,
 
   focused = old == t->list.focus;
   row = tpl_detail_block(s, i, item);
-  lv_obj_move_to_index(row, i);
+  lv_obj_move_to_index(row, lv_obj_get_index(old));
   lv_obj_delete(old);
   if (focused)
     {
@@ -316,6 +559,20 @@ static int tpl_detail_update(FAR struct screen_s *s,
     }
 
   return 0;
+}
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+void tpl_detail_tick(FAR struct screen_s *s)
+{
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
+
+  if (t->chart.block != NULL)
+    {
+      chart_tick(&t->chart);
+    }
 }
 
 /****************************************************************************

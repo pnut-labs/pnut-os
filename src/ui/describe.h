@@ -127,6 +127,7 @@ size_t describe_day(unsigned int year, unsigned int month, unsigned int day,
  */
 
 FAR const char *describe_month_name(int mon, bool full);
+FAR const char *describe_weekday_name(int wday);  /* Short, 0 Sunday */
 FAR const char *describe_initial(int i);
 unsigned int describe_days_in(unsigned int year, unsigned int month);
 
@@ -148,6 +149,22 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
 
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
                      FAR char *buf, size_t size);
+
+/* The days from one time to another, for a chart: "Fri 18 – Sat 19", or
+ * by their months (dates), "18 Sep – 2 Oct"; one day alone, once
+ */
+
+size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
+                     bool dates, FAR char *buf, size_t size);
+
+/* An app's number, value times 10 to the power -decimals (9 at most), with
+ * the owner's decimal sign, a minus sign before it, its unit after it as
+ * the app gives it: "−4,5 mm".  A duration in seconds: "3:42", "1:02:05".
+ */
+
+size_t describe_number(int64_t value, unsigned int decimals,
+                       FAR const char *unit, FAR char *buf, size_t size);
+size_t describe_duration(uint32_t seconds, FAR char *buf, size_t size);
 
 /* A Month's day focused, its heading: "Thu 24 Sep" */
 
