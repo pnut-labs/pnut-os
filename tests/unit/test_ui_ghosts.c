@@ -841,6 +841,18 @@ static void board_again(void)
   app_send_show(&g_app, in);
 }
 
+static void board_again_pick(void)
+{
+  FAR pnut_ui_show_request_t *in;
+  uint32_t answers = square_told();
+
+  g_n++;
+  g_picked = 20;
+  in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+  board(&in->content.board, answers);
+  app_send_show(&g_app, in);
+}
+
 static void board_again_words(void)
 {
   g_n--;
@@ -910,6 +922,29 @@ static void line_kept(void)
 static void line_played(void)
 {
   line_answer(true);
+}
+
+/* The same, by the board shown again whole: a move played, or the squares
+ * as they were
+ */
+
+static void line_again(void)
+{
+  FAR pnut_ui_show_request_t *in;
+  uint32_t answers = square_told();
+
+  g_n++;
+  g_picked = 0;
+  in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+  board(&in->content.board, answers);
+  in->content.board.clear = true;
+  app_send_show(&g_app, in);
+}
+
+static void line_again_same(void)
+{
+  g_n--;
+  line_again();
 }
 
 /* What was typed picks a piece up: the tag first, then the board, the text
@@ -1382,7 +1417,7 @@ static void test_ghosts_board(void **state)
  *
  * Description:
  *   The board shown again whole, as the answer: full; partial if its words
- *   alone are others.  An answer that is
+ *   alone are others, or a piece is picked up on it.  An answer that is
  *   late: partial.  One the app marks quiet: full, since an answer owed is
  *   drawn at once all the same.  Two taps, a piece and its square, the first
  *   answered as it is picked up: the second's answer, in a time of its own,
@@ -1397,6 +1432,8 @@ static void test_ghosts_board_answers(void **state)
     { "shown again, the answer", tap_board, board_again, TOOK_FULL },
     { "shown again, its words", tap_board, board_again_words,
       TOOK_PARTIAL },
+    { "shown again, a piece up", tap_board, board_again_pick,
+      TOOK_PARTIAL },
     { "a square not answered", tap_board, NULL, TOOK_NONE },
     { "its answer, late", NULL, board_done, TOOK_PARTIAL },
     { "a quiet answer", tap_board, board_quiet, TOOK_FULL },
@@ -1404,7 +1441,7 @@ static void test_ghosts_board_answers(void **state)
   };
 
   g_words = 0;
-  cases_run(show_board, cases, 7);
+  cases_run(show_board, cases, 8);
 }
 
 /****************************************************************************
@@ -1444,6 +1481,30 @@ static void test_ghosts_board_line(void **state)
   };
 
   cases_run(show_line, cases, 16);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_board_line_shown
+ *
+ * Description:
+ *   The same rules when the app answers with the board shown again: a key's
+ *   answer is never full, though it takes the letter off and moves a piece;
+ *   a text submitted and taken off is, though nothing else changed.
+ ****************************************************************************/
+
+static void test_ghosts_board_line_shown(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter, taken at once", key_b, line_again, TOOK_PARTIAL },
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and taken", key_enter, line_again_same, TOOK_FULL },
+    { "a letter again", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and played", key_enter, line_again, TOOK_FULL },
+  };
+
+  g_words = 0;
+  cases_run(show_line, cases, 5);
 }
 
 /****************************************************************************
@@ -1568,6 +1629,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_board_answers, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_board_line, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_line_shown, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_board_picks, fake_setup,
                                     fake_teardown),

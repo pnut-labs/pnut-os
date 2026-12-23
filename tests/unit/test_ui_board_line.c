@@ -342,6 +342,7 @@ static void keys_type(void)
   key('u', false);                /* Undo's */
   key('z', false);
   key(0x0119, false);             /* An e with a tail */
+  key(0x0161, false);             /* An s with a caron: its low byte an a */
   type("asd3-qe");
 }
 
@@ -370,6 +371,44 @@ static void test_line_keys(void **state)
 
   g_accept = "wasdqeN3-1";
   g_max = 8;
+  run(steps, 6);
+  assert_true(g_seen[0]);
+}
+
+/****************************************************************************
+ * Name: test_line_full
+ *
+ * Description:
+ *   An app that lets its line hold more than there is room for, 300, which
+ *   is 44 in a byte: 16 characters are typed, and no more.
+ ****************************************************************************/
+
+static void full_type(void)
+{
+  type("abcdabcdabcdabcdabcd");
+}
+
+static void full_look(void)
+{
+  g_seen[0] = board()->max == TPL_BOARD_TYPED &&
+              board()->typed.len == TPL_BOARD_TYPED &&
+              strcmp(chip(), "abcdabcdabcdabcd|") == 0;
+}
+
+static void test_line_full(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 300, full_type },
+    { 900, full_look },
+    { 1000, NULL },
+  };
+
+  g_accept = "abcd";
+  g_max = 300;
   run(steps, 6);
   assert_true(g_seen[0]);
 }
@@ -1708,7 +1747,7 @@ static void test_line_look(void **state)
  *
  * Description:
  *   MALFORMED: characters named that are no visible ASCII ones, a space
- *   among them.  An Update refused answers nothing.
+ *   and Delete's among them.  An Update refused answers nothing.
  ****************************************************************************/
 
 static void refused_update(void)
@@ -1729,6 +1768,11 @@ static void refused_type(void)
 
 static void test_line_refused(void **state)
 {
+  static FAR const char * const bad[] =
+  {
+    "abc\xc3\xa9", "abc\x7f", "abc\x1f"
+  };
+
   static const struct step_s show[] =
   {
     { 20, connect_app },
@@ -1748,10 +1792,15 @@ static void test_line_refused(void **state)
     { 340, NULL },
   };
 
-  g_accept = "abc\xc3\xa9";
-  run(show, 4);
-  assert_int_equal(g_app.status, PNUT_STATUS_INVALID);
-  assert_int_equal(g_app.code, PNUT_UI_ERROR_CODE_MALFORMED);
+  size_t i;
+
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      g_accept = bad[i];
+      run(show, 4);
+      assert_int_equal(g_app.status, PNUT_STATUS_INVALID);
+      assert_int_equal(g_app.code, PNUT_UI_ERROR_CODE_MALFORMED);
+    }
 
   g_accept = "abc";
   run(update, 7);
@@ -1779,6 +1828,7 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_wrong, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_keys, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_line_full, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_centre, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_slow, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_mended, setup, fake_teardown),
