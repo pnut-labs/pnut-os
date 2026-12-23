@@ -45,6 +45,11 @@ endif
 # The system program's tests, with its modules, which it compiles
 
 ifneq ($(CONFIG_PNUT_SYSTEM),)
+ifneq ($(CONFIG_PNUT_LIB_CRYPTO),)
+PROGNAME += pnut_test_keyfile
+MAINSRC  += $(UNITDIR)/test_keyfile.c
+endif
+
 PROGNAME += pnut_test_board pnut_test_power pnut_test_settings
 PROGNAME += pnut_test_settings_cache
 PROGNAME += pnut_test_states pnut_test_wallclock

@@ -339,6 +339,13 @@ $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 
 $(BUILD)/test_crypto: crypto_vectors.h
 
+# Sealed key files: the system's calls that write a file fail for a test at
+# the step it asks for, as does the source of random bytes, and memory
+# given back is searched for keys (the test's own __wrap_ calls)
+
+$(BUILD)/test_keyfile: TEST_CFLAGS := \
+  -Wl,--wrap=open,--wrap=write,--wrap=fsync,--wrap=rename,--wrap=free
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \

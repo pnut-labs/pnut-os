@@ -155,14 +155,15 @@ config PNUT_LIB_MP3
 		minimp3).
 
 config PNUT_LIB_CRYPTO
-	bool "Cryptography (pnut/crypto.h)"
+	bool "Cryptography and sealed key files (pnut/crypto.h, keyfile.h)"
 	default y
 	depends on LIBSODIUM && CRYPTO_MBEDTLS
 	depends on MBEDTLS_AES_C && MBEDTLS_CCM_C && MBEDTLS_CIPHER_MODE_CTR
 	---help---
 		AES from Mbed TLS; Ed25519, X25519, the hashes and HMAC from
-		libsodium (RFC 0023).  The image takes only the calls some
-		program makes.  Turn MBEDTLS_AES_ROM_TABLES on with it:
-		without, AES makes its tables, 8.5 KB, in internal RAM.
+		libsodium; and a program's keys in one file, sealed (RFC 0023).
+		The image takes only the calls some program makes.  Turn
+		MBEDTLS_AES_ROM_TABLES on with it: without, AES makes its
+		tables, 8.5 KB, in internal RAM.
 
 endif # PNUT_LIB
