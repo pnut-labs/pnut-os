@@ -95,6 +95,10 @@
 #define CHESS_KEYS        793
 #define CHESS_LAN_MAX     6
 
+/* Moves chess_pseudo() writes at most: 16 pieces, 32 each */
+
+#define CHESS_PSEUDO_MAX  512
+
 /* The characters typed input takes (chess_input): files and ranks, the
  * pieces with Shift and without (n, r, q, k; b is the b-file), capture,
  * castling, the dash, promotion's '=', check marks typed out of habit
@@ -250,6 +254,23 @@ bool chess_in_check(FAR const struct chess_pos_s *pos);
 
 int chess_legal(FAR struct chess_pos_s *pos,
                 FAR struct chess_moves_s *moves);
+
+/* For an engine, faster than chess_legal(): the moves of the side to
+ * move that would be legal if its king could be left in check (castling
+ * out of or through check is never among them), into out, which holds
+ * CHESS_PSEUDO_MAX: their number.  noisy: captures and promotions only.
+ * Each is made with chess_make() and kept only if chess_exposed() is
+ * then false.
+ */
+
+int chess_pseudo(FAR const struct chess_pos_s *pos, bool noisy,
+                 FAR uint16_t *out);
+
+/* After chess_make(): whether the side that moved left its own king
+ * attacked, so that the move was not legal
+ */
+
+bool chess_exposed(FAR const struct chess_pos_s *pos);
 
 /* Whether the side to move has a legal move (stops at the first) */
 
