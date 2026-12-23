@@ -65,14 +65,16 @@
 
 /* A screen: its name, how the state comes to it, keys pressed on it; and
  * whether its picture is kept, in English or in each language.  Every one
- * is looked at in every language.
+ * is looked at in every language; in one that is CUT, kept in English, a
+ * row's name is too long for its line, and the system's dots are right.
  */
 
 enum kept_e
 {
   LOOKED = 0,
   KEPT,
-  EACH
+  EACH,
+  CUT
 };
 
 struct scene_s
@@ -511,6 +513,15 @@ static void st_places_full(void)
   g_d->screen = WEATHERAPP_PLACES;
 }
 
+static void st_places_long(void)
+{
+  begin();
+  place(&g_d->prefs.places[0], 1,
+        "Placeholder-under-Specimen-on-the-Paper", "Mock Coast, Testland",
+        12);
+  g_d->screen = WEATHERAPP_PLACES;
+}
+
 static void st_places_here_off(void)
 {
   begin();
@@ -707,7 +718,7 @@ static void look_at(FAR lv_obj_t *obj, FAR const char *name)
       g_labels++;
       lv_obj_get_coords(obj, &a);
       if (label->long_mode == LV_LABEL_LONG_DOT &&
-          label->dot_end != UINT32_MAX)
+          label->dot_end != UINT32_MAX && g_scenes[g_at].kept != CUT)
         {
           bad("cut: %s", lv_label_get_text(obj));
         }
@@ -892,7 +903,7 @@ static void scenes_tick(FAR struct pnut_loop_s *loop,
                  g_lang != NULL ? g_lang : "", g_lang != NULL ? "-" : "",
                  scene->name);
         display_draw_now(&g_ui.display);
-        if (scene->kept == EACH || (scene->kept == KEPT && g_lang == NULL))
+        if (scene->kept == EACH || (scene->kept != LOOKED && g_lang == NULL))
           {
             save(name);
           }
@@ -1079,9 +1090,9 @@ static void test_weather_days(void **state)
  * Name: test_weather_places
  *
  * Description:
- *   Places, its Options, as many as there may be; Here off; a place
- *   removed; the search's Form, its sheet, what it found, each way it does
- *   not.
+ *   Places, its Options, as many as there may be, a name longer than its
+ *   row; Here off; a place removed; the search's Form, its sheet, what it
+ *   found, each way it does not.
  ****************************************************************************/
 
 static void test_weather_places(void **state)
@@ -1090,6 +1101,7 @@ static void test_weather_places(void **state)
   {
     { "places", st_places, NULL, EACH },
     { "places-options", st_places, k_options, KEPT },
+    { "places-long", st_places_long, NULL, CUT },
     { "places-here-off", st_places_here_off, NULL, KEPT },
     { "remove", st_remove, NULL, KEPT },
     { "full", st_note_full, NULL, KEPT },

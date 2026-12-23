@@ -1914,6 +1914,51 @@ static void test_offline(void **state)
 }
 
 /****************************************************************************
+ * Name: test_behind
+ *
+ * Description:
+ *   Behind another app nothing is asked of anyone: neither the time come
+ *   nor a link has it look for the position, ask for a permission or fetch
+ *   the forecast that is due.  On top again, it does all of it.
+ ****************************************************************************/
+
+static void behind(void)
+{
+  AWAIT(empty("Waiting for the time"));
+  settle();
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  settle();
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+  settle();
+  time_is(PNUT_TIME_INFO_SOURCE_NETWORK);
+  settle();
+  assert_int_equal(g_locates, 0);
+  assert_int_equal(connects(), 0);
+  assert_int_equal(g_asks[APPPERM_LOCATION] + g_asks[APPPERM_INTERNET], 0);
+
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(detail(NOW) && label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 1);
+}
+
+static void test_behind(void **state)
+{
+  allowed();
+  g_source = PNUT_TIME_INFO_SOURCE_NONE;
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(behind);
+}
+
+/****************************************************************************
  * Name: test_no_time
  *
  * Description:
@@ -2923,7 +2968,7 @@ static void test_log(void **state)
   static const char * const never[] =
   {
     "Mockhaven", "Exampleton", "12.05", "1205", "111", "open-meteo",
-    "21.5", "Sample"
+    "21.5", "2150", "110.25", "11025", "Sample"
   };
 
   static CODE void (* const runs[])(void **) =
@@ -3037,6 +3082,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_moved, setup, teardown),
     cmocka_unit_test_setup_teardown(test_moved_behind, setup, teardown),
     cmocka_unit_test_setup_teardown(test_moved_offline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_behind, setup, teardown),
     cmocka_unit_test_setup_teardown(test_offline, setup, teardown),
     cmocka_unit_test_setup_teardown(test_no_time, setup, teardown),
     cmocka_unit_test_setup_teardown(test_service_fails, setup, teardown),
