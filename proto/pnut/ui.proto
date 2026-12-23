@@ -1135,7 +1135,8 @@ message UiGridCell {
 // those waiting.
 //
 // The primary action's label is the app's own action (MIDDLE); without
-// one it is Select, which chooses the cursor's square as Enter does.
+// one it is Select, which chooses the cursor's square as Enter does, and
+// goes while the cursor is hidden, as the softkey does nothing then.
 // With the cursor hidden, Enter is the app's action: Space, then Enter,
 // where no key is the middle softkey's.  An option's letter typed on the
 // board chooses it, as in Options.  Not on a sheet.

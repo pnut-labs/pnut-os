@@ -798,12 +798,15 @@ void app_text_board(FAR struct screen_s *s, FAR const char *text,
                     size_t len, bool submitted, uint32_t serial);
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in);
 
-/* The middle softkey's label changed with the focus (a List's opens) */
+/* The middle softkey's label changed with the focus (a List's opens), or
+ * with a Board's cursor, as a key's or a tap's handler may ask
+ */
 
 void app_middle_changed(FAR struct screen_s *s);
 
-/* The right softkey's label changed with an app's request, never from a
- * key's or a tap's handler: the softkeys are made again at once
+/* The right or the middle softkey's label changed with an app's request,
+ * never from a key's or a tap's handler: the softkeys are made again at
+ * once
  */
 
 void app_right_changed(FAR struct screen_s *s);

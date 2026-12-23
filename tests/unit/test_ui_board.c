@@ -891,8 +891,10 @@ static void test_board_space(void **state)
  * Description:
  *   An app that gives its primary action no label has none of its own: the
  *   middle softkey reads Select and chooses the cursor's square, as Enter
- *   does; hidden, it does nothing.  An option's letter typed on the board
- *   chooses it.  A primary action that is off sends nothing.
+ *   does; hidden, it does nothing and reads nothing, also when the app
+ *   shows the board again, until Space shows the cursor.  An option's
+ *   letter typed on the board chooses it.  A primary action that is off
+ *   sends nothing.
  ****************************************************************************/
 
 static void select_middle(void)
@@ -922,6 +924,25 @@ static void select_option(void)
   g_seen[1] = told(0) != NULL && told(1) == NULL &&
               told(0)->action == PNUT_UI_INPUT_ACTION_OPTION_CHOSEN &&
               told(0)->option == OPT_UNDO;
+  g_seen[3] = !board()->shown && !shows(UI_T_SELECT) && shows(UI_T_BACK);
+  key(' ', false);
+}
+
+static void select_shown(void)
+{
+  g_seen[4] = board()->shown && shows(UI_T_SELECT);
+  key(' ', false);
+}
+
+static void select_again(void)
+{
+  g_seen[5] = !board()->shown && !shows(UI_T_SELECT) && shows(UI_T_BACK);
+  show_game();
+}
+
+static void select_kept(void)
+{
+  g_seen[6] = !board()->shown && !shows(UI_T_SELECT) && shows(UI_T_BACK);
 }
 
 static void select_off(void)
@@ -956,17 +977,20 @@ static void test_board_select(void **state)
     { 350, select_hidden },
     { 400, select_none },
     { 450, select_option },
-    { 500, select_off },
-    { 550, select_off_key },
-    { 600, select_off_look },
-    { 700, NULL },
+    { 500, select_shown },
+    { 550, select_again },
+    { 600, select_kept },
+    { 650, select_off },
+    { 700, select_off_key },
+    { 750, select_off_look },
+    { 850, NULL },
   };
 
   int i;
 
   g_middle = "";
-  run(steps, 11);
-  for (i = 0; i < 3; i++)
+  run(steps, 14);
+  for (i = 0; i < 7; i++)
     {
       assert_true(g_seen[i]);
     }

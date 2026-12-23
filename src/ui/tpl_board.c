@@ -686,9 +686,11 @@ static void board_line_changed(FAR struct screen_s *s,
 static void board_cursor(FAR struct screen_s *s, FAR struct tpl_board_s *b,
                          int square, bool shown)
 {
+  FAR struct app_scr_s *st = s->state;
   int before = b->cursor;
   bool told = b->shown || shown;
   bool turned = b->shown != shown;
+  bool own = st->middle[0] != '\0' || st->middle_icon != NULL;
   pnut_ui_input_t in;
 
   b->cursor = square;
@@ -700,6 +702,10 @@ static void board_cursor(FAR struct screen_s *s, FAR struct tpl_board_s *b,
       if (turned && board_takes(b))
         {
           board_line_changed(s, b, false);
+        }
+      else if (turned && !own)
+        {
+          app_middle_changed(s);      /* Select comes or goes with it */
         }
 
       memset(&in, 0, sizeof(in));
@@ -1265,7 +1271,7 @@ FAR const char *tpl_board_middle(FAR struct screen_s *s)
   FAR struct tpl_board_s *b = board_state(s);
 
   return b->typed.len > 0 ? UI_T_OK :
-         b->shown || !board_takes(b) ? _(g_tpl_board.middle) : "";
+         b->shown ? _(g_tpl_board.middle) : "";
 }
 
 FAR const char *tpl_board_right(FAR struct screen_s *s)
@@ -1403,6 +1409,10 @@ void tpl_board_carry(FAR struct screen_s *s,
       b->typed = keep->typed;
       board_line_set(s, b, &in->content.board);
       board_line_changed(s, b, true);
+    }
+  else if (!b->shown)
+    {
+      app_right_changed(s);           /* No Select: the cursor is hidden */
     }
 
   board_next(s, b);
