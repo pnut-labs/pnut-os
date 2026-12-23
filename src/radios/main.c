@@ -48,7 +48,7 @@ int main(int argc, FAR char *argv[])
   FAR struct radio_s *radio;
   int ret;
 
-  /* The module's state (12 KB) from the heap, in external memory: a
+  /* The module's state (14 KB) from the heap, in external memory: a
    * static would keep it in the internal memory, the kernel's (#180)
    */
 

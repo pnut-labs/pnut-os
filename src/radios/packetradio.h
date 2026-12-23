@@ -13,6 +13,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -43,6 +44,14 @@
 #define RADIO_PROGRAM    64       /* A program's name, its NUL included */
 #define RADIO_ASKS       4        /* Opens waiting for who sent them */
 
+/* A send waits this long, at most, while somebody else is sending on the
+ * channel, in ms, and looks this often.  Two that wait for the same packet
+ * to end look at moments of their own, as each counts from its own send.
+ */
+
+#define RADIO_CLEAR_MS   4000
+#define RADIO_LOOK_MS    200
+
 /* A duty cycle's listen or sleep, at most: 24 bits of 15.625 us */
 
 #define RADIO_DUTY_MAX   262143984
@@ -60,7 +69,7 @@ enum radio_job_e
   RADIO_JOB_NONE = 0,
   RADIO_JOB_OPEN,                 /* Open the device and set it up */
   RADIO_JOB_SETUP,                /* Set it up anew */
-  RADIO_JOB_SEND,
+  RADIO_JOB_SEND,                 /* A packet, if the channel is clear */
   RADIO_JOB_ANTENNA               /* Switch the antenna line */
 };
 
@@ -85,10 +94,13 @@ struct radio_heard_s
  *             packets heard wait, or a negated errno value.
  *   setup   - Configure it and have it listen, between packets.
  *   receive - A packet heard: 1, or 0 when none waits.
+ *   clear   - Whether the channel is clear: 1, or 0 while somebody else is
+ *             sending on it (the chip's channel activity detection), or
+ *             -ENOSYS for a driver that cannot tell.
  *   send    - A packet, returning once it is on the air.
  *
- * open, setup, send and antenna run on a worker, one at a time (and close
- * there after an open whose setup failed); meanwhile the loop calls
+ * open, setup, clear, send and antenna run on a worker, one at a time (and
+ * close there after an open whose setup failed); meanwhile the loop calls
  * receive only.  close runs on the loop otherwise.
  *   antenna - The antenna line: on chooses the internal antenna.  It
  *             takes milliseconds over an I/O expander's bus.
@@ -101,6 +113,7 @@ struct radio_dev_ops_s
   CODE int (*setup)(FAR void *arg, FAR const struct radio_lora_s *lora,
                     uint8_t listen, uint32_t listen_us, uint32_t sleep_us);
   CODE int (*receive)(FAR void *arg, FAR struct radio_heard_s *heard);
+  CODE int (*clear)(FAR void *arg);
   CODE int (*send)(FAR void *arg, FAR const uint8_t *data, size_t len);
   CODE int (*antenna)(FAR void *arg, FAR const char *line, bool internal);
 };
@@ -219,6 +232,19 @@ struct radio_s
   uint32_t dropped;
   FAR struct pnut_timer_s *retry;
 
+  /* A send not answered yet.  While somebody else is sending, again looks
+   * at the channel once more, until send_until; stopped, it is never sent,
+   * for stop's reason (an error's code): at once between two looks, or once
+   * the look under way on the worker ends.
+   */
+
+  bool sending;
+  bool unchecked;                 /* The log was told: the driver cannot
+                                   * look */
+  uint32_t stop;
+  uint64_t send_until;
+  FAR struct pnut_timer_s *again;
+
   /* A job on the worker, one at a time (enum radio_job_e): opening the
    * device, setting it up anew, or a send.  Meanwhile the loop only reads
    * the device, and an Open waiting for it (opening) or a Configure or a
@@ -243,6 +269,11 @@ struct radio_s
   uint8_t job_data[RADIO_PAYLOAD];
   size_t job_len;
   uint32_t job_air_us;
+  int job_band;                   /* A send's sub-band, of job_plan */
+  FAR const struct radio_plan_s *job_plan;
+  atomic_bool job_stop;           /* Set by the loop: do not send */
+  bool job_sent;                  /* It went to the radio */
+  bool job_unchecked;             /* The driver could not look */
   bool job_internal;              /* An antenna switch's */
   int job_fd;                     /* An open's descriptor, -1 for none */
   int job_ret;

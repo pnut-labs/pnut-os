@@ -8,9 +8,9 @@
 
 /* Radio (RFC 0034) against a fake LoRa radio and a fake Service states,
  * with Settings in the same loop: the owner's choice of who has the radio,
- * one caller at a time, no send before a region, the packets heard as a
- * stream (a slow reader losing the oldest), every send checked against
- * EU868, airplane mode, and the antenna setting.
+ * one caller at a time, no send before a region or on a busy channel, the
+ * packets heard as a stream (a slow reader losing the oldest), every send
+ * checked against EU868, airplane mode, and the antenna setting.
  */
 
 /****************************************************************************
@@ -127,6 +127,10 @@ struct rad_s
   volatile bool block_open;       /* An open waits for gate */
   volatile bool in_open;
   volatile uint32_t setup_fails_hz;
+  volatile int clear;             /* What the channel's check answers */
+  volatile int looks;
+  volatile bool block_clear;      /* A check waits for gate */
+  volatile bool in_clear;
   volatile bool block;            /* A send waits for gate */
   volatile bool in_send;
   sem_t gate;
@@ -254,9 +258,38 @@ static int fake_receive(FAR void *arg, FAR struct radio_heard_s *heard)
   return 1;
 }
 
+static int fake_clear(FAR void *arg)
+{
+  FAR struct rad_s *t = arg;
+
+  if (!t->opened)
+    {
+      t->bad++;
+    }
+
+  t->looks++;
+  if (t->block_clear)
+    {
+      t->in_clear = true;
+      while (sem_wait(&t->gate) < 0);
+      t->in_clear = false;
+    }
+
+  return t->clear;
+}
+
+/* A packet goes on the air only once the channel was found clear, or by a
+ * driver that cannot tell
+ */
+
 static int fake_send(FAR void *arg, FAR const uint8_t *data, size_t len)
 {
   FAR struct rad_s *t = arg;
+
+  if (t->looks == 0 || (t->clear != 1 && t->clear != -ENOSYS))
+    {
+      t->bad++;
+    }
 
   if (t->block)
     {
@@ -293,6 +326,7 @@ static const struct radio_dev_ops_s g_fake =
   fake_close,
   fake_setup,
   fake_receive,
+  fake_clear,
   fake_send,
   fake_antenna
 };
@@ -1790,6 +1824,357 @@ static bool rad_air_again(FAR struct rad_s *t)
 }
 
 /****************************************************************************
+ * Name: rad_clear
+ *
+ * Description:
+ *   While somebody else is sending, a packet waits, and nothing else is
+ *   sent or set up; it goes once the channel is clear, and its air time is
+ *   counted then.  On a channel busy for 4 s it is refused, and does not go
+ *   later, once the channel is clear; it takes no air time.  The next
+ *   packet goes.
+ *
+ ****************************************************************************/
+
+static bool rad_clear(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  rad_lora(&lora, 869525000, 250000, 11, 22);
+  switch (t->step)
+    {
+      case 0:
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        t->clear = 0;
+        rad_send_bg(t, &t->client, 50);
+        break;
+
+      case 2:                     /* The clock stands: it waits on */
+        if (t->looks < 3)
+          {
+            return false;
+          }
+
+        assert_true(t->bg_waiting);
+        assert_int_equal(t->state.radios[0].air_ms, 0);
+        rad_send(t, &t->client, 10);
+        break;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_SENDING);
+        rad_configure(t, &t->client, &lora);
+        break;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_SENDING);
+        assert_int_equal(t->sends, 0);
+        t->clear = 1;
+        break;
+
+      case 5:
+        if (t->bg_waiting || t->state.radios[0].air_ms == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_status, PNUT_STATUS_OK);
+        assert_int_equal(t->sends, 1);
+        assert_int_equal(t->sent_len, 50);
+        assert_int_equal(t->state.radios[0].air_ms, 642);
+        t->clear = 0;
+        t->looks = 0;
+        rad_send_bg(t, &t->client, 20);
+        break;
+
+      case 6:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        g_now   += 3999;          /* Not over yet */
+        t->looks = 0;
+        break;
+
+      case 7:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        assert_true(t->bg_waiting);
+        g_now++;
+        break;
+
+      case 8:
+        if (t->bg_waiting)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY);
+        t->clear = 1;
+        t->looks = 0;
+        break;
+
+      case 9:                     /* Two looks' time and more */
+        if (t->ticks < 25)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->looks, 0);
+        assert_int_equal(t->sends, 1);
+        assert_int_equal(t->state.radios[0].air_ms, 642);
+        rad_send(t, &t->client, 10);
+        break;
+
+      case 10:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->sends, 2);
+        assert_int_equal(t->sent_len, 10);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: rad_clear_stops
+ *
+ * Description:
+ *   A packet that waits for the channel is not sent once its reason is
+ *   gone, and its caller is told why: the antenna switched to one it is
+ *   too strong for, the region unset, airplane mode, between two looks and
+ *   during one, the stream ended, the owner's choice changed.
+ *
+ ****************************************************************************/
+
+static bool rad_clear_stops(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  rad_lora(&lora, 868100000, 125000, 7, 14);
+  switch (t->step)
+    {
+      case 0:
+      case 16:
+        if (t->step == 16)
+          {
+            if (t->bg_waiting || t->opened)
+              {
+                return false;
+              }
+
+            assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_NOT_OPEN);
+          }
+
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:                     /* Each of these: a packet that waits */
+      case 4:
+      case 7:
+      case 14:
+      case 17:
+        if (!t->internal || t->state.region[0] == '\0' || !t->opened)
+          {
+            return false;
+          }
+
+        t->clear = 0;
+        t->looks = 0;
+        rad_send_bg(t, &t->client, 10);
+        break;
+
+      case 2:                     /* 3 dBi more, and 14 dBm is over 25 mW */
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        rad_set(t, "lora.antenna", "external");
+        break;
+
+      case 3:
+        if (t->bg_waiting)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_POWER);
+        rad_set(t, "lora.antenna", "internal");
+        break;
+
+      case 5:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        rad_set(t, "region", "unset");
+        break;
+
+      case 6:
+        if (t->bg_waiting)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_NO_PLAN);
+        rad_set(t, "region", "EU868");
+        break;
+
+      case 8:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        rad_airplane(t, true);
+        break;
+
+      case 9:                     /* Off the air at once */
+      case 13:
+        if (t->bg_waiting || t->opened)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_AIRPLANE);
+        rad_airplane(t, false);
+        break;
+
+      case 10:                    /* The same during a look */
+        if (!t->opened)
+          {
+            return false;
+          }
+
+        t->block_clear = true;
+        t->clear       = 1;
+        rad_send_bg(t, &t->client, 10);
+        break;
+
+      case 11:
+        if (!t->in_clear)
+          {
+            return false;
+          }
+
+        rad_airplane(t, true);
+        break;
+
+      case 12:
+        if (!t->state.airplane)
+          {
+            return false;
+          }
+
+        assert_true(t->bg_waiting);
+        t->block_clear = false;
+        sem_post(&t->gate);
+        break;
+
+      case 15:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(pnut_radio_open_cancel(&t->client, t->stream), 0);
+        break;
+
+      case 18:
+        if (t->looks < 1)
+          {
+            return false;
+          }
+
+        rad_set(t, "lora.app", "off");
+        break;
+
+      case 19:
+        if (t->bg_waiting || t->streaming || t->opened)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->bg_status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_OFF);
+        assert_int_equal(t->ended, PNUT_STATUS_DENIED);
+        assert_int_equal(t->sends, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: rad_clear_driver
+ *
+ * Description:
+ *   A driver that cannot look at the channel sends all the same; one whose
+ *   look fails does not.
+ *
+ ****************************************************************************/
+
+static bool rad_clear_driver(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        rad_lora(&lora, 869525000, 250000, 11, 22);
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        t->clear = -ENOSYS;
+        rad_send(t, &t->client, 50);
+        break;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->sends, 1);
+        t->clear = -ETIMEDOUT;
+        rad_send(t, &t->client, 50);
+        break;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_INTERNAL);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_FAILED);
+        assert_int_equal(t->sends, 1);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: rad_duty
  *
  * Description:
@@ -1949,8 +2334,9 @@ static void rad_timeout(FAR struct pnut_loop_s *loop,
 
   /* A job held is let go, or the loop would wait for its worker */
 
-  t->block_open = false;
-  t->block      = false;
+  t->block_open  = false;
+  t->block_clear = false;
+  t->block       = false;
   sem_post(&t->gate);
   pnut_loop_stop(loop, -ETIMEDOUT);
 }
@@ -2042,6 +2428,7 @@ static void rad_run_as(rad_step_t steps, int last, FAR const char *region,
   t->steps = steps;
   t->last  = last;
   t->who   = MESH;
+  t->clear = 1;
   t->permitted   = true;
   t->no_settings = no_settings;
   pthread_mutex_init(&t->lock, NULL);
@@ -2199,6 +2586,21 @@ static void test_radio_air_again(void **state)
   rad_run(rad_air_again, 9);
 }
 
+static void test_radio_clear(void **state)
+{
+  rad_run(rad_clear, 10);
+}
+
+static void test_radio_clear_stops(void **state)
+{
+  rad_run(rad_clear_stops, 19);
+}
+
+static void test_radio_clear_driver(void **state)
+{
+  rad_run(rad_clear_driver, 3);
+}
+
 static void test_radio_duty(void **state)
 {
   rad_run(rad_duty, 2);
@@ -2226,6 +2628,9 @@ int main(void)
     cmocka_unit_test(test_radio_no_settings),
     cmocka_unit_test(test_radio_region_kept),
     cmocka_unit_test(test_radio_air_again),
+    cmocka_unit_test(test_radio_clear),
+    cmocka_unit_test(test_radio_clear_stops),
+    cmocka_unit_test(test_radio_clear_driver),
     cmocka_unit_test(test_radio_duty),
   };
 

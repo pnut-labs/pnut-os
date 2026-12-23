@@ -93,7 +93,7 @@ static FAR const char * const g_radio_failures[] =
   "get radio lora.app)",
   "not opened",
   "not in a sub-band of the region's plan, or the radio's band",
-  "over the power limit",
+  "the power does not fit",
   "the sub-band's air time for the hour is used up",
   "airplane mode",
   "no region confirmed, so nothing is sent (settings set radio region "
@@ -193,6 +193,19 @@ static void radio_end(FAR struct radio_cmd_s *cmd, int ret)
   pnut_loop_stop(cmd->module.loop, ret);
 }
 
+/* Whether Radio's own text says more than the words here: which limit a
+ * request is over
+ */
+
+static bool radio_says_more(uint32_t code)
+{
+  return code == PNUT_RADIO_ERROR_CODE_BAND ||
+         code == PNUT_RADIO_ERROR_CODE_POWER ||
+         code == PNUT_RADIO_ERROR_CODE_AIR_TIME ||
+         code == PNUT_RADIO_ERROR_CODE_SENDING ||
+         code == PNUT_RADIO_ERROR_CODE_CONFIG;
+}
+
 static void radio_failed(FAR struct radio_cmd_s *cmd, int status,
                          FAR const pnut_error_t *err)
 {
@@ -206,7 +219,7 @@ static void radio_failed(FAR struct radio_cmd_s *cmd, int status,
                   (unsigned long)(err->wait_s / 60),
                   (unsigned long)(err->wait_s % 60));
         }
-      else if (err->text[0] != '\0')
+      else if (radio_says_more(err->code) && err->text[0] != '\0')
         {
           fprintf(stderr, "radio: %s (%s)\n", g_radio_failures[err->code],
                   err->text);

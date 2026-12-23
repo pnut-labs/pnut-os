@@ -11,10 +11,11 @@
  * way of listening, and receives the packets heard as a stream with credit
  * (a slow reader loses the oldest); its sends are checked against the
  * region's band plan (rules.c), and none goes before the owner confirmed
- * a region.  The device is open only while a caller holds the radio and
- * airplane mode is off.  Opening it, setting it up and sending take the
- * chip milliseconds to seconds: they run on a worker, one at a time,
- * their requests answered when they end.
+ * a region, nor while somebody else is sending on the channel.  The device
+ * is open only while a caller holds the radio and airplane mode is off.
+ * Opening it, setting it up and sending take the chip milliseconds to
+ * seconds: they run on a worker, one at a time, their requests answered
+ * when they end.
  */
 
 /****************************************************************************
@@ -22,7 +23,6 @@
  ****************************************************************************/
 
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <time.h>
@@ -254,6 +254,11 @@ static void radio_refuse(FAR struct radio_s *radio,
         status = PNUT_STATUS_BUSY;
         break;
 
+      case PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY:
+        text   = "somebody else was sending all the time";
+        status = PNUT_STATUS_BUSY;
+        break;
+
       case PNUT_RADIO_ERROR_CODE_AIR_TIME:
         text   = wait_s > 0 ? "the hour's air time used up" :
                  "longer than the hour's share";
@@ -321,7 +326,8 @@ static void radio_antenna(FAR struct radio_s *radio)
  *
  ****************************************************************************/
 
-static void radio_release(FAR struct radio_s *radio, int status);
+static void radio_release(FAR struct radio_s *radio, int status,
+                          uint32_t code);
 static void radio_push(FAR struct radio_s *radio);
 
 static void radio_retry(FAR struct pnut_loop_s *loop,
@@ -370,7 +376,8 @@ static void radio_push(FAR struct radio_s *radio)
 
       if (ret == -ENOTCONN)
         {
-          radio_release(radio, PNUT_STATUS_UNAVAILABLE);
+          radio_release(radio, PNUT_STATUS_UNAVAILABLE,
+                        PNUT_RADIO_ERROR_CODE_NOT_OPEN);
           return;
         }
 
@@ -448,12 +455,55 @@ static void radio_readable(FAR struct pnut_loop_s *loop, int fd,
 }
 
 /****************************************************************************
+ * Name: radio_job_send
+ *
+ * Description:
+ *   Send the packet, on the worker, if the channel is clear and the loop
+ *   has not stopped it meanwhile.  A driver that cannot look at the channel
+ *   sends as it did before there was a call for it: it lets a packet it
+ *   hears end first.
+ *
+ * Returned Value:
+ *   Zero (OK) once it is on the air, or while it is not (job_sent false):
+ *   the channel busy, or the send stopped; a negated errno value when the
+ *   radio failed.
+ *
+ ****************************************************************************/
+
+static int radio_job_send(FAR struct radio_s *radio)
+{
+  FAR const struct radio_dev_ops_s *ops = radio->config.ops;
+  int ret;
+
+  ret = ops->clear(radio->config.arg);
+  radio->job_unchecked = ret == -ENOSYS;
+  if (ret == 0)
+    {
+      return OK;                  /* Somebody else is sending */
+    }
+
+  if (ret < 0 && !radio->job_unchecked)
+    {
+      return ret;
+    }
+
+  if (atomic_load(&radio->job_stop))
+    {
+      return OK;
+    }
+
+  radio->job_sent = true;
+  return ops->send(radio->config.arg, radio->job_data, radio->job_len);
+}
+
+/****************************************************************************
  * Name: radio_job_run
  *
  * Description:
  *   The job, on the worker.  An open sets the device up, and closes it
  *   again if that fails; a setup that fails sets the configuration before
- *   it again, so that the radio still listens.
+ *   it again, so that the radio still listens; a packet goes out if nobody
+ *   else is sending.
  *
  ****************************************************************************/
 
@@ -503,8 +553,7 @@ static void radio_job_run(FAR void *arg)
         break;
 
       case RADIO_JOB_SEND:
-        radio->job_ret = ops->send(radio->config.arg, radio->job_data,
-                                   radio->job_len);
+        radio->job_ret = radio_job_send(radio);
         break;
 
       case RADIO_JOB_ANTENNA:
@@ -512,6 +561,39 @@ static void radio_job_run(FAR void *arg)
                                       radio->part.antenna,
                                       radio->job_internal);
         break;
+    }
+}
+
+/****************************************************************************
+ * Name: radio_send_stop
+ *
+ * Description:
+ *   A send that waits for the channel is not sent, for the reason given:
+ *   the caller is told now, or once the worker has looked.  A packet
+ *   already on its way goes out.
+ *
+ ****************************************************************************/
+
+static void radio_send_stop(FAR struct radio_s *radio, uint32_t code)
+{
+  if (!radio->sending)
+    {
+      return;
+    }
+
+  if (radio->again != NULL)
+    {
+      pnut_timer_cancel(radio->module.loop, radio->again);
+      radio->again   = NULL;
+      radio->sending = false;
+      radio_refuse(radio, &radio->job_req, code, 0);
+      return;
+    }
+
+  if (radio->stop == PNUT_RADIO_ERROR_CODE_NONE)
+    {
+      radio->stop = code;
+      atomic_store(&radio->job_stop, true);
     }
 }
 
@@ -616,7 +698,8 @@ static void radio_reconcile(FAR struct radio_s *radio)
       radio->opening = false;
       if (radio_submit(radio, RADIO_JOB_OPEN) < 0)
         {
-          radio_release(radio, PNUT_STATUS_UNAVAILABLE);
+          radio_release(radio, PNUT_STATUS_UNAVAILABLE,
+                        PNUT_RADIO_ERROR_CODE_FAILED);
         }
     }
 }
@@ -627,11 +710,13 @@ static void radio_reconcile(FAR struct radio_s *radio)
  * Description:
  *   The caller gave the radio back, or went, or the radio failed it, or
  *   the owner chose another program, or off: its stream ends if it has
- *   not, with the status given.
+ *   not, with the status given, and a packet of its that waits for the
+ *   channel is not sent, for the code given.
  *
  ****************************************************************************/
 
-static void radio_release(FAR struct radio_s *radio, int status)
+static void radio_release(FAR struct radio_s *radio, int status,
+                          uint32_t code)
 {
   if (!radio->held)
     {
@@ -644,6 +729,7 @@ static void radio_release(FAR struct radio_s *radio, int status)
       pnut_stream_end(&radio->stream, status);
     }
 
+  radio_send_stop(radio, code);
   if (radio->retry != NULL)
     {
       pnut_timer_cancel(radio->module.loop, radio->retry);
@@ -673,7 +759,8 @@ static void radio_ready(FAR struct pnut_stream_s *stream, FAR void *arg)
 static void radio_closed(FAR struct pnut_stream_s *stream, int status,
                          FAR void *arg)
 {
-  radio_release(arg, PNUT_STATUS_UNAVAILABLE);
+  radio_release(arg, PNUT_STATUS_UNAVAILABLE,
+                PNUT_RADIO_ERROR_CODE_NOT_OPEN);
 }
 
 /****************************************************************************
@@ -738,6 +825,78 @@ static void radio_failure(FAR struct radio_s *radio,
 }
 
 /****************************************************************************
+ * Name: radio_sent
+ *
+ * Description:
+ *   A send's job is over.  The packet went out, and counts in its
+ *   sub-band's air time (one the radio failed on may have gone, so it does
+ *   too); or somebody else was sending, and the channel is looked at again
+ *   shortly, until the wait is over; or it was stopped.  Refused, it is
+ *   forgotten: never sent later.
+ *
+ ****************************************************************************/
+
+static void radio_try(FAR struct pnut_loop_s *loop,
+                      FAR struct pnut_timer_s *timer, FAR void *arg);
+
+static void radio_sent(FAR struct radio_s *radio, int ret)
+{
+  pnut_radio_send_reply_t reply;
+  uint64_t now = radio_now(radio);
+  uint64_t left;
+
+  if (radio->job_unchecked && !radio->unchecked)
+    {
+      radio->unchecked = true;
+      pnut_log(&radio->module, PNUT_LOG_WARNING,
+               "The driver cannot tell whether the channel is clear: "
+               "packets are sent without the check");
+    }
+
+  if (radio->job_sent && radio->job_plan == radio->air_plan)
+    {
+      radio_air_add(&radio->air[radio->job_band], radio_minute(radio),
+                    radio_air_ms(radio->job_air_us));
+    }
+
+  if (ret >= 0 && !radio->job_sent &&
+      radio->stop == PNUT_RADIO_ERROR_CODE_NONE && now < radio->send_until)
+    {
+      left = radio->send_until - now;
+      if (pnut_timer_start(radio->module.loop, left < RADIO_LOOK_MS ?
+                           (uint32_t)left : RADIO_LOOK_MS, 0, radio_try,
+                           radio, &radio->again) >= 0)
+        {
+          return;
+        }
+
+      radio->again = NULL;
+    }
+
+  radio->sending = false;
+  if (ret < 0)
+    {
+      pnut_log(&radio->module, PNUT_LOG_WARNING, "Sending failed: %d", ret);
+      radio_refuse(radio, &radio->job_req, PNUT_RADIO_ERROR_CODE_FAILED, 0);
+    }
+  else if (!radio->job_sent)
+    {
+      radio_refuse(radio, &radio->job_req,
+                   radio->stop != PNUT_RADIO_ERROR_CODE_NONE ? radio->stop :
+                   PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY, 0);
+    }
+  else
+    {
+      pnut_log(&radio->module, PNUT_LOG_DEBUG, "Sent %u bytes, %lu us",
+               (unsigned)radio->job_len, (unsigned long)radio->job_air_us);
+      memset(&reply, 0, sizeof(reply));
+      reply.air_us = radio->job_air_us;
+      pnut_radio_send_reply(&radio->server, &radio->job_req, PNUT_STATUS_OK,
+                            &reply);
+    }
+}
+
+/****************************************************************************
  * Name: radio_job_done
  *
  * Description:
@@ -749,7 +908,6 @@ static void radio_failure(FAR struct radio_s *radio,
 static void radio_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
 {
   FAR struct radio_s *radio = arg;
-  pnut_radio_send_reply_t sent;
   pnut_radio_reply_t reply;
   uint8_t job = radio->job;
   int ret = radio->job_ret;
@@ -805,7 +963,8 @@ static void radio_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
           }
         else if (ret < 0)
           {
-            radio_release(radio, PNUT_STATUS_UNAVAILABLE);
+            radio_release(radio, PNUT_STATUS_UNAVAILABLE,
+                          PNUT_RADIO_ERROR_CODE_FAILED);
           }
 
         break;
@@ -831,7 +990,8 @@ static void radio_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
                 pnut_log(&radio->module, PNUT_LOG_ERROR,
                          "Nor the configuration before: %d",
                          radio->job_old_ret);
-                radio_release(radio, PNUT_STATUS_UNAVAILABLE);
+                radio_release(radio, PNUT_STATUS_UNAVAILABLE,
+                              PNUT_RADIO_ERROR_CODE_FAILED);
               }
           }
 
@@ -848,27 +1008,18 @@ static void radio_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
         break;
 
       case RADIO_JOB_SEND:
-        if (ret < 0)
-          {
-            pnut_log(&radio->module, PNUT_LOG_WARNING, "Sending failed: %d",
-                     ret);
-            pnut_radio_fail(&radio->server, &radio->job_req,
-                            PNUT_STATUS_INTERNAL,
-                            PNUT_RADIO_ERROR_CODE_FAILED, "radio failed");
-          }
-        else
-          {
-            memset(&sent, 0, sizeof(sent));
-            sent.air_us = radio->job_air_us;
-            pnut_radio_send_reply(&radio->server, &radio->job_req,
-                                  PNUT_STATUS_OK, &sent);
-          }
-
+        radio_sent(radio, ret);
         break;
     }
 
   radio_reconcile(radio);
-  radio_publish(radio);
+
+  /* A packet that waits changes nothing the topic says, at every look */
+
+  if (!radio->sending)
+    {
+      radio_publish(radio);
+    }
 }
 
 /****************************************************************************
@@ -876,7 +1027,7 @@ static void radio_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
  *
  * Description:
  *   Whether a request names the radio, comes from its caller, finds no
- *   job running; if not, it is answered.
+ *   job running nor a send waiting; if not, it is answered.
  *
  ****************************************************************************/
 
@@ -916,7 +1067,7 @@ static bool radio_mine(FAR struct radio_s *radio,
 static bool radio_idle(FAR struct radio_s *radio,
                        FAR const struct pnut_request_s *req)
 {
-  if (radio->job != RADIO_JOB_NONE)
+  if (radio->job != RADIO_JOB_NONE || radio->sending)
     {
       pnut_radio_fail(&radio->server, req, PNUT_STATUS_BUSY,
                       PNUT_RADIO_ERROR_CODE_SENDING,
@@ -1317,11 +1468,62 @@ static uint32_t radio_lawful(FAR struct radio_s *radio, size_t len,
 }
 
 /****************************************************************************
+ * Name: radio_try
+ *
+ * Description:
+ *   The packet kept, checked against the region's rules, goes to the
+ *   worker, which sends it if the channel is clear.  Each try checks them
+ *   anew: the region or the antenna may have changed meanwhile.
+ *
+ ****************************************************************************/
+
+static void radio_try(FAR struct pnut_loop_s *loop,
+                      FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct radio_s *radio = arg;
+  uint32_t wait_s;
+  uint32_t code;
+
+  radio->again = NULL;
+
+  /* The antenna line is being switched: after that */
+
+  if (radio->job != RADIO_JOB_NONE &&
+      pnut_timer_start(loop, RADIO_RETRY_MS, 0, radio_try, radio,
+                       &radio->again) >= 0)
+    {
+      return;
+    }
+
+  radio->again = NULL;
+  code = radio_lawful(radio, radio->job_len, &radio->job_band,
+                      &radio->job_air_us, &wait_s);
+  if (code == PNUT_RADIO_ERROR_CODE_NONE)
+    {
+      radio->job_plan = radio->plan;
+      radio->job_sent = false;
+      radio->stop     = PNUT_RADIO_ERROR_CODE_NONE;
+      atomic_store(&radio->job_stop, false);
+      if (radio->job == RADIO_JOB_NONE &&
+          radio_submit(radio, RADIO_JOB_SEND) >= 0)
+        {
+          return;
+        }
+
+      code = PNUT_RADIO_ERROR_CODE_FAILED;
+    }
+
+  radio->sending = false;
+  radio_refuse(radio, &radio->job_req, code, wait_s);
+}
+
+/****************************************************************************
  * Name: radio_on_send
  *
  * Description:
- *   A packet within the region's rules goes to the worker.  Its air time
- *   is counted as it is sent.
+ *   A packet is kept, and sent if the region's rules allow it and nobody
+ *   else is sending; while somebody is, the channel is looked at again and
+ *   again, up to RADIO_CLEAR_MS.
  *
  ****************************************************************************/
 
@@ -1331,9 +1533,6 @@ static void radio_on_send(FAR struct pnut_radio_server_s *server,
                           FAR void *arg)
 {
   FAR struct radio_s *radio = arg;
-  uint32_t wait_s;
-  uint32_t code;
-  int index;
 
   if (!radio_mine(radio, req, in->radio))
     {
@@ -1364,27 +1563,12 @@ static void radio_on_send(FAR struct pnut_radio_server_s *server,
       return;
     }
 
-  code = radio_lawful(radio, in->data.size, &index, &radio->job_air_us,
-                      &wait_s);
-  if (code != PNUT_RADIO_ERROR_CODE_NONE)
-    {
-      radio_refuse(radio, req, code, wait_s);
-      return;
-    }
-
-  radio->job_req = *req;
-  radio->job_len = in->data.size;
+  radio->job_req    = *req;
+  radio->job_len    = in->data.size;
+  radio->sending    = true;
+  radio->send_until = radio_now(radio) + RADIO_CLEAR_MS;
   memcpy(radio->job_data, in->data.bytes, in->data.size);
-  if (radio_submit(radio, RADIO_JOB_SEND) < 0)
-    {
-      radio_refuse(radio, req, PNUT_RADIO_ERROR_CODE_FAILED, 0);
-      return;
-    }
-
-  radio_air_add(&radio->air[index], radio_minute(radio),
-                radio_air_ms(radio->job_air_us));
-  pnut_log(&radio->module, PNUT_LOG_DEBUG, "Sending %u bytes, %lu us",
-           (unsigned)in->data.size, (unsigned long)radio->job_air_us);
+  radio_try(radio->module.loop, NULL, radio);
 }
 
 static const struct pnut_radio_handlers_s g_radio_handlers =
@@ -1402,19 +1586,20 @@ static void radio_settings_changed(FAR struct pnut_settings_cache_s *cache,
                                    int index, FAR void *arg)
 {
   FAR struct radio_s *radio = arg;
+  uint32_t code;
 
   radio_plan(radio);
   radio_antenna(radio);
 
   /* The owner's choice leaves out the program that has the radio */
 
-  if (radio->held &&
-      radio_choice(radio, &radio->who) != PNUT_RADIO_ERROR_CODE_NONE)
+  code = radio_choice(radio, &radio->who);
+  if (radio->held && code != PNUT_RADIO_ERROR_CODE_NONE)
     {
       pnut_log(&radio->module, PNUT_LOG_INFO,
                "The owner chose %s for LoRa",
                radio->settings.values.lora_app);
-      radio_release(radio, PNUT_STATUS_DENIED);
+      radio_release(radio, PNUT_STATUS_DENIED, code);
     }
 
   radio_publish(radio);
@@ -1432,6 +1617,11 @@ static void radio_airplane(FAR struct pnut_airplane_mode_reader_s *reader,
     }
 
   radio->airplane = msg->on;
+  if (msg->on)
+    {
+      radio_send_stop(radio, PNUT_RADIO_ERROR_CODE_AIRPLANE);
+    }
+
   pnut_log(&radio->module, PNUT_LOG_INFO, "Airplane mode %s",
            msg->on ? "on: off the air" : "off");
   radio_reconcile(radio);
@@ -1673,6 +1863,13 @@ static void radio_module_stop(FAR struct pnut_module_s *module,
       radio->retry = NULL;
     }
 
+  if (radio->again != NULL)
+    {
+      pnut_timer_cancel(loop, radio->again);
+      radio->again = NULL;
+    }
+
+  atomic_store(&radio->job_stop, true);
   if (radio->held)
     {
       radio->held = false;
@@ -1743,6 +1940,7 @@ void radio_init(FAR struct radio_s *radio,
   radio->config       = *config;
   radio->fd           = -1;
   radio->job_fd       = -1;
+  atomic_init(&radio->job_stop, false);
   radio->module.name  = "radio";
   radio->module.start = radio_module_start;
   radio->module.stop  = radio_module_stop;
