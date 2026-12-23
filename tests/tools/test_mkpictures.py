@@ -83,6 +83,13 @@ class TestMkpictures(unittest.TestCase):
         self.assertEqual(self.data(),
                          b"PIC1" + bytes([5, 2, 0, 0] + king + pawn))
 
+    def test_letter_o(self):
+        """A line of o alone is a picture's letter, as any other"""
+        r = self.draw("o\n#o\no#\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('letters = "o"', r.stdout)
+        self.assertEqual(self.data()[8:], bytes([0b10010000, 0b01100000]))
+
     def test_edge(self):
         """A pixel of paper round the shape, corners too, where it was
         clear; the picture two pixels wider"""
@@ -99,7 +106,8 @@ class TestMkpictures(unittest.TestCase):
     def test_refused(self):
         """Each with its line or its letter: a row short, one missing, a
         letter twice, pictures of two sizes, a character of none, a row
-        first, nothing at all, too large; no file is left"""
+        first, an edge asked for too late, nothing at all, too small, too
+        large; no file is left"""
         square = "\n".join(["#" * 65] * 65)
         cases = [
             ("x\n##\n#\n", "x: not a square"),
@@ -108,7 +116,9 @@ class TestMkpictures(unittest.TestCase):
             ("x\n##\n##\ny\n###\n###\n###\n", "different sizes"),
             ("x\n#-\n##\n", "men.txt:2: neither"),
             ("##\n##\n", "men.txt:1: a row before"),
+            ("x\n##\n##\nedge\n", "men.txt:4: neither"),
             ("; only words\n", "no picture"),
+            ("x\n#\n", "x: not a square"),
             ("x\n" + square, "x: not a square"),
             ("edge\nx\n" + "\n".join(["#" * 63] * 63), "more than 64"),
         ]
@@ -140,6 +150,42 @@ class TestMkpictures(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("draws size 5 and letters 'kp'", r.stderr)
                 self.assertFalse(os.path.exists(out))
+
+    def test_manifest_refused(self):
+        """A manifest run by hand, before tools/app-manifest saw it: a file
+        that is a path, an id that is one or is missing, an entry with a
+        part missing or of another kind; told in a line, nothing written"""
+        good = MANIFEST % (5, "kp")
+        cases = [
+            ('"men.pic"', '"../men.pic"', "pictures[0].file"),
+            ('"men.pic"', '"/men.pic"', "pictures[0].file"),
+            ('"men.pic"', '".."', "pictures[0].file"),
+            ('file = "men.pic"\n', "", "pictures[0].file"),
+            ('"org.example.games"', '"../games"', "id"),
+            ('id = "org.example.games"\n', "", "id"),
+            ("size = 5\n", "", "pictures[0].size"),
+            ("size = 5", 'size = "5"', "pictures[0].size"),
+            ('letters = "kp"\n', "", "pictures[0].letters"),
+            ('name = "men"\n', "", "pictures[0].name"),
+            ("[[pictures]]", "[pictures]", "pictures"),
+        ]
+        self.draw(DRAWING)
+        os.mkdir(self.path("app"))      # With a drawing in it, and over it
+        with open(self.path("app/men.txt"), "w", encoding="utf-8") as f:
+            f.write(DRAWING)
+        before = sorted(os.listdir(self.tmp.name))
+        for old, new, want in cases:
+            with self.subTest(new=new, want=want):
+                self.assertEqual(good.count(old), 1)
+                with open(self.path("app/manifest.toml"), "w",
+                          encoding="utf-8") as f:
+                    f.write(good.replace(old, new))
+                r = tool("--manifest", self.path("app/manifest.toml"),
+                         self.path("out/lib"))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(want, r.stderr)
+                self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+                self.assertEqual(sorted(os.listdir(self.tmp.name)), before)
 
     def test_no_pictures(self):
         """An app with none makes nothing"""

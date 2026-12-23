@@ -57,6 +57,12 @@ SIZE_MAX = 64
 PIXELS = {".": 0, "o": 1, "#": 2}
 HEADING = re.compile(r"([A-Za-z])(\s.*)?")
 
+# An app's id and a file's name, plain, as tools/app-manifest has them: each
+# is made part of a path to write to
+
+ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
+FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+
 
 class DrawingError(Exception):
     """A drawing that no file can be made of."""
@@ -164,12 +170,37 @@ def make(source, out):
     print(f'letters = "{"".join(pictures)}"')
 
 
+def check(manifest, toml):
+    """What is read of the manifest here, there and of its kind: the build
+    has tools/app-manifest check all of it first, a person need not."""
+    app = toml.get("id")
+    if not isinstance(app, str) or not ID.fullmatch(app):
+        raise DrawingError(f"{manifest}: id: an app's reverse-DNS name")
+    sets = toml["pictures"]
+    if not isinstance(sets, list):
+        raise DrawingError(f"{manifest}: pictures: a [[pictures]] table for "
+                           "each set")
+    for i, entry in enumerate(sets):
+        for field, kind in (("name", str), ("file", str), ("size", int),
+                            ("letters", str)):
+            if not isinstance(entry, dict) or \
+                    not isinstance(entry.get(field), kind):
+                raise DrawingError(f"{manifest}: pictures[{i}].{field}: "
+                                   "missing, or of another kind")
+        if not FILE.fullmatch(entry["file"]):
+            raise DrawingError(f"{manifest}: pictures[{i}].file: a file's "
+                               "name in the app's folder, no path")
+    return app, sets
+
+
 def make_all(manifest, outdir):
-    """Every set the manifest lists, checked against its entry; the entries
-    themselves are tools/app-manifest's to check."""
+    """Every set the manifest lists, checked against its entry."""
     with open(manifest, "rb") as f:
         toml = tomllib.load(f)
-    for entry in toml.get("pictures", []):
+    if "pictures" not in toml:
+        return
+    app, sets = check(manifest, toml)
+    for entry in sets:
         source = os.path.join(os.path.dirname(manifest),
                               os.path.splitext(entry["file"])[0] + ".txt")
         pictures = read(source)
@@ -180,9 +211,8 @@ def make_all(manifest, outdir):
                 f"{manifest}: pictures {entry['name']!r}: size "
                 f"{entry['size']} and letters {entry['letters']!r}, but "
                 f"{source} draws size {size} and letters {letters!r}")
-        os.makedirs(os.path.join(outdir, toml["id"]), exist_ok=True)
-        write(os.path.join(outdir, toml["id"], entry["file"]),
-              encode(pictures))
+        os.makedirs(os.path.join(outdir, app), exist_ok=True)
+        write(os.path.join(outdir, app, entry["file"]), encode(pictures))
 
 
 def main(argv):
