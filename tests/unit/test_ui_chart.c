@@ -1337,13 +1337,25 @@ static void test_headline_retimed(void **state)
  *
  * Description:
  *   An Update of the headline is refused, invalid with MALFORMED: on a
- *   Detail shown without one, which stays so; on another template; with
- *   five decimals, or a time no date is written for, the headline shown
- *   before kept, whole.  One for a screen no longer on top is dropped.
+ *   Detail shown without one, which stays so, also right after one that
+ *   had it; on another template; with five decimals, or a time no date is
+ *   written for, the headline shown before kept, whole.  One for a screen
+ *   no longer on top is dropped.
  ****************************************************************************/
 
 static int g_no;                  /* Which of them */
 static FAR const char *g_kept;
+
+/* A new Show of the same Detail, its headline gone */
+
+static void no_again(void)
+{
+  if (g_no == 5)
+    {
+      g_show.content.detail.has_headline = false;
+      show();
+    }
+}
 
 static void no_send(void)
 {
@@ -1388,6 +1400,7 @@ static void test_headline_refused(void **state)
     { 20, connect_app },
     { 60, open_app },
     { 200, show },
+    { 600, no_again },
     { 1000, no_send },
     { 1100, no_look },
     { 1200, no_other },
@@ -1397,7 +1410,7 @@ static void test_headline_refused(void **state)
   FAR pnut_ui_list_t *l = &g_show.content.list;
   int i;
 
-  for (g_no = 0; g_no < 5; g_no++)
+  for (g_no = 0; g_no < 6; g_no++)
     {
       memset(g_seen, 0, sizeof(g_seen));
       g_kept = "Rain from 16:00";
@@ -1417,8 +1430,12 @@ static void test_headline_refused(void **state)
           strcpy(l->rows[0].title, "Today");
           g_kept = "Today";
         }
+      else if (g_no == 5)
+        {
+          g_kept = "TONIGHT";
+        }
 
-      run_steps(steps, 7);
+      run_steps(steps, 8);
       for (i = 0; i < 3; i++)
         {
           assert_true(g_seen[i]);
@@ -2405,10 +2422,10 @@ static void test_chart_times(void **state)
  *
  * Description:
  *   A chart in another place's clock, a quarter of an hour off (+05:45),
- *   the owner's in Warsaw: its times and days are that place's, a day
- *   starting at its midnight, 20:15 here; the dot stays at the point it is
- *   at in the owner's clock.  By the zone's name or by its offset, the same
- *   picture.  The ends of what an offset may be, and UTC's 0.
+ *   the phone's by FAKE_RULE (+02:00): its times and days are that place's,
+ *   a day starting at its midnight, 20:15 here; the dot stays at the point
+ *   it is at in the phone's clock.  By the zone's name or by its offset,
+ *   the same picture.  The ends of what an offset may be, and UTC's 0.
  ****************************************************************************/
 
 /* 24 points with nothing drawn over the axis, a tick at each */
@@ -2792,15 +2809,23 @@ static void spoil(FAR pnut_ui_chart_t *c)
         break;
 
       case 17:
-        offset(c, 14 * 3600 + 1);
+        offset(c, 14 * 3600 + 900);
         break;
 
       case 18:
-        offset(c, -12 * 3600 - 1);
+        offset(c, -12 * 3600 - 900);
         break;
 
       case 19:
         offset(c, INT32_MIN);
+        break;
+
+      case 20:
+        offset(c, 345);                   /* +05:45 in minutes */
+        break;
+
+      case 21:
+        offset(c, -5 * 3600 + 1);
         break;
 
       default:
@@ -2811,7 +2836,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
     }
 }
 
-#define BAD_CHARTS  21
+#define BAD_CHARTS  23
 
 static void refused_show(void)
 {

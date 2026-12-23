@@ -670,11 +670,12 @@ message UiChartNotes {
 // there are fewer now; a new Show starts at the window it names.
 //
 // MALFORMED: an id of 0, or one of an item's; no point at all; a step of
-// 0; a time before 1970 or past the year 9999, of a point or of a place
-// left empty after the last; a window of more than 48;
-// shown, or a note's window, past the last window; two UiChartNotes for
-// one window; a zone the phone does not know; a utc_offset no zone has, less
-// than -43200 (UTC-12) or more than 50400 (UTC+14).
+// 0; a time before 1970 or past the year 9999, in UTC, of a point or of a
+// place left empty after the last; a window of more than 48; shown, or a
+// note's window, past the last window; two UiChartNotes for one window; a
+// zone the phone does not know; a utc_offset no zone has: less than -43200
+// (UTC-12), more than 50400 (UTC+14), or not a multiple of 900 (a quarter
+// of an hour).
 message UiChart {
   uint32 id = 1;                  // The app's; never 0
   int64 start = 2;                // The first point's time, UTC seconds

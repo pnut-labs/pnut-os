@@ -85,10 +85,13 @@
 #define CHART_HOUR      3600
 #define CHART_DAY       86400
 
-/* The offsets real zones have: UTC-12 to UTC+14 */
+/* The offsets real zones have: UTC-12 to UTC+14, in quarters of an hour,
+ * so that minutes given for seconds are refused too
+ */
 
 #define CHART_WEST_MAX  (12 * CHART_HOUR)
 #define CHART_EAST_MAX  (14 * CHART_HOUR)
+#define CHART_QUARTER   900
 
 /****************************************************************************
  * Private Types
@@ -157,7 +160,8 @@ static bool chart_clock(FAR const pnut_ui_chart_t *in,
       case PNUT_UI_CHART_UTC_OFFSET_TAG:
         tz->std_off = in->clock.utc_offset;
         return tz->std_off >= -CHART_WEST_MAX &&
-               tz->std_off <= CHART_EAST_MAX;
+               tz->std_off <= CHART_EAST_MAX &&
+               tz->std_off % CHART_QUARTER == 0;
 
       default:
         return true;
