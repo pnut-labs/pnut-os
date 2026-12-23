@@ -354,6 +354,7 @@ $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 # Weather's: a made-up forecast they share
 
 WEATHER_TESTS := $(BUILD)/test_weather_source $(BUILD)/test_weather_store
+WEATHER_TESTS += $(BUILD)/test_weather_rules
 
 $(WEATHER_TESTS): weather_fixture.c weather_fixture.h
 $(WEATHER_TESTS): TEST_SRCS := weather_fixture.c
