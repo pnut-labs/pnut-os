@@ -359,6 +359,12 @@ void host_home(FAR struct host_s *h);
 
 void host_top(FAR struct host_s *h);
 
+/* A Welcome with what it says of the system UI and of the owner, the same
+ * for every app; it is opened for no reason of its own yet
+ */
+
+void host_welcome_fill(FAR pnut_ui_event_t *ev);
+
 /* An event for the open app, or for an app, sent as its credit allows.
  * -ENOTCONN when there is none, or it is not connected; -ENOSPC when
  * HOST_EVENTS wait already: the app's stream is ended, the app taken off,

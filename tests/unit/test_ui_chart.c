@@ -1244,6 +1244,48 @@ static void test_chart_looks(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart_focus
+ *
+ * Description:
+ *   A Show whose focus names the chart has it on the chart; one that names
+ *   an item, on the item, the chart over it.
+ ****************************************************************************/
+
+static void focus_look(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && chart()->in.id == CHART_ID &&
+              ui_top(&g_ui)->focus == TPL_DETAIL_CHART + 1 &&
+              detail()->list.focus == chart()->block;
+  g_show.focus = ITEM_ID + 1;
+  show();
+}
+
+static void focus_item(void)
+{
+  g_seen[1] = g_app.status == PNUT_STATUS_OK && chart()->in.id == CHART_ID &&
+              ui_top(&g_ui)->focus == 2;
+}
+
+static void test_chart_focus(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, focus_look },
+    { 400, focus_item },
+    { 500, NULL },
+  };
+
+  battery();
+  g_show.focus = CHART_ID;
+  run_steps(steps, 6);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_chart_update
  *
  * Description:
@@ -2178,6 +2220,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chart_notes_scrolled, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_looks, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_focus, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_update, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_now, setup, fake_teardown),

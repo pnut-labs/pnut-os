@@ -584,10 +584,10 @@ static void test_langs_call(void **state)
  *
  * Description:
  *   An app's headline and chart in Polish and in French, the app's words
- *   as long as they get: the numbers with a comma, the days' names, the
- *   labels in capitals, their letters with accents too; what has no room
- *   cut on its line.  The system UI's own words are the pack's; the app's
- *   are made up here.
+ *   as long as they get: the numbers with a comma, which Welcome gives
+ *   the apps too, the days' names, the labels in capitals, their letters
+ *   with accents too; what has no room cut on its line.  The system UI's
+ *   own words are the pack's; the app's are made up here.
  ****************************************************************************/
 
 static void chart_show_detail(FAR const char *title, FAR const char *tag)
@@ -709,6 +709,7 @@ static void test_langs_chart(void **state)
     "\xc5\x9br. 23 \xe2\x80\x93 czw. 24", "mer. 23 \xe2\x80\x93 jeu. 24"
   };
 
+  static pnut_ui_event_t welcome;
   struct tm from;
   struct tm to;
   char text[48];
@@ -721,6 +722,11 @@ static void test_langs_chart(void **state)
       run(steps, 4);
       describe_number(-1050, 2, " mm", text, sizeof(text));
       assert_string_equal(text, "\xe2\x88\x92" "10,50 mm");
+
+      /* An app writes its own the same way: Welcome gives it the comma */
+
+      host_welcome_fill(&welcome);
+      assert_string_equal(welcome.kind.welcome.decimal_sign, ",");
 
       memset(&from, 0, sizeof(from));
       from.tm_mday = 23;
