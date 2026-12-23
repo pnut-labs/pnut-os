@@ -1382,6 +1382,12 @@ static void run(CODE void (*fn)(void))
   g_app->dir = g_dir;
   g_app->now = clock_now;
 
+  /* Nothing on the glass, nor said, by the run before */
+
+  memset(&g_glass, 0, sizeof(g_glass));
+  memset(&g_sheet, 0, sizeof(g_sheet));
+  g_streaming = false;
+
   pnut_loop_defaults(&config);
   config.rundir    = g_top;
   config.timers    = 32;
@@ -2298,6 +2304,7 @@ static void old(void)
   g_now += 2 * 86400;
   time_is(PNUT_TIME_INFO_SOURCE_NTP);
   AWAIT(label(WEATHERAPP_ITEM_NOW, "3 days old" DOT "offline"));
+  settle();                       /* The items change one after another */
   assert_true(value(WEATHERAPP_ITEM_TONIGHT, DASH));
   assert_null(strstr(item(WEATHERAPP_ITEM_NOW)->value.text, "12" DEG));
   assert_null(strstr(item(WEATHERAPP_ITEM_TOMORROW)->value.text, DASH));
