@@ -81,7 +81,8 @@ enum notif_caller_e
   NOTIF_NOBODY = 0,               /* A task of no program, nor a shell */
   NOTIF_SERVICE_CALLER,           /* A program: posts for any app */
   NOTIF_APP_CALLER,               /* An app: for itself */
-  NOTIF_UI_CALLER                 /* The system UI, the developer's shell */
+  NOTIF_SHELL_CALLER,             /* The developer's shell: as the UI ... */
+  NOTIF_UI_CALLER                 /* ... but to allow, which is its own */
 };
 
 /****************************************************************************
@@ -290,7 +291,7 @@ static int notif_caller(FAR struct notifications_s *n,
           config->origin(config->identity, req->pid, &program) == OK &&
           programs_listed(config->shells, program))
         {
-          return NOTIF_UI_CALLER;
+          return NOTIF_SHELL_CALLER;
         }
 
       return NOTIF_NOBODY;
@@ -327,17 +328,17 @@ static void notif_tell(FAR struct notifications_s *n)
     }
 }
 
-/* Refused, unless the caller is the system UI (or a shell): true if it
- * was refused and answered
+/* Refused, unless the caller is the system UI, or a shell where that will
+ * do: true if it was refused and answered
  */
 
-static bool notif_ui_only(FAR struct notifications_s *n,
-                          FAR const struct pnut_request_s *req)
+static bool notif_refused(FAR struct notifications_s *n,
+                          FAR const struct pnut_request_s *req, bool shell)
 {
   FAR const char *program;
   int caller = notif_caller(n, req, &program);
 
-  if (caller == NOTIF_UI_CALLER)
+  if (caller == NOTIF_UI_CALLER || (shell && caller == NOTIF_SHELL_CALLER))
     {
       return false;
     }
@@ -346,6 +347,12 @@ static bool notif_ui_only(FAR struct notifications_s *n,
                           caller == -EAGAIN ? PNUT_STATUS_UNAVAILABLE :
                                               PNUT_STATUS_DENIED, 0, NULL);
   return true;
+}
+
+static bool notif_ui_only(FAR struct notifications_s *n,
+                          FAR const struct pnut_request_s *req)
+{
+  return notif_refused(n, req, true);
 }
 
 /****************************************************************************
@@ -1384,7 +1391,13 @@ static void notif_answer(FAR struct pnut_notifications_server_s *server,
   pnut_notifications_reply_t out;
   int ret;
 
-  if (notif_ui_only(n, req))
+  /* A person allows, with their own key or tap on the system UI's sheet: a
+   * command of the shell's may only refuse, or have them asked again (RFC
+   * 0027)
+   */
+
+  if (notif_refused(n, req, in->answer == NOTIF_ASK ||
+                            in->answer == NOTIF_DENY))
     {
       return;
     }
