@@ -215,6 +215,34 @@ static FAR const char *letter(int i)
          lv_label_get_text(label) : "";
 }
 
+/* Whether a label under obj, not hidden, says text */
+
+static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
+{
+  uint32_t i;
+
+  if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+    {
+      return false;
+    }
+
+  if (lv_obj_check_type(obj, &lv_label_class) &&
+      strcmp(lv_label_get_text(obj), text) == 0)
+    {
+      return true;
+    }
+
+  for (i = 0; i < lv_obj_get_child_count(obj); i++)
+    {
+      if (shown_in(lv_obj_get_child(obj, i), text))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
 /* Whether the last input told is this one, of the sheet, and it is closed */
 
 static bool is_told(int action, uint32_t option)
@@ -245,7 +273,10 @@ static void three_look(void)
               strcmp(said(2), "You play black. No time limit.") == 0;
   g_seen[1] = sheet()->nanswers == 3 && sheet()->answer == 0 &&
               strcmp(letter(0), "Y") == 0 && strcmp(letter(1), "N") == 0 &&
-              strcmp(letter(2), "L") == 0;
+              strcmp(letter(2), "L") == 0 &&
+              shown_in(sheet()->keys, UI_T_SELECT) &&
+              shown_in(sheet()->keys, UI_T_BACK) &&
+              !shown_in(sheet()->keys, UI_T_CANCEL);
   save("app-answers-three");
   key('w', false);
   g_seen[2] = sheet()->answer == 0;

@@ -1372,9 +1372,11 @@ static void sheet_enter(void)
   key(KEYMAP_ENTER, true);
 }
 
+/* A letter that steers where nothing is typed */
+
 static void sheet_again(void)
 {
-  key('i', false);
+  key('a', false);
 }
 
 static void sheet_look(void)
@@ -1384,7 +1386,8 @@ static void sheet_look(void)
   g_seen[2] = app_inputs(&g_app, 0, PNUT_UI_INPUT_ACTION_CONFIRMED,
                          &in) == 1 && in->screen == THREAD + 1;
   g_seen[3] = strcmp(((FAR struct app_scr_s *)
-                      ui_top(&g_ui)->state)->t.conv.draft, "hi") == 0;
+                      ui_top(&g_ui)->state)->t.conv.draft, "ha") == 0 &&
+              ui_top(&g_ui)->typing;
 }
 
 static void test_conv_sheet(void **state)

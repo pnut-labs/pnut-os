@@ -305,9 +305,16 @@ static void test_blocks_cut_lines(void **state)
         }
     }
 
-  strcpy(text, words);
-  block_cut_lines(text, strlen(words) + 1, &g_ui_text, 60, 3 * line);
-  assert_true(strlen(text) <= strlen(words));
+  /* Only the last letter does not fit, in a buffer with no byte to spare:
+   * the ellipsis takes the place of as many as it needs
+   */
+
+  memset(text, '#', sizeof(text));
+  strcpy(text, "iiiiiiW");
+  w = lv_text_get_width(text, 7, &g_ui_text, 0) - 1;
+  assert_int_equal(block_cut_lines(text, 8, &g_ui_text, w, line), line);
+  assert_string_equal(text, "iiii\xe2\x80\xa6");
+  assert_int_equal(text[8], '#');
   lv_deinit();
 }
 
