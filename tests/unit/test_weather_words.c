@@ -413,17 +413,25 @@ static void test_words_days(void **state)
   assert_string_equal(weather_day_sun(&g_w, 0, g_buf, sizeof(g_buf)),
                       "Rises 08:08" DOT "sets 15:54");
 
-  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, g_buf,
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, false,
+                                        g_buf, sizeof(g_buf)), "");
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, true, g_buf,
                                         sizeof(g_buf)), "");
-  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 0, g_buf,
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 0, false, g_buf,
                                         sizeof(g_buf)), "Times in UTC+1");
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 0, true, g_buf,
+                                        sizeof(g_buf)), "UTC+1");
   g_w.offset = 0;
-  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, g_buf,
-                                        sizeof(g_buf)), "Times in UTC");
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, false,
+                                        g_buf, sizeof(g_buf)),
+                      "Times in UTC");
   g_w.offset = -(3 * 3600 + 1800);
-  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, g_buf,
-                                        sizeof(g_buf)),
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, false,
+                                        g_buf, sizeof(g_buf)),
                       "Times in UTC" MINUS "3:30");
+  assert_string_equal(weather_zone_text(&g_w, FIX_NOW, 3600, true, g_buf,
+                                        sizeof(g_buf)),
+                      "UTC" MINUS "3:30");
 
   assert_string_equal(weather_height_text(&g_units, 1650, g_buf,
                                           sizeof(g_buf)), "1650 m");
@@ -551,6 +559,24 @@ static void test_words_units(void **state)
 }
 
 /****************************************************************************
+ * Name: test_words_numbers
+ *
+ * Description:
+ *   The values the system UI writes: a temperature in whole degrees, below
+ *   zero too, in the owner's units.
+ ****************************************************************************/
+
+static void test_words_numbers(void **state)
+{
+  assert_int_equal(weather_temp_in(&g_units, 41), 4);
+  assert_int_equal(weather_temp_in(&g_units, -456), -46);
+  assert_int_equal(weather_temp_in(&g_units, -4), 0);
+  g_units.temperature = PNUT_UNIT_F;
+  assert_int_equal(weather_temp_in(&g_units, 41), 39);
+  assert_int_equal(weather_temp_in(&g_units, -456), -50);
+}
+
+/****************************************************************************
  * Name: test_words_winds
  *
  * Description:
@@ -622,7 +648,7 @@ static void test_words_french(void **state)
 {
   slot("fr");
   assert_string_equal(change(FIX_NOW), "Pluie d\xc3\xa8s 16:00");
-  assert_string_equal(feels(FIX_NOW), "Ressenti 1" DEG DOT "vent 5 m/s O");
+  assert_string_equal(feels(FIX_NOW), "Ress. 1" DEG DOT "vent 5 m/s O");
   assert_string_equal(tonight(FIX_NOW), "0" DEG DOT
                       "Pluie 3 mm, jusqu\xe2\x80\x99\xc3\xa0 22:00");
   assert_string_equal(line(1), "6" DEG " 0" DEG DOT
@@ -756,6 +782,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_words_state, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_codes, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_units, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_words_numbers, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_winds, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_polish, setup, teardown),
     cmocka_unit_test_setup_teardown(test_words_french, setup, teardown),

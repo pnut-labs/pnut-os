@@ -11,8 +11,10 @@
  * (weather_fixture.h), sent by a fake app, drawn, and kept as
  * tests/screens/weather-*.  Each in English, Polish and French, the packs
  * the build makes, and in each every text looked at in pixels: none cut by
- * the end of its line or of its field, none over the softkeys.  And the
- * system's own permission sheets, with what the app's manifest says.
+ * the end of its line or of its field, none over the softkeys.  Now in both
+ * its ways: with the headline, and as text, for a system UI without it.
+ * And the system's own permission sheets, with what the app's manifest
+ * says.
  * Last, the app itself beside the system UI, by the owner's keys: the
  * sheets as they come over it, and what it changes in place.
  */
@@ -108,6 +110,7 @@ static const char g_loc_reason[] = "Shows the forecast for where you are.";
 
 static FAR struct weatherapp_s *g_d;
 static FAR const char *g_lang;    /* NULL: English */
+static uint32_t g_level;          /* The catalogue level Welcome gave */
 static FAR const struct scene_s *g_scenes;
 static int g_nscenes;
 static int g_at;
@@ -206,6 +209,8 @@ static void begin(void)
   g_d->welcomed  = true;
   g_d->online    = true;
   g_d->icons     = true;
+  g_d->level     = g_level;
+  g_d->phone.decimal = UI_T_DECIMAL[0];
   g_d->zoned     = true;
   g_d->source    = PNUT_TIME_INFO_SOURCE_NTP;
   assert_int_equal(pnut_tz_parse(FAKE_RULE, &g_d->tz), 0);
@@ -366,10 +371,70 @@ static void st_now(void)
   begin();
 }
 
+/* The ridge far below zero, all of it colder by as much as its now is */
+
 static void st_now_ridge(void)
 {
+  FAR struct weather_s *w = &g_d->spots[2].w;
+  int i;
+
   begin();
   g_d->place = 2;
+  for (i = 0; i < WEATHER_HOURS; i++)
+    {
+      w->hours[i].temp  -= 104;
+      w->hours[i].feels -= 104;
+    }
+
+  for (i = 0; i < WEATHER_DAYS; i++)
+    {
+      w->days[i].high -= 104;
+      w->days[i].low  -= 104;
+    }
+
+  w->now.feels = -113;
+}
+
+/* The haven without a drop, its days too */
+
+static void st_now_dry(void)
+{
+  FAR struct weather_s *w = &g_d->spots[3].w;
+  int i;
+
+  begin();
+  g_d->place = 3;
+  for (i = 0; i < WEATHER_HOURS; i++)
+    {
+      w->hours[i].temp  += 39;
+      w->hours[i].rain   = 0;
+      w->hours[i].chance = 5;
+    }
+
+  for (i = 0; i < WEATHER_DAYS; i++)
+    {
+      w->days[i].code = 1;
+      w->days[i].rain = 0;
+      w->days[i].snow = 0;
+    }
+}
+
+/* In the other units, as the owner may set them for Weather alone */
+
+static void other_units(void)
+{
+  weather_prefs_unit(&g_d->prefs, WEATHER_TEMPERATURE,
+                     WEATHER_UNIT(PNUT_UNIT_F));
+  weather_prefs_unit(&g_d->prefs, WEATHER_SPEED,
+                     WEATHER_UNIT(PNUT_UNIT_KMH));
+  weather_prefs_unit(&g_d->prefs, WEATHER_LENGTH,
+                     WEATHER_UNIT(PNUT_UNIT_IN));
+}
+
+static void st_now_units(void)
+{
+  begin();
+  other_units();
 }
 
 static void st_now_old(void)
@@ -435,6 +500,15 @@ static void st_now_zone(void)
   g_d->place = 1;
   g_d->spots[1].w.offset  = 5 * 3600 + 45 * 60;
   g_d->spots[1].w.zone[0] = '\0';
+}
+
+/* ... with how it stands to say too: more lines than the headline has */
+
+static void st_now_zone_old(void)
+{
+  st_now_zone();
+  g_d->spots[1].w.fetched -= 14 * 3600;
+  g_d->online = false;
 }
 
 /* A place at UTC+5:45, its forecast two days old */
@@ -788,6 +862,42 @@ static void look_apart(FAR const char *name)
     }
 }
 
+static int32_t wide(FAR const char *text, FAR const lv_font_t *font)
+{
+  return lv_text_get_width(text, strlen(text), font, 0);
+}
+
+/* Every line of a headline whole in the room it has, where the system UI
+ * would cut it with dots: as measured on the screen (k_measure_now())
+ */
+
+static int32_t g_head_room;
+
+static void look_line(FAR const char *name, FAR const char *text,
+                      FAR const lv_font_t *font, int32_t room)
+{
+  if (room > 0 && wide(text, font) > room)
+    {
+      bad("%d px of %d: %s", (int)wide(text, font), (int)room, text);
+    }
+}
+
+static void look_blocks(FAR const char *name,
+                        FAR const pnut_ui_detail_t *dt)
+{
+  int i;
+
+  if (dt->has_headline)
+    {
+      look_line(name, dt->headline.bold, &g_ui_text_bold, g_head_room);
+      for (i = 0; i < dt->headline.lines_count; i++)
+        {
+          assert_true(dt->headline.lines[i][0] != '\0');
+          look_line(name, dt->headline.lines[i], &g_ui_text, g_head_room);
+        }
+    }
+}
+
 /* Every text the app sent is whole: none fills its field to the end, where
  * the field's length would have cut it.  A row's value may: a day's
  * temperatures are all of it at their longest (test_weather_words).
@@ -803,6 +913,18 @@ static void whole(FAR const char *name, FAR const char *text, size_t size)
 
 #define WHOLE(field) whole(name, field, sizeof(field))
 
+static void look_sent_blocks(FAR const char *name,
+                             FAR const pnut_ui_detail_t *dt)
+{
+  int i;
+
+  WHOLE(dt->headline.bold);
+  for (i = 0; i < dt->headline.lines_count; i++)
+    {
+      WHOLE(dt->headline.lines[i]);
+    }
+}
+
 static void look_sent(FAR const char *name,
                       FAR const pnut_ui_show_request_t *in)
 {
@@ -811,6 +933,7 @@ static void look_sent(FAR const char *name,
 
   WHOLE(in->title);
   WHOLE(in->middle);
+  WHOLE(in->tag.text);
   for (i = 0; i < in->options_count; i++)
     {
       WHOLE(in->options[i].label);
@@ -833,6 +956,8 @@ static void look_sent(FAR const char *name,
             WHOLE(in->content.detail.items[i].value.text);
           }
 
+        look_sent_blocks(name, &in->content.detail);
+        look_blocks(name, &in->content.detail);
         break;
 
       case PNUT_UI_SHOW_REQUEST_LIST_TAG:
@@ -1023,6 +1148,7 @@ static int setup(void **state)
   g_d = calloc(1, sizeof(*g_d));
   assert_non_null(g_d);
   g_now = FIX_DAY + 14 * 3600 + 7 * 60;
+  g_level = WEATHERAPP_LEVEL_BLOCKS;
   textdomain(UI_DOMAIN);
   return 0;
 }
@@ -1040,8 +1166,9 @@ static int teardown(void **state)
  *
  * Description:
  *   Now: as it is most days, its Options, its places; old and offline; its
- *   days alone left; each line that says how it stands; a place whose
- *   clocks are its own.
+ *   days alone left, as text; each line that says how it stands; a place
+ *   whose clocks are its own, with that to say too; snow, far below zero;
+ *   no rain; other units.
  ****************************************************************************/
 
 static void test_weather_now(void **state)
@@ -1053,7 +1180,7 @@ static void test_weather_now(void **state)
     { "now-views", st_now, k_views, KEPT },
     { "now-old", st_now_old, NULL, EACH },
     { "now-days-left", st_now_days, NULL, KEPT },
-    { "now-failed", st_now_failed, NULL, LOOKED },
+    { "now-failed", st_now_failed, NULL, KEPT },
     { "now-updating", st_now_updating, NULL, LOOKED },
     { "now-elsewhere", st_now_elsewhere, NULL, LOOKED },
     { "now-no-position", st_now_no_position, NULL, LOOKED },
@@ -1061,7 +1188,10 @@ static void test_weather_now(void **state)
     { "now-loc-silent", st_now_loc_silent, NULL, LOOKED },
     { "now-no-internet", st_now_no_internet, NULL, LOOKED },
     { "now-zone", st_now_zone, NULL, KEPT },
-    { "now-snow", st_now_ridge, NULL, LOOKED }
+    { "now-zone-old", st_now_zone_old, NULL, KEPT },
+    { "now-snow", st_now_ridge, NULL, KEPT },
+    { "now-dry", st_now_dry, NULL, LOOKED },
+    { "now-units", st_now_units, NULL, LOOKED }
   };
 
   DRAW(scenes);
@@ -1088,6 +1218,35 @@ static void test_weather_hours(void **state)
     { "hours-passed", st_hours_passed, NULL, KEPT }
   };
 
+  DRAW(scenes);
+}
+
+/****************************************************************************
+ * Name: test_weather_text
+ *
+ * Description:
+ *   Now as text alone, for a system UI below catalogue level 6: as it was
+ *   before it.
+ ****************************************************************************/
+
+static void test_weather_text(void **state)
+{
+  static const struct scene_s scenes[] =
+  {
+    { "text-now", st_now, NULL, KEPT },
+    { "text-now-old", st_now_old, NULL, LOOKED },
+    { "text-now-failed", st_now_failed, NULL, LOOKED },
+    { "text-now-updating", st_now_updating, NULL, LOOKED },
+    { "text-now-elsewhere", st_now_elsewhere, NULL, LOOKED },
+    { "text-now-no-position", st_now_no_position, NULL, LOOKED },
+    { "text-now-not-allowed", st_now_not_allowed, NULL, LOOKED },
+    { "text-now-loc-silent", st_now_loc_silent, NULL, LOOKED },
+    { "text-now-no-internet", st_now_no_internet, NULL, LOOKED },
+    { "text-now-zone", st_now_zone, NULL, LOOKED },
+    { "text-now-snow", st_now_ridge, NULL, LOOKED }
+  };
+
+  g_level = WEATHERAPP_LEVEL_BLOCKS - 1;
   DRAW(scenes);
 }
 
@@ -1215,12 +1374,14 @@ static void test_weather_settings(void **state)
  * Description:
  *   Every line made of values, with every weather there is and values as
  *   wide as they come (46 degrees below zero, 99 mm or cm in a day, a wind
- *   of 200 km/h), in each language and in both kinds of units: each as
- *   wide as its line on the screen at most, as measured there.
+ *   of 200 km/h), in each language, in both kinds of units, with the
+ *   headline and as text; and every line that says how the forecast stands:
+ *   each as wide as its line on the screen at most, as measured there.
  ****************************************************************************/
 
 /* What a line has on the screen: an item's value, with an icon and
- * without; a row's title and detail and its value together
+ * without; a row's title and detail and its value together; and, above, a
+ * headline's line
  */
 
 static int32_t g_item_icon;
@@ -1237,6 +1398,7 @@ static void k_measure_now(void)
   FAR struct app_scr_s *st = ui_top(&g_ui)->state;
 
   g_item_icon = child_width(lv_obj_get_child(st->t.detail.list.box, 1), 0);
+  g_head_room = child_width(lv_obj_get_child(st->t.detail.list.box, 0), 0);
 }
 
 static void k_measure_hours(void)
@@ -1252,11 +1414,6 @@ static void k_measure_days(void)
 
   g_row_all = child_width(st->t.list.rows[0], 1) +
               child_width(st->t.list.rows[0], 2);
-}
-
-static int32_t wide(FAR const char *text, FAR const lv_font_t *font)
-{
-  return lv_text_get_width(text, strlen(text), font, 0);
 }
 
 static void widest_look(FAR const char *name)
@@ -1415,6 +1572,63 @@ static void widest_weeks(void)
   textdomain(UI_DOMAIN);
 }
 
+/* All there is to say of how the forecast stands, in the headline: with a
+ * place's zone too, the longest a zone is
+ */
+
+static void widest_states(void)
+{
+  static CODE void (* const states[])(void) =
+  {
+    st_now, st_now_updating, st_now_failed, st_now_old, st_now_elsewhere,
+    st_now_no_position, st_now_not_allowed, st_now_loc_silent,
+    st_now_no_internet
+  };
+
+  static const int32_t zones[] =
+  {
+    0, 12 * 3600 + 45 * 60, -(9 * 3600 + 30 * 60)
+  };
+
+  FAR struct weather_s *w = &g_d->spots[WEATHER_HERE].w;
+  size_t i;
+  size_t z;
+  int busy;
+
+  for (i = 0; i < sizeof(states) / sizeof(states[0]); i++)
+    {
+      for (z = 0; z < sizeof(zones) / sizeof(zones[0]); z++)
+        {
+          for (busy = 0; busy < 2; busy++)
+            {
+              states[i]();
+              if (states[i] == st_now_no_position && busy)
+                {
+                  g_d->loc = WEATHERAPP_LOC_BUSY;
+                }
+              else if (states[i] == st_now_loc_silent && busy)
+                {
+                  g_d->loc = WEATHERAPP_LOC_NO_SIGNAL;
+                }
+              else if (states[i] == st_now_old && busy)
+                {
+                  g_d->online = true;       /* ... and the service fails */
+                  g_d->spots[WEATHER_HERE].fail = WEATHER_FAIL_SERVICE;
+                }
+
+              if (zones[z] != 0)
+                {
+                  w->offset  = zones[z];
+                  w->zone[0] = '\0';
+                }
+
+              widest_look("states");
+              assert_true(g_d->show.content.detail.has_headline);
+            }
+        }
+    }
+}
+
 static void test_weather_widest(void **state)
 {
   static const struct scene_s scenes[] =
@@ -1436,6 +1650,7 @@ static void test_weather_widest(void **state)
   DRAW(scenes);
   assert_true(g_item_icon > 150 && g_item_plain > g_item_icon);
   assert_true(g_row_all > 150);
+  assert_int_equal(g_head_room, FAKE_WIDTH - 62 - 8);
   for (i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
     {
       slot(langs[i]);
@@ -1443,8 +1658,11 @@ static void test_weather_widest(void **state)
       assert_true((getenv("LANG") != NULL) == (langs[i] != NULL));
       begin();
       widest_weeks();
-      for (units = 0; units < 2; units++)
+      widest_states();
+      for (units = 0; units < 4; units++)
         {
+          g_level = units < 2 ? WEATHERAPP_LEVEL_BLOCKS :
+                                WEATHERAPP_LEVEL_BLOCKS - 1;
           for (code = 0; code < 100; code++)
             {
               if (strcmp(weather_icon(code, true), "wx-unknown") == 0 &&
@@ -1454,19 +1672,16 @@ static void test_weather_widest(void **state)
                 }
 
               begin();
-              if (units == 1)
+              if (units % 2 == 1)
                 {
-                  weather_prefs_unit(&g_d->prefs, WEATHER_TEMPERATURE,
-                                     WEATHER_UNIT(PNUT_UNIT_F));
-                  weather_prefs_unit(&g_d->prefs, WEATHER_SPEED,
-                                     WEATHER_UNIT(PNUT_UNIT_KMH));
-                  weather_prefs_unit(&g_d->prefs, WEATHER_LENGTH,
-                                     WEATHER_UNIT(PNUT_UNIT_IN));
+                  other_units();
                 }
 
               widest(code);
             }
         }
+
+      g_level = WEATHERAPP_LEVEL_BLOCKS;
     }
 
   assert_int_equal(g_bad, 0);
@@ -1655,6 +1870,27 @@ static void played(FAR const struct step_s *steps, int n)
   assert_int_equal(weatherapp_finish(g_d), 0);
 }
 
+/* ... with one place saved, Exampleton, and its forecast of ten hours ago,
+ * not old yet, whose hours start now
+ */
+
+static void played_kept(FAR const struct step_s *steps, int n)
+{
+  static struct weather_prefs_s prefs;
+  static struct weather_s w;
+
+  snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
+  weather_prefs_default(&prefs);
+  prefs.here  = false;
+  prefs.count = 1;
+  fix_place(&prefs.places[0]);
+  fix_weather(&w);
+  w.fetched -= 10 * 3600;
+  assert_int_equal(weather_store_write_prefs(g_data, &prefs), 0);
+  assert_int_equal(weather_store_write(g_data, 1, &w), 0);
+  played(steps, n);
+}
+
 /* Whether a text is on the glass, whole or a part of a label's */
 
 static bool shows_in(FAR lv_obj_t *obj, FAR const char *part)
@@ -1798,9 +2034,9 @@ static void test_weather_asks(void **state)
  * Description:
  *   What the app changes on the screen the owner is on, as the system UI
  *   takes it: on the second page of Next days, further down, the forecast
- *   grown old; on Now, three days gone by; in Settings, a unit chosen on
- *   its sheet.  The texts change; the screen, its page and the focus are
- *   the same.
+ *   grown old; in Settings, a unit chosen on its sheet.  The texts change;
+ *   the screen, its page and the focus are the same.  On Now, whose hours
+ *   have passed after three days, the headline goes, with a new screen.
  ****************************************************************************/
 
 static FAR lv_obj_t *g_root;      /* The screen's: another once it is new */
@@ -1813,7 +2049,7 @@ static FAR struct app_scr_s *app_scr(void)
 static void place_days(void)
 {
   assert_true(shows("Exampleton"));
-  assert_true(shows("AS OF 04:05"));
+  assert_true(shows("as of 04:05"));
   key(KEYMAP_F1, true);
   key('y', false);
 }
@@ -1862,8 +2098,8 @@ static void place_later(void)
 static void place_passed(void)
 {
   assert_true(shows("3 DAYS OLD"));
-  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
-  assert_int_equal(ui_top(&g_ui)->focus, 3);
+  assert_false(shows("as of"));
+  assert_ptr_not_equal(ui_top(&g_ui)->root, g_root);
   key(KEYMAP_F1, true);
   key('g', false);
 }
@@ -1912,19 +2148,7 @@ static void test_weather_in_place(void **state)
     { 3150, NULL }
   };
 
-  static struct weather_prefs_s prefs;
-  static struct weather_s w;
-
-  snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
-  weather_prefs_default(&prefs);
-  prefs.here  = false;
-  prefs.count = 1;
-  fix_place(&prefs.places[0]);
-  fix_weather(&w);
-  w.fetched -= 10 * 3600;         /* Not old yet */
-  assert_int_equal(weather_store_write_prefs(g_data, &prefs), 0);
-  assert_int_equal(weather_store_write(g_data, 1, &w), 0);
-  played(steps, sizeof(steps) / sizeof(steps[0]));
+  played_kept(steps, sizeof(steps) / sizeof(steps[0]));
 }
 
 /****************************************************************************
@@ -1937,6 +2161,7 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_weather_now, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_hours, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_weather_text, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_days, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_places, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_none, setup, teardown),

@@ -434,6 +434,11 @@ msgid "Tomorrow, %s"
 msgstr "Jutro, %s"
 
 #: src/apps/weather/weatherapp_now.c
+msgctxt "tag"
+msgid "as of"
+msgstr "stan z"
+
+#: src/apps/weather/weatherapp_now.c
 msgid "Now"
 msgstr "Teraz"
 

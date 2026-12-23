@@ -15,6 +15,10 @@
  * is refused.  Every place, position and forecast is made up
  * (weather_fixture.h).
  *
+ * The fake system UI is of catalogue level 5 in most tests, which read Now
+ * as text; the ones after test_other_zone() have the headline and the
+ * header's tag of level 6.
+ *
  * A test is written as it goes, one thing after the other: its body runs
  * beside the loop on a stack of its own (AWAIT), and nothing of it runs
  * while the loop does.
@@ -164,6 +168,7 @@ static bool g_streaming;
 static uint32_t g_level;
 static int g_reason;
 static uint32_t g_icon_set;
+static uint32_t g_ui_level;
 static FAR const char *g_decimal;
 static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_glass;
@@ -379,7 +384,7 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
   g_streaming = true;
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_WELCOME_TAG;
-  ev.kind.welcome.level = 5;
+  ev.kind.welcome.level = g_ui_level;
   ev.kind.welcome.icon_set = g_icon_set;
   strcpy(ev.kind.welcome.decimal_sign, g_decimal);
   ev.kind.welcome.reason = g_reason;
@@ -389,7 +394,8 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
 
 /* Whether a Show holds together, as the system UI has it: a List its own
  * check; a Detail's and a Form's ids apart, the focus among them; options
- * each with a letter of its own that steers nothing, 7 beside views
+ * each with a letter of its own that steers nothing, 7 beside views;
+ * nothing of a newer catalogue level than its own
  */
 
 static bool show_ok(FAR const pnut_ui_show_request_t *in)
@@ -418,6 +424,14 @@ static bool show_ok(FAR const pnut_ui_show_request_t *in)
     }
 
   if (in->has_views && in->options_count > 7)
+    {
+      return false;
+    }
+
+  if (g_ui_level < 6 &&
+      (in->has_tag ||
+       (in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+        (dt->has_headline || dt->has_chart))))
     {
       return false;
     }
@@ -484,6 +498,17 @@ static uint32_t first_focus(FAR const pnut_ui_show_request_t *in)
          in->content.form.rows[0].id : 0;
 }
 
+/* Whether Now's headline has this line, its i-th */
+
+static bool line(int i, FAR const char *text)
+{
+  return g_glass.screen == NOW && g_glass.which_content ==
+                                  PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+         g_glass.content.detail.has_headline &&
+         i < g_glass.content.detail.headline.lines_count &&
+         strcmp(g_glass.content.detail.headline.lines[i], text) == 0;
+}
+
 static bool refused(FAR const struct pnut_request_s *req)
 {
   g_last_ms = ms_now();
@@ -521,6 +546,7 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
     {
       g_glass = *in;
       g_focus = first_focus(in);
+      g_updating += line(0, "Updating\xe2\x80\xa6");
       g_shows++;
       memset(&g_sheet, 0, sizeof(g_sheet));     /* It goes with it */
     }
@@ -567,6 +593,11 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
         strcpy(g_glass.middle, in->change.middle.label);
         g_glass.middle_off = in->change.middle.off;
         found = true;
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
+        g_glass.tag = in->change.tag;
+        found = g_ui_level >= 6;
         break;
 
       case PNUT_UI_UPDATE_REQUEST_ITEM_TAG:
@@ -986,6 +1017,12 @@ static FAR const pnut_ui_row_t *row(uint32_t id)
   return &none;
 }
 
+static FAR const pnut_ui_headline_t *headline(void)
+{
+  assert_true(detail(NOW) && g_glass.content.detail.has_headline);
+  return &g_glass.content.detail.headline;
+}
+
 static bool sheet(uint32_t id)
 {
   return g_sheet.screen == id;
@@ -1259,9 +1296,10 @@ static int setup(void **state)
   g_now = FIX_NOW;
   g_streaming = false;
   g_level = 0;
+  g_ui_level = 5;
+  g_decimal = ".";
   g_reason = PNUT_UI_WELCOME_REASON_OPENED;
   g_icon_set = 1;
-  g_decimal = ".";
   memset(&g_token, 0, sizeof(g_token));
   memset(&g_glass, 0, sizeof(g_glass));
   memset(&g_sheet, 0, sizeof(g_sheet));
@@ -1321,7 +1359,7 @@ static void first_open(void)
 {
   AWAIT(empty("No place yet"));
   settle();
-  assert_int_equal(g_level, 5);
+  assert_int_equal(g_level, 6);
   assert_int_equal(g_asks[APPPERM_LOCATION] + g_asks[APPPERM_INTERNET], 0);
   assert_int_equal(g_locates, 0);
   assert_string_equal(g_glass.middle, "My area");
@@ -3548,11 +3586,190 @@ static void test_other_zone(void **state)
 }
 
 /****************************************************************************
+ * Name: test_headline
+ *
+ * Description:
+ *   Now with the headline and the header's tag: the temperature a number
+ *   for the system UI to write, the forecast's time too; nothing the text
+ *   said is left out, and the items it was in are gone.  A headline changes
+ *   with a new Show, the focus where the app last knew it.  What it does
+ *   not change goes in its place: with the forecast's time alone another,
+ *   the tag, and the focus the app was not told of stays.
+ ****************************************************************************/
+
+static void headline_shown(void)
+{
+  FAR const pnut_ui_detail_t *dt = &g_glass.content.detail;
+  FAR const char *letters = "hypugi";
+  int i;
+
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_updates, 0);
+  assert_string_equal(g_glass.title, "Here");
+  assert_string_equal(g_glass.middle, "");
+  assert_string_equal(headline()->icon, "wx-cloudy");
+  assert_int_equal(headline()->which_value, PNUT_UI_HEADLINE_NUMBER_TAG);
+  assert_int_equal(headline()->value.number.value, 12);
+  assert_int_equal(headline()->value.number.decimals, 0);
+  assert_string_equal(headline()->value.number.unit, DEG);
+  assert_string_equal(headline()->bold, "Rain from 16:00");
+  assert_int_equal(headline()->lines_count, 2);
+  assert_true(line(0, "Feels 1" DEG DOT "wind 5 m/s W"));
+  assert_true(line(1, "Open-Meteo.com"));
+  assert_string_equal(g_glass.tag.text, "as of");
+  assert_true(g_glass.has_tag && g_glass.tag.has_at);
+  assert_int_equal(g_glass.tag.at, FIX_NOW - 3000);
+  assert_false(dt->has_chart);
+  assert_int_equal(dt->items_count, 3);
+  assert_int_equal(dt->items[0].id, WEATHERAPP_ITEM_TONIGHT);
+  assert_int_equal(dt->items[1].id, WEATHERAPP_ITEM_TOMORROW);
+  assert_int_equal(dt->items[2].id, WEATHERAPP_ITEM_DAYS);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_TONIGHT);
+  assert_int_equal(g_glass.options_count, 6);
+  for (i = 0; i < 6; i++)
+    {
+      assert_int_equal(g_glass.options[i].letter[0], letters[i]);
+    }
+
+  /* Update, from Next days: it says so, then the new one */
+
+  g_focus = WEATHERAPP_ITEM_DAYS;
+  option('u');
+  AWAIT(g_updating == 1);
+  AWAIT(headline()->value.number.value == 4);
+  settle();
+  assert_int_equal(headline()->lines_count, 2);
+  assert_int_equal(g_glass.tag.at, FIX_NOW);
+  assert_int_equal(g_shows, 3);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+
+  /* The rows open what they did */
+
+  open_row(WEATHERAPP_ITEM_DAYS);
+  AWAIT(on(DAYS));
+  back();
+  AWAIT(on(NOW));
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+  open_row(WEATHERAPP_ITEM_TONIGHT);
+  AWAIT(on(HOURS));
+  back();
+  AWAIT(on(NOW));
+}
+
+static void headline_tag(void)
+{
+  AWAIT(detail(NOW));
+  settle_held();
+  assert_int_equal(g_glass.tag.at, FIX_NOW - 7200);
+  g_focus = WEATHERAPP_ITEM_DAYS;           /* By S: the app is not told */
+  g_shows = 0;
+  g_updates = 0;
+  fake_server_open(g_server);
+  AWAIT(g_glass.tag.at == FIX_NOW);
+  settle();
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_updates, 1);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+}
+
+static void test_headline(void **state)
+{
+  static struct weather_s w;
+
+  g_ui_level = 6;
+  allowed();
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 3000);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(headline_shown);
+
+  /* The same forecast again, two hours later */
+
+  teardown(state);
+  setup(state);
+  g_ui_level = 6;
+  allowed();
+  keep_places(false, 1);
+  fix_weather(&w);
+  w.fetched -= 7200;
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  gated_forecast(1);
+  serving();
+  run(headline_tag);
+}
+
+/****************************************************************************
+ * Name: test_headline_states
+ *
+ * Description:
+ *   How the forecast stands, in the headline: the first of its lines, that
+ *   it is old before anything; a place with clocks of its own named last,
+ *   or beside the credit when there is no line left.  Of its days alone
+ *   there is no headline, nor a tag: they are text, as ever.
+ ****************************************************************************/
+
+static void headline_states(void)
+{
+  AWAIT(detail(NOW));
+  assert_int_equal(headline()->lines_count, 3);
+  assert_string_equal(headline()->bold, "Rain from 19:00");
+  assert_true(line(1, "Open-Meteo.com"));
+  assert_true(line(2, "Times in UTC+4"));
+  option('u');
+  AWAIT(line(0, "Couldn't update at 14:05"));
+  assert_int_equal(headline()->lines_count, 3);
+  assert_true(line(1, "Feels 1" DEG DOT "wind 5 m/s W"));
+  assert_true(line(2, "Open-Meteo.com" DOT "UTC+4"));
+  settle();
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  g_now += 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(line(0, "Old forecast" DOT "offline"));
+  assert_true(line(2, "Open-Meteo.com" DOT "UTC+4"));
+  assert_int_equal(g_glass.tag.at, FIX_NOW);
+  open_row(WEATHERAPP_ITEM_DAYS);
+  AWAIT(on(DAYS));
+  assert_false(g_glass.has_tag);
+  back();
+  AWAIT(on(NOW));
+
+  g_now += 2 * 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "3 days old" DOT "offline"));
+  assert_false(g_glass.content.detail.has_headline || g_glass.has_tag);
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 18 Dec 14:05"));
+  assert_true(value(WEATHERAPP_ITEM_DATA,
+                    "Open-Meteo.com" DOT "Times in UTC+4"));
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+}
+
+static void test_headline_states(void **state)
+{
+  static struct weather_s w;
+
+  g_ui_level = 6;
+  allowed();
+  keep_places(false, 1);
+  serve(1);
+  fake_server_reply(g_server, 0, "HTTP/1.1 503 Down\r\n\r\nx");
+  serving();
+  fix_weather(&w);
+  w.offset = 4 * 3600;
+  w.zone[0] = '\0';
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  run(headline_states);
+}
+
+/****************************************************************************
  * Name: test_decimal_sign
  *
  * Description:
  *   A number in the app's own text has the owner's decimal sign, as the
- *   system UI writes its own.
+ *   system UI writes the chart's.
  ****************************************************************************/
 
 static void decimal_sign(void)
@@ -3734,6 +3951,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_refused_show, setup, teardown),
     cmocka_unit_test_setup_teardown(test_old_icons, setup, teardown),
     cmocka_unit_test_setup_teardown(test_other_zone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_headline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_headline_states, setup, teardown),
     cmocka_unit_test_setup_teardown(test_decimal_sign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_log, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest, setup, teardown)

@@ -12,9 +12,9 @@
  * there is none to show, which says why and what to do.  Now and Next 24
  * hours are weatherapp_now.c's.
  *
- * Every screen with a forecast names the service: Now, Next 24 hours and a
- * day in an item, Next days in a row at each page's foot, Places in its
- * title.
+ * Every screen with a forecast names the service: Now in its headline, or
+ * as text, Next 24 hours and a day in an item, Next days in a row at each
+ * page's foot, Places in its title.
  */
 
 /****************************************************************************
@@ -197,19 +197,6 @@ static FAR char *show_stamp(FAR struct weatherapp_s *d, int64_t at,
     }
 
   return buf;
-}
-
-/* "Times in UTC+4", "" for a place whose clocks are the phone's */
-
-static FAR char *show_zone(FAR struct weatherapp_s *d, FAR char *buf,
-                           size_t size)
-{
-  int64_t now = weatherapp_clock(d);
-  int32_t offset;
-  struct tm tm;
-
-  pnut_tz_local(&d->tz, (time_t)now, &tm, &offset);
-  return weather_zone_text(&weatherapp_spot(d)->w, now, offset, buf, size);
 }
 
 /* Why there is no position, in a word or two for a line, and in full */
@@ -1102,6 +1089,18 @@ FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
   return buf;
 }
 
+FAR char *weatherapp_zone(FAR struct weatherapp_s *d, bool brief,
+                          FAR char *buf, size_t size)
+{
+  int64_t now = weatherapp_clock(d);
+  int32_t offset;
+  struct tm tm;
+
+  pnut_tz_local(&d->tz, (time_t)now, &tm, &offset);
+  return weather_zone_text(&weatherapp_spot(d)->w, now, offset, brief, buf,
+                           size);
+}
+
 FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
                             size_t size)
 {
@@ -1109,7 +1108,7 @@ FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
 
   strlcpy(buf, weather_source_find(weatherapp_spot(d)->w.source)->credit,
           size);
-  if (show_zone(d, zone, sizeof(zone))[0] != '\0')
+  if (weatherapp_zone(d, false, zone, sizeof(zone))[0] != '\0')
     {
       strlcat(buf, SHOW_DOT, size);
       strlcat(buf, zone, size);
@@ -1132,7 +1131,7 @@ void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id)
     {
       weatherapp_as_of(d, label, sizeof(label));
     }
-  else if (show_zone(d, zone, sizeof(zone))[0] == '\0')
+  else if (weatherapp_zone(d, false, zone, sizeof(zone))[0] == '\0')
     {
       strlcat(text, SHOW_DOT, sizeof(text));
       strlcat(text, stamp, sizeof(text));

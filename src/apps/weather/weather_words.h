@@ -44,6 +44,8 @@
 #define WEATHER_TEXT_MAX  65
 #define WEATHER_TEMPS_MAX 17      /* A row's value (pnut/ui.proto) */
 
+#define WEATHER_DEGREE_SIGN "\xc2\xb0"
+
 /* The app's strings, English, translated in its own domain, its id (RFC
  * 0037), which main() names (textdomain()): _() a text, C_() one in a
  * context, N_() and NC_() one kept in a table and translated where used,
@@ -92,14 +94,20 @@ FAR const char *weather_kind_word(int kind, bool inside);
 FAR char *weather_temp_text(FAR const struct pnut_units_s *units,
                             int16_t temp, FAR char *buf, size_t size);
 
+/* The same as a number, for the system UI to write with the sign as its
+ * unit (UiQuantity)
+ */
+
+int32_t weather_temp_in(FAR const struct pnut_units_s *units, int16_t temp);
+
 /* A height in metres, "1650 m"; "" for WEATHER_NO_HEIGHT */
 
 FAR char *weather_height_text(FAR const struct pnut_units_s *units,
                               int16_t height, FAR char *buf, size_t size);
 
 /* A time there, "16:00"; a date, "Sat 19"; day i's name, "Today" or its
- * date; "Times in UTC+2", for a place whose clocks now differ from the
- * phone's, phone the time topic's offset, else ""
+ * date; "Times in UTC+2", or in brief "UTC+2", for a place whose clocks
+ * now differ from the phone's, phone the time topic's offset, else ""
  */
 
 FAR char *weather_clock_text(FAR const struct weather_s *w, int64_t at,
@@ -108,7 +116,8 @@ FAR char *weather_date_text(uint32_t date, FAR char *buf, size_t size);
 FAR char *weather_day_name(FAR const struct weather_s *w, int i,
                            int64_t now, FAR char *buf, size_t size);
 FAR char *weather_zone_text(FAR const struct weather_s *w, int64_t now,
-                            int32_t phone, FAR char *buf, size_t size);
+                            int32_t phone, bool brief, FAR char *buf,
+                            size_t size);
 
 /* Now's screen *************************************************************/
 

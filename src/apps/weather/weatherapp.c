@@ -46,7 +46,7 @@
 
 #define APP_CREDIT      8
 #define APP_TIMEOUT     5000      /* A request to the system UI, ms */
-#define APP_LEVEL       5         /* The catalogue level it is built for */
+#define APP_LEVEL       6         /* The catalogue level it is built for */
 #define APP_ICON_SET    1         /* The icon set with the weather's */
 
 /* Location: a position this recent is as good as a new one, and one is
@@ -140,7 +140,8 @@ static void app_drawn(FAR struct pnut_ui_client_s *client, int status,
 
 /* Whether what differs can be changed in its place, the owner's focus and
  * page kept: the same screen, with the same options, and in it the same
- * items or rows, by their ids; an item without one is not replaced
+ * items or rows, by their ids; an item without one is not replaced, nor is
+ * a headline, which only a Show changes
  */
 
 static bool app_same(FAR const pnut_ui_show_request_t *now,
@@ -161,6 +162,12 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
     {
       FAR const pnut_ui_detail_t *a = &now->content.detail;
       FAR const pnut_ui_detail_t *b = &was->content.detail;
+
+      if (a->has_headline != b->has_headline ||
+          memcmp(&a->headline, &b->headline, sizeof(a->headline)) != 0)
+        {
+          return false;
+        }
 
       for (i = 0; i < a->items_count && i < b->items_count; i++)
         {
@@ -197,7 +204,8 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
 
 /* The next change to make on the glass: 0 for none, -1 for a whole Show, 1
  * for one made in its place, which is then in d->update, and in sent as if
- * taken: the title, the views, the middle softkey, an item or a row
+ * taken: the title, the views, the header's tag, the middle softkey, an
+ * item or a row
  */
 
 static int app_differs(FAR struct weatherapp_s *d)
@@ -233,6 +241,15 @@ static int app_differs(FAR struct weatherapp_s *d)
       up->which_change = PNUT_UI_UPDATE_REQUEST_VIEWS_TAG;
       up->change.views = now->views;
       was->views = now->views;
+      return 1;
+    }
+
+  if (memcmp(&now->tag, &was->tag, sizeof(now->tag)) != 0)
+    {
+      up->which_change = PNUT_UI_UPDATE_REQUEST_TAG_TAG;
+      up->change.tag = now->tag;
+      was->has_tag = now->has_tag;
+      was->tag = now->tag;
       return 1;
     }
 
@@ -1445,6 +1462,7 @@ static void app_welcome(FAR struct weatherapp_s *d,
 
   d->welcomed = true;
   d->icons = w->icon_set >= APP_ICON_SET;
+  d->level = w->level;
   if (w->decimal_sign[0] != '\0')
     {
       d->phone.decimal = w->decimal_sign[0];  /* Its units are metric */

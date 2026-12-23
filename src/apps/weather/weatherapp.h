@@ -15,12 +15,12 @@
  *
  *   weatherapp.c        its connections, the events, what it asks for
  *   weatherapp_show.c   its screens, but for the two below
- *   weatherapp_now.c    Now and Next 24 hours, on today's templates
+ *   weatherapp_now.c    Now and Next 24 hours
  *
  * A screen is built whole from the state (weatherapp_build()), and what
  * differs from the one on the glass is sent: the items and rows that
  * changed alone, in their places, so that the owner's focus and page stay
- * where they are.
+ * where they are.  A headline goes with a whole new screen.
  */
 
 /****************************************************************************
@@ -56,6 +56,12 @@
 #define WEATHERAPP_UI         "ui"
 #define WEATHERAPP_LOCATION   "location"
 
+/* The catalogue level of the headline and the header's tag (RFC 0037): on a
+ * system UI below it, Now is text
+ */
+
+#define WEATHERAPP_LEVEL_BLOCKS  6
+
 /* Its screens, each its own id */
 
 #define WEATHERAPP_NOW        1   /* Detail */
@@ -88,8 +94,9 @@
 #define WEATHERAPP_OPT_TOP       8
 #define WEATHERAPP_OPT_REMOVE    9
 
-/* Now's items: the same six in every state, so that each is replaced in
- * its place; "–" for what the forecast does not have
+/* Now's items: the same in every state, so that each is replaced in its
+ * place, the three that open something, or with no headline all six; "–"
+ * for what the forecast does not have
  */
 
 #define WEATHERAPP_ITEM_NOW      1
@@ -237,7 +244,7 @@ struct weatherapp_s
 
   /* What the topics and Welcome say: a link carries traffic; the clock's
    * source and the phone's zone; the system's icons know the weather; the
-   * phone's units and decimal sign
+   * system UI's catalogue level; the phone's units and decimal sign
    */
 
   bool online;
@@ -245,6 +252,7 @@ struct weatherapp_s
   bool zoned;
   struct pnut_tz_s tz;
   bool icons;
+  uint32_t level;
   struct pnut_units_s phone;
 
   /* The saved places and the settings, a change among them at once; kept,
@@ -446,15 +454,18 @@ void weatherapp_units(FAR struct weatherapp_s *d,
                       FAR struct pnut_units_s *units);
 
 /* The line that says how the forecast stands, "" for as it should be:
- * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40"; the
- * service's name for its credit, with the place's own zone if its clocks
- * differ
+ * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40";
+ * whose the times are, "Times in UTC+4", in brief "UTC+4", "" for a place
+ * whose clocks are the phone's; the service's name for its credit, with
+ * that
  */
 
 FAR char *weatherapp_state(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
 FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
+FAR char *weatherapp_zone(FAR struct weatherapp_s *d, bool brief,
+                          FAR char *buf, size_t size);
 FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
                             size_t size);
 

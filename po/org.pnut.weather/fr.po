@@ -279,7 +279,7 @@ msgstr "%s, %d h ou plus"
 #: src/apps/weather/weather_words.c
 msgctxt "now"
 msgid "Feels %s"
-msgstr "Ressenti %s"
+msgstr "Ress. %s"
 
 #: src/apps/weather/weather_words.c
 msgctxt "now"
@@ -430,6 +430,11 @@ msgstr[1] "%d lieux au maximum. Supprimez-en un d’abord."
 msgctxt "day"
 msgid "Tomorrow, %s"
 msgstr "Demain, %s"
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "tag"
+msgid "as of"
+msgstr "reçue :"
 
 #: src/apps/weather/weatherapp_now.c
 msgid "Now"

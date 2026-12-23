@@ -33,7 +33,6 @@
 #define WORDS_DOT        " \xc2\xb7 "
 
 #define WORDS_CHANCE     20       /* Percent from which a dry one says it */
-#define WORDS_DEGREE     "\xc2\xb0"
 
 /****************************************************************************
  * Private Types
@@ -317,17 +316,21 @@ FAR const char *weather_kind_word(int kind, bool inside)
 FAR char *weather_temp_text(FAR const struct pnut_units_s *units,
                             int16_t temp, FAR char *buf, size_t size)
 {
-  int to = pnut_units_for(units, PNUT_UNIT_C);
-
   if (temp == WEATHER_NO_TEMP)
     {
       strlcpy(buf, "\xe2\x80\x93", size);
       return buf;
     }
 
-  return pnut_unit_format(buf, size, pnut_unit_convert(temp, 1,
-                                                       PNUT_UNIT_C, 0, to),
-                          0, to, units->decimal);
+  return pnut_unit_format(buf, size, weather_temp_in(units, temp), 0,
+                          pnut_units_for(units, PNUT_UNIT_C),
+                          units->decimal);
+}
+
+int32_t weather_temp_in(FAR const struct pnut_units_s *units, int16_t temp)
+{
+  return pnut_unit_convert(temp, 1, PNUT_UNIT_C, 0,
+                           pnut_units_for(units, PNUT_UNIT_C));
 }
 
 FAR char *weather_height_text(FAR const struct pnut_units_s *units,
@@ -378,7 +381,8 @@ FAR char *weather_day_name(FAR const struct weather_s *w, int i,
 }
 
 FAR char *weather_zone_text(FAR const struct weather_s *w, int64_t now,
-                            int32_t phone, FAR char *buf, size_t size)
+                            int32_t phone, bool brief, FAR char *buf,
+                            size_t size)
 {
   struct tm tm;
   char zone[24];
@@ -408,7 +412,15 @@ FAR char *weather_zone_text(FAR const struct weather_s *w, int64_t now,
                (unsigned int)minutes / 60, (unsigned int)minutes % 60);
     }
 
-  snprintf(buf, size, _("Times in %s"), zone);
+  if (brief)
+    {
+      strlcpy(buf, zone, size);
+    }
+  else
+    {
+      snprintf(buf, size, _("Times in %s"), zone);
+    }
+
   return buf;
 }
 
@@ -637,9 +649,9 @@ FAR char *weather_day_temps(FAR const struct weather_s *w, int i,
 
   len = strlen(high);
   if (strlen(mark) + len + 1 + strlen(low) >= WEATHER_TEMPS_MAX &&
-      len > strlen(WORDS_DEGREE))
+      len > strlen(WEATHER_DEGREE_SIGN))
     {
-      high[len - strlen(WORDS_DEGREE)] = '\0';
+      high[len - strlen(WEATHER_DEGREE_SIGN)] = '\0';
     }
 
   snprintf(buf, size, "%s%s %s", mark, high, low);
