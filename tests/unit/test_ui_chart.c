@@ -711,7 +711,8 @@ static void test_chart_moves(void **state)
  * Description:
  *   A window moved is a step, not an action that takes a full refresh due
  *   (RFC 0019, Clearing ghosts on e-paper): nine moves, the due one long
- *   past, are nine partial refreshes.
+ *   past, are nine partial refreshes, though the app answers each with an
+ *   Update of the chart, in the key's window.
  ****************************************************************************/
 
 static void full_on(void)
@@ -722,6 +723,9 @@ static void full_on(void)
     }
 
   key(chart()->window == 0 ? 'd' : 'a', false);
+  g_update.change.chart = g_show.content.detail.chart;
+  g_update.change.chart.line.values[0] = g_moves;
+  update_chart();
 }
 
 static void full_none(void)
