@@ -711,32 +711,23 @@ static void test_source_table(void **state)
  *
  * Description:
  *   Here from a position of Location's: to a hundredth of a degree, no
- *   finer; no height unless asked for, and then to 50 m, a wild one held
- *   to the ground's.
+ *   finer, and no height.
  ****************************************************************************/
 
 static void test_place_here(void **state)
 {
   struct weather_place_s place;
-  int32_t alt = 1674000;
 
-  weather_place_here(&place, -123456789, 1799999999, NULL);
+  weather_place_here(&place, -123456789, 1799999999);
   assert_int_equal(place.id, WEATHER_HERE);
   assert_int_equal(place.lat, -1235);
   assert_int_equal(place.lon, 18000);
   assert_int_equal(place.height, WEATHER_NO_HEIGHT);
   assert_string_equal(place.name, "");
 
-  weather_place_here(&place, 49999, -50000, &alt);
+  weather_place_here(&place, 49999, -50000);
   assert_int_equal(place.lat, 0);
   assert_int_equal(place.lon, -1);
-  assert_int_equal(place.height, 1650);
-  alt = -24999;
-  weather_place_here(&place, 0, 0, &alt);
-  assert_int_equal(place.height, 0);
-  alt = INT32_MAX;
-  weather_place_here(&place, 0, 0, &alt);
-  assert_int_equal(place.height, 9000);
 }
 
 /****************************************************************************

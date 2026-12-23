@@ -43,9 +43,6 @@ static bool prefs_unit_good(int measure, uint8_t unit)
       case WEATHER_LENGTH:
         return unit == PNUT_UNIT_MM || unit == PNUT_UNIT_IN;
 
-      case WEATHER_PRESSURE:
-        return unit >= PNUT_UNIT_HPA && unit <= PNUT_UNIT_INHG;
-
       default:
         return false;
     }
@@ -58,8 +55,7 @@ static bool prefs_unit_good(int measure, uint8_t unit)
 void weather_prefs_default(FAR struct weather_prefs_s *prefs)
 {
   memset(prefs, 0, sizeof(*prefs));
-  prefs->here   = true;
-  prefs->widget = WEATHER_HERE;
+  prefs->here = true;
 }
 
 int weather_prefs_add(FAR struct weather_prefs_s *prefs,
@@ -124,11 +120,6 @@ int weather_prefs_remove(FAR struct weather_prefs_s *prefs, int i)
   memmove(&prefs->places[i], &prefs->places[i + 1],
           (prefs->count - i) * sizeof(prefs->places[0]));
   memset(&prefs->places[prefs->count], 0, sizeof(prefs->places[0]));
-  if (prefs->widget == id)
-    {
-      prefs->widget = WEATHER_HERE;
-    }
-
   return id;
 }
 
@@ -174,6 +165,4 @@ void weather_prefs_units(FAR const struct weather_prefs_s *prefs,
                        own[WEATHER_SPEED] - 1 : phone->speed;
   units->length      = own[WEATHER_LENGTH] != WEATHER_UNIT_PHONE ?
                        own[WEATHER_LENGTH] - 1 : phone->length;
-  units->pressure    = own[WEATHER_PRESSURE] != WEATHER_UNIT_PHONE ?
-                       own[WEATHER_PRESSURE] - 1 : phone->pressure;
 }

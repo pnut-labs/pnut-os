@@ -194,13 +194,11 @@ int weather_check(FAR const struct weather_s *w, int64_t clock);
  *
  * Description:
  *   Here, from a position of Location's (1e-7 degrees): rounded to
- *   WEATHER_DEGREE.  With the owner's "Forecast for my height" on, height
- *   is Location's altitude in millimetres, kept to the nearest 50 m;
- *   otherwise NULL, and no height leaves the phone.
+ *   WEATHER_DEGREE, and with no height.
  *
  ****************************************************************************/
 
 void weather_place_here(FAR struct weather_place_s *place, int32_t lat,
-                        int32_t lon, FAR const int32_t *alt_mm);
+                        int32_t lon);
 
 #endif /* __PNUT_OS_APPS_WEATHER_WEATHER_H */

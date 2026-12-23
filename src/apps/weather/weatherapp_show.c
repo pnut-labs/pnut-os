@@ -88,8 +88,7 @@ static const uint8_t g_show_units[WEATHER_MEASURES][5] =
 {
   { PNUT_UNIT_C, PNUT_UNIT_F, PNUT_UNITS },
   { PNUT_UNIT_MPS, PNUT_UNIT_KMH, PNUT_UNIT_MPH, PNUT_UNIT_KN, PNUT_UNITS },
-  { PNUT_UNIT_MM, PNUT_UNIT_IN, PNUT_UNITS },
-  { PNUT_UNIT_HPA, PNUT_UNIT_MMHG, PNUT_UNIT_INHG, PNUT_UNITS }
+  { PNUT_UNIT_MM, PNUT_UNIT_IN, PNUT_UNITS }
 };
 
 /****************************************************************************
@@ -702,9 +701,7 @@ static void show_settings(FAR struct weatherapp_s *d)
   row->which_value = PNUT_UI_FORM_ROW_ON_TAG;
   row->value.on = d->prefs.here;
 
-  /* No screen shows a pressure yet: no unit of it to choose */
-
-  for (m = WEATHER_TEMPERATURE; m < WEATHER_PRESSURE; m++)
+  for (m = 0; m < WEATHER_MEASURES; m++)
     {
       row = show_form_row(d, WEATHERAPP_ROW_UNIT(m),
                           PNUT_UI_FORM_ROW_KIND_CHOICE, show_measure(m));

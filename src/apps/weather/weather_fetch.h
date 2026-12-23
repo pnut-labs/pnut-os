@@ -110,8 +110,7 @@ struct weather_fetch_s
   FAR const struct appperm_s *perm;
   FAR const struct weather_source_s *source;
   FAR const char *dir;            /* The app's data folder */
-  uint32_t deadline_ms;           /* WEATHER_DEADLINE_MS; a scheduled run's
-                                   * own, less */
+  uint32_t deadline_ms;           /* WEATHER_DEADLINE_MS, or a test's */
   weather_fetched_t done;
   FAR void *arg;
 

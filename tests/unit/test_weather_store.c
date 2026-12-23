@@ -359,7 +359,6 @@ static void test_store_prefs(void **state)
 
   weather_prefs_default(&none);
   assert_true(none.here);
-  assert_false(none.height);
   assert_int_equal(none.count, 0);
   memset(&got, 0xa5, sizeof(got));
   assert_int_equal(weather_store_read_prefs(g_dir, &got), -ENOENT);
@@ -374,9 +373,7 @@ static void test_store_prefs(void **state)
       assert_int_equal(weather_prefs_add(&prefs, &g_place), i + 1);
     }
 
-  prefs.here   = false;
-  prefs.height = true;
-  prefs.widget = 3;
+  prefs.here = false;
   assert_int_equal(weather_prefs_unit(&prefs, WEATHER_SPEED,
                                       WEATHER_UNIT(PNUT_UNIT_KN)), 0);
   assert_int_equal(weather_store_write_prefs(g_dir, &prefs), 0);
@@ -399,24 +396,24 @@ static void test_store_prefs(void **state)
    * a unit of another measure, a place with no id
    */
 
-  assert_int_equal(g_bytes[11], WEATHER_PLACES);
+  assert_int_equal(g_bytes[8], WEATHER_PLACES);
   memcpy(&g_bytes[len - 4], &g_bytes[len - 4 - PLACE_BYTES], PLACE_BYTES);
-  g_bytes[11] = 6;
+  g_bytes[8] = 6;
   seal(len + PLACE_BYTES);
   save(path, len + PLACE_BYTES);
   assert_int_equal(weather_store_read_prefs(g_dir, &got), -EBADMSG);
-  g_bytes[11] = 5;
-  g_bytes[7] = WEATHER_UNIT(PNUT_UNIT_KN);
+  g_bytes[8] = 5;
+  g_bytes[5] = WEATHER_UNIT(PNUT_UNIT_KN);
   seal(len);
   save(path, len);
   assert_int_equal(weather_store_read_prefs(g_dir, &got), -EBADMSG);
-  g_bytes[7] = 0;
-  g_bytes[12] = 0;
+  g_bytes[5] = 0;
+  g_bytes[9] = 0;
   seal(len);
   save(path, len);
   assert_int_equal(weather_store_read_prefs(g_dir, &got), -EBADMSG);
   assert_memory_equal(&got, &none, sizeof(got));
-  g_bytes[12] = 1;
+  g_bytes[9] = 1;
   seal(len);
   save(path, len);
   assert_int_equal(weather_store_read_prefs(g_dir, &got), 0);
@@ -432,8 +429,7 @@ static void test_store_prefs(void **state)
  *
  * Description:
  *   Places added with the lowest id free, not twice, five at most; moved
- *   to the top, the others in their order; removed, the widget back to
- *   Here's with the place it showed.
+ *   to the top, the others in their order; removed.
  ****************************************************************************/
 
 static void test_prefs_places(void **state)
@@ -461,11 +457,8 @@ static void test_prefs_places(void **state)
   assert_int_equal(weather_prefs_top(&prefs, 5), -EINVAL);
   assert_int_equal(weather_prefs_top(&prefs, -1), -EINVAL);
 
-  prefs.widget = 2;
   assert_int_equal(weather_prefs_remove(&prefs, 1), 1);
-  assert_int_equal(prefs.widget, 2);
   assert_int_equal(weather_prefs_remove(&prefs, 1), 2);
-  assert_int_equal(prefs.widget, WEATHER_HERE);
   assert_int_equal(prefs.count, 3);
   assert_int_equal(prefs.places[1].id, 3);
   assert_int_equal(prefs.places[2].id, 5);
@@ -483,7 +476,8 @@ static void test_prefs_places(void **state)
  *
  * Description:
  *   The phone's units, but for those set for Weather, each of its own
- *   measure; the phone's decimal sign always.
+ *   measure; the phone's decimal sign always, and its pressure's unit,
+ *   which no screen shows.
  ****************************************************************************/
 
 static void test_prefs_units(void **state)
@@ -505,13 +499,11 @@ static void test_prefs_units(void **state)
                                       WEATHER_UNIT(PNUT_UNIT_C)), 0);
   assert_int_equal(weather_prefs_unit(&prefs, WEATHER_LENGTH,
                                       WEATHER_UNIT(PNUT_UNIT_MM)), 0);
-  assert_int_equal(weather_prefs_unit(&prefs, WEATHER_PRESSURE,
-                                      WEATHER_UNIT(PNUT_UNIT_MMHG)), 0);
   weather_prefs_units(&prefs, &phone, &units);
   assert_int_equal(units.temperature, PNUT_UNIT_C);
   assert_int_equal(units.speed, PNUT_UNIT_MPH);
   assert_int_equal(units.length, PNUT_UNIT_MM);
-  assert_int_equal(units.pressure, PNUT_UNIT_MMHG);
+  assert_int_equal(units.pressure, PNUT_UNIT_INHG);
   assert_int_equal(units.decimal, ',');
 
   assert_int_equal(weather_prefs_unit(&prefs, WEATHER_TEMPERATURE,

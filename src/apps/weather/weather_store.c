@@ -240,8 +240,6 @@ static void walk_prefs(FAR struct store_walk_s *k,
   int i;
 
   walk_bool(k, &prefs->here);
-  walk_bool(k, &prefs->height);
-  walk_u8(k, &prefs->widget);
   for (i = 0; i < WEATHER_MEASURES; i++)
     {
       unit = prefs->units[i];

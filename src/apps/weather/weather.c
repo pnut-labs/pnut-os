@@ -21,14 +21,6 @@
 #include "weather.h"
 
 /****************************************************************************
- * Pre-processor Definitions
- ****************************************************************************/
-
-#define HERE_HEIGHT      50       /* Metres a height of Here's is kept to */
-#define HERE_HEIGHT_MIN  -500     /* On the ground, with a fix's error */
-#define HERE_HEIGHT_MAX  9000
-
-/****************************************************************************
  * Private Functions
  ****************************************************************************/
 
@@ -138,20 +130,11 @@ int weather_check(FAR const struct weather_s *w, int64_t clock)
 }
 
 void weather_place_here(FAR struct weather_place_s *place, int32_t lat,
-                        int32_t lon, FAR const int32_t *alt_mm)
+                        int32_t lon)
 {
-  int32_t height;
-
   memset(place, 0, sizeof(*place));
   place->id     = WEATHER_HERE;
   place->lat    = (int16_t)weather_round(lat, 10000000 / WEATHER_DEGREE);
   place->lon    = (int16_t)weather_round(lon, 10000000 / WEATHER_DEGREE);
   place->height = WEATHER_NO_HEIGHT;
-  if (alt_mm != NULL)
-    {
-      height = weather_round(*alt_mm, HERE_HEIGHT * 1000) * HERE_HEIGHT;
-      place->height = height < HERE_HEIGHT_MIN ? HERE_HEIGHT_MIN :
-                      height > HERE_HEIGHT_MAX ? HERE_HEIGHT_MAX :
-                                                 (int16_t)height;
-    }
 }

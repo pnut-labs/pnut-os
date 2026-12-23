@@ -722,7 +722,7 @@ static void app_position(FAR struct pnut_location_client_s *client,
 
   if (status == PNUT_STATUS_OK && out != NULL && out->has_position)
     {
-      weather_place_here(&here, out->position.lat, out->position.lon, NULL);
+      weather_place_here(&here, out->position.lat, out->position.lon);
       if (!d->here_known || here.lat != d->here.lat ||
           here.lon != d->here.lon)
         {
@@ -1630,7 +1630,7 @@ static void app_open_row(FAR struct weatherapp_s *d, uint32_t row)
 
       case WEATHERAPP_SETTINGS:
         if (row >= WEATHERAPP_ROW_UNIT(0) &&
-            row < WEATHERAPP_ROW_UNIT(WEATHER_PRESSURE))
+            row < WEATHERAPP_ROW_UNIT(WEATHER_MEASURES))
           {
             app_sheet(d, WEATHERAPP_UNIT, row - WEATHERAPP_ROW_UNIT(0));
           }

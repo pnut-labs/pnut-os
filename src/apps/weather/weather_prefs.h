@@ -30,8 +30,7 @@
 #define WEATHER_TEMPERATURE  0
 #define WEATHER_SPEED        1
 #define WEATHER_LENGTH       2    /* Rain, snow and heights */
-#define WEATHER_PRESSURE     3
-#define WEATHER_MEASURES     4
+#define WEATHER_MEASURES     3
 
 /* ... to the phone's own; or to a unit, enum pnut_unit_e's and one more */
 
@@ -49,16 +48,14 @@ struct weather_prefs_s
   struct weather_place_s places[WEATHER_PLACES];
   int count;
   bool here;                      /* Here uses my location */
-  bool height;                    /* Forecast for my height */
   uint8_t units[WEATHER_MEASURES];
-  uint8_t widget;                 /* The place the widget shows, by id */
 };
 
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
 
-/* No places; Here on, no height sent, the phone's units, Here's widget */
+/* No places; Here on, the phone's units */
 
 void weather_prefs_default(FAR struct weather_prefs_s *prefs);
 
@@ -77,9 +74,8 @@ void weather_prefs_default(FAR struct weather_prefs_s *prefs);
 int weather_prefs_add(FAR struct weather_prefs_s *prefs,
                       FAR const struct weather_place_s *place);
 
-/* The place at index i moved to the top, or removed: its id, whose file
- * the caller then removes (weather_store_remove()), the widget back to
- * Here's if it showed that one; -EINVAL for no such place
+/* The place at index i moved to the top, or removed: its id; -EINVAL for no
+ * such place
  */
 
 int weather_prefs_top(FAR struct weather_prefs_s *prefs, int i);
