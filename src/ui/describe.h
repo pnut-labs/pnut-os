@@ -108,6 +108,10 @@ size_t describe_text(FAR const char *text, FAR char *buf, size_t size);
 
 bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp);
 
+/* ... and every one of a text (as describe_text() shows it) */
+
+bool describe_text_draws(FAR const lv_font_t *font, FAR const char *text);
+
 /* "Tue, 22 Sep"; "14:07" */
 
 size_t describe_date(FAR const struct tm *tm, FAR char *buf, size_t size);

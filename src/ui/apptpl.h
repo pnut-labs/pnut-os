@@ -444,6 +444,11 @@ struct app_scr_s
   bool cancel;                    /* A Busy screen the owner may cancel */
   struct app_sheet_s sheet;
   pnut_ui_views_t views;          /* The header's, as the app gave them */
+  pnut_ui_tag_t tag;              /* The header's, the same; */
+
+  /* ... a Readout's own, drawn while that one is empty */
+
+  char own_tag[sizeof(((FAR pnut_ui_readout_t *)0)->tag)];
   struct app_menu_s menu;
 
   union
@@ -502,6 +507,10 @@ extern const struct app_tpl_s g_tpl_grid;
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
+
+/* A Readout's own tag, in the header while the app gives that none */
+
+void app_own_tag(FAR struct screen_s *s, FAR const char *tag);
 
 /* For the templates: an event about the screen to the app; whether the
  * primary action is on; an app's text as drawn, into out of size bytes; an

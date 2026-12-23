@@ -597,6 +597,23 @@ bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp)
   return lv_font_get_glyph_dsc(font, &dsc, cp, 0);
 }
 
+bool describe_text_draws(FAR const lv_font_t *font, FAR const char *text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)text;
+  int len;
+
+  for (; *p != '\0'; p += len)
+    {
+      len = describe_utf8(p);
+      if (len == 0 || !describe_font_draws(font, describe_point(p, len)))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size)
 {
   return describe_shown(name, buf, size, false);

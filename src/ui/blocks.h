@@ -81,7 +81,8 @@ enum block_header_part_e
   BLOCK_HEADER_ICON,
   BLOCK_HEADER_NOTES,             /* The indicator: apps' icons, moon */
   BLOCK_HEADER_BANNER,            /* "Sender: text", or "" when none */
-  BLOCK_HEADER_VIEWS              /* The title's mark ▾, or "" */
+  BLOCK_HEADER_VIEWS,             /* The title's mark ▾, or "" */
+  BLOCK_HEADER_TITLE_CUT          /* The title as drawn */
 };
 
 struct notif_view_s;
@@ -147,11 +148,20 @@ void block_header_icon(FAR lv_obj_t *header, FAR const char *icon);
 void block_header_page(FAR lv_obj_t *header, uint16_t page,
                        uint16_t npages);    /* Shown from two pages */
 
-/* ... or, in the page's place, a few words (a Readout's language and
- * decimal separator)
+/* ... or, in the page's place, what a template puts there (a Month's
+ * year)
+ */
+
+void block_header_page_text(FAR lv_obj_t *header, FAR const char *text);
+
+/* The header's tag, a few words, before the page: "tag · 1/2".  With a
+ * time after its words: too wide, the words are cut, never the time nor
+ * the page.  The title is cut to the room both leave it.
  */
 
 void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
+void block_header_tag_at(FAR lv_obj_t *header, FAR const char *text,
+                         FAR const char *time);
 
 /* The screen's views (Cat-Chrome): the title marked ▾, and a tap on it
  * the screen's, BLOCK_ID_VIEWS (the rest of the header's stays the
@@ -160,8 +170,9 @@ void block_header_tag(FAR lv_obj_t *header, FAR const char *text);
 
 void block_header_views(FAR lv_obj_t *header, bool on);
 
-/* The header's state, for tests: a part's text, a meter's lit steps
- * (the battery's or the signal's), whether Wi-Fi's icon shows
+/* The header's state, for tests: a part's text (the title's whole, or as
+ * drawn, cut to its room), a meter's lit steps (the battery's or the
+ * signal's), whether Wi-Fi's icon shows
  */
 
 FAR const char *block_header_text(FAR lv_obj_t *header, int part);
@@ -392,6 +403,15 @@ FAR lv_obj_t *block_rule(FAR lv_obj_t *parent, int32_t x, int32_t y,
                          int32_t w, bool dotted);
 
 uint16_t block_id(FAR lv_obj_t *item);
+
+/* Text as wide as room in a font, its letters space apart, into out of
+ * size bytes: whole, or cut after a character, an ellipsis after it; ""
+ * where not even that has room.  out is returned.
+ */
+
+FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
+                          int32_t space, int32_t room, FAR char *out,
+                          size_t size);
 
 /* The current item: inverted, its name bold */
 

@@ -88,6 +88,15 @@
 #define BLOCK_LEVEL_STEP_H  10
 #define BLOCK_LEVEL_GAP     2
 
+/* The header's title and tag: what the title keeps at least, beside a tag
+ * and a page as wide as they may be; its text whole, every byte perhaps
+ * \xNN (app.c)
+ */
+
+#define BLOCK_TITLE_MIN  48
+#define BLOCK_TITLE_MAX  (64 * 4 + 1)
+#define BLOCK_TAG_MAX    (16 * 4 + 1)
+
 /* The field's dot: U+2022 */
 
 #define BLOCK_DOT_UTF8   "\xe2\x80\xa2"
@@ -120,6 +129,15 @@ struct block_header_s
   FAR lv_obj_t *b_lock;
   FAR lv_obj_t *b_text;
   char banner_text[300];          /* As block_header_text() gives it */
+
+  /* The title whole, its label cut to its room; the page's text, the
+   * tag's words and its time, which the page's label shows together
+   */
+
+  char title_text[BLOCK_TITLE_MAX];
+  char page_text[16];
+  char tag_text[BLOCK_TAG_MAX];
+  char tag_time[24];
 };
 
 /****************************************************************************
@@ -213,25 +231,41 @@ static void block_light(FAR struct block_header_s *h, int which, uint8_t n)
     }
 }
 
-/* Place the title row: the icon, then the title, its views' mark 4 px
- * after it, and the area tapped for them over both, the row's height
+/* A text's width in a font */
+
+static int32_t block_width(FAR const char *text, FAR const lv_font_t *font)
+{
+  return lv_text_get_width(text, strlen(text), font, 0);
+}
+
+/* Place the title row: the icon, then the title, cut to the room the page
+ * and the views' mark leave it, the mark 4 px after it, and the area
+ * tapped for them over both, the row's height
  */
 
 static void block_header_place(FAR struct block_header_s *h)
 {
+  char title[BLOCK_TITLE_MAX];
   int32_t y = BLOCK_TOP + BLOCK_ROW1_H;
+  int32_t room;
   int32_t x;
+  bool views = !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN);
 
   lv_obj_align(h->icon, LV_ALIGN_TOP_LEFT, BLOCK_MID_X,
                y + (BLOCK_ROW2_H - 16) / 2);
   lv_obj_update_layout(h->icon);
   x = BLOCK_MID_X + (lv_label_get_text(h->icon)[0] != '\0' ?
                      16 + BLOCK_GAP : 0);
+  room = block_width(lv_label_get_text(h->page), &g_ui_small);
+  room = BLOCK_W - BLOCK_MID_X - x - (room > 0 ? room + BLOCK_GAP : 0) -
+         (views ? 4 + 12 : 0);
+  block_set_text(h->title, block_cut(h->title_text, &g_ui_text_bold, 0,
+                                     room, title, sizeof(title)));
   lv_obj_align(h->title, LV_ALIGN_TOP_LEFT, x,
                y + (BLOCK_ROW2_H - lv_font_get_line_height(
                                       &g_ui_text_bold)) / 2);
 
-  if (h->views != NULL && !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+  if (views)
     {
       lv_obj_update_layout(h->title);
       lv_obj_align(h->views, LV_ALIGN_TOP_LEFT,
@@ -240,6 +274,34 @@ static void block_header_place(FAR struct block_header_s *h)
       lv_obj_set_pos(h->hit, x, y);
       lv_obj_set_size(h->hit, lv_obj_get_width(h->title) + 4 + 12,
                       BLOCK_ROW2_H);
+    }
+}
+
+/* The page's label: the tag, its words and its time, then the page, a dot
+ * between; the words cut where the whole would leave the title less than
+ * BLOCK_TITLE_MIN
+ */
+
+static void block_header_right(FAR struct block_header_s *h)
+{
+  char right[BLOCK_TAG_MAX + sizeof(h->tag_time) + sizeof(h->page_text) +
+             8];
+  char words[BLOCK_TAG_MAX];
+  char rest[sizeof(h->tag_time) + sizeof(h->page_text) + 8];
+  int32_t room = BLOCK_MID_W - 16 - 2 * BLOCK_GAP - BLOCK_TITLE_MIN;
+
+  snprintf(rest, sizeof(rest), "%s%s%s%s",
+           h->tag_text[0] != '\0' && h->tag_time[0] != '\0' ? " " : "",
+           h->tag_time,
+           (h->tag_text[0] != '\0' || h->tag_time[0] != '\0') &&
+           h->page_text[0] != '\0' ? UI_DOT : "", h->page_text);
+  snprintf(right, sizeof(right), "%s%s",
+           block_cut(h->tag_text, &g_ui_small, 0,
+                     room - block_width(rest, &g_ui_small), words,
+                     sizeof(words)), rest);
+  if (block_set_text(h->page, right))
+    {
+      block_header_place(h);      /* The title's room */
     }
 }
 
@@ -453,7 +515,8 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   /* The title row: an icon and the title; the page at the right */
 
   h->icon  = block_label(header, &g_ui_icons_16, icon != NULL ? icon : "");
-  h->title = block_label(header, &g_ui_text_bold, title);
+  strlcpy(h->title_text, title, sizeof(h->title_text));
+  h->title = block_label(header, &g_ui_text_bold, "");
   h->page  = block_label(header, &g_ui_small, "");
   lv_obj_align(h->page, LV_ALIGN_TOP_RIGHT, -BLOCK_MID_X,
                BLOCK_TOP + BLOCK_ROW1_H +
@@ -653,10 +716,10 @@ void block_header_title(FAR lv_obj_t *header, FAR const char *title)
 {
   FAR struct block_header_s *h = block_header_of(header);
 
-  if (block_set_text(h->title, title) &&
-      !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+  if (strcmp(h->title_text, title) != 0)
     {
-      block_header_place(h);      /* The mark after it */
+      strlcpy(h->title_text, title, sizeof(h->title_text));
+      block_header_place(h);      /* Its room, the mark after it */
     }
 }
 
@@ -674,6 +737,7 @@ void block_header_views(FAR lv_obj_t *header, bool on)
     {
       lv_obj_add_flag(h->views, LV_OBJ_FLAG_HIDDEN);
       lv_obj_add_flag(h->hit, LV_OBJ_FLAG_HIDDEN);
+      block_header_place(h);      /* The title has the mark's room */
     }
 }
 
@@ -696,12 +760,30 @@ void block_header_page(FAR lv_obj_t *header, uint16_t page,
       snprintf(text, sizeof(text), "%u/%u", page + 1, npages);
     }
 
-  block_set_text(block_header_of(header)->page, text);
+  block_header_page_text(header, text);
+}
+
+void block_header_page_text(FAR lv_obj_t *header, FAR const char *text)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  strlcpy(h->page_text, text, sizeof(h->page_text));
+  block_header_right(h);
 }
 
 void block_header_tag(FAR lv_obj_t *header, FAR const char *text)
 {
-  block_set_text(block_header_of(header)->page, text);
+  block_header_tag_at(header, text, "");
+}
+
+void block_header_tag_at(FAR lv_obj_t *header, FAR const char *text,
+                         FAR const char *time)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  strlcpy(h->tag_text, text, sizeof(h->tag_text));
+  strlcpy(h->tag_time, time, sizeof(h->tag_time));
+  block_header_right(h);
 }
 
 FAR const char *block_header_text(FAR lv_obj_t *header, int part)
@@ -713,6 +795,11 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
       return h->banner_text;
     }
 
+  if (part == BLOCK_HEADER_TITLE)
+    {
+      return h->title_text;
+    }
+
   if (part == BLOCK_HEADER_VIEWS)
     {
       return lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN) ? "" :
@@ -722,7 +809,7 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
   return lv_label_get_text(part == BLOCK_HEADER_NOTES ? h->notes :
                            part == BLOCK_HEADER_TIME ? h->time :
                            part == BLOCK_HEADER_BATTERY ? h->level :
-                           part == BLOCK_HEADER_TITLE ? h->title :
+                           part == BLOCK_HEADER_TITLE_CUT ? h->title :
                            part == BLOCK_HEADER_ICON ? h->icon : h->page);
 }
 
@@ -1776,6 +1863,54 @@ FAR lv_obj_t *block_rule(FAR lv_obj_t *parent, int32_t x, int32_t y,
     }
 
   return rule;
+}
+
+FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
+                          int32_t space, int32_t room, FAR char *out,
+                          size_t size)
+{
+  static const char dots[] = "\xe2\x80\xa6";
+  size_t len;
+
+  if (lv_text_get_width(text, strlen(text), font, space) <= room &&
+      strlen(text) < size)
+    {
+      strlcpy(out, text, size);
+      return out;
+    }
+
+  /* A character off the end, and the spaces before it, until what is left
+   * and the ellipsis have room
+   */
+
+  len = strnlen(text, size > sizeof(dots) ? size - sizeof(dots) : 0);
+  memcpy(out, text, len);
+  for (; ; )
+    {
+      while (len > 0 && ((uint8_t)text[--len] & 0xc0) == 0x80)
+        {
+        }
+
+      while (len > 0 && text[len - 1] == ' ')
+        {
+          len--;
+        }
+
+      if (len == 0)
+        {
+          out[0] = '\0';
+          return out;
+        }
+
+      memcpy(out + len, dots, sizeof(dots));
+      if (lv_text_get_width(out, len + sizeof(dots) - 1, font, space) <=
+          room)
+        {
+          return out;
+        }
+
+      out[len] = '\0';
+    }
 }
 
 uint16_t block_id(FAR lv_obj_t *item)
