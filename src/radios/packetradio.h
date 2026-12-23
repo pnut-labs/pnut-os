@@ -28,6 +28,7 @@
 #include "pnut/radio.pnut.h"
 #include "pnut/radio.settings.h"
 #include "pnut/radio.topics.h"
+#include "pnut/services.pnut.h"
 
 #include "rules.h"
 
@@ -39,6 +40,8 @@
 #define RADIO_PATH       24       /* A device file's, likewise */
 #define RADIO_PAYLOAD    255      /* A packet, at most */
 #define RADIO_HEARD      8        /* Packets heard kept for the caller */
+#define RADIO_PROGRAM    64       /* A program's name, its NUL included */
+#define RADIO_ASKS       4        /* Opens waiting for who sent them */
 
 /* A duty cycle's listen or sleep, at most: 24 bits of 15.625 us */
 
@@ -47,6 +50,8 @@
 /****************************************************************************
  * Public Types
  ****************************************************************************/
+
+struct radio_s;
 
 /* A job on the worker (struct radio_s) */
 
@@ -120,6 +125,12 @@ struct radio_config_s
   FAR const struct radio_dev_ops_s *ops;
   FAR void *arg;
 
+  /* Service states, asked who opens a radio; NULL (tests) for every caller
+   * taken as the developer's shell
+   */
+
+  FAR const char *services;
+
   /* Board's service, asked for the LoRa radio; or the radio as given,
    * Board not asked (part non-NULL)
    */
@@ -130,6 +141,24 @@ struct radio_config_s
   /* The monotonic clock in ms: NULL for the system's (the tests' own) */
 
   CODE uint64_t (*now)(void);
+};
+
+/* A program that opens a radio, as Service states tells it */
+
+struct radio_who_s
+{
+  char program[RADIO_PROGRAM];    /* Empty for a shell's command */
+  bool shell;
+};
+
+/* An Open kept while Service states is asked who sent it */
+
+struct radio_ask_s
+{
+  FAR struct radio_s *radio;
+  bool used;
+  struct pnut_request_s req;
+  pnut_radio_open_request_t in;
 };
 
 struct radio_s
@@ -146,12 +175,20 @@ struct radio_s
   bool airplane_open;
   struct pnut_board_client_s board;
   bool board_open;
+  struct pnut_services_client_s services;
+  bool services_open;
+  struct radio_ask_s asks[RADIO_ASKS];
 
-  /* The radio, once known; the band plan in use */
+  /* The radio, once known (or none, found alone); the band plan in use, and
+   * the one the air time counted is of: a region unset, then set again,
+   * finds the hour's sends still counted
+   */
 
+  bool found;
   bool present;
   struct radio_part_s part;
   FAR const struct radio_plan_s *plan;
+  FAR const struct radio_plan_s *air_plan;
   struct radio_air_s air[RADIO_BANDS_MAX];
   bool airplane;
 
@@ -159,6 +196,7 @@ struct radio_s
 
   bool held;
   struct pnut_stream_s stream;
+  struct radio_who_s who;
   pid_t pid;
   uint16_t app;
   struct radio_lora_s lora;
@@ -190,6 +228,7 @@ struct radio_s
 
   uint8_t job;
   bool opening;
+  struct radio_who_s opener;      /* Whose Open waits */
   bool antenna_due;               /* The antenna line to switch */
   bool antenna_internal;
   struct pnut_request_s job_req;

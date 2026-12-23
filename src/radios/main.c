@@ -29,9 +29,12 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* Board's service, in the system program: the radios */
+/* Board's service, in the system program: the radios; and Service states:
+ * who opens one
+ */
 
-#define RADIOS_BOARD  "board"
+#define RADIOS_BOARD     "board"
+#define RADIOS_SERVICES  "services"
 
 /****************************************************************************
  * Public Functions
@@ -72,8 +75,9 @@ int main(int argc, FAR char *argv[])
     }
 
   memset(&rconfig, 0, sizeof(rconfig));
-  rconfig.ops   = &g_radio_sx126x;
-  rconfig.board = RADIOS_BOARD;
+  rconfig.ops      = &g_radio_sx126x;
+  rconfig.board    = RADIOS_BOARD;
+  rconfig.services = RADIOS_SERVICES;
   radio_init(radio, &rconfig);
 
   ret = pnut_module_add(loop, &radio->module);

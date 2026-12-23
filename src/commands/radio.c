@@ -13,8 +13,10 @@
  * Options: cr=<5-8> (5), sync=<byte> (0x12), pre=<symbols> (16),
  * power=<dBm> (14), crc=on|off (on), iq=normal|inverted,
  * duty=<listen ms>:<sleep ms> (always listening), time=<s> (listen: 60,
- * 0 for ever).  The radio is the first Board names; Radio checks a send
- * against the region's band plan.
+ * 0 for ever).  The radio is the first Board names.  The shell may open it
+ * while LoRa is off (the setting lora.app of radio), not while it goes to
+ * a program; Radio checks a send against the region's band plan, and sends
+ * nothing before a region is set (radio's region).
  */
 
 /****************************************************************************
@@ -87,16 +89,23 @@ static FAR const char * const g_radio_failures[] =
 {
   "",
   "no such radio",
-  "another caller has the radio",
+  "another program has the radio, or is the one chosen for it (settings "
+  "get radio lora.app)",
   "not opened",
   "not in a sub-band of the region's plan, or the radio's band",
   "over the power limit",
   "the sub-band's air time for the hour is used up",
   "airplane mode",
-  "no band plan for the region: set radio region",
+  "no region confirmed, so nothing is sent (settings set radio region "
+  "EU868)",
   "a send not finished",
   "the radio cannot take that configuration",
-  "the radio failed"
+  "the radio failed",
+  "LoRa is off: no program is chosen for the radio (settings set radio "
+  "lora.app <program>)",
+  "without the permission for the LoRa radio",
+  "Radio cannot tell yet: ask again in a moment",
+  "somebody else was sending on the channel: not sent"
 };
 
 /****************************************************************************
@@ -190,7 +199,14 @@ static void radio_failed(FAR struct radio_cmd_s *cmd, int status,
   if (err != NULL && err->code != 0 &&
       err->code < sizeof(g_radio_failures) / sizeof(g_radio_failures[0]))
     {
-      if (err->text[0] != '\0')
+      if (err->code == PNUT_RADIO_ERROR_CODE_AIR_TIME && err->wait_s > 0)
+        {
+          fprintf(stderr, "radio: %s: it fits again in %lu min %lu s\n",
+                  g_radio_failures[err->code],
+                  (unsigned long)(err->wait_s / 60),
+                  (unsigned long)(err->wait_s % 60));
+        }
+      else if (err->text[0] != '\0')
         {
           fprintf(stderr, "radio: %s (%s)\n", g_radio_failures[err->code],
                   err->text);
@@ -291,7 +307,10 @@ static void radio_item(FAR struct pnut_radio_client_s *client, int status,
       cmd->streaming = false;
       if (status != PNUT_STATUS_ENDED)
         {
-          fprintf(stderr, "radio: the radio was taken back (%d)\n", status);
+          fprintf(stderr, "radio: %s (%d)\n",
+                  status == PNUT_STATUS_DENIED ?
+                  "the owner chose another program for the radio, or off" :
+                  "the radio was taken back", status);
         }
 
       radio_end(cmd, status == PNUT_STATUS_ENDED ? OK : -EIO);
@@ -352,10 +371,12 @@ static void radio_info(FAR struct pnut_radio_info_reader_s *reader,
       printf("%s: ", msg->radios[i].name);
       if (msg->radios[i].open)
         {
-          printf("open by %lu%s, ", (unsigned long)msg->radios[i].pid,
+          printf("open by %s (%lu)%s, ", msg->radios[i].shell ?
+                 "the shell" : msg->radios[i].program,
+                 (unsigned long)msg->radios[i].pid,
                  msg->radios[i].listen ==
                  PNUT_RADIO_LISTEN_RADIO_LISTEN_DUTY_CYCLE ?
-                 " (duty cycle)" : "");
+                 ", on a duty cycle" : "");
         }
       else
         {
@@ -367,7 +388,13 @@ static void radio_info(FAR struct pnut_radio_info_reader_s *reader,
     }
 
   printf("Region: %s%s\n", msg->region[0] != '\0' ? msg->region :
-         "none (nothing is sent)", msg->airplane ? "; airplane mode" : "");
+         "none, so nothing is sent", msg->airplane ? "; airplane mode" : "");
+  if (msg->region[0] == '\0' && msg->suggested[0] != '\0')
+    {
+      printf("%s matches the radio: settings set radio region %s\n",
+             msg->suggested, msg->suggested);
+    }
+
   radio_end(cmd, OK);
 }
 
