@@ -594,7 +594,12 @@ static void app_ask(FAR struct weatherapp_s *d, int kind)
       return;
     }
 
+  /* The screen as it is now first: a new one would close the sheet, which
+   * the system UI would then draw once more
+   */
+
   app_set_perm(d, kind, WEATHERAPP_PERM_ASKED);
+  app_sync(d);
   ret = appperm_ask(&d->perm, kind);
   if (ret < 0)
     {

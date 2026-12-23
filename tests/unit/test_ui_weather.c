@@ -13,6 +13,8 @@
  * the build makes, and in each every text looked at in pixels: none cut by
  * the end of its line or of its field, none over the softkeys.  And the
  * system's own permission sheets, with what the app's manifest says.
+ * Last, the app itself beside the system UI, by the owner's keys: the
+ * sheets as they come over it, and what it changes in place.
  */
 
 /****************************************************************************
@@ -41,6 +43,7 @@
 
 #include "weather_fixture.h"
 #include "weather_rules.h"
+#include "weather_store.h"
 #include "weatherapp.h"
 
 /****************************************************************************
@@ -143,6 +146,32 @@ static void slot(FAR const char *lang)
   snprintf(pack, sizeof(pack), "%s/%s", PACKS_DIR, lang);
   assert_int_equal(symlink(pack, path), 0);
   assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, lang), 0);
+}
+
+/* The manifest as the build makes it, with what the app asks for */
+
+static void asking_manifest(FAR pnut_app_manifest_t *m)
+{
+  size_t i;
+
+  memset(m, 0, sizeof(*m));
+  strcpy(m->icon, "weather");
+  strcpy(m->name, "Weather");
+  for (i = 0; i < sizeof(g_templates) / sizeof(g_templates[0]); i++)
+    {
+      m->templates[m->templates_count++] = g_templates[i];
+    }
+
+  m->has_internet = true;
+  strcpy(m->internet.reason, g_net_reason);
+  m->internet.hosts_count = weather_source()->nhosts;
+  for (i = 0; i < weather_source()->nhosts; i++)
+    {
+      strcpy(m->internet.hosts[i], weather_source()->hosts[i]);
+    }
+
+  m->has_location = true;
+  strcpy(m->location.approximate, g_loc_reason);
 }
 
 /* The app's state **********************************************************/
@@ -1366,18 +1395,7 @@ static void sheet_text(int kind, FAR const char *reason)
   char text[PERM_TEXT_MAX];
   size_t i;
 
-  memset(&m, 0, sizeof(m));
-  strcpy(m.name, "Weather");
-  m.has_internet = true;
-  strcpy(m.internet.reason, g_net_reason);
-  m.internet.hosts_count = weather_source()->nhosts;
-  for (i = 0; i < weather_source()->nhosts; i++)
-    {
-      strcpy(m.internet.hosts[i], weather_source()->hosts[i]);
-    }
-
-  m.has_location = true;
-  strcpy(m.location.approximate, g_loc_reason);
+  asking_manifest(&m);
   assert_int_equal(perm_sheet_text(&m, kind, title, sizeof(title), text,
                                    sizeof(text)), 0);
 
@@ -1425,6 +1443,398 @@ static void test_weather_sheets(void **state)
   DRAW(scenes);
 }
 
+/* The app itself beside the system UI, on one loop: its module, its files,
+ * a fake Location, the topics; the owner's keys.  Nothing is asked of the
+ * service: there is no link, or the owner does not allow it.
+ */
+
+static CODE int (*g_start)(FAR struct pnut_module_s *module,
+                           FAR struct pnut_loop_s *loop);
+static struct pnut_location_server_s g_location;
+static FAR struct pnut_publisher_s *g_net;
+static int g_locates;
+static char g_data[96];
+static char g_perm_file[96];
+
+static void here_is(FAR struct pnut_location_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_location_current_request_t *in,
+                    FAR void *arg)
+{
+  pnut_location_current_reply_t out;
+
+  g_locates++;
+  memset(&out, 0, sizeof(out));
+  out.fresh = true;
+  out.has_position = true;
+  out.position.lat = FIX_LAT * 100000;
+  out.position.lon = FIX_LON * 100000;
+  out.position.approximate = true;
+  pnut_location_current_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+static const struct pnut_location_handlers_s g_here =
+{
+  .current = here_is
+};
+
+static void link_is(int link)
+{
+  pnut_network_info_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.link = link;
+  assert_int_equal(pnut_network_info_publish(g_net, &msg), 0);
+}
+
+static void time_told(void)
+{
+  pnut_time_change_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  strcpy(msg.zone, "Example/Zone");
+  strcpy(msg.rule, FAKE_RULE);
+  msg.source = PNUT_TIME_INFO_SOURCE_NTP;
+  assert_int_equal(pnut_time_change_publish(g_time, &msg), 0);
+}
+
+/* Started once the system UI has asked for it, as from its tile in Menu */
+
+static int start_later(FAR struct pnut_module_s *module,
+                       FAR struct pnut_loop_s *loop)
+{
+  pnut_module_ready(module);
+  return 0;
+}
+
+static void played_before(FAR struct pnut_loop_s *loop)
+{
+  /* As the app's own loop is made; no fetch goes as far as a worker here */
+
+  loop->config.stacksize = PNUT_FETCH_STACK;
+  assert_int_equal(pnut_location_serve(loop, WEATHERAPP_LOCATION, 0, &g_here,
+                                       NULL, &g_location), 0);
+  assert_int_equal(pnut_network_info_advertise(loop, &g_net), 0);
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  time_told();
+  weatherapp_init(g_d);
+  g_d->dir = g_data;
+  g_d->now = clock_now;
+  g_start  = g_d->module.start;
+  g_d->module.start = start_later;
+  assert_int_equal(pnut_module_add(loop, &g_d->module), 0);
+}
+
+static void played_after(void)
+{
+  pnut_location_close(&g_location);
+  pnut_topic_unadvertise(g_net);
+}
+
+static void play_start(void)
+{
+  input_set_layout(&g_input, "blackberry-q20");
+  host_start(&g_ui.host, WEATHER_APP_ID);
+  assert_int_equal(g_start(&g_d->module, g_loop), 0);
+}
+
+static void played(FAR const struct step_s *steps, int n)
+{
+  static pnut_app_manifest_t m;
+  static uint8_t buf[PNUT_APP_MANIFEST_SIZE];
+  pb_ostream_t out = pb_ostream_from_buffer(buf, sizeof(buf));
+  char path[160];
+  FILE *f;
+
+  asking_manifest(&m);
+  assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
+  snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, WEATHER_APP_ID);
+  f = fopen(path, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(buf, 1, out.bytes_written, f), out.bytes_written);
+  fclose(f);
+  snprintf(g_perm_file, sizeof(g_perm_file), "%s/permissions", g_dir);
+  g_perms          = g_perm_file;
+  g_question_armed = 20;
+  g_before         = played_before;
+  g_after          = played_after;
+  g_locates        = 0;
+  run(steps, n);
+  assert_int_equal(weatherapp_finish(g_d), 0);
+}
+
+/* Whether a text is on the glass, whole or a part of a label's */
+
+static bool shows_in(FAR lv_obj_t *obj, FAR const char *part)
+{
+  uint32_t i;
+
+  if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+    {
+      return false;
+    }
+
+  if (lv_obj_check_type(obj, &lv_label_class) &&
+      strstr(lv_label_get_text(obj), part) != NULL)
+    {
+      return true;
+    }
+
+  for (i = 0; i < lv_obj_get_child_count(obj); i++)
+    {
+      if (shows_in(lv_obj_get_child(obj, i), part))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+static bool shows(FAR const char *part)
+{
+  return shows_in(ui_top(&g_ui)->root, part);
+}
+
+/****************************************************************************
+ * Name: test_weather_asks
+ *
+ * Description:
+ *   Opened for the first time and My area chosen, by the keys: the
+ *   system's sheet for the rough location over the app's screen; Allow,
+ *   and Location is asked; with a link, the sheet for the internet, which
+ *   Back closes and Try again brings back; Don't allow: the screen says
+ *   where to change it, and the sheet does not come again.
+ ****************************************************************************/
+
+static void asks_first(void)
+{
+  assert_true(shows("No place yet"));
+  assert_false(ui_options_open(&g_ui));
+  key(KEYMAP_F2, true);
+}
+
+/* A sheet takes no key before the glass has shown it for a moment: its
+ * key comes more than two seconds after it (test_ui_perm)
+ */
+
+static void press_y(void)
+{
+  key('y', false);
+}
+
+static void press_n(void)
+{
+  key('n', false);
+}
+
+static void press_back(void)
+{
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void asks_location(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  assert_true(shows("Weather wants your rough location"));
+  assert_true(shows("Finding your area"));
+  assert_int_equal(g_locates, 0);
+}
+
+static void asks_link(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(g_locates, 1);
+  assert_true(shows("It comes when the phone is online."));
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+}
+
+static void asks_internet(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  assert_true(shows("Weather wants the internet"));
+  assert_true(shows("Getting the forecast"));
+}
+
+static void asks_closed(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("Weather gets its forecasts from the internet."));
+  key(KEYMAP_F2, true);
+}
+
+static void asks_refused(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("Weather may not use the internet."));
+  key(KEYMAP_F1, true);
+  key('u', false);                /* Update */
+}
+
+static void asks_no_more(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("Weather may not use the internet."));
+}
+
+static void test_weather_asks(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, play_start },
+    { 400, asks_first },
+    { 700, asks_location },
+    { 3100, press_y },
+    { 3400, asks_link },
+    { 3700, asks_internet },
+    { 6100, press_back },
+    { 6400, asks_closed },
+    { 6700, asks_internet },
+    { 9100, press_n },
+    { 9400, asks_refused },
+    { 9700, asks_no_more },
+    { 9750, NULL }
+  };
+
+  snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
+  played(steps, sizeof(steps) / sizeof(steps[0]));
+}
+
+/****************************************************************************
+ * Name: test_weather_in_place
+ *
+ * Description:
+ *   What the app changes on the screen the owner is on, as the system UI
+ *   takes it: on the second page of Next days, further down, the forecast
+ *   grown old; on Now, three days gone by; in Settings, a unit chosen on
+ *   its sheet.  The texts change; the screen, its page and the focus are
+ *   the same.
+ ****************************************************************************/
+
+static FAR lv_obj_t *g_root;      /* The screen's: another once it is new */
+
+static FAR struct app_scr_s *app_scr(void)
+{
+  return ui_top(&g_ui)->state;
+}
+
+static void place_days(void)
+{
+  assert_true(shows("Exampleton"));
+  assert_true(shows("AS OF 04:05"));
+  key(KEYMAP_F1, true);
+  key('y', false);
+}
+
+static void place_page(void)
+{
+  assert_true(shows("Open-Meteo.com"));
+  key(' ', false);
+  key('s', false);
+}
+
+static void place_old(void)
+{
+  assert_int_equal(app_scr()->t.list.list.focus, 7);
+  assert_true(shows("2/2"));
+  assert_true(shows("~ is less sure"));
+  g_root = ui_top(&g_ui)->root;
+  g_now += 3 * 3600;
+  time_told();
+}
+
+static void place_kept(void)
+{
+  assert_true(shows("Old forecast"));
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  assert_int_equal(app_scr()->t.list.list.focus, 7);
+  assert_true(shows("2/2"));
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void place_now(void)
+{
+  assert_true(shows("TONIGHT"));
+  key('s', false);
+  key('s', false);
+}
+
+static void place_later(void)
+{
+  assert_int_equal(ui_top(&g_ui)->focus, 3);
+  g_root = ui_top(&g_ui)->root;
+  g_now += 3 * 86400;
+  time_told();
+}
+
+static void place_passed(void)
+{
+  assert_true(shows("3 DAYS OLD"));
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  assert_int_equal(ui_top(&g_ui)->focus, 3);
+  key(KEYMAP_F1, true);
+  key('g', false);
+}
+
+static void place_settings(void)
+{
+  assert_true(shows("Here uses my location"));
+  key('s', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void place_unit(void)
+{
+  assert_true(shows("As the phone's"));
+  g_root = ui_top(&g_ui)->root;
+  key('s', false);
+  key('s', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void place_chosen(void)
+{
+  assert_false(shows("As the phone's"));
+  assert_true(shows("\xc2\xb0" "F"));
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  assert_int_equal(ui_top(&g_ui)->focus, 2);
+  assert_int_equal(g_d->prefs.units[WEATHER_TEMPERATURE],
+                   WEATHER_UNIT(PNUT_UNIT_F));
+}
+
+static void test_weather_in_place(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, play_start },
+    { 400, place_days },
+    { 700, place_page },
+    { 900, place_old },
+    { 1200, place_kept },
+    { 1500, place_now },
+    { 1800, place_later },
+    { 2200, place_passed },
+    { 2500, place_settings },
+    { 2800, place_unit },
+    { 3100, place_chosen },
+    { 3150, NULL }
+  };
+
+  static struct weather_prefs_s prefs;
+  static struct weather_s w;
+
+  snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
+  weather_prefs_default(&prefs);
+  prefs.here  = false;
+  prefs.count = 1;
+  fix_place(&prefs.places[0]);
+  fix_weather(&w);
+  w.fetched -= 10 * 3600;         /* Not old yet */
+  assert_int_equal(weather_store_write_prefs(g_data, &prefs), 0);
+  assert_int_equal(weather_store_write(g_data, 1, &w), 0);
+  played(steps, sizeof(steps) / sizeof(steps[0]));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1440,7 +1850,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_weather_none, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_settings, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_widest, setup, teardown),
-    cmocka_unit_test_setup_teardown(test_weather_sheets, setup, teardown)
+    cmocka_unit_test_setup_teardown(test_weather_sheets, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_weather_asks, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_weather_in_place, setup, teardown)
   };
 
   return cmocka_run_group_tests_name("ui_weather", tests, NULL, NULL);
