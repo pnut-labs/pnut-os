@@ -140,8 +140,8 @@ static void app_drawn(FAR struct pnut_ui_client_s *client, int status,
 
 /* Whether what differs can be changed in its place, the owner's focus and
  * page kept: the same screen, with the same options, and in it the same
- * items or rows, by their ids; an item without one is not replaced, nor is
- * a headline, which only a Show changes
+ * items or rows, by their ids, a chart or none; an item without an id is
+ * not replaced, nor is a headline, which only a Show changes
  */
 
 static bool app_same(FAR const pnut_ui_show_request_t *now,
@@ -164,7 +164,8 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
       FAR const pnut_ui_detail_t *b = &was->content.detail;
 
       if (a->has_headline != b->has_headline ||
-          memcmp(&a->headline, &b->headline, sizeof(a->headline)) != 0)
+          memcmp(&a->headline, &b->headline, sizeof(a->headline)) != 0 ||
+          a->has_chart != b->has_chart)
         {
           return false;
         }
@@ -204,8 +205,8 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
 
 /* The next change to make on the glass: 0 for none, -1 for a whole Show, 1
  * for one made in its place, which is then in d->update, and in sent as if
- * taken: the title, the views, the header's tag, the middle softkey, an
- * item or a row
+ * taken: the title, the views, the header's tag, the middle softkey, the
+ * chart, whose window the owner moved to stays, an item or a row
  */
 
 static int app_differs(FAR struct weatherapp_s *d)
@@ -262,6 +263,16 @@ static int app_differs(FAR struct weatherapp_s *d)
       up->change.middle.off = now->middle_off;
       memcpy(was->middle, now->middle, sizeof(was->middle));
       was->middle_off = now->middle_off;
+      return 1;
+    }
+
+  if (now->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+      memcmp(&now->content.detail.chart, &was->content.detail.chart,
+             sizeof(now->content.detail.chart)) != 0)
+    {
+      up->which_change = PNUT_UI_UPDATE_REQUEST_CHART_TAG;
+      up->change.chart = now->content.detail.chart;
+      was->content.detail.chart = now->content.detail.chart;
       return 1;
     }
 
@@ -1531,6 +1542,7 @@ static void app_hours(FAR struct weatherapp_s *d, bool tomorrow)
     }
 
   d->tomorrow   = tomorrow;
+  d->window     = 0;
   d->hours_from = d->screen;
   d->focus[WEATHERAPP_HOURS] = 0;
   app_go(d, WEATHERAPP_HOURS);
@@ -1773,7 +1785,7 @@ static void app_open_row(FAR struct weatherapp_s *d, uint32_t row)
 
       case WEATHERAPP_HOURS:
 
-        /* The softkey says Days, whichever item it is on */
+        /* The softkey says Days, on the chart and whichever item */
 
         if (d->hours_from != WEATHERAPP_DAYS)
           {
@@ -1957,6 +1969,20 @@ static void app_input(FAR struct weatherapp_s *d,
               }
 
             app_sync(d);
+          }
+        else if (d->screen == WEATHERAPP_HOURS &&
+                 in->row == WEATHERAPP_ITEM_CHART &&
+                 in->which_value == PNUT_UI_INPUT_NUMBER_TAG)
+          {
+            /* The window is drawn already: the Show sent has it now */
+
+            d->window = (uint32_t)in->value.number;
+            if (d->sent.screen == WEATHERAPP_HOURS &&
+                d->sent.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+                d->sent.content.detail.has_chart)
+              {
+                d->sent.content.detail.chart.shown = d->window;
+              }
           }
 
         break;

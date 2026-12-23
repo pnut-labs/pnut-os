@@ -441,6 +441,35 @@ msgid "Now"
 msgstr "Maintenant"
 
 #: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Wind"
+msgstr "Vent"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Sun"
+msgstr "Soleil"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Snow"
+msgstr "Neige"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Rain"
+msgstr "Pluie"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Old · %s"
+msgstr "Datée · %s"
+
+#: src/apps/weather/weatherapp_now.c
 msgid "Tonight"
 msgstr "Cette nuit"
 
@@ -458,30 +487,6 @@ msgstr "Source de la prévision"
 #: src/apps/weather/weatherapp_show.c
 msgid "Next 24 hours"
 msgstr "Prochaines 24 heures"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Snow"
-msgstr "Neige"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Rain"
-msgstr "Pluie"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Wind"
-msgstr "Vent"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Sun"
-msgstr "Soleil"
 
 #: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
@@ -820,10 +825,6 @@ msgstr "Internet non autorisé"
 #: src/apps/weather/weatherapp_show.c
 msgid "As of %s"
 msgstr "Reçue : %s"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Old · %s"
-msgstr "Datée · %s"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Looking up…"

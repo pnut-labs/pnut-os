@@ -11,10 +11,10 @@
  * (weather_fixture.h), sent by a fake app, drawn, and kept as
  * tests/screens/weather-*.  Each in English, Polish and French, the packs
  * the build makes, and in each every text looked at in pixels: none cut by
- * the end of its line or of its field, none over the softkeys.  Now in both
- * its ways: with the headline, and as text, for a system UI without it.
- * And the system's own permission sheets, with what the app's manifest
- * says.
+ * the end of its line or of its field, none over the softkeys.  Now and Next 24
+ * hours in both their ways: with the headline and the chart, and as text,
+ * for a system UI without them.  And the system's own permission sheets,
+ * with what the app's manifest says.
  * Last, the app itself beside the system UI, by the owner's keys: the
  * sheets as they come over it, and what it changes in place.
  */
@@ -40,6 +40,8 @@
 #include "apptpl.h"
 #include "blocks.h"
 #include "dates.h"
+#include "describe.h"
+#include "full.h"
 #include "keymap.h"
 #include "perm.h"
 #include "text.h"
@@ -543,6 +545,39 @@ static void st_hours_old(void)
   g_d->screen = WEATHERAPP_HOURS;
 }
 
+/* Ten hours old: the second window has a part of its hours */
+
+static void st_hours_part(void)
+{
+  begin();
+  aged(10 * 3600);
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_failed(void)
+{
+  st_now_failed();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_ridge(void)
+{
+  st_now_ridge();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_dry(void)
+{
+  st_now_dry();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_units(void)
+{
+  st_now_units();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
 static void st_tomorrow(void)
 {
   begin();
@@ -737,6 +772,11 @@ static void k_page(void)
   key(' ', false);
 }
 
+static void k_window(void)
+{
+  key('d', false);                /* The chart's second window */
+}
+
 static void k_end(void)
 {
   int i;
@@ -867,11 +907,14 @@ static int32_t wide(FAR const char *text, FAR const lv_font_t *font)
   return lv_text_get_width(text, strlen(text), font, 0);
 }
 
-/* Every line of a headline whole in the room it has, where the system UI
- * would cut it with dots: as measured on the screen (k_measure_now())
+/* Every line of a headline and of a chart's notes whole in the room it has,
+ * where the system UI would cut it with dots, and the chart's words at its
+ * right, beside the days, whichever window is shown.  The rooms are as
+ * measured on the screen (k_measure_now(), k_measure_hours()).
  */
 
 static int32_t g_head_room;
+static int32_t g_item_plain;
 
 static void look_line(FAR const char *name, FAR const char *text,
                       FAR const lv_font_t *font, int32_t room)
@@ -886,6 +929,7 @@ static void look_blocks(FAR const char *name,
                         FAR const pnut_ui_detail_t *dt)
 {
   int i;
+  int k;
 
   if (dt->has_headline)
     {
@@ -895,6 +939,40 @@ static void look_blocks(FAR const char *name,
           assert_true(dt->headline.lines[i][0] != '\0');
           look_line(name, dt->headline.lines[i], &g_ui_text, g_head_room);
         }
+    }
+
+  for (k = 0; dt->has_chart && k < dt->chart.notes_count; k++)
+    {
+      for (i = 0; i < dt->chart.notes[k].notes_count; i++)
+        {
+          look_line(name, dt->chart.notes[k].notes[i].value, &g_ui_text,
+                    g_item_plain);
+        }
+    }
+}
+
+/* The app's words at a chart's right, beside its days: 12 px between them,
+ * as chart.c draws the two
+ */
+
+static void look_source(FAR const char *name, FAR const char *days,
+                        FAR const char *source)
+{
+  char caps[64];
+
+  full_caps(caps, sizeof(caps), days);
+  look_line(name, source, &g_ui_small, FAKE_WIDTH - 2 * 8 - 12 -
+            lv_text_get_width(caps, strlen(caps), &g_ui_small,
+                              THEME_CAPS_SPACE));
+}
+
+static void look_chart(FAR const char *name)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+
+  if (st->tpl == &g_tpl_detail && st->t.detail.chart.block != NULL)
+    {
+      look_source(name, st->t.detail.chart.days, st->t.detail.chart.source);
     }
 }
 
@@ -917,11 +995,24 @@ static void look_sent_blocks(FAR const char *name,
                              FAR const pnut_ui_detail_t *dt)
 {
   int i;
+  int k;
 
   WHOLE(dt->headline.bold);
+  WHOLE(dt->chart.source);
+  WHOLE(dt->chart.line.unit);
+  WHOLE(dt->chart.bars.unit);
   for (i = 0; i < dt->headline.lines_count; i++)
     {
       WHOLE(dt->headline.lines[i]);
+    }
+
+  for (k = 0; k < dt->chart.notes_count; k++)
+    {
+      for (i = 0; i < dt->chart.notes[k].notes_count; i++)
+        {
+          WHOLE(dt->chart.notes[k].notes[i].label);
+          WHOLE(dt->chart.notes[k].notes[i].value);
+        }
     }
 }
 
@@ -1062,6 +1153,7 @@ static void scenes_tick(FAR struct pnut_loop_s *loop,
 
         look_at(ui_top(&g_ui)->root, scene->name);
         look_apart(scene->name);
+        look_chart(scene->name);
 
         /* The options, or the views' menu, closed before the next */
 
@@ -1201,8 +1293,10 @@ static void test_weather_now(void **state)
  * Name: test_weather_hours
  *
  * Description:
- *   Next 24 hours, its first rows and its last; from an old forecast, and
- *   from one of a place in another zone; all of tomorrow; no hour left.
+ *   Next 24 hours: its chart, both windows, the second with a part of its
+ *   hours too; what is under it; from an old forecast, one window; not
+ *   updated; snow, far below zero; no rain; other units; as text for a
+ *   place in another zone; all of tomorrow; no hour left.
  ****************************************************************************/
 
 static void test_weather_hours(void **state)
@@ -1210,9 +1304,17 @@ static void test_weather_hours(void **state)
   static const struct scene_s scenes[] =
   {
     { "hours", st_hours, NULL, EACH },
+    { "hours-2", st_hours, k_window, EACH },
     { "hours-end", st_hours, k_end, KEPT },
-    { "hours-old", st_hours_old, NULL, LOOKED },
+    { "hours-part", st_hours_part, k_window, KEPT },
+    { "hours-old", st_hours_old, NULL, EACH },
+    { "hours-old-end", st_hours_old, k_end, LOOKED },
+    { "hours-failed-end", st_hours_failed, k_end, KEPT },
+    { "hours-snow", st_hours_ridge, NULL, KEPT },
+    { "hours-dry", st_hours_dry, NULL, KEPT },
+    { "hours-units", st_hours_units, NULL, KEPT },
     { "hours-zone", st_hours_zone, NULL, KEPT },
+    { "hours-zone-end", st_hours_zone, k_end, LOOKED },
     { "tomorrow", st_tomorrow, NULL, KEPT },
     { "tomorrow-end", st_tomorrow, k_end, LOOKED },
     { "hours-passed", st_hours_passed, NULL, KEPT }
@@ -1225,8 +1327,8 @@ static void test_weather_hours(void **state)
  * Name: test_weather_text
  *
  * Description:
- *   Now as text alone, for a system UI below catalogue level 6: as it was
- *   before it.
+ *   Now and Next 24 hours as text alone, for a system UI below catalogue
+ *   level 6: as they were before it.
  ****************************************************************************/
 
 static void test_weather_text(void **state)
@@ -1243,7 +1345,12 @@ static void test_weather_text(void **state)
     { "text-now-loc-silent", st_now_loc_silent, NULL, LOOKED },
     { "text-now-no-internet", st_now_no_internet, NULL, LOOKED },
     { "text-now-zone", st_now_zone, NULL, LOOKED },
-    { "text-now-snow", st_now_ridge, NULL, LOOKED }
+    { "text-now-snow", st_now_ridge, NULL, LOOKED },
+    { "text-hours", st_hours, NULL, KEPT },
+    { "text-hours-end", st_hours, k_end, LOOKED },
+    { "text-hours-old", st_hours_old, NULL, LOOKED },
+    { "text-tomorrow", st_tomorrow, NULL, LOOKED },
+    { "text-tomorrow-end", st_tomorrow, k_end, LOOKED }
   };
 
   g_level = WEATHERAPP_LEVEL_BLOCKS - 1;
@@ -1375,17 +1482,17 @@ static void test_weather_settings(void **state)
  *   Every line made of values, with every weather there is and values as
  *   wide as they come (46 degrees below zero, 99 mm or cm in a day, a wind
  *   of 200 km/h), in each language, in both kinds of units, with the
- *   headline and as text; and every line that says how the forecast stands:
- *   each as wide as its line on the screen at most, as measured there.
+ *   headline and the chart and as text; and every line that says how the
+ *   forecast stands: each as wide as its line on the screen at most, as
+ *   measured there.
  ****************************************************************************/
 
-/* What a line has on the screen: an item's value, with an icon and
- * without; a row's title and detail and its value together; and, above, a
- * headline's line
+/* What a line has on the screen: an item's value, with an icon; a row's
+ * title and detail and its value together; and, above, a headline's line
+ * and an item's or a note's value without an icon
  */
 
 static int32_t g_item_icon;
-static int32_t g_item_plain;
 static int32_t g_row_all;
 
 static int32_t child_width(FAR lv_obj_t *row, int i)
@@ -1405,7 +1512,7 @@ static void k_measure_hours(void)
 {
   FAR struct app_scr_s *st = ui_top(&g_ui)->state;
 
-  g_item_plain = child_width(lv_obj_get_child(st->t.detail.list.box, 1), 0);
+  g_item_plain = child_width(st->t.detail.chart.notes[1], 0);
 }
 
 static void k_measure_days(void)
@@ -1573,7 +1680,8 @@ static void widest_weeks(void)
 }
 
 /* All there is to say of how the forecast stands, in the headline: with a
- * place's zone too, the longest a zone is
+ * place's zone too, the longest a zone is; and that it is old, on the chart
+ * beside its days, in every week
  */
 
 static void widest_states(void)
@@ -1591,6 +1699,10 @@ static void widest_states(void)
   };
 
   FAR struct weather_s *w = &g_d->spots[WEATHER_HERE].w;
+  struct tm from;
+  struct tm to;
+  char days[48];
+  time_t at;
   size_t i;
   size_t z;
   int busy;
@@ -1626,6 +1738,19 @@ static void widest_states(void)
               assert_true(g_d->show.content.detail.has_headline);
             }
         }
+    }
+
+  st_hours_old();
+  widest_look("hours, old");
+  assert_true(g_d->show.content.detail.has_chart);
+  for (i = 0; i < 7; i++)
+    {
+      at = FIX_DAY + (2 + i) * 86400;       /* From Sun 20 on */
+      gmtime_r(&at, &from);
+      at += 86400;
+      gmtime_r(&at, &to);
+      describe_days(&from, &to, false, days, sizeof(days));
+      look_source("hours, old", days, g_d->show.content.detail.chart.source);
     }
 }
 
@@ -2152,6 +2277,99 @@ static void test_weather_in_place(void **state)
 }
 
 /****************************************************************************
+ * Name: test_weather_window
+ *
+ * Description:
+ *   Next 24 hours under the owner's keys: D shows the chart's second
+ *   window; the next hour comes, and the chart is of the hours from it on,
+ *   the window, the focus and the screen the same; so with what is under
+ *   the chart focused; Enter there, as on the chart, is Days.
+ ****************************************************************************/
+
+static FAR struct tpl_detail_s *window_detail(void)
+{
+  assert_ptr_equal(app_scr()->tpl, &g_tpl_detail);
+  return &app_scr()->t.detail;
+}
+
+static void window_open(void)
+{
+  assert_true(shows("as of 04:05"));
+  key(KEYMAP_F1, true);
+  key('h', false);
+}
+
+static void window_move(void)
+{
+  assert_true(shows("1/2"));
+  assert_true(shows("16:00\xe2\x80\x93" "13:00, on and off"));
+  assert_int_equal(ui_top(&g_ui)->focus, TPL_DETAIL_CHART + 1);
+  key('d', false);
+}
+
+static void window_hour(void)
+{
+  assert_true(shows("2/2"));
+  assert_false(shows("on and off"));
+  assert_int_equal(g_d->window, 2);
+  assert_int_equal(window_detail()->chart.in.start, FIX_START);
+  g_root = ui_top(&g_ui)->root;
+  g_now += 3600;
+  time_told();
+}
+
+static void window_kept(void)
+{
+  assert_int_equal(window_detail()->chart.in.start, FIX_START + 3600);
+  assert_int_equal(window_detail()->chart.window, 1);
+  assert_true(shows("2/2"));
+  assert_int_equal(ui_top(&g_ui)->focus, TPL_DETAIL_CHART + 1);
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  key('s', false);
+}
+
+static void window_under(void)
+{
+  assert_int_equal(ui_top(&g_ui)->focus, 1);
+  g_now += 3600;
+  time_told();
+}
+
+static void window_enter(void)
+{
+  assert_int_equal(window_detail()->chart.in.start, FIX_START + 2 * 3600);
+  assert_true(shows("2/2"));
+  assert_int_equal(ui_top(&g_ui)->focus, 1);
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  key('w', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void window_days(void)
+{
+  assert_true(shows("Today"));
+  assert_ptr_equal(app_scr()->tpl, &g_tpl_list);
+}
+
+static void test_weather_window(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, play_start },
+    { 400, window_open },
+    { 700, window_move },
+    { 900, window_hour },
+    { 1300, window_kept },
+    { 1500, window_under },
+    { 1900, window_enter },
+    { 2300, window_days },
+    { 2350, NULL }
+  };
+
+  played_kept(steps, sizeof(steps) / sizeof(steps[0]));
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2169,7 +2387,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_weather_widest, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_sheets, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_asks, setup, teardown),
-    cmocka_unit_test_setup_teardown(test_weather_in_place, setup, teardown)
+    cmocka_unit_test_setup_teardown(test_weather_in_place, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_weather_window, setup, teardown)
   };
 
   return cmocka_run_group_tests_name("ui_weather", tests, NULL, NULL);

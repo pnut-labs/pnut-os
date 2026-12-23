@@ -12,9 +12,9 @@
  * there is none to show, which says why and what to do.  Now and Next 24
  * hours are weatherapp_now.c's.
  *
- * Every screen with a forecast names the service: Now in its headline, or
- * as text, Next 24 hours and a day in an item, Next days in a row at each
- * page's foot, Places in its title.
+ * Every screen with a forecast names the service: Now in its headline,
+ * Next 24 hours on its chart, those two as text and a day in an item, Next
+ * days in a row at each page's foot, Places in its title.
  */
 
 /****************************************************************************
@@ -840,10 +840,13 @@ static uint32_t show_focus(FAR struct weatherapp_s *d)
         }
     }
 
-  /* Next 24 hours starts on its first note, not on the credit */
+  /* Next 24 hours starts on its chart, the first; as text, on its first
+   * note, not on the credit
+   */
 
   return in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
-         d->screen == WEATHERAPP_HOURS ? WEATHERAPP_ITEM_RAIN : 0;
+         d->screen == WEATHERAPP_HOURS && !in->content.detail.has_chart ?
+         WEATHERAPP_ITEM_RAIN : 0;
 }
 
 /* A screen that shows the place's forecast: it, or why there is none */

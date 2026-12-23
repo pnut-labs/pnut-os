@@ -95,10 +95,14 @@ FAR char *weather_temp_text(FAR const struct pnut_units_s *units,
                             int16_t temp, FAR char *buf, size_t size);
 
 /* The same as a number, for the system UI to write with the sign as its
- * unit (UiQuantity)
+ * unit (UiQuantity, UiSeries); and an hour's rain, whose decimals and unit,
+ * with the space before it, are the owner's: none is 0, a little never is
  */
 
 int32_t weather_temp_in(FAR const struct pnut_units_s *units, int16_t temp);
+int32_t weather_rain_in(FAR const struct pnut_units_s *units, uint16_t rain);
+void weather_rain_unit(FAR const struct pnut_units_s *units,
+                       FAR uint32_t *decimals, FAR char *unit, size_t size);
 
 /* A height in metres, "1650 m"; "" for WEATHER_NO_HEIGHT */
 

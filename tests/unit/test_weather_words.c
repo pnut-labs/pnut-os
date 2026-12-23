@@ -563,17 +563,34 @@ static void test_words_units(void **state)
  *
  * Description:
  *   The values the system UI writes: a temperature in whole degrees, below
- *   zero too, in the owner's units.
+ *   zero too, an hour's rain with the decimals and the unit it goes with,
+ *   the least there is not none; each in the owner's units.
  ****************************************************************************/
 
 static void test_words_numbers(void **state)
 {
+  uint32_t decimals;
+  char unit[9];
+
   assert_int_equal(weather_temp_in(&g_units, 41), 4);
   assert_int_equal(weather_temp_in(&g_units, -456), -46);
   assert_int_equal(weather_temp_in(&g_units, -4), 0);
+  assert_int_equal(weather_rain_in(&g_units, 12), 12);
+  assert_int_equal(weather_rain_in(&g_units, 0), 0);
+  weather_rain_unit(&g_units, &decimals, unit, sizeof(unit));
+  assert_int_equal(decimals, 1);
+  assert_string_equal(unit, " mm");
+
   g_units.temperature = PNUT_UNIT_F;
+  g_units.length      = PNUT_UNIT_IN;
   assert_int_equal(weather_temp_in(&g_units, 41), 39);
   assert_int_equal(weather_temp_in(&g_units, -456), -50);
+  assert_int_equal(weather_rain_in(&g_units, 254), 100);
+  assert_int_equal(weather_rain_in(&g_units, 1), 1);
+  assert_int_equal(weather_rain_in(&g_units, 0), 0);
+  weather_rain_unit(&g_units, &decimals, unit, sizeof(unit));
+  assert_int_equal(decimals, 2);
+  assert_string_equal(unit, " in");
 }
 
 /****************************************************************************

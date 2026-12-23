@@ -18,9 +18,9 @@
  *   weatherapp_now.c    Now and Next 24 hours
  *
  * A screen is built whole from the state (weatherapp_build()), and what
- * differs from the one on the glass is sent: the items and rows that
- * changed alone, in their places, so that the owner's focus and page stay
- * where they are.  A headline goes with a whole new screen.
+ * differs from the one on the glass is sent: the items, the rows and the
+ * chart that changed alone, in their places, so that the owner's focus and
+ * page stay where they are.  A headline goes with a whole new screen.
  */
 
 /****************************************************************************
@@ -56,8 +56,8 @@
 #define WEATHERAPP_UI         "ui"
 #define WEATHERAPP_LOCATION   "location"
 
-/* The catalogue level of the headline and the header's tag (RFC 0037): on a
- * system UI below it, Now is text
+/* The catalogue level of the headline, the chart and the header's tag
+ * (RFC 0037): on a system UI below it, Now and Next 24 hours are text
  */
 
 #define WEATHERAPP_LEVEL_BLOCKS  6
@@ -106,8 +106,8 @@
 #define WEATHERAPP_ITEM_DAYS     5
 #define WEATHERAPP_ITEM_DATA     6
 
-/* Next 24 hours': where the data comes from, three notes, eight steps of
- * three hours
+/* Next 24 hours': the chart, or three notes and eight steps of three hours;
+ * and where the data comes from
  */
 
 #define WEATHERAPP_ITEM_SOURCE   1
@@ -117,6 +117,7 @@
 #define WEATHERAPP_ITEM_STEP     5
 #define WEATHERAPP_STEPS         8
 #define WEATHERAPP_STEP_HOURS    3
+#define WEATHERAPP_ITEM_CHART    (WEATHERAPP_ITEM_STEP + WEATHERAPP_STEPS)
 
 /* Next days' rows: a day's is its place from today, from 1; the credit,
  * which each page of the list ends with, the page's
@@ -308,15 +309,17 @@ struct weatherapp_s
   struct weather_matches_s matches;
 
   /* Where the owner is: the screen; where Next 24 hours and About go
-   * back to; Next 24 hours from tomorrow's start; the later day; the
-   * days Next days lists, fixed as it is opened; the row last used on
-   * each screen; what an Empty's middle softkey does
+   * back to; Next 24 hours from tomorrow's start, and the window of its
+   * chart they moved to, from 1, 0 for none; the later day; the days Next
+   * days lists, fixed as it is opened; the row last used on each screen;
+   * what an Empty's middle softkey does
    */
 
   uint8_t screen;
   uint8_t hours_from;
   uint8_t about_from;
   bool tomorrow;
+  uint32_t window;
   uint32_t date;
   uint8_t ndays;
   uint32_t focus[WEATHERAPP_SCREENS + 1];

@@ -16,8 +16,8 @@
  * (weather_fixture.h).
  *
  * The fake system UI is of catalogue level 5 in most tests, which read Now
- * as text; the ones after test_other_zone() have the headline and the
- * header's tag of level 6.
+ * and Next 24 hours as text; the ones after test_other_zone() have the
+ * headline, the chart and the header's tag of level 6.
  *
  * A test is written as it goes, one thing after the other: its body runs
  * beside the loop on a stack of its own (AWAIT), and nothing of it runs
@@ -157,7 +157,8 @@ static bool g_running;
 static FAR char *g_stack;
 
 /* The fake system UI: Welcome's words; the glass (its screen, the sheet
- * over it, the row or item focused); how many Shows and Updates made it;
+ * over it, the row or item focused; the chart's window, and whether the
+ * owner moved it); how many Shows and Updates made it;
  * the permissions, and the one whose sheet is up; when it was last asked
  * anything
  */
@@ -174,6 +175,8 @@ static pnut_ui_welcome_token_t g_token;
 static pnut_ui_show_request_t g_glass;
 static pnut_ui_show_request_t g_sheet;
 static uint32_t g_focus;
+static uint32_t g_window;
+static bool g_moved;
 static int g_shows;
 static int g_updates;
 static int g_sheets;
@@ -392,10 +395,34 @@ static void ui_open(FAR struct pnut_ui_server_s *server,
   push(&ev);
 }
 
+/* The windows of a chart that holds together, as the system UI has it
+ * (chart_ok()); 0 for one that does not
+ */
+
+static uint32_t windows(FAR const pnut_ui_chart_t *c)
+{
+  uint32_t count = c->line.values_count > c->bars.values_count ?
+                   c->line.values_count : c->bars.values_count;
+  uint32_t per = c->window != 0 ? c->window : count;
+  uint32_t n = per != 0 ? (count + per - 1) / per : 0;
+  int i;
+
+  for (i = 0; i < c->notes_count; i++)
+    {
+      if (c->notes[i].window != (uint32_t)i + 1 || c->notes[i].window > n)
+        {
+          return 0;
+        }
+    }
+
+  return c->id == 0 || c->step == 0 || c->start <= 0 || per > 48 ||
+         c->shown > n ? 0 : n;
+}
+
 /* Whether a Show holds together, as the system UI has it: a List its own
- * check; a Detail's and a Form's ids apart, the focus among them; options
- * each with a letter of its own that steers nothing, 7 beside views;
- * nothing of a newer catalogue level than its own
+ * check; a Detail's and a Form's ids apart, its chart's too, the focus
+ * among them; options each with a letter of its own that steers nothing, 7
+ * beside views; nothing of a newer catalogue level than its own
  */
 
 static bool show_ok(FAR const pnut_ui_show_request_t *in)
@@ -443,8 +470,19 @@ static bool show_ok(FAR const pnut_ui_show_request_t *in)
                              in->content.list.rows_count, in->focus) == 0;
 
       case PNUT_UI_SHOW_REQUEST_DETAIL_TAG:
+        if (dt->has_chart && windows(&dt->chart) == 0)
+          {
+            return false;
+          }
+
+        found = found || (dt->has_chart && dt->chart.id == in->focus);
         for (i = 0; i < dt->items_count; i++)
           {
+            if (dt->has_chart && dt->items[i].id == dt->chart.id)
+              {
+                return false;
+              }
+
             found = found || dt->items[i].id == in->focus;
             for (j = 0; dt->items[i].id != 0 && j < i; j++)
               {
@@ -483,6 +521,12 @@ static uint32_t first_focus(FAR const pnut_ui_show_request_t *in)
       in->content.list.rows_count > 0)
     {
       return in->content.list.rows[0].id;
+    }
+
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+      in->content.detail.has_chart)
+    {
+      return in->content.detail.chart.id;
     }
 
   for (i = 0; in->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
@@ -546,6 +590,8 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
     {
       g_glass = *in;
       g_focus = first_focus(in);
+      g_window = in->content.detail.chart.shown;
+      g_moved = false;
       g_updating += line(0, "Updating\xe2\x80\xa6");
       g_shows++;
       memset(&g_sheet, 0, sizeof(g_sheet));     /* It goes with it */
@@ -598,6 +644,19 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
       case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
         g_glass.tag = in->change.tag;
         found = g_ui_level >= 6;
+        break;
+
+      case PNUT_UI_UPDATE_REQUEST_CHART_TAG:
+        found = g_ui_level >= 6 && dt->has_chart &&
+                g_glass.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+                dt->chart.id == in->change.chart.id &&
+                windows(&in->change.chart) != 0;
+        dt->chart = in->change.chart;
+        if (!g_moved || g_window > windows(&dt->chart))
+          {
+            g_window = g_moved ? windows(&dt->chart) : dt->chart.shown;
+          }
+
         break;
 
       case PNUT_UI_UPDATE_REQUEST_ITEM_TAG:
@@ -894,6 +953,26 @@ static void switched(uint32_t row, bool on)
   push(&ev);
 }
 
+/* The chart's window moved, by A or D on it */
+
+static void move_window(uint32_t window)
+{
+  pnut_ui_event_t ev;
+
+  assert_in_range(window, 1, windows(&g_glass.content.detail.chart));
+  g_focus = g_glass.content.detail.chart.id;
+  g_window = window;
+  g_moved = true;
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_INPUT_TAG;
+  ev.kind.input.screen = g_glass.screen;
+  ev.kind.input.action = PNUT_UI_INPUT_ACTION_VALUE_CHANGED;
+  ev.kind.input.row = g_focus;
+  ev.kind.input.which_value = PNUT_UI_INPUT_NUMBER_TAG;
+  ev.kind.input.value.number = window;
+  push(&ev);
+}
+
 /* The sheet answered by its own keys: it closes */
 
 static void answer(int action, uint32_t row)
@@ -1021,6 +1100,31 @@ static FAR const pnut_ui_headline_t *headline(void)
 {
   assert_true(detail(NOW) && g_glass.content.detail.has_headline);
   return &g_glass.content.detail.headline;
+}
+
+static FAR const pnut_ui_chart_t *chart(void)
+{
+  assert_true(detail(HOURS) && g_glass.content.detail.has_chart);
+  return &g_glass.content.detail.chart;
+}
+
+/* A window's note, by its label */
+
+static FAR const char *chart_note(uint32_t window, FAR const char *name)
+{
+  FAR const pnut_ui_chart_notes_t *n = &chart()->notes[window - 1];
+  int i;
+
+  assert_in_range(window, 1, chart()->notes_count);
+  for (i = 0; i < n->notes_count; i++)
+    {
+      if (strcmp(n->notes[i].label, name) == 0)
+        {
+          return n->notes[i].value;
+        }
+    }
+
+  return "";
 }
 
 static bool sheet(uint32_t id)
@@ -1298,6 +1402,8 @@ static int setup(void **state)
   g_level = 0;
   g_ui_level = 5;
   g_decimal = ".";
+  g_window = 0;
+  g_moved = false;
   g_reason = PNUT_UI_WELCOME_REASON_OPENED;
   g_icon_set = 1;
   memset(&g_token, 0, sizeof(g_token));
@@ -3765,6 +3871,278 @@ static void test_headline_states(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart
+ *
+ * Description:
+ *   Next 24 hours as a chart: the forecast's hours from now, two windows of
+ *   a day, each with its notes in the words the text has.  The owner's
+ *   window asks nothing of the app.  New hours come in its place: the
+ *   window and the focus stay, no screen is shown again; back from behind,
+ *   the screen starts at that window.  Enter on it, and on what is under
+ *   it, opens the days, as the softkey says.  Opened again, from its start.
+ ****************************************************************************/
+
+static void chart_shown(void)
+{
+  int i;
+
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  settle_held();
+  assert_string_equal(g_glass.title, "Next 24 hours");
+  assert_string_equal(g_glass.middle, "Days");
+  assert_true(has_option('y') && has_option('p') && has_option('u'));
+  assert_false(g_glass.has_tag);
+  assert_int_equal(g_glass.focus, 0);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_CHART);
+  assert_int_equal(chart()->start, FIX_START);
+  assert_int_equal(chart()->step, 3600);
+  assert_int_equal(chart()->window, 24);
+  assert_int_equal(chart()->label_every, 3);
+  assert_string_equal(chart()->source, "Open-Meteo.com");
+
+  /* Ten of its 48 hours have passed */
+
+  assert_int_equal(chart()->line.values_count, 38);
+  assert_int_equal(chart()->bars.values_count, 38);
+  assert_int_equal(chart()->line.values[0], 1);
+  assert_int_equal(chart()->line.values[4], 0);
+  assert_int_equal(chart()->line.decimals, 0);
+  assert_string_equal(chart()->line.unit, DEG);
+  assert_int_equal(chart()->bars.values[11], 9);
+  assert_int_equal(chart()->bars.values[12], 11);
+  assert_int_equal(chart()->bars.decimals, 1);
+  assert_string_equal(chart()->bars.unit, " mm");
+  assert_int_equal(chart()->notes_count, 2);
+  assert_string_equal(chart_note(1, "Rain"),
+                      "01:00" DASH "03:00" DOT "2 mm, most at 02:00");
+  assert_string_equal(chart_note(1, "Wind"),
+                      "SW 8 m/s" DOT "gusts 14 m/s at 02:00");
+  assert_string_equal(chart_note(2, "Rain"), "None");
+  assert_int_equal(g_glass.content.detail.items_count, 1);
+  assert_true(label(WEATHERAPP_ITEM_SOURCE, "As of 04:05"));
+  assert_true(value(WEATHERAPP_ITEM_SOURCE, "Open-Meteo.com"));
+
+  g_shows = 0;
+  g_updates = 0;
+  move_window(2);
+  settle_held();
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);       /* The app looks again */
+  settle_held();
+  assert_int_equal(g_shows + g_updates, 0);
+
+  g_focus = WEATHERAPP_ITEM_SOURCE;         /* By S: the app is not told */
+  fake_server_open(g_server);
+  AWAIT(label(WEATHERAPP_ITEM_SOURCE, "As of 14:05"));
+  settle();
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_updates, 2);
+  assert_int_equal(chart()->line.values_count, 48);
+  assert_int_equal(chart()->line.values[0], 4);
+  assert_string_equal(chart_note(1, "Rain"),
+                      "16:00" DASH "13:00, on and off" DOT "6 mm");
+  assert_int_equal(g_window, 2);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_SOURCE);
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  memset(&g_glass, 0, sizeof(g_glass));
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(detail(HOURS));
+  assert_int_equal(chart()->shown, 2);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_CHART);
+  settle();
+
+  for (i = 0; i < 2; i++)
+    {
+      open_row(i == 0 ? WEATHERAPP_ITEM_CHART : WEATHERAPP_ITEM_SOURCE);
+      AWAIT(on(DAYS));
+      option('h');
+      AWAIT(detail(HOURS));
+      assert_int_equal(chart()->shown, 0);
+      settle();
+    }
+
+  back();
+  AWAIT(on(DAYS));
+}
+
+static void test_chart(void **state)
+{
+  static struct weather_s w;
+
+  g_ui_level = 6;
+  allowed();
+  keep_places(false, 1);
+  fix_weather(&w);
+  w.fetched -= 10 * 3600;
+  w.start   -= 10 * 3600;
+  w.now.at  -= 10 * 3600;
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  gated_forecast(1);
+  serving();
+  run(chart_shown);
+}
+
+/****************************************************************************
+ * Name: test_chart_time
+ *
+ * Description:
+ *   The chart as time passes on it: from the next hour on as that comes,
+ *   in its place; once a day's hours or fewer are left, one window, and the
+ *   chart says that it is old.  All of tomorrow, and the next day's once it
+ *   is that.
+ ****************************************************************************/
+
+static void chart_time(void)
+{
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  settle();
+  assert_int_equal(chart()->start, FIX_START + 3600);
+  assert_int_equal(chart()->line.values_count, 47);
+  move_window(2);
+  settle();
+  g_shows = 0;
+  g_now += 2;
+  AWAIT(chart()->start == FIX_START + 2 * 3600);
+  assert_int_equal(chart()->line.values_count, 46);
+  assert_int_equal(g_window, 2);
+
+  g_now = FIX_START + 30 * 3600;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(chart()->start == FIX_START + 30 * 3600);
+  settle();
+  assert_int_equal(chart()->line.values_count, 18);
+  assert_int_equal(chart()->notes_count, 1);
+  assert_int_equal(g_window, 1);
+  assert_int_equal(g_shows, 0);
+  assert_string_equal(chart()->source, "Old" DOT "Open-Meteo.com");
+  assert_true(label(WEATHERAPP_ITEM_SOURCE, "Old forecast" DOT "offline"));
+  assert_true(value(WEATHERAPP_ITEM_SOURCE,
+                    "Open-Meteo.com" DOT "18 Dec 14:05"));
+
+  /* That window is the owner's from then on, on the glass and here */
+
+  g_now = FIX_START + 2 * 3600;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(chart()->line.values_count == 46);
+  assert_int_equal(g_window, 1);
+  assert_int_equal(chart()->shown, 1);
+}
+
+static void chart_tomorrow(void)
+{
+  AWAIT(detail(NOW));
+  open_row(WEATHERAPP_ITEM_TOMORROW);
+  AWAIT(detail(HOURS));
+  settle();
+  assert_string_equal(g_glass.title, "Tomorrow, Sat 19");
+  assert_int_equal(chart()->start, FIX_DAY + 86400);
+  assert_int_equal(chart()->line.values_count, 24);
+  assert_int_equal(chart()->window, 24);
+  assert_int_equal(chart()->notes_count, 1);
+  assert_string_equal(chart_note(1, "Rain"),
+                      "11:00" DASH "13:00" DOT "2 mm, most at 12:00");
+  assert_string_equal(chart_note(1, "Sun"),
+                      "Rises 08:08" DOT "sets 15:54");
+  g_shows = 0;
+  g_now = FIX_DAY + 86400 + 60;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(strcmp(g_glass.title, "Tomorrow, Sun 20") == 0);
+  AWAIT(chart()->start == FIX_DAY + 2 * 86400);
+  assert_int_equal(chart()->line.values_count, 14);
+  assert_int_equal(g_shows, 0);
+  back();
+  AWAIT(on(NOW));
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_TOMORROW);
+}
+
+static void test_chart_time(void **state)
+{
+  static struct weather_s w;
+
+  g_ui_level = 6;
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  fix_weather(&w);
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  g_now = FIX_START + 2 * 3600 - 1;
+  run(chart_time);
+  g_now = FIX_NOW;
+  run(chart_tomorrow);
+}
+
+/****************************************************************************
+ * Name: test_chart_clock
+ *
+ * Description:
+ *   The chart's times are in the owner's clock, so a place whose clock is
+ *   not that, now or in any hour shown, has its hours as text, in its own:
+ *   one in another zone; one that keeps its winter time as the phone's
+ *   clock goes on, from the last hour shown at the earliest, and not from
+ *   the hour after it.
+ ****************************************************************************/
+
+#define SPRING  1806195600        /* 28 Mar 2027, 01:00 UTC: the phone's
+                                   * clock goes from UTC+1 to UTC+2 */
+
+static FAR const pnut_ui_detail_t *hours_from(int64_t start, int32_t offset,
+                                              bool tomorrow)
+{
+  FAR struct weatherapp_s *d = g_app;
+  FAR struct weather_s *w = &d->spots[1].w;
+
+  weatherapp_init(d);
+  assert_int_equal(pnut_tz_parse(RULE, &d->tz), 0);
+  d->now    = clock_now;
+  d->level  = 6;
+  d->zoned  = true;
+  d->online = true;
+  d->source = PNUT_TIME_INFO_SOURCE_NTP;
+  d->prefs.count = 1;
+  fix_place(&d->prefs.places[0]);
+  d->place  = 1;
+  d->screen = HOURS;
+  d->tomorrow = tomorrow;
+  fix_weather(w);
+  w->offset  = offset;
+  w->zone[0] = '\0';
+  w->start   = start;
+  w->now.at  = start + 300;
+  w->fetched = start + 300;
+  w->date    = weather_date(w, start);
+  g_now      = start + 300;
+  weatherapp_build(d);
+  assert_int_equal(d->show.which_content, PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+  assert_int_equal(d->show.content.detail.items_count,
+                   d->show.content.detail.has_chart ? 1 : 12);
+  return &d->show.content.detail;
+}
+
+static void test_chart_clock(void **state)
+{
+  g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  assert_true(hours_from(FIX_START, 3600, false)->has_chart);
+  assert_false(hours_from(FIX_START, 3600 + 900, false)->has_chart);
+  assert_false(hours_from(FIX_START, 0, false)->has_chart);
+
+  assert_true(hours_from(SPRING - 48 * 3600, 3600, false)->has_chart);
+  assert_false(hours_from(SPRING - 47 * 3600, 3600, false)->has_chart);
+  assert_false(hours_from(SPRING - 3600, 3600, false)->has_chart);
+
+  /* Tomorrow's: its own hours alone; not one where now is another's */
+
+  assert_true(hours_from(SPRING - 47 * 3600, 3600, true)->has_chart);
+  assert_false(hours_from(SPRING - 20 * 3600, 3600, true)->has_chart);
+  assert_false(hours_from(SPRING - 2 * 3600, 7200, true)->has_chart);
+  free(g_app);
+}
+
+/****************************************************************************
  * Name: test_decimal_sign
  *
  * Description:
@@ -3953,6 +4331,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_other_zone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_headline, setup, teardown),
     cmocka_unit_test_setup_teardown(test_headline_states, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chart, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chart_time, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chart_clock, setup, teardown),
     cmocka_unit_test_setup_teardown(test_decimal_sign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_log, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest, setup, teardown)

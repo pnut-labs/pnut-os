@@ -34,6 +34,10 @@
 
 #define WORDS_CHANCE     20       /* Percent from which a dry one says it */
 
+/* An hour's rain: tenths of a millimetre, hundredths of an inch */
+
+#define WORDS_DECIMALS(unit)  ((unit) == PNUT_UNIT_IN ? 2 : 1)
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -331,6 +335,24 @@ int32_t weather_temp_in(FAR const struct pnut_units_s *units, int16_t temp)
 {
   return pnut_unit_convert(temp, 1, PNUT_UNIT_C, 0,
                            pnut_units_for(units, PNUT_UNIT_C));
+}
+
+int32_t weather_rain_in(FAR const struct pnut_units_s *units, uint16_t rain)
+{
+  int to = pnut_units_for(units, PNUT_UNIT_MM);
+  int32_t v = pnut_unit_convert(rain, 1, PNUT_UNIT_MM, WORDS_DECIMALS(to),
+                                to);
+
+  return v == 0 && rain > 0 ? 1 : v;
+}
+
+void weather_rain_unit(FAR const struct pnut_units_s *units,
+                       FAR uint32_t *decimals, FAR char *unit, size_t size)
+{
+  int to = pnut_units_for(units, PNUT_UNIT_MM);
+
+  *decimals = WORDS_DECIMALS(to);
+  snprintf(unit, size, " %s", pnut_unit_name(to));
 }
 
 FAR char *weather_height_text(FAR const struct pnut_units_s *units,

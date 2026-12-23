@@ -443,6 +443,35 @@ msgid "Now"
 msgstr "Teraz"
 
 #: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Wind"
+msgstr "Wiatr"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Sun"
+msgstr "Słońce"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Snow"
+msgstr "Śnieg"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgctxt "note"
+msgid "Rain"
+msgstr "Opady"
+
+#: src/apps/weather/weatherapp_now.c
+#: src/apps/weather/weatherapp_show.c
+msgid "Old · %s"
+msgstr "Stara · %s"
+
+#: src/apps/weather/weatherapp_now.c
 msgid "Tonight"
 msgstr "Dziś w nocy"
 
@@ -460,30 +489,6 @@ msgstr "Źródło prognozy"
 #: src/apps/weather/weatherapp_show.c
 msgid "Next 24 hours"
 msgstr "Najbliższe 24 godziny"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Snow"
-msgstr "Śnieg"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Rain"
-msgstr "Opady"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Wind"
-msgstr "Wiatr"
-
-#: src/apps/weather/weatherapp_now.c
-#: src/apps/weather/weatherapp_show.c
-msgctxt "note"
-msgid "Sun"
-msgstr "Słońce"
 
 #: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
@@ -822,10 +827,6 @@ msgstr "Brak zgody na internet"
 #: src/apps/weather/weatherapp_show.c
 msgid "As of %s"
 msgstr "Stan z %s"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Old · %s"
-msgstr "Stara · %s"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Looking up…"
