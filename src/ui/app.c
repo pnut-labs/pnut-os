@@ -814,6 +814,11 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     {
       tpl_board_typing(s);
     }
+
+  if (st->tpl == &g_tpl_conversation)
+    {
+      tpl_conv_typing(s);
+    }
 }
 
 /* The shadow under the sheet's frame, as large as the frame is once laid
@@ -1019,12 +1024,11 @@ static void app_sheet_open(FAR struct screen_s *s,
       lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
     }
 
-  /* An Editor's typing, and a Board's, wait under it: the sheet's keys are
-   * its own
+  /* An Editor's typing, a Board's and a composer's wait under it: the
+   * sheet's keys are its own
    */
 
-  if ((st->tpl == &g_tpl_editor || st->tpl == &g_tpl_board) &&
-      sh->kind != APP_SHEET_NUMBER)
+  if (s->typing && sh->kind != APP_SHEET_NUMBER)
     {
       ui_typing(s, false);
     }

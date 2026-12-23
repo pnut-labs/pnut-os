@@ -791,10 +791,12 @@ FAR const char *app_icon(FAR const char *name);
  */
 
 /* The Conversation's: the bubble focused's id (0: the composer); whether
- * the composer holds text; a page of older bubbles, as asked
+ * typing goes to the composer (after a sheet); whether that holds text; a
+ * page of older bubbles, as asked
  */
 
 uint32_t tpl_conv_focused(FAR struct screen_s *s);
+void tpl_conv_typing(FAR struct screen_s *s);
 bool tpl_conv_filled(FAR struct screen_s *s);
 void tpl_conv_bubbles(FAR struct screen_s *s,
                       FAR const pnut_ui_bubbles_request_t *in);

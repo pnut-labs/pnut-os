@@ -378,7 +378,7 @@ static void conv_focus(FAR struct screen_s *s, int i)
       block_text_focus(&t->field, i < 0);
     }
 
-  ui_typing(s, t->has_field && i < 0);
+  tpl_conv_typing(s);
   s->focus = i < 0 ? 0 : i + 1;
 }
 
@@ -763,6 +763,17 @@ uint32_t tpl_conv_focused(FAR struct screen_s *s)
   FAR struct tpl_conv_s *t = conv_of(s);
 
   return t->focus >= 0 ? t->ids[t->focus] : 0;
+}
+
+void tpl_conv_typing(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = s->state;
+  FAR struct tpl_conv_s *t = conv_of(s);
+
+  if (st->sheet.screen == 0)
+    {
+      ui_typing(s, t->has_field && t->focus < 0);
+    }
 }
 
 bool tpl_conv_filled(FAR struct screen_s *s)

@@ -1325,6 +1325,101 @@ static void test_conv_packs(void **state)
 }
 
 /****************************************************************************
+ * Name: test_conv_sheet
+ *
+ * Description:
+ *   A sheet over the thread takes the keys the composer had: a letter types
+ *   nothing, though a message comes meanwhile, and Enter confirms.  Closed,
+ *   the composer has them again, and its draft.
+ ****************************************************************************/
+
+static bool g_seen[4];
+
+static void sheet_type(void)
+{
+  key('h', false);
+}
+
+static void sheet_show(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD + 1;
+  in.sheet  = true;
+  in.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  strcpy(in.content.confirm.question, "Delete the message?");
+  app_send_show(&g_app, &in);
+}
+
+static void sheet_message(void)
+{
+  static pnut_ui_update_request_t in;
+
+  g_seen[0] = !ui_top(&g_ui)->typing;
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD;
+  in.which_change = PNUT_UI_UPDATE_REQUEST_BUBBLE_TAG;
+  bubble(&in.change.bubble, 9, false, "Still there?", 0,
+         PNUT_UI_BUBBLE_MARK_NONE);
+  app_send_update(&g_app, &in);
+}
+
+static void sheet_enter(void)
+{
+  g_seen[1] = !ui_top(&g_ui)->typing;
+  key('x', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void sheet_again(void)
+{
+  key('i', false);
+}
+
+static void sheet_look(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  g_seen[2] = app_inputs(&g_app, 0, PNUT_UI_INPUT_ACTION_CONFIRMED,
+                         &in) == 1 && in->screen == THREAD + 1;
+  g_seen[3] = strcmp(((FAR struct app_scr_s *)
+                      ui_top(&g_ui)->state)->t.conv.draft, "hi") == 0;
+}
+
+static void test_conv_sheet(void **state)
+{
+  static const int templates[] =
+  {
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_CONVERSATION,
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM
+  };
+
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, sheet_type },
+    { 340, sheet_show },
+    { 440, sheet_message },
+    { 540, sheet_enter },
+    { 600, sheet_again },
+    { 640, sheet_look },
+    { 700, NULL },
+  };
+
+  int i;
+
+  write_manifest(FAKE_NOTES, "messages", 2, templates);
+  run(steps, 10);
+  for (i = 0; i < 4; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -1354,6 +1449,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_conv_invalid, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_packs, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_sheet, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_conv", tests, NULL, NULL);
