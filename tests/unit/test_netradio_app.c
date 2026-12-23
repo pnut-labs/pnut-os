@@ -100,10 +100,11 @@ static pnut_ui_resume_request_t g_resume;
 static int g_resumes;
 static int g_leaves;
 
-/* Ask's answer, and whether a sheet follows it; how many asks.  Allowed
- * before, unless a test says otherwise.
+/* Ask's status and answer, and whether a sheet follows it; how many asks.
+ * Allowed before, unless a test says otherwise.
  */
 
+static int g_ask_status;
 static int g_ask_answer;
 static bool g_ask_coming;
 static int g_asks;
@@ -343,6 +344,12 @@ static void ui_ask(FAR struct pnut_ui_server_s *server,
   assert_int_equal(in->kind,
                    PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET);
   g_asks++;
+  if (g_ask_status != PNUT_STATUS_OK)
+    {
+      pnut_ui_fail(server, req, g_ask_status, 0, NULL);
+      return;
+    }
+
   memset(&out, 0, sizeof(out));
   out.answer = g_ask_answer;
   out.coming = g_ask_coming;
@@ -722,6 +729,7 @@ static int setup(void **state)
   memset(&g_token, 0, sizeof(g_token));
   g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
   g_refused = g_refuse_shows = 0;
+  g_ask_status = PNUT_STATUS_OK;
   g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_ALLOWED;
   g_ask_coming = false;
   g_asks = 0;
@@ -3328,7 +3336,9 @@ static void test_app_internet_play(void **state)
  *
  * Description:
  *   Don't allow chosen in Settings while a station plays: its stream is
- *   stopped, and none is asked for again.
+ *   stopped, and none is asked for again.  Started while a stream plays,
+ *   and its ask not answered by the system UI: the stream plays on, until
+ *   the owner says otherwise.
  ****************************************************************************/
 
 static void revoke_now(void)
@@ -3347,6 +3357,14 @@ static void see_revoked(void)
   enter_playing();
 }
 
+static void see_unanswered(void)
+{
+  see_denied();
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 0);
+  permission(PNUT_UI_ANSWER_UI_ANSWER_ASK);
+}
+
 static void test_app_internet_revoked(void **state)
 {
   static const struct step_s steps[] =
@@ -3358,11 +3376,30 @@ static void test_app_internet_revoked(void **state)
     { 1500, NULL },
   };
 
+  static const struct step_s unanswered[] =
+  {
+    { 600, back_to_list },
+    { 900, see_unanswered },
+    { 1200, NULL },
+  };
+
   one_favourite();
   run(steps, sizeof(steps) / sizeof(steps[0]));
   assert_int_equal(g_nstreams, 1);
   assert_string_equal(item(&g_show, "Why"),
                       "Radio can\xe2\x80\x99t use the internet");
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.stream = 9;
+  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
+  g_info0.stream_kbps = 128;
+  run(unanswered, sizeof(unanswered) / sizeof(unanswered[0]));
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
 }
 
 /****************************************************************************

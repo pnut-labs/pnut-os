@@ -294,12 +294,14 @@ static void test_appperm_sheet(void **state)
 }
 
 /* Not open, so that no sheet comes; or refused: told ASK, not left
- * waiting, and asked again
+ * waiting, and asked again.  The system UI not answering is told so too,
+ * and marked: the owner took nothing back.
  */
 
 static void not_coming(void)
 {
   told(1, INTERNET, ASK);
+  assert_false(g_perm.failed);
   g_status = PNUT_STATUS_DENIED;
   ask_internet();
 }
@@ -309,6 +311,18 @@ static void refused(void)
   assert_int_equal(g_asks, 2);
   told(2, INTERNET, ASK);
   assert_false(appperm_allowed(&g_perm, INTERNET));
+  assert_false(g_perm.failed);
+  g_status = PNUT_STATUS_UNAVAILABLE;
+  ask_internet();
+}
+
+static void unanswered(void)
+{
+  told(3, INTERNET, ASK);
+  assert_true(g_perm.failed);
+  permission(INTERNET, ASK);      /* Back, on the sheet */
+  told(4, INTERNET, ASK);
+  assert_false(g_perm.failed);
 }
 
 static void test_appperm_no_sheet(void **state)
@@ -318,10 +332,11 @@ static void test_appperm_no_sheet(void **state)
     { 100, ask_internet },
     { 200, not_coming },
     { 300, refused },
-    { 400, NULL },
+    { 400, unanswered },
+    { 500, NULL },
   };
 
-  run(steps, 4);
+  run(steps, 5);
 }
 
 /* The connection lost: what was allowed is not, and an ask out is over */

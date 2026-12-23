@@ -80,6 +80,8 @@ struct appperm_s
   FAR void *arg;
   uint8_t answer[APPPERM_KINDS];  /* By kind less one */
   bool asking[APPPERM_KINDS];     /* Asked, its answer to come */
+  bool failed;                    /* Told ASK since the system UI gave no
+                                   * answer: the owner took nothing back */
 };
 
 /****************************************************************************

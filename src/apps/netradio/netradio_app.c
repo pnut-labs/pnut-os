@@ -805,7 +805,8 @@ static void app_toggle(FAR struct netradio_app_s *d)
 /* The owner's answer about the internet, to an ask or changed in Settings.
  * Allowed: what waited for it is done, the station played, the list on top
  * read.  Not allowed, or not answered: the lists and Playing say so, a
- * reading under way ends, and so does a stream that plays.
+ * reading under way ends, and so does a stream that plays, but not for a
+ * system UI that did not answer: the owner took nothing back.
  */
 
 static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
@@ -854,7 +855,7 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
       d->waiting = false;
       d->why     = allowed ? 0 : NETRADIO_WHY_DENIED;
     }
-  else if (!allowed && netradio_app_active(d))
+  else if (!allowed && !d->perm.failed && netradio_app_active(d))
     {
       app_stop_stream(d);
     }
