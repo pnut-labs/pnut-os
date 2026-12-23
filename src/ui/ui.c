@@ -34,6 +34,7 @@
 #include <pnut/log.h>
 #include <pnut/timer.h>
 
+#include "app.h"
 #include "glue.h"
 #include "keymap.h"
 #include "blocks.h"
@@ -336,6 +337,16 @@ static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
   FAR struct ui_options_s *o = &ui->options;
   FAR struct screen_s *s = o->screen;
 
+  /* On a screen of the system UI's own, its answer is this key's redraw;
+   * an app is told the option, and answers it (host.c)
+   */
+
+  if (s->cls != &g_scr_app)
+    {
+      display_action(&ui->display);
+      display_answer(&ui->display);
+    }
+
   o->closed = NULL;
   ui_options_close(ui);
   if (o->chosen != NULL && index < o->count)
@@ -599,7 +610,7 @@ static void ui_block_event(FAR lv_event_t *e)
 }
 
 /* Show a screen of the stack: loaded, with the keys, its header as the
- * device is
+ * device is; the display is told by the caller which change it is
  */
 
 static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
@@ -618,7 +629,6 @@ static void ui_load(FAR struct ui_s *ui, FAR struct screen_s *s)
   lv_group_focus_obj(s->root);
   lv_screen_load(s->root);
   lv_obj_update_layout(s->root);
-  display_screen(&ui->display);
 }
 
 /* Let go of the framebuffer */
@@ -713,6 +723,18 @@ static void ui_input_came(FAR void *arg)
     }
 }
 
+/* Before a draw: whether the field with the keys holds text being typed.
+ * The system UI's own fields are taken as so.
+ */
+
+static bool ui_filled(FAR void *arg)
+{
+  FAR struct ui_s *ui = arg;
+  FAR struct screen_s *s = ui_top(ui);
+
+  return s != NULL && s->typing && (s->cls != &g_scr_app || app_filled(s));
+}
+
 /* The screen is open: Input's devices, then the screens */
 
 static int ui_show(FAR struct ui_s *ui,
@@ -731,6 +753,7 @@ static int ui_show(FAR struct ui_s *ui,
   memset(&hooks, 0, sizeof(hooks));
   hooks.drawn = ui_drawn;
   hooks.input = ui_input_came;
+  hooks.filled = ui_filled;
   hooks.arg   = ui;
   display_hooks(&ui->display, &hooks);
 
@@ -1271,6 +1294,7 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
   if (ui_index(ui, s) == ui->depth - 1)
     {
       ui_load(ui, s);
+      display_screen(&ui->display);
     }
 
   host_top(&ui->host);            /* The open app covered (R36) */
@@ -1336,6 +1360,7 @@ void ui_pop(FAR struct ui_s *ui)
   ui_options_close(ui);
   below = ui->stack[ui->depth - 2];
   ui_load(ui, below);
+  display_screen(&ui->display);
   ui_drop(ui, true);
   ui_input_typing(ui, below->typing);
   if (ui->config.input != NULL)
@@ -1435,6 +1460,10 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
   if (top && ui_index(ui, s) == ui->depth - 1)
     {
       ui_load(ui, s);
+      if (!app_again(old, s))
+        {
+          display_screen(&ui->display);
+        }
     }
 
   ui_drop_screen(ui, old, true);
