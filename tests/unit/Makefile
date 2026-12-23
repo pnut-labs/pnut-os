@@ -287,6 +287,12 @@ $(BUILD)/test_fetch: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
   -Wl,--wrap=fsync,--wrap=recv
 
+# It times how long the loop's thread is held (a cancel, the loop
+# destroyed with a fetch under way): on the computer's clock as it is, not
+# the tests' own, which leaves out such a wait as a runner's pause
+
+$(BUILD)/test_fetch: CLOCK_LIBS :=
+
 # Safe file writes': their fsync() the test's, to fail as a disk does
 
 $(BUILD)/test_file: TEST_CFLAGS := -Wl,--wrap=fsync
