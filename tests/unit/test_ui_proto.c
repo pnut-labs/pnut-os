@@ -90,6 +90,10 @@ static void fill_screen(FAR pnut_ui_show_request_t *in)
   FILL(in->middle_icon, 'I');
   in->now = true;
   in->quiet = true;
+  in->has_tag = true;
+  FILL(in->tag.text, 'a');
+  in->tag.has_at = true;
+  in->tag.at = INT64_MIN;
 
   in->options_count = sizeof(in->options) / sizeof(in->options[0]);
   for (i = 0; i < in->options_count; i++)
@@ -414,6 +418,193 @@ static void test_detail_fits(void **state)
   in.content.busy.progress = 100;
   assert_true(encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in) <=
               PNUT_UI_SHOW_REQUEST_SIZE);
+}
+
+/****************************************************************************
+ * Name: test_chart_fits
+ *
+ * Description:
+ *   A full Detail, twelve items under a headline and a chart, each at its
+ *   limits (48 points of a line and of bars, the most a value takes; three
+ *   notes for each of two windows), in a Show with every option, view and
+ *   the header's tag, fits one message (RFC 0037, about 3.9 KB); so does
+ *   the chart's Update.
+ ****************************************************************************/
+
+static void fill_series(FAR pnut_ui_series_t *s)
+{
+  int i;
+
+  s->values_count = sizeof(s->values) / sizeof(s->values[0]);
+  assert_int_equal(s->values_count, 48);
+  for (i = 0; i < s->values_count; i++)
+    {
+      s->values[i] = -999999999;          /* The most an app may give */
+    }
+
+  s->decimals = 0xffffffff;
+  FILL(s->unit, 'u');
+}
+
+static void fill_chart(FAR pnut_ui_chart_t *c)
+{
+  FAR pnut_ui_chart_notes_t *g;
+  int i;
+  int j;
+
+  c->id = 0xffffffff;
+  c->start = INT64_MIN;
+  c->step = 0xffffffff;
+  c->has_line = true;
+  fill_series(&c->line);
+  c->has_bars = true;
+  fill_series(&c->bars);
+  c->window = 0xffffffff;
+  c->shown = 0xffffffff;
+  c->label_every = 0xffffffff;
+  FILL(c->source, 's');
+  c->notes_count = sizeof(c->notes) / sizeof(c->notes[0]);
+  assert_int_equal(c->notes_count, 2);
+  for (i = 0; i < c->notes_count; i++)
+    {
+      g = &c->notes[i];
+      g->window = 0xffffffff;
+      g->notes_count = sizeof(g->notes) / sizeof(g->notes[0]);
+      assert_int_equal(g->notes_count, 3);
+      for (j = 0; j < g->notes_count; j++)
+        {
+          FILL(g->notes[j].label, 'l');
+          FILL(g->notes[j].value, 'v');
+        }
+    }
+}
+
+static void fill_headline(FAR pnut_ui_headline_t *h)
+{
+  int i;
+
+  FILL(h->icon, 'i');
+  h->which_value = PNUT_UI_HEADLINE_TEXT_TAG;
+  FILL(h->value.text, 't');
+  FILL(h->bold, 'b');
+  h->lines_count = sizeof(h->lines) / sizeof(h->lines[0]);
+  assert_int_equal(h->lines_count, 3);
+  for (i = 0; i < h->lines_count; i++)
+    {
+      FILL(h->lines[i], 'l');
+    }
+}
+
+static void test_chart_fits(void **state)
+{
+  static pnut_ui_show_request_t in;
+  static pnut_ui_update_request_t up;
+  FAR pnut_ui_detail_t *d = &in.content.detail;
+  size_t show;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  fill_screen(&in);
+  in.which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
+  d->has_headline = true;
+  fill_headline(&d->headline);
+  d->has_chart = true;
+  fill_chart(&d->chart);
+  d->items_count = 12;
+  for (i = 0; i < 12; i++)
+    {
+      d->items[i].id = 0xffffffff - i;
+      FILL(d->items[i].label, 'l');
+      d->items[i].which_value = PNUT_UI_ITEM_TEXT_TAG;
+      FILL(d->items[i].value.text, 'v');
+      FILL(d->items[i].icon, 'i');
+    }
+
+  assert_int_equal(encoded(PNUT_UI_HEADLINE_FIELDS, &d->headline),
+                   PNUT_UI_HEADLINE_SIZE);
+
+  /* nanopb packs a series' values under one tag, 3 bytes with its length,
+   * where its size counts a tag for each: 45 fewer in each series
+   */
+
+  assert_int_equal(encoded(PNUT_UI_CHART_FIELDS, &d->chart),
+                   PNUT_UI_CHART_SIZE - 2 * (48 - 3));
+  assert_int_equal(encoded(PNUT_UI_DETAIL_FIELDS, d),
+                   PNUT_UI_DETAIL_SIZE - 2 * (48 - 3));
+
+  /* Every bound of nanopb's, and so any Detail, fits: the largest Show is
+   * still a Conversation's
+   */
+
+  show = encoded(PNUT_UI_SHOW_REQUEST_FIELDS, &in);
+  assert_int_equal(show, PNUT_UI_SHOW_REQUEST_SIZE -
+                         PNUT_UI_CONVERSATION_SIZE + PNUT_UI_DETAIL_SIZE -
+                         2 * (48 - 3));
+  assert_true(PNUT_UI_DETAIL_SIZE < PNUT_UI_CONVERSATION_SIZE);
+  assert_true(PNUT_UI_SHOW_REQUEST_SIZE <= PNUT_MSG_PAYLOAD_MAX);
+
+  memset(&up, 0, sizeof(up));
+  up.screen = 0xffffffff;
+  up.now = true;
+  up.quiet = true;
+  up.which_change = PNUT_UI_UPDATE_REQUEST_CHART_TAG;
+  up.change.chart = d->chart;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
+}
+
+/****************************************************************************
+ * Name: test_chart_level5
+ *
+ * Description:
+ *   What a system UI of catalogue level 5 reads of a Detail with a
+ *   headline and a chart, by the Detail it knew: the items alone, the
+ *   rest skipped (RFC 0037, Versions).  test_ui_chart.c has the system UI
+ *   itself meet a block newer than it.
+ ****************************************************************************/
+
+typedef struct
+{
+  pb_size_t items_count;
+  pnut_ui_item_t items[12];
+} level5_detail_t;
+
+#define LEVEL5_DETAIL_FIELDLIST(X, a) \
+  X(a, STATIC, REPEATED, MESSAGE, items, 1)
+#define LEVEL5_DETAIL_CALLBACK NULL
+#define LEVEL5_DETAIL_DEFAULT NULL
+#define level5_detail_t_items_MSGTYPE pnut_ui_item_t
+
+PB_BIND(LEVEL5_DETAIL, level5_detail_t, 2)
+
+static void test_chart_level5(void **state)
+{
+  static uint8_t buf[PNUT_MSG_PAYLOAD_MAX];
+  static pnut_ui_detail_t in;
+  static level5_detail_t out;
+  pb_ostream_t to = pb_ostream_from_buffer(buf, sizeof(buf));
+  pb_istream_t from;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.has_headline = true;
+  fill_headline(&in.headline);
+  in.has_chart = true;
+  fill_chart(&in.chart);
+  in.items_count = 2;
+  for (i = 0; i < 2; i++)
+    {
+      in.items[i].id = i + 1;
+      in.items[i].which_value = PNUT_UI_ITEM_TEXT_TAG;
+      strcpy(in.items[i].value.text, i == 0 ? "First" : "Second");
+    }
+
+  assert_true(pb_encode(&to, PNUT_UI_DETAIL_FIELDS, &in));
+  from = pb_istream_from_buffer(buf, to.bytes_written);
+  assert_true(pb_decode(&from, &level5_detail_t_msg, &out));
+  assert_int_equal(out.items_count, 2);
+  assert_int_equal(out.items[1].id, 2);
+  assert_string_equal(out.items[1].value.text, "Second");
 }
 
 /****************************************************************************
@@ -758,6 +949,8 @@ int main(void)
     cmocka_unit_test(test_conversation_fits),
     cmocka_unit_test(test_rows_fits),
     cmocka_unit_test(test_detail_fits),
+    cmocka_unit_test(test_chart_fits),
+    cmocka_unit_test(test_chart_level5),
     cmocka_unit_test(test_editor_fits),
     cmocka_unit_test(test_readout_fits),
     cmocka_unit_test(test_month_fits),

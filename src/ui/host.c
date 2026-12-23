@@ -41,6 +41,7 @@
 #include "app.h"
 #include "apptpl.h"
 #include "host.h"
+#include "text.h"
 #include "ui.h"
 
 /****************************************************************************
@@ -490,6 +491,7 @@ static void host_unowe(FAR struct host_app_s *app)
 {
   FAR struct host_s *h = app->host;
 
+  app->back = false;
   if (app->owe != NULL)
     {
       pnut_timer_cancel(h->loop, app->owe);
@@ -1048,27 +1050,6 @@ static void host_resume_keep(FAR struct host_s *h, FAR const char *id,
   r->order = ++h->resume_orders;
   r->len = len;
   memcpy(r->token, token, len);
-}
-
-/* A Welcome's fields that say what the system UI is */
-
-static void host_welcome_fill(FAR pnut_ui_event_t *ev)
-{
-  memset(ev, 0, sizeof(*ev));
-  ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
-  ev->kind.welcome.level = HOST_LEVEL;
-  ev->kind.welcome.icon_set = HOST_ICON_SET;
-  ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
-  ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
-  ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;
-
-  /* The owner's language and region come with Languages (#88) */
-
-  ev->kind.welcome.languages_count = 1;
-  strlcpy(ev->kind.welcome.languages[0], "en",
-          sizeof(ev->kind.welcome.languages[0]));
-  ev->kind.welcome.clock24 = true;
-  ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
 }
 
 static void host_welcome(FAR struct host_app_s *app)
@@ -2147,6 +2128,38 @@ static void host_service_change(FAR struct pnut_service_change_reader_s
  * Public Functions
  ****************************************************************************/
 
+void host_welcome_fill(FAR pnut_ui_event_t *ev)
+{
+  memset(ev, 0, sizeof(*ev));
+  ev->which_kind = PNUT_UI_EVENT_WELCOME_TAG;
+  ev->kind.welcome.level = HOST_LEVEL;
+  ev->kind.welcome.icon_set = HOST_ICON_SET;
+  ev->kind.welcome.display = PNUT_UI_WELCOME_DISPLAY_EPAPER;
+  ev->kind.welcome.rows_per_page = HOST_ROWS_PAGE;
+  ev->kind.welcome.rows_kept = HOST_ROWS_KEPT;
+
+  /* The owner's language and region come with Languages (#88) */
+
+  ev->kind.welcome.languages_count = 1;
+  strlcpy(ev->kind.welcome.languages[0], "en",
+          sizeof(ev->kind.welcome.languages[0]));
+  ev->kind.welcome.clock24 = true;
+
+  /* The region's units, metric until one is chosen (RFC 0017); the
+   * decimal sign of the language in use
+   */
+
+  ev->kind.welcome.has_units = true;
+  ev->kind.welcome.units.temperature =
+    PNUT_UI_UNITS_TEMPERATURE_CELSIUS;
+  ev->kind.welcome.units.speed = PNUT_UI_UNITS_SPEED_METRES_PER_SECOND;
+  ev->kind.welcome.units.length = PNUT_UI_UNITS_LENGTH_METRIC;
+  ev->kind.welcome.units.pressure = PNUT_UI_UNITS_PRESSURE_HECTOPASCALS;
+  strlcpy(ev->kind.welcome.decimal_sign, UI_T_DECIMAL,
+          sizeof(ev->kind.welcome.decimal_sign));
+  ev->kind.welcome.reason = PNUT_UI_WELCOME_REASON_OPENED;
+}
+
 int host_open(FAR struct host_s *h, FAR struct ui_s *ui,
               FAR struct pnut_loop_s *loop, FAR const char *apps,
               FAR const char *services)
@@ -2665,6 +2678,50 @@ void host_top(FAR struct host_s *h)
   host_event_to(app, &ev);
 }
 
+/* Whether an event is an action of the owner's, whose answer may bring a
+ * full refresh due (RFC 0019, Clearing ghosts on e-paper): a move, an
+ * option, the primary action, a cell or a date chosen, a value submitted.
+ * Never a step, pressed several times in a row (a day focused, a level or
+ * a switch changed), nor Back, nor a sheet cancelled, nor an echo.  An
+ * input the catalogue gains is none until it is named here.
+ *
+ * Only the open app is told these (host_event()).  One may be told as a
+ * request of the app's is handled (a Grid's waiting move): it is the
+ * owner's all the same, though by_hand is false then, so that is not asked.
+ */
+
+static bool host_action(FAR const pnut_ui_event_t *ev)
+{
+  if (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG)
+    {
+      return ev->kind.text.submitted;
+    }
+
+  if (ev->which_kind != PNUT_UI_EVENT_INPUT_TAG)
+    {
+      return false;
+    }
+
+  switch (ev->kind.input.action)
+    {
+      case PNUT_UI_INPUT_ACTION_MOVE:
+      case PNUT_UI_INPUT_ACTION_CELL_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_OPTION_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_VIEW_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_MIDDLE:
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+      case PNUT_UI_INPUT_ACTION_CONFIRMED:
+      case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
+      case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
+      case PNUT_UI_INPUT_ACTION_TIME_SET:
+      case PNUT_UI_INPUT_ACTION_VALUE_SET:
+        return true;
+
+      default:
+        return false;
+    }
+}
+
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
@@ -2699,6 +2756,10 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
     }
 
   app->count++;
+  if (host_action(q))
+    {
+      display_action(&app->host->ui->display);
+    }
 
   /* An answer owed to what the open app is sent */
 
@@ -2711,6 +2772,7 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
     {
       host_owe(app);
       app->paged |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG;
+      app->back  |= ev->which_kind == PNUT_UI_EVENT_INPUT_TAG;
     }
 
   host_flush(app);

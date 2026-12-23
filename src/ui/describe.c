@@ -16,6 +16,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,6 +135,36 @@ static int describe_utf8(FAR const uint8_t *p)
       (len == 4 && p[0] == 0xf4 && p[1] >= 0x90))    /* Over U+10FFFF */
     {
       return 0;
+    }
+
+  return len;
+}
+
+/* The length of a text snprintf() wrote into size bytes, n what it
+ * returned: cut short, a character it cut in two taken off
+ */
+
+static size_t describe_whole(FAR char *buf, size_t size, int n)
+{
+  size_t len;
+  size_t at;
+
+  if (n < 0 || (size_t)n < size)
+    {
+      return n < 0 ? 0 : (size_t)n;
+    }
+
+  len = size - 1;
+  at  = len;
+  while (at > 0 && (buf[at - 1] & 0xc0) == 0x80)
+    {
+      at--;
+    }
+
+  if (at > 0 && describe_utf8((FAR const uint8_t *)buf + at - 1) == 0)
+    {
+      len = at - 1;
+      buf[len] = '\0';
     }
 
   return len;
@@ -492,6 +523,11 @@ FAR const char *describe_month_name(int mon, bool full)
                                      PNUT_DAYNAME_SHORT);
 }
 
+FAR const char *describe_weekday_name(int wday)
+{
+  return describe_weekday(wday);
+}
+
 FAR const char *describe_initial(int i)
 {
   /* From Monday; the library's, as struct tm's, from Sunday */
@@ -583,6 +619,82 @@ size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
+size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
+                     bool dates, FAR char *buf, size_t size)
+{
+  FAR const struct tm *at = from;
+  char days[2][24];
+  int n;
+  int i;
+
+  for (i = 0; i < 2; i++, at = to)
+    {
+      if (dates)
+        {
+          n = snprintf(days[i], sizeof(days[i]), UI_T_DAY, at->tm_mday,
+                       describe_month(at->tm_mon));
+        }
+      else
+        {
+          n = snprintf(days[i], sizeof(days[i]), UI_T_WEEKDAY_DAY,
+                       describe_weekday(at->tm_wday), at->tm_mday);
+        }
+
+      describe_whole(days[i], sizeof(days[i]), n);
+    }
+
+  if (from->tm_year == to->tm_year && from->tm_yday == to->tm_yday)
+    {
+      return describe_put(buf, size, days[0], NULL, NULL);
+    }
+
+  n = snprintf(buf, size, UI_T_CALL_SPAN, days[0], days[1]);
+  return describe_whole(buf, size, n);
+}
+
+size_t describe_number(int64_t value, unsigned int decimals,
+                       FAR const char *unit, FAR char *buf, size_t size)
+{
+  uint64_t rest = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+  FAR const char *sign = value < 0 ? "\xe2\x88\x92" : "";
+  uint64_t one = 1;
+  unsigned int i;
+  int n;
+
+  for (i = 0; i < decimals && i < 9; i++)
+    {
+      one *= 10;
+    }
+
+  if (one == 1)
+    {
+      n = snprintf(buf, size, "%s%" PRIu64 "%s", sign, rest, unit);
+    }
+  else
+    {
+      n = snprintf(buf, size, "%s%" PRIu64 "%s%0*" PRIu64 "%s", sign,
+                   rest / one, UI_T_DECIMAL, (int)i, rest % one, unit);
+    }
+
+  return describe_whole(buf, size, n);
+}
+
+size_t describe_duration(uint32_t seconds, FAR char *buf, size_t size)
+{
+  unsigned int h = seconds / 3600;
+  unsigned int m = seconds / 60 % 60;
+  unsigned int s = seconds % 60;
+  int n = h > 0 ? snprintf(buf, size, "%u:%02u:%02u", h, m, s) :
+                  snprintf(buf, size, "%u:%02u", m, s);
+
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+bool describe_time_ok(int64_t at)
+{
+  return at >= 0 && at <= DESCRIBE_TIME_MAX;
+}
+
 size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size)
 {
   int n = snprintf(buf, size, "%02d:%02d", tm->tm_hour, tm->tm_min);
@@ -595,6 +707,23 @@ bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp)
   lv_font_glyph_dsc_t dsc;
 
   return lv_font_get_glyph_dsc(font, &dsc, cp, 0);
+}
+
+bool describe_text_draws(FAR const lv_font_t *font, FAR const char *text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)text;
+  int len;
+
+  for (; *p != '\0'; p += len)
+    {
+      len = describe_utf8(p);
+      if (len == 0 || !describe_font_draws(font, describe_point(p, len)))
+        {
+          return false;
+        }
+    }
+
+  return true;
 }
 
 size_t describe_name(FAR const char *name, FAR char *buf, size_t size)

@@ -259,6 +259,66 @@ static int app_views_check(FAR const pnut_ui_views_t *v, uint32_t noptions)
   return shown ? 0 : -EINVAL;
 }
 
+/* Whether a header's tag has nothing to show: no words, no time */
+
+static bool app_tag_empty(FAR const pnut_ui_tag_t *tag)
+{
+  return tag->text[0] == '\0' && !tag->has_at;
+}
+
+/* Whether a header's tag holds together: a time that can be written */
+
+static bool app_tag_ok(FAR const pnut_ui_tag_t *tag)
+{
+  return !tag->has_at || describe_time_ok(tag->at);
+}
+
+/* The header's tag as it stands: the app's, its time written here; none
+ * given, a Readout's own.  A picker over the whole screen has its own
+ * title, and no tag.
+ */
+
+static void app_tag_draw(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  FAR const struct ui_status_s *status = &s->ui->status;
+  char words[sizeof(st->tag.text) * 4];
+  char time[32];
+  struct tm now;
+  struct tm at;
+
+  if (s->header == NULL)
+    {
+      return;
+    }
+
+  words[0] = '\0';
+  time[0]  = '\0';
+  if (app_picker(st))
+    {
+      block_header_tag(s->header, "");
+      return;
+    }
+
+  if (app_tag_empty(&st->tag))
+    {
+      app_text(st->own_tag, words, sizeof(words));
+    }
+  else
+    {
+      app_text(st->tag.text, words, sizeof(words));
+    }
+
+  if (st->tag.has_at)
+    {
+      status_local(status, status_now(status), &now);
+      status_local(status, (time_t)st->tag.at, &at);
+      describe_stamp(&now, &at, time, sizeof(time));
+    }
+
+  block_header_tag_at(s->header, words, time);
+}
+
 /* The softkeys as the screen stands: Options when the app gave any, the
  * primary action's label (blank while it is off), Back; made again on a
  * change (the update comes from a request, never from LVGL's handlers)
@@ -679,6 +739,7 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
 {
   FAR struct app_scr_s *st = app_state(s);
   FAR struct app_sheet_s *sh = &st->sheet;
+  bool picker;
 
   if (sh->screen == 0)
     {
@@ -708,8 +769,8 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
       tpl_readout_typing(s, true);    /* The line has the keys again */
     }
 
-  if ((sh->kind == APP_SHEET_TIME || sh->kind == APP_SHEET_DATE) &&
-      s->header != NULL)
+  picker = app_picker(st);
+  if (picker && s->header != NULL)
     {
       block_header_title(s->header, sh->title);
       block_header_icon(s->header, sh->icon);
@@ -718,6 +779,11 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
 
   explicit_bzero(sh->number.field.text, sizeof(sh->number.field.text));
   memset(sh, 0, sizeof(*sh));
+  if (picker)
+    {
+      app_tag_draw(s);            /* The screen's again */
+    }
+
   if (st->keys != NULL)
     {
       lv_obj_remove_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
@@ -853,6 +919,7 @@ static void app_sheet_open(FAR struct screen_s *s,
           block_header_icon(s->header, sh->kind == APP_SHEET_TIME ?
                                        UI_ICON_CLOCK : UI_ICON_CALENDAR);
           block_header_views(s->header, false);     /* Not the picker's */
+          app_tag_draw(s);
         }
     }
 
@@ -1102,10 +1169,17 @@ static void app_build_from(FAR struct screen_s *s,
       app_views_set(s, &in->views);
     }
 
+  if (in->has_tag)
+    {
+      st->tag = in->tag;
+    }
+
   if (st->tpl->build(s, in) < 0)
     {
       st->tpl = NULL;             /* No memory: nothing to keep */
     }
+
+  app_tag_draw(s);
 
   app_softkeys(s);
 }
@@ -1346,6 +1420,22 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
     }
 }
 
+/* A minute passed, or the zone changed: the tag's time (its clock today is
+ * its day tomorrow), a headline's, and a chart's now
+ */
+
+static void app_status(FAR struct screen_s *s, uint8_t what)
+{
+  if ((what & STATUS_TIME) != 0)
+    {
+      app_tag_draw(s);
+      if (app_state(s)->tpl == &g_tpl_detail)
+        {
+          tpl_detail_tick(s);
+        }
+    }
+}
+
 static void app_leave(FAR struct screen_s *s)
 {
   FAR struct app_scr_s *st = app_state(s);
@@ -1366,7 +1456,7 @@ const struct screen_class_s g_scr_app =
   app_build,
   app_key,
   app_event,
-  NULL,
+  app_status,
   app_leave,
   sizeof(struct app_scr_s)
 };
@@ -1374,6 +1464,14 @@ const struct screen_class_s g_scr_app =
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
+
+void app_own_tag(FAR struct screen_s *s, FAR const char *tag)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  strlcpy(st->own_tag, tag, sizeof(st->own_tag));
+  app_tag_draw(s);
+}
 
 void app_input(FAR struct screen_s *s, int action, uint32_t row,
                uint32_t option)
@@ -1523,6 +1621,14 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
   if (in->has_views &&
       (in->sheet ? in->views.views_count > 0 || in->views.view != 0 :
        app_views_check(&in->views, in->options_count) < 0))
+    {
+      return -EINVAL;
+    }
+
+  /* The header's tag: the same */
+
+  if (in->has_tag && (in->sheet ? !app_tag_empty(&in->tag) :
+                                  !app_tag_ok(&in->tag)))
     {
       return -EINVAL;
     }
@@ -1689,6 +1795,16 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
         app_views_set(s, &in->change.views);
         break;
 
+      case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
+        if (!app_tag_ok(&in->change.tag))
+          {
+            return -EINVAL;
+          }
+
+        st->tag = in->change.tag;
+        app_tag_draw(s);
+        break;
+
       default:
         if (st->tpl == NULL || st->tpl->update == NULL ||
             st->tpl->update(s, in) < 0)
@@ -1763,6 +1879,38 @@ int app_text_chunk(FAR struct ui_s *ui,
     }
 
   return ret;
+}
+
+bool app_again(FAR struct screen_s *old, FAR struct screen_s *s)
+{
+  FAR struct host_app_s *app = host_app(&s->ui->host);
+
+  return old->cls == &g_scr_app && s->cls == &g_scr_app &&
+         app_state(old)->screen == app_state(s)->screen &&
+         app_state(old)->tpl == app_state(s)->tpl &&
+         (app == NULL || !app->back);
+}
+
+/* A Readout's line and a Conversation's composer have the keys though
+ * nothing is typed in them; a sheet's field, a Form's row and an Editor's
+ * text have them to be typed in
+ */
+
+bool app_filled(FAR struct screen_s *s)
+{
+  FAR struct app_scr_s *st = app_state(s);
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_readout)
+    {
+      return tpl_readout_filled(s);
+    }
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_conversation)
+    {
+      return tpl_conv_filled(s);
+    }
+
+  return s->typing;
 }
 
 void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app)
