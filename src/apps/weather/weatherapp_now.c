@@ -77,12 +77,11 @@ static void now_air(FAR const struct weather_now_s *cond,
     }
 }
 
-/* The headline: the icon for now, the temperature, the next
- * change, then how the forecast stands when there is that to say, the air,
- * the credit, and whose the times are for a place with clocks of its own.
- * All four are more lines than it has: the credit's then has the zone, in
- * short.  The forecast's time is the header's tag, the system UI's to
- * write.
+/* The headline: the icon for now, the temperature, the next change, then
+ * how the forecast stands when there is that to say, the air, the credit,
+ * and whose the times are for a place with clocks of its own.  All four are
+ * more lines than it has: the credit's then has the zone, in short.  The
+ * forecast's time is the header's tag, the system UI's to write.
  */
 
 static void now_headline(FAR struct weatherapp_s *d,
@@ -237,10 +236,10 @@ static bool now_same_clock(FAR struct weatherapp_s *d,
   return true;
 }
 
-/* The chart of the forecast's hours in all: the temperature
- * as a line, rain, or snow melted, as bars, each window with its notes, the
- * owner's window first.  At its right where it is from, and that it is old,
- * as every screen says.  Every hour has both values (weather_check()).
+/* The chart of the forecast's hours in all: the temperature as a line,
+ * rain, or snow melted, as bars, each window with its notes, the owner's
+ * window first.  At its right where it is from, and that it is old, as
+ * every screen says.  Every hour has both values (weather_check()).
  */
 
 static void now_chart(FAR struct weatherapp_s *d,
