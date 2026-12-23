@@ -18,9 +18,9 @@
  *   weatherapp_now.c    Now and Next 24 hours
  *
  * A screen is built whole from the state (weatherapp_build()), and what
- * differs from the one on the glass is sent: the items, the rows and the
- * chart that changed alone, in their places, so that the owner's focus and
- * page stay where they are.  A headline goes with a whole new screen.
+ * differs from the one on the glass is sent: the headline, the chart, the
+ * items and the rows that changed alone, in their places, so that the
+ * owner's focus, page and open menu stay as they are.
  */
 
 /****************************************************************************

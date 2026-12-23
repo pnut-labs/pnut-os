@@ -140,8 +140,8 @@ static void app_drawn(FAR struct pnut_ui_client_s *client, int status,
 
 /* Whether what differs can be changed in its place, the owner's focus and
  * page kept: the same screen, with the same options, and in it the same
- * items or rows, by their ids, a chart or none; an item without an id is
- * not replaced, nor is a headline, which only a Show changes
+ * items or rows, by their ids, a headline or none, a chart or none; an item
+ * without an id is not replaced
  */
 
 static bool app_same(FAR const pnut_ui_show_request_t *now,
@@ -164,7 +164,6 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
       FAR const pnut_ui_detail_t *b = &was->content.detail;
 
       if (a->has_headline != b->has_headline ||
-          memcmp(&a->headline, &b->headline, sizeof(a->headline)) != 0 ||
           a->has_chart != b->has_chart)
         {
           return false;
@@ -206,7 +205,8 @@ static bool app_same(FAR const pnut_ui_show_request_t *now,
 /* The next change to make on the glass: 0 for none, -1 for a whole Show, 1
  * for one made in its place, which is then in d->update, and in sent as if
  * taken: the title, the views, the header's tag, the middle softkey, the
- * chart, whose window the owner moved to stays, an item or a row
+ * headline, the chart, whose window the owner moved to stays, an item or a
+ * row
  */
 
 static int app_differs(FAR struct weatherapp_s *d)
@@ -263,6 +263,16 @@ static int app_differs(FAR struct weatherapp_s *d)
       up->change.middle.off = now->middle_off;
       memcpy(was->middle, now->middle, sizeof(was->middle));
       was->middle_off = now->middle_off;
+      return 1;
+    }
+
+  if (now->which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
+      memcmp(&now->content.detail.headline, &was->content.detail.headline,
+             sizeof(now->content.detail.headline)) != 0)
+    {
+      up->which_change = PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG;
+      up->change.headline = now->content.detail.headline;
+      was->content.detail.headline = now->content.detail.headline;
       return 1;
     }
 

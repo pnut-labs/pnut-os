@@ -10,9 +10,9 @@
  * Detail's headline, its chart and the header's tag (RFC 0037, catalogue
  * level 6), and in items alone, as text, for an older system UI and for
  * what those blocks do not show.  Each has the same items in every state,
- * so that a new forecast replaces them, and the chart, in their places and
- * the owner's focus stays where it is; what the forecast does not have is
- * a dash.  A headline alone goes with a new screen.
+ * so that a new forecast replaces them, the headline and the chart in
+ * their places, and the owner's focus and menu stay as they are; what the
+ * forecast does not have is a dash.
  */
 
 /****************************************************************************
@@ -80,8 +80,7 @@ static void now_air(FAR const struct weather_now_s *cond,
 /* The header's tag.  Over the headline: the forecast's time, the system
  * UI's to write.  Over the chart: how the forecast stands, in a word or two,
  * as the whole of it is under the chart, below the screen's end.  Over both,
- * instead, that it is being updated: a tag changes in its place, a headline
- * only with a new screen, which closes the owner's menu.
+ * instead, that it is being updated: at the same place on either screen.
  */
 
 static void now_tag(FAR struct weatherapp_s *d, bool chart)

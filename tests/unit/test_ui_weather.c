@@ -2261,8 +2261,9 @@ static void test_weather_asks(void **state)
  * Description:
  *   What the app changes on the screen the owner is on, as the system UI
  *   takes it: on the second page of Next days, further down, the forecast
- *   grown old; in Settings, a unit chosen on its sheet.  The texts change;
- *   the screen, its page and the focus are the same.  On Now, whose hours
+ *   grown old; on Now, its Options open, an hour whose weather is other;
+ *   in Settings, a unit chosen on its sheet.  The texts change; the screen,
+ *   its page, the menu and the focus are the same.  On Now, whose hours
  *   have passed after three days, the headline goes, with a new screen.
  ****************************************************************************/
 
@@ -2314,10 +2315,33 @@ static void place_now(void)
   key('s', false);
 }
 
-static void place_later(void)
+/* Options open over Now, and the hour the rain ends in comes */
+
+static void place_menu(void)
 {
   assert_int_equal(ui_top(&g_ui)->focus, 3);
+  assert_true(shows("Rain until 22:00"));
   g_root = ui_top(&g_ui)->root;
+  key(KEYMAP_F1, true);
+  assert_true(ui_options_open(&g_ui));
+  g_now += 5 * 3600;
+  time_told();
+}
+
+static void place_menu_kept(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  assert_true(shows("Showers from 11:00"));
+  assert_false(shows("Rain until 22:00"));
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void place_later(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(ui_top(&g_ui)->focus, 3);
+  assert_ptr_equal(ui_top(&g_ui)->root, g_root);
   g_now += 3 * 86400;
   time_told();
 }
@@ -2367,12 +2391,14 @@ static void test_weather_in_place(void **state)
     { 900, place_old },
     { 1200, place_kept },
     { 1500, place_now },
-    { 1800, place_later },
-    { 2200, place_passed },
-    { 2500, place_settings },
-    { 2800, place_unit },
-    { 3100, place_chosen },
-    { 3150, NULL }
+    { 1800, place_menu },
+    { 2200, place_menu_kept },
+    { 2500, place_later },
+    { 2900, place_passed },
+    { 3200, place_settings },
+    { 3500, place_unit },
+    { 3800, place_chosen },
+    { 3850, NULL }
   };
 
   played_kept(steps, sizeof(steps) / sizeof(steps[0]));

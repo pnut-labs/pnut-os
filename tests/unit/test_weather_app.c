@@ -648,6 +648,12 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
         g_updating += strcmp(in->change.tag.text, UPDATING) == 0;
         break;
 
+      case PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG:
+        found = g_ui_level >= 6 && dt->has_headline &&
+                g_glass.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
+        dt->headline = in->change.headline;
+        break;
+
       case PNUT_UI_UPDATE_REQUEST_CHART_TAG:
         found = g_ui_level >= 6 && dt->has_chart &&
                 g_glass.which_content == PNUT_UI_SHOW_REQUEST_DETAIL_TAG &&
@@ -3699,11 +3705,12 @@ static void test_other_zone(void **state)
  * Description:
  *   Now with the headline and the header's tag: the temperature a number
  *   for the system UI to write, the forecast's time too; nothing the text
- *   said is left out, and the items it was in are gone.  A headline changes
- *   with a new Show, the focus where the app last knew it.  What it does
- *   not change goes in its place: with the forecast's time alone another,
- *   the tag, and the focus the app was not told of stays.  So does an
- *   Update the owner chose, which the tag says while it is under way.
+ *   said is left out, and the items it was in are gone.  All of it changes
+ *   in its place, by Updates, never by a new Show, which would close the
+ *   owner's menu and move their focus: as a new forecast comes, by Update
+ *   or by itself, with other weather or the same; as the next hour comes;
+ *   as an update fails.  An Update the owner chose, the tag says while it is
+ *   under way.
  ****************************************************************************/
 
 static void headline_shown(void)
@@ -3742,18 +3749,25 @@ static void headline_shown(void)
       assert_int_equal(g_glass.options[i].letter[0], letters[i]);
     }
 
-  /* Update, from Next days: it says so, then the new one */
+  /* Update, from Next days: it says so, then the new one, the tag and the
+   * temperature; the owner's S meanwhile, the app is not told
+   */
 
   g_focus = WEATHERAPP_ITEM_DAYS;
   option('u');
   AWAIT(g_updating == 1);
+  settle_held();
+  g_focus = WEATHERAPP_ITEM_TOMORROW;
+  fake_server_open(g_server);
   AWAIT(headline()->value.number.value == 4);
   settle();
   assert_int_equal(headline()->lines_count, 2);
+  assert_string_equal(headline()->bold, "Rain from 16:00");
   assert_string_equal(g_glass.tag.text, "as of");
   assert_int_equal(g_glass.tag.at, FIX_NOW);
-  assert_int_equal(g_shows, 2);
-  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_updates, 3);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_TOMORROW);
 
   /* The rows open what they did */
 
@@ -3807,6 +3821,31 @@ static void headline_update(void)
   assert_int_equal(g_focus, WEATHERAPP_ITEM_TOMORROW);
 }
 
+/* The next hour, then an update that fails, the owner on Next days */
+
+static void headline_hour(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  assert_string_equal(headline()->bold, "Rain from 16:00");
+  assert_int_equal(headline()->lines_count, 2);
+  g_focus = WEATHERAPP_ITEM_DAYS;           /* By S: the app is not told */
+  g_shows = 0;
+  g_now = FIX_START + 2 * 3600 + 1;
+  AWAIT(strcmp(headline()->bold, "Rain until 22:00") == 0);
+  settle();
+  assert_string_equal(headline()->icon, "wx-rain");
+  assert_int_equal(headline()->lines_count, 2);
+
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+  AWAIT(line(0, "Couldn't update at 16:00"));
+  settle();
+  assert_int_equal(headline()->lines_count, 3);
+  assert_true(line(2, "Open-Meteo.com"));
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
+}
+
 static void test_headline(void **state)
 {
   static struct weather_s w;
@@ -3815,8 +3854,7 @@ static void test_headline(void **state)
   allowed();
   keep_places(true, 0);
   keep_forecast(WEATHER_HERE, -1205, 3000);
-  serve(1);
-  serve_forecast(0);
+  gated_forecast(1);
   serving();
   run(headline_shown);
 
@@ -3847,6 +3885,22 @@ static void test_headline(void **state)
   gated_forecast(1);
   serving();
   run(headline_update);
+
+  /* ... offline as the hour passes, then online, the service not well */
+
+  teardown(state);
+  setup(state);
+  g_ui_level = 6;
+  allowed();
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  g_now  = FIX_START + 2 * 3600 - 1;
+  keep_places(false, 1);
+  fix_weather(&w);
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  serve(1);
+  fake_server_reply(g_server, 0, "HTTP/1.1 503 Down\r\n\r\nx");
+  serving();
+  run(headline_hour);
 }
 
 /****************************************************************************
