@@ -167,6 +167,8 @@ int pnut_call(FAR struct pnut_client_s *client, uint16_t iface,
  *   is called with its answer, and on PNUT_STATUS_OK the stream is open;
  *   item is then called for each item, and once for its end.  The stream
  *   holds one of the client's calls while it lasts, with no deadline.
+ *   One whose opening timed out holds it until the late answer comes: a
+ *   stream the service opened after all is then ended.
  *
  * Input Parameters:
  *   As pnut_call(), and:
@@ -190,15 +192,15 @@ int pnut_stream_call(FAR struct pnut_client_s *client, uint16_t iface,
  *
  * Description:
  *   Let an open stream's service send credit items more; end the stream,
- *   without its handlers called again: over here even when the service
- *   cannot be told, which then learns of it from the next item's answer.
- *   A stream whose opening answer has not come yet may be cancelled: the
- *   answer is dropped when it comes.
+ *   without its handlers called again.  Its end always has room in the
+ *   send buffer.  A stream whose opening answer has not come yet may be
+ *   cancelled too: the service is told it is over once that answer comes,
+ *   and until then the stream holds one of the client's calls.
  *
  * Returned Value:
- *   Zero (OK); -ENOENT for no open stream of that number; -ENOTCONN;
- *   -EBUSY when the send buffer is full; another negated errno value if
- *   the connection failed while sending.
+ *   Zero (OK); -ENOENT for no stream of that number; -ENOTCONN; -EBUSY,
+ *   from pnut_stream_credit() only, when the send buffer is full; another
+ *   negated errno value if the connection failed while sending.
  *
  ****************************************************************************/
 

@@ -83,6 +83,10 @@ struct fixture_s
   bool cancel_gone;               /* It cancels after the service went */
   bool cancel_early;              /* It cancels before the opening answer,
                                    * then says something */
+  bool leave_early;               /* It disconnects before that answer */
+  uint32_t open_timeout;          /* Milliseconds; 0 the usual */
+  uint32_t open_late;             /* The server opens it only then */
+  int accept_ret;                 /* What opening it late returned */
   int cancel_ret;
   int raw;                        /* A caller of the test's own */
   bool raw_request;               /* It asks, rather than gives credit */
@@ -298,11 +302,32 @@ static void ticks_closed(FAR struct pnut_stream_s *stream, int status,
   pnut_loop_stop(f->loop, 0);
 }
 
+static void ticks_late(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct fixture_s *f = arg;
+
+  f->accept_ret = pnut_test_echo_ticks_accept(&f->server, &f->kept,
+                                              &f->stream, ticks_ready,
+                                              ticks_closed, f);
+  if (f->accept_ret < 0)
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
 static void on_ticks(FAR struct pnut_test_echo_server_s *server,
                      FAR const struct pnut_request_s *req,
                      FAR const pnut_test_ticks_request_t *in, FAR void *arg)
 {
   FAR struct fixture_s *f = arg;
+
+  if (f->open_late > 0)
+    {
+      f->kept = *req;
+      pnut_timer_start(f->loop, f->open_late, 0, ticks_late, f, NULL);
+      return;
+    }
 
   if (f->failwith != PNUT_STATUS_OK)
     {
@@ -334,7 +359,7 @@ static void ticks_opened(FAR struct pnut_test_echo_client_s *client,
 
   f->opened        = status;
   f->opened_detail = err != NULL;
-  if (status != PNUT_STATUS_OK)
+  if (status != PNUT_STATUS_OK && f->open_late == 0)
     {
       pnut_loop_stop(f->loop, 0);
     }
@@ -389,6 +414,16 @@ static void ticks_item(FAR struct pnut_test_echo_client_s *client,
     }
 }
 
+/* Gone once the server has the request, before it opens the stream */
+
+static void leave_timer(FAR struct pnut_loop_s *loop,
+                        FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct fixture_s *f = arg;
+
+  pnut_test_echo_disconnect(&f->client);
+}
+
 static void ticks_state(FAR struct pnut_test_echo_client_s *client, bool up,
                         FAR void *arg)
 {
@@ -398,9 +433,14 @@ static void ticks_state(FAR struct pnut_test_echo_client_s *client, bool up,
   if (up && f->opened == -1)
     {
       in.count = f->total;
-      assert_int_equal(pnut_test_echo_ticks(client, &in, f->credit, 0,
-                                            ticks_opened, ticks_item, f,
-                                            &f->sno), 0);
+      assert_int_equal(pnut_test_echo_ticks(client, &in, f->credit,
+                                            f->open_timeout, ticks_opened,
+                                            ticks_item, f, &f->sno), 0);
+      if (f->leave_early)
+        {
+          pnut_timer_start(f->loop, 20, 0, leave_timer, f, NULL);
+        }
+
       if (f->cancel_early)
         {
           pnut_test_say_request_t say = PNUT_TEST_SAY_REQUEST_INIT_ZERO;
@@ -1039,6 +1079,77 @@ static void test_gen_stream_cancel_early(void **state)
   assert_int_equal(f->got, 0);
 }
 
+/* The same with nothing to push, as a radio that hears nothing: the
+ * service is told all the same that the stream it opened, at once or some
+ * time later, is over
+ */
+
+static void cancel_silent(FAR struct fixture_s *f, uint32_t late)
+{
+  ticks_setup(f, 10, 0, 0);
+  f->cancel_early = true;
+  f->open_late    = late;
+  run(f, ticks_state, 2);
+  assert_true(f->closed);
+  assert_int_equal(f->closed_status, PNUT_STATUS_ENDED);
+  assert_false(f->stream.open);
+  assert_int_equal(f->answers, 1);
+  assert_int_equal(f->opened, -1);
+}
+
+static void test_gen_stream_cancel_silent(void **state)
+{
+  cancel_silent(*state, 0);
+}
+
+static void test_gen_stream_cancel_late(void **state)
+{
+  cancel_silent(*state, 30);
+}
+
+/* The service opens the stream after its caller stopped waiting: the
+ * caller hears of the timeout alone, and the service that it is over
+ */
+
+static void test_gen_stream_open_timeout(void **state)
+{
+  FAR struct fixture_s *f = *state;
+  int i;
+
+  ticks_setup(f, 10, 0, 0);
+  f->open_timeout = 20;
+  f->open_late    = 60;
+  run(f, ticks_state, 1);
+  assert_int_equal(f->opened, PNUT_STATUS_TIMEOUT);
+  assert_true(f->closed);
+  assert_int_equal(f->closed_status, PNUT_STATUS_ENDED);
+  assert_false(f->stream.open);
+  assert_int_equal(f->got, 0);
+  assert_int_equal(f->ended, -1);
+  for (i = 0; i < PNUT_CLIENT_INFLIGHT; i++)
+    {
+      assert_false(f->client.calls[i].used);
+    }
+}
+
+/* The caller goes before the service opens its stream: there is nobody to
+ * open it for, and the service is told so by the opening itself
+ */
+
+static void test_gen_stream_leave_early(void **state)
+{
+  FAR struct fixture_s *f = *state;
+
+  ticks_setup(f, 10, 0, 0);
+  f->leave_early = true;
+  f->open_late   = 60;
+  run(f, ticks_state, 1);
+  assert_int_equal(f->accept_ret, -ENOTCONN);
+  assert_false(f->stream.open);
+  assert_false(f->closed);
+  assert_int_equal(f->opened, -1);
+}
+
 /* A caller that goes while the service answers it, a stream's closed
  * handler closing the service from inside that answer: nothing of the
  * service is used after (the reviewer's reproductions, ASan's to judge)
@@ -1202,6 +1313,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_gen_stream_cancel_gone, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_gen_stream_cancel_early, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_gen_stream_cancel_silent, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_gen_stream_cancel_late, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_gen_stream_open_timeout, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_gen_stream_leave_early, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_gen_stream_closing, setup,
                                     teardown),
