@@ -40,8 +40,8 @@
 
 #define WEATHER_SOURCE_OPENMETEO  1
 
-/* A place search: the matches asked for, and the shortest and longest
- * words, in bytes
+/* A place search: the matches asked for, the fewest letters words have,
+ * and the most bytes
  */
 
 #define WEATHER_MATCHES           5
@@ -83,7 +83,7 @@ struct weather_source_s
   size_t reader_size;
 
   /* The URL of a place's forecast, and of a search for words (trimmed,
-   * WEATHER_WORDS_MIN to _MAX bytes); zero (OK), or -ENAMETOOLONG
+   * within the limits above); zero (OK), or -ENAMETOOLONG
    */
 
   CODE int (*forecast_url)(FAR const struct weather_place_s *place,

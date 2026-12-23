@@ -358,6 +358,15 @@ WEATHER_TESTS := $(BUILD)/test_weather_source $(BUILD)/test_weather_store
 $(WEATHER_TESTS): weather_fixture.c weather_fixture.h
 $(WEATHER_TESTS): TEST_SRCS := weather_fixture.c
 
+# ... and its fetches', as the fetch helper's; its file's job refused too
+
+$(BUILD)/test_weather_fetch: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_fetch: fake_server.c fake_server.h
+$(BUILD)/test_weather_fetch: TEST_SRCS := weather_fixture.c fake_server.c
+$(BUILD)/test_weather_fetch: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync \
+  -Wl,--wrap=pnut_job_submit_drop
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
