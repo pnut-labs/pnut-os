@@ -77,8 +77,8 @@
 
 #define CHART_VALUE_MAX 999999999
 
+#define CHART_HOUR      3600
 #define CHART_DAY       86400
-#define CHART_TIME_MAX  253402300799LL    /* 9999-12-31 23:59:59 */
 
 /****************************************************************************
  * Private Types
@@ -895,16 +895,21 @@ bool chart_ok(FAR const pnut_ui_chart_t *in)
   int j;
 
   if (in->id == 0 || count == 0 || in->step == 0 || per > CHART_POINTS ||
-      in->start < 0 ||
-      in->start > CHART_TIME_MAX - (int64_t)in->step * (count - 1) ||
       (in->has_line && !chart_series_ok(&in->line)) ||
       (in->has_bars && !chart_series_ok(&in->bars)))
     {
       return false;
     }
 
+  /* The time of each place of its windows is written, of those past the
+   * last point too
+   */
+
   windows = (count + per - 1) / per;
-  if (in->shown > windows)
+  if (in->start < 0 ||
+      in->start > DESCRIBE_TIME_MAX -
+                  (int64_t)in->step * (windows * per - 1) ||
+      in->shown > windows)
     {
       return false;
     }

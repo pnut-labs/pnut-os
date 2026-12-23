@@ -715,6 +715,18 @@ static void test_describe_days(void **state)
   assert_string_equal(buf, "Tue 22 \xe2\x80\x93 Wed 22");
 }
 
+/* The times an app may give: from 0 to the year 9999's last second */
+
+static void test_describe_time_ok(void **state)
+{
+  assert_true(describe_time_ok(0));
+  assert_true(describe_time_ok(253402300799LL));
+  assert_false(describe_time_ok(-1));
+  assert_false(describe_time_ok(253402300800LL));
+  assert_false(describe_time_ok(INT64_MIN));
+  assert_false(describe_time_ok(INT64_MAX));
+}
+
 /* Whether a font draws a text whole: the Numerals a temperature, not a
  * percent sign nor a letter; the text all of it, not what is not UTF-8
  */
@@ -752,6 +764,7 @@ int main(void)
     cmocka_unit_test(test_describe_stamp),
     cmocka_unit_test(test_describe_number),
     cmocka_unit_test(test_describe_days),
+    cmocka_unit_test(test_describe_time_ok),
     cmocka_unit_test(test_describe_text_draws),
   };
 

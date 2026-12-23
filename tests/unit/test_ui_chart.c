@@ -47,7 +47,7 @@
 
 /* The start of 48 hours the last of which is the year 9999's last second */
 
-#define LAST_START  (253402300799LL - 47 * 3600)
+#define LAST_START  (CHARTS_LAST - 47 * 3600)
 
 /****************************************************************************
  * Private Data
@@ -1431,13 +1431,19 @@ static void spoil(FAR pnut_ui_chart_t *c)
         c->bars.values[47] = 1000000000;
         break;
 
-      default:
+      case 12:
         c->line.values[0] = INT32_MIN;
+        break;
+
+      default:
+        c->line.values_count = 30;        /* Its last window's rest */
+        c->bars.values_count = 30;
+        c->start = LAST_START + 1;
         break;
     }
 }
 
-#define BAD_CHARTS  13
+#define BAD_CHARTS  14
 
 static void refused_show(void)
 {

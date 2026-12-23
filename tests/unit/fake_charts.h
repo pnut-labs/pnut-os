@@ -33,6 +33,10 @@
 #define CHARTS_HOUR   1790078400
 #define CHARTS_DAY    86400
 
+/* The last time an app may give (ui.proto): the year 9999's last second */
+
+#define CHARTS_LAST   253402300799LL
+
 /****************************************************************************
  * Inline Functions
  ****************************************************************************/

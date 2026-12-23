@@ -37,6 +37,13 @@
 
 #define DESCRIBE_NAME_MAX  (32 * 4 + 1)
 
+/* The last time an app may give, in UTC seconds: 9999-12-31 23:59:59.
+ * Past it a year has five digits, and near the ends of the 64 bits a zone's
+ * offset overflows.
+ */
+
+#define DESCRIBE_TIME_MAX  253402300799LL
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
@@ -111,6 +118,10 @@ bool describe_font_draws(FAR const lv_font_t *font, uint32_t cp);
 /* ... and every one of a text (as describe_text() shows it) */
 
 bool describe_text_draws(FAR const lv_font_t *font, FAR const char *text);
+
+/* Whether a time an app gives may be written: from 0 to that last one */
+
+bool describe_time_ok(int64_t at);
 
 /* "Tue, 22 Sep"; "14:07" */
 

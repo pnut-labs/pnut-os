@@ -634,7 +634,8 @@ message UiChartNotes {
 // there are fewer now; a new Show starts at the window it names.
 //
 // MALFORMED: an id of 0, or one of an item's; no point at all; a step of
-// 0; a point before 1970 or past the year 9999; a window of more than 48;
+// 0; a time before 1970 or past the year 9999, of a point or of a place
+// left empty after the last; a window of more than 48;
 // shown, or a note's window, past the last window; two UiChartNotes for
 // one window.
 message UiChart {
@@ -1022,7 +1023,8 @@ message UiGridCell {
 // empty.  The title gives it room, cut with an ellipsis.  Empty: no tag.
 message UiTag {
   string text = 1 [(nanopb).max_size = 17];
-  optional int64 at = 2;          // UTC seconds
+  optional int64 at = 2;          // UTC seconds, from 1970 to 9999
+                                  // (MALFORMED otherwise)
 }
 
 message UiShowRequest {

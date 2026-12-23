@@ -266,6 +266,13 @@ static bool app_tag_empty(FAR const pnut_ui_tag_t *tag)
   return tag->text[0] == '\0' && !tag->has_at;
 }
 
+/* Whether a header's tag holds together: a time that can be written */
+
+static bool app_tag_ok(FAR const pnut_ui_tag_t *tag)
+{
+  return !tag->has_at || describe_time_ok(tag->at);
+}
+
 /* The header's tag as it stands: the app's, its time written here; none
  * given, a Readout's own.  A picker over the whole screen has its own
  * title, and no tag.
@@ -1620,7 +1627,8 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
 
   /* The header's tag: the same */
 
-  if (in->sheet && in->has_tag && !app_tag_empty(&in->tag))
+  if (in->has_tag && (in->sheet ? !app_tag_empty(&in->tag) :
+                                  !app_tag_ok(&in->tag)))
     {
       return -EINVAL;
     }
@@ -1788,6 +1796,11 @@ int app_update(FAR struct ui_s *ui, FAR const pnut_ui_update_request_t *in)
         break;
 
       case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
+        if (!app_tag_ok(&in->change.tag))
+          {
+            return -EINVAL;
+          }
+
         st->tag = in->change.tag;
         app_tag_draw(s);
         break;

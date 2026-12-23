@@ -11,7 +11,8 @@
  * writes, or both; beside a list's page and what else a template puts in
  * its place, a chart's window, a Month's year; in place of a Readout's own
  * tag; the title cut to the room it leaves; a day on, the time dated; not
- * over a picker, nor on a sheet.  The pictures go to SCREENS_DIR.
+ * over a picker, nor on a sheet; a time no date has room for refused.  The
+ * pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -454,6 +455,117 @@ static void test_tag_month(void **state)
     }
 }
 
+/****************************************************************************
+ * Name: test_tag_refused
+ *
+ * Description:
+ *   A time before 1970 or past the year 9999 is refused, MALFORMED, in a
+ *   Show and in an Update, the tag there before kept; the first and the
+ *   last one allowed are drawn.
+ ****************************************************************************/
+
+static int64_t g_bad_at;
+
+static bool refused(void)
+{
+  return g_app.status == PNUT_STATUS_INVALID &&
+         g_app.code == PNUT_UI_ERROR_CODE_MALFORMED &&
+         right("Mine");
+}
+
+static void refused_show(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && right("Mine");
+  tag("as of", g_bad_at);
+  show();
+}
+
+static void refused_update(void)
+{
+  g_seen[1] = refused();
+  g_app.status = -1;
+  g_app.code = 0;
+  update_tag("as of", g_bad_at);
+}
+
+static void refused_look(void)
+{
+  g_seen[2] = refused();
+}
+
+static void allowed_look(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && right("1 Jan 1970");
+  update_tag("", CHARTS_LAST - 86400);
+}
+
+static void allowed_last(void)
+{
+  g_seen[1] = g_app.status == PNUT_STATUS_OK && right("31 Dec 9999");
+  update_tag("", CHARTS_LAST);
+}
+
+static void allowed_end(void)
+{
+  g_seen[2] = g_app.status == PNUT_STATUS_OK;
+}
+
+static void test_tag_refused(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, refused_show },
+    { 400, refused_update },
+    { 500, refused_look },
+    { 600, NULL },
+  };
+
+  static const struct step_s allowed[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, allowed_look },
+    { 400, allowed_last },
+    { 500, allowed_end },
+    { 600, NULL },
+  };
+
+  static const int64_t bad[] =
+  {
+    -1, CHARTS_LAST + 1, INT64_MIN, INT64_MAX
+  };
+
+  size_t i;
+  int j;
+
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      g_bad_at = bad[i];
+      fresh("Sample Ridge", PNUT_UI_SHOW_REQUEST_READOUT_TAG);
+      tag("Mine", 0);
+      run(steps, 7);
+      for (j = 0; j < 3; j++)
+        {
+          assert_true(g_seen[j]);
+        }
+    }
+
+  memset(g_seen, 0, sizeof(g_seen));
+  fresh("Sample Ridge", PNUT_UI_SHOW_REQUEST_READOUT_TAG);
+  tag("", 0);
+  g_show.tag.has_at = true;
+  run(allowed, 7);
+  for (j = 0; j < 3; j++)
+    {
+      assert_true(g_seen[j]);
+    }
+}
+
 static int setup(void **state)
 {
   fake_setup(state);
@@ -481,6 +593,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_tag_time, setup, teardown),
     cmocka_unit_test_setup_teardown(test_tag_readout, setup, teardown),
     cmocka_unit_test_setup_teardown(test_tag_month, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_tag_refused, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_tag", tests, NULL, NULL);

@@ -658,6 +658,11 @@ size_t describe_duration(uint32_t seconds, FAR char *buf, size_t size)
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
+bool describe_time_ok(int64_t at)
+{
+  return at >= 0 && at <= DESCRIBE_TIME_MAX;
+}
+
 size_t describe_clock(FAR const struct tm *tm, FAR char *buf, size_t size)
 {
   int n = snprintf(buf, size, "%02d:%02d", tm->tm_hour, tm->tm_min);
