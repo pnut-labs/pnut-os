@@ -11,7 +11,8 @@
  * move by move against the tests' own second generator (chess_ref.c),
  * a move made and unmade leaving the position bit for bit, the hash kept
  * as moves are made, castling, en passant, check, mate, stalemate, the
- * dead positions, FEN read and written.  Deeper counts run with
+ * dead positions, FEN read and written, the engine's faster moves
+ * (chess_pseudo()) the same as the legal ones.  Deeper counts run with
  * PNUT_CHESS_DEEP=1 in the environment (minutes, not seconds).
  */
 
@@ -305,6 +306,53 @@ static void same(FAR const struct chess_pos_s *pos,
   assert_int_equal(mine.ep, r->ep);
 }
 
+/* The engine's moves (chess_pseudo(), each made and kept unless
+ * chess_exposed()) are chess_legal()'s, in the same order; with noisy,
+ * its captures and promotions alone
+ */
+
+static void pseudo_agrees(FAR struct chess_pos_s *pos,
+                          FAR const struct chess_moves_s *moves)
+{
+  uint16_t out[CHESS_PSEUDO_MAX];
+  struct chess_undo_s undo;
+  int noisy;
+  int n;
+  int k;
+  int i;
+
+  for (noisy = 0; noisy <= 1; noisy++)
+    {
+      n = chess_pseudo(pos, noisy, out);
+      assert_in_range(n, 0, CHESS_PSEUDO_MAX);
+      k = 0;
+      for (i = 0; i < n; i++)
+        {
+          chess_make(pos, out[i], &undo);
+          if (!chess_exposed(pos))
+            {
+              out[k++] = out[i];
+            }
+
+          chess_unmake(pos, &undo);
+        }
+
+      n = 0;
+      for (i = 0; i < moves->n; i++)
+        {
+          if (!noisy || chess_captures(moves->move[i]) ||
+              chess_promotion(moves->move[i]) != 0)
+            {
+              assert_true(n < k);
+              assert_int_equal(out[n], moves->move[i]);
+              n++;
+            }
+        }
+
+      assert_int_equal(n, k);
+    }
+}
+
 /* Both generators give the same moves here, and each move leads both to
  * the same position: the number of moves
  */
@@ -324,6 +372,7 @@ static int agree(FAR struct chess_pos_s *pos)
   n = ref_moves(&r, theirs);
   chess_legal(pos, &moves);
   assert_int_equal(moves.n, n);
+  pseudo_agrees(pos, &moves);
   for (i = 0; i < n; i++)
     {
       as_ref(moves.move[i], &mine[i]);

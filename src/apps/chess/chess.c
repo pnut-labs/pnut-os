@@ -328,11 +328,11 @@ static int chess_add_pawn(FAR uint16_t *out, int n, int from, int to,
 
 /* The moves of the piece on 0x88 square from that would be legal if a
  * king could be left in check (castling through check excluded), into
- * out (PIECE_MOVES): their number
+ * out (PIECE_MOVES): their number.  noisy: captures and promotions only.
  */
 
 static int chess_gen(FAR const struct chess_pos_s *pos, int from,
-                     FAR uint16_t *out)
+                     bool noisy, FAR uint16_t *out)
 {
   FAR const uint8_t *b = pos->board;
   uint8_t piece = b[from];
@@ -349,10 +349,10 @@ static int chess_gen(FAR const struct chess_pos_s *pos, int from,
     {
       case CHESS_PAWN:
         t = from + fwd;
-        if (b[t] == 0)
+        if (b[t] == 0 && (!noisy || (t >> 4) == 0 || (t >> 4) == 7))
           {
             n = chess_add_pawn(out, n, from, t, false);
-            if ((from >> 4) == (us == CHESS_WHITE ? 1 : 6) &&
+            if (!noisy && (from >> 4) == (us == CHESS_WHITE ? 1 : 6) &&
                 b[t + fwd] == 0)
               {
                 n = chess_add(out, n, from, t + fwd, CHESS_DOUBLE);
@@ -420,7 +420,11 @@ static int chess_gen(FAR const struct chess_pos_s *pos, int from,
               break;
             }
 
-          n = chess_add(out, n, from, t, CHESS_PLAIN);
+          if (!noisy)
+            {
+              n = chess_add(out, n, from, t, CHESS_PLAIN);
+            }
+
           if (!slide)
             {
               break;
@@ -433,7 +437,7 @@ static int chess_gen(FAR const struct chess_pos_s *pos, int from,
    * attacked square; where it lands is checked as any king's move
    */
 
-  if (CHESS_TYPE(piece) == CHESS_KING &&
+  if (!noisy && CHESS_TYPE(piece) == CHESS_KING &&
       from == (us == CHESS_WHITE ? 0x04 : 0x74))
     {
       uint8_t right = us == CHESS_WHITE ? CHESS_WK : CHESS_BK;
@@ -493,7 +497,7 @@ static int chess_piece_moves(FAR struct chess_pos_s *pos, int from,
       return 0;
     }
 
-  n = chess_gen(pos, q, out);
+  n = chess_gen(pos, q, false, out);
   for (i = 0; i < n; i++)
     {
       if (chess_safe(pos, out[i]))
@@ -753,6 +757,25 @@ int chess_legal(FAR struct chess_pos_s *pos,
   return moves->n;
 }
 
+int chess_pseudo(FAR const struct chess_pos_s *pos, bool noisy,
+                 FAR uint16_t *out)
+{
+  int n = 0;
+  int i;
+
+  for (i = 0; i < pos->count[pos->side]; i++)
+    {
+      n += chess_gen(pos, pos->list[pos->side][i], noisy, out + n);
+    }
+
+  return n;
+}
+
+bool chess_exposed(FAR const struct chess_pos_s *pos)
+{
+  return chess_hit(pos, pos->list[pos->side ^ 1][0], pos->side);
+}
+
 bool chess_can_move(FAR struct chess_pos_s *pos)
 {
   uint16_t one[PIECE_MOVES];
@@ -762,7 +785,7 @@ bool chess_can_move(FAR struct chess_pos_s *pos)
 
   for (i = 0; i < pos->count[pos->side]; i++)
     {
-      n = chess_gen(pos, pos->list[pos->side][i], one);
+      n = chess_gen(pos, pos->list[pos->side][i], false, one);
       for (k = 0; k < n; k++)
         {
           if (chess_safe(pos, one[k]))
