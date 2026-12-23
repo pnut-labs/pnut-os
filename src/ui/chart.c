@@ -761,24 +761,23 @@ static void chart_day_starts(FAR const struct chart_draw_s *d, int32_t low,
     }
 }
 
-/* The axis, and under it a tick and a time at every label_every places,
- * the times without room between two others left out
+/* The times under the axis, one at every so many places from the first, the
+ * hours alone where all of those are whole: whether each has room after the
+ * one before it; drawn, if asked
  */
 
-static void chart_axis(FAR const struct chart_draw_s *d)
+static bool chart_times(FAR const struct chart_draw_s *d, uint32_t every,
+                        bool draw)
 {
   FAR const struct chart_s *ch = d->ch;
-  uint32_t every = ch->in.label_every;
-  int32_t after = 0;
   int32_t last = lv_area_get_width(&d->area) - CHART_RIGHT;
+  int32_t after = 0;
   bool whole = true;
   char text[12];
   int32_t x;
   int32_t w;
   uint32_t i;
 
-  chart_box(d, d->left, CHART_AXIS, d->right, CHART_AXIS);
-  every = every == 0 || every > ch->per ? ch->per : every;
   for (i = 0; i < ch->per; i += every)
     {
       whole = whole && ch->times[i] % 60 == 0;
@@ -800,16 +799,52 @@ static void chart_axis(FAR const struct chart_draw_s *d)
                    ch->times[i] % 60);
         }
 
-      x = chart_x(d, i, 0, 1);
-      chart_box(d, x, CHART_AXIS + 1, x, CHART_AXIS + CHART_TICK);
       w = chart_width(text, &g_ui_small, 0);
-      x = x - w / 2 + w > last ? last - w : x - w / 2;
-      if (x >= after)
+      x = chart_x(d, i, 0, 1) - w / 2;
+      x = x + w > last ? last - w : x;
+      if (x < after)
+        {
+          return false;
+        }
+
+      if (draw)
         {
           chart_text(d, &g_ui_small, 0, x, CHART_TIMES_Y, text);
-          after = x + w + CHART_GAP;
         }
+
+      after = x + w + CHART_GAP;
     }
+
+  return true;
+}
+
+/* The axis, and under it a tick at every label_every places and a time at
+ * each; where they do not all have room, at every second tick, or third and
+ * so on, never at some and not at others
+ */
+
+static void chart_axis(FAR const struct chart_draw_s *d)
+{
+  FAR const struct chart_s *ch = d->ch;
+  uint32_t every = ch->in.label_every;
+  uint32_t step;
+  uint32_t i;
+  int32_t x;
+
+  chart_box(d, d->left, CHART_AXIS, d->right, CHART_AXIS);
+  every = every == 0 || every > ch->per ? ch->per : every;
+  for (i = 0; i < ch->per; i += every)
+    {
+      x = chart_x(d, i, 0, 1);
+      chart_box(d, x, CHART_AXIS + 1, x, CHART_AXIS + CHART_TICK);
+    }
+
+  for (step = every; step < ch->per && !chart_times(d, step, false);
+       step += every)
+    {
+    }
+
+  chart_times(d, step, true);
 }
 
 /* The days at the left, in capitals, and the app's words at the right, in

@@ -662,7 +662,8 @@ message UiChart {
   uint32 label_every = 8;         // Points from one time written under
                                   // the axis to the next, from the
                                   // window's first; 0: that one alone.
-                                  // One with no room is left out
+                                  // Without room for all, every second
+                                  // is written, or third, and so on
   string source = 9 [(nanopb).max_size = 33];     // At the top right
   repeated UiChartNotes notes = 10 [(nanopb).max_count = 2];
 }

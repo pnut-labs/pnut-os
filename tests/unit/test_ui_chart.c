@@ -2278,6 +2278,120 @@ static void test_chart_clock(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart_times
+ *
+ * Description:
+ *   The times under the axis stay evenly apart: where they do not all have
+ *   room, every second is written, or every third, each under its tick.
+ *   Every third hour of 24 has room as whole hours, not at half past; each
+ *   of the 24 has none even so.
+ ****************************************************************************/
+
+#define PLACES     48             /* Of one window */
+
+static int32_t g_ticks[PLACES];   /* The axis' ticks: their columns */
+static int32_t g_texts[PLACES];   /* ... the middles of the times */
+static int g_nticks;
+static int g_ntexts;
+
+static bool ink(int32_t x, int32_t y)
+{
+  return (g_frame[y * FAKE_STRIDE + x / 8] & 0x80 >> x % 8) == 0;
+}
+
+/* The axis as drawn: a tick is 3 px down from it, the times 5 px, with 3
+ * px at least between two of them
+ */
+
+static void axis_look(void)
+{
+  lv_area_t a;
+  int32_t from = -1;
+  int32_t to = -1;
+  int32_t x;
+  int32_t y;
+
+  g_chart = *chart();
+  display_draw_now(&g_ui.display);
+  lv_obj_get_coords(chart()->plot, &a);
+  g_nticks = 0;
+  g_ntexts = 0;
+  for (x = 8; x < FAKE_WIDTH - 5; x++)
+    {
+      if (ink(x, a.y1 + 97) && ink(x, a.y1 + 98) && ink(x, a.y1 + 99))
+        {
+          assert_true(g_nticks < PLACES);
+          g_ticks[g_nticks++] = x;
+        }
+
+      for (y = a.y1 + 101; y < a.y1 + 116 && !ink(x, y); y++)
+        {
+        }
+
+      if (y < a.y1 + 116)
+        {
+          from = from < 0 ? x : from;
+          to   = x;
+        }
+      else if (from >= 0 && x - to > 3)
+        {
+          assert_true(g_ntexts < PLACES);
+          g_texts[g_ntexts++] = (from + to) / 2;
+          from = -1;
+        }
+    }
+}
+
+static void run_axis(void)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 350, axis_look },
+    { 450, NULL },
+  };
+
+  run_steps(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/* So many times written, at every so many ticks */
+
+static void axis_check(int texts, int ticks)
+{
+  int i;
+
+  assert_int_equal(g_ntexts, texts);
+  for (i = 0; i < texts; i++)
+    {
+      assert_in_range(g_texts[i], g_ticks[i * ticks] - 2,
+                      g_ticks[i * ticks] + 2);
+    }
+}
+
+static void test_chart_times(void **state)
+{
+  FAR pnut_ui_chart_t *c = &forecast()->chart;
+
+  run_axis();
+  assert_int_equal(g_nticks, 8);
+  axis_check(8, 1);
+
+  c->start += 1800;
+  run_axis();
+  assert_int_equal(g_nticks, 8);
+  axis_check(4, 2);
+
+  c->start -= 1800;
+  c->label_every = 1;
+  run_axis();
+  assert_int_equal(g_nticks, 24);
+  axis_check(12, 2);
+}
+
+/****************************************************************************
  * Name: test_chart_refused
  *
  * Description:
@@ -3030,6 +3144,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chart_now, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_clock, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_days, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_chart_times, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_refused, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_too_large, setup,
