@@ -1467,7 +1467,7 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
 
   ui->stack[i] = s;
   cls->build(s);
-  if (s->failed && ui->stack[i] == s)
+  if (s->failed && ui_index(ui, s) == i)
     {
       ui->stack[i] = old;
       ui_drop_screen(ui, s, false);     /* Never loaded: not in use */

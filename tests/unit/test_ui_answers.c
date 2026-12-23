@@ -665,7 +665,7 @@ static void test_answers_new(void **state)
  *   whole: it is left as it is, so its answers are taken once the glass has
  *   shown it for half a second, however often it came since, and the one
  *   moved to stays focused.  One of the same id that asks anything else is
- *   new, and waits again.
+ *   new, and waits again; so is one of another id that asks the same.
  ****************************************************************************/
 
 enum again_e
@@ -679,7 +679,8 @@ enum again_e
   AGAIN_ID,
   AGAIN_FEWER,
   AGAIN_FOCUS,
-  AGAIN_LAST = AGAIN_FOCUS
+  AGAIN_SHEET,
+  AGAIN_LAST = AGAIN_SHEET
 };
 
 static int g_again;               /* What the last Show changes */
@@ -723,6 +724,10 @@ static void again_change(FAR pnut_ui_show_request_t *in)
         in->focus = YES;
         break;
 
+      case AGAIN_SHEET:
+        in->screen = SHEET + 1;
+        break;
+
       default:
         break;
     }
@@ -748,7 +753,7 @@ static void again_key(void)
 
 static void again_enter(void)
 {
-  g_seen[1] = sheet()->screen == SHEET &&
+  g_seen[1] = sheet()->screen == SHEET + (g_again == AGAIN_SHEET ? 1 : 0) &&
               sheet()->answer == (g_again == AGAIN_SAME ? 1 : 0);
   key(KEYMAP_ENTER, true);
 }
@@ -756,7 +761,7 @@ static void again_enter(void)
 static void again_look(void)
 {
   g_seen[2] = g_again == AGAIN_SAME ? is_told(ANSWERED, NO) :
-                                      sheet()->screen == SHEET;
+                                      sheet()->screen != 0;
 }
 
 static void again_later(void)

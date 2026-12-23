@@ -906,8 +906,8 @@ static int app_answers_check(FAR const pnut_ui_show_request_t *in)
  * and asks the same: every text, answer and the focus.  A new sheet takes
  * no answer for a while (app_answers_key()), and an app that shows its
  * state whole, again and again, would never let the owner give one.  What
- * it asks is kept as a sum of it (FNV-1a), into sum: the texts themselves
- * are half a KB.
+ * it asks is kept as a sum of it (FNV-1a), into sum, 0 for any other sheet:
+ * the texts themselves are half a KB.
  */
 
 static uint32_t app_sum(uint32_t sum, FAR const void *data, size_t len)
@@ -950,8 +950,7 @@ static bool app_answers_same(FAR struct screen_s *s,
                      strlen(c->answers[i].letter) + 1);
     }
 
-  return sh->screen == in->screen && sh->kind == APP_SHEET_ANSWERS &&
-         sh->asks == *sum;
+  return sh->screen == in->screen && sh->asks == *sum;
 }
 
 /* The heading of a Confirm with answers, in capitals, into out: the app's
