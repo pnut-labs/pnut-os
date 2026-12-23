@@ -103,6 +103,10 @@ static void written(FAR struct edtext_s *ed, int status)
   g_written = status;
 }
 
+/* A file of a size and a day.  Only those are read of it: it is a hole,
+ * which takes no time to write and no space in /tmp.
+ */
+
 static void put(FAR const char *name, size_t size, time_t mtime)
 {
   char path[sizeof(g_card) + FILES_PATH_MAX];
@@ -112,11 +116,7 @@ static void put(FAR const char *name, size_t size, time_t mtime)
   snprintf(path, sizeof(path), "%s/%s", g_card, name);
   f = fopen(path, "w");
   assert_non_null(f);
-  while (size-- > 0)
-    {
-      fputc('x', f);
-    }
-
+  assert_int_equal(ftruncate(fileno(f), size), 0);
   fclose(f);
   ts[0].tv_sec  = mtime;
   ts[0].tv_nsec = 0;
@@ -144,6 +144,21 @@ static void maps(void)
   put("Maps/track-2026-09-27.gpx", 84000, FAKE_NOW - 3 * 86400);
   put("Maps/zakopane.gpx", 41000, FAKE_NOW - 4 * 86400);
   put("Maps/old-route.gpx", 9300, FAKE_NOW - 400 * 86400);
+}
+
+/* A folder of more than a page */
+
+static void podcasts(void)
+{
+  char name[48];
+  int i;
+
+  folder("Podcasts");
+  for (i = 0; i < 25; i++)
+    {
+      snprintf(name, sizeof(name), "Podcasts/episode-%02d.mp3", i + 1);
+      put(name, 28000000 + i * 100000, FAKE_NOW - i * 86400);
+    }
 }
 
 /* The state as the app has it once Maps is listed and its page read */
@@ -193,22 +208,13 @@ static void show_folder(void)
   send();
 }
 
-/* A folder of more than a page, its name as long as a title holds
- * beside the page's number
+/* The folder of more than a page (podcasts(), before the steps), its name
+ * as long as a title holds beside the page's number
  */
 
 static void show_paged(void)
 {
   char path[sizeof(g_card) + 16];
-  char name[48];
-  int i;
-
-  folder("Podcasts");
-  for (i = 0; i < 25; i++)
-    {
-      snprintf(name, sizeof(name), "Podcasts/episode-%02d.mp3", i + 1);
-      put(name, 28000000 + i * 100000, FAKE_NOW - i * 86400);
-    }
 
   snprintf(path, sizeof(path), "%s/Podcasts", g_card);
   strlcpy(g_d->path, path, sizeof(g_d->path));
@@ -510,6 +516,7 @@ static void test_files_folder(void **state)
     { 7950, NULL },
   };
 
+  podcasts();
   run(steps, 20);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
 }
