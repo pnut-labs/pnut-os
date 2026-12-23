@@ -67,19 +67,20 @@ warns when they differ from the commits pnut-os records.
 
 | For | You need |
 |---|---|
-| every target | GNU make; kconfig-frontends; Python 3.11 or later with kconfiglib; genromfs and xxd; protoc and Python's protobuf; curl and the network: the build fetches nanopb, and nuttx-apps fetches libsodium, each pinned and checked against its SHA-256 |
+| every target | GNU make; kconfig-frontends; Python 3.11 or later with kconfiglib; genromfs and xxd; protoc and Python's protobuf; curl, unzip and the network: the build fetches nanopb, and nuttx-apps fetches libsodium, each pinned and checked against its SHA-256; nuttx-apps fetches Mbed TLS too, for `sim` and `tdeck-max`, at a pinned version |
 | `sim` | gcc, zlib's headers |
 | `qemu`, `tdeck-max` | Espressif's toolchain `xtensa-esp-elf` 14.2 (GCC 15 does not build the ESP HAL); esptool; for `make qemu run`, Espressif's QEMU, which has the `esp32s3` machine |
 | `tdeck-max` | the system UI's Python packages (below); CMake (and Ninja, if there) and MCUboot's `imgtool` (`pip install imgtool`); the network while it builds, for minimp3, LVGL, the IMU's firmware and MCUboot's sources, each pinned |
-| `make test`, `make screens` | Python 3.11 or later; protoc and Python's protobuf; cmocka and libsodium; the system UI's Python packages; curl and the network the first time (LVGL, nanopb, minimp3, each pinned and checked). Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
+| `make test`, `make screens` | Python 3.11 or later; protoc and Python's protobuf; cmocka, libsodium and Mbed TLS; the system UI's Python packages; curl and the network the first time (LVGL, nanopb, minimp3, each pinned and checked). Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
 | `make style` | the submodules checked out: `nxstyle` is built from `nuttx` |
 | `tools/device/` | pyserial |
 
 On Debian or Ubuntu:
 
 ```sh
-apt install kconfig-frontends python3-kconfiglib genromfs xxd curl \
-  protobuf-compiler python3-protobuf zlib1g-dev libcmocka-dev libsodium-dev
+apt install kconfig-frontends python3-kconfiglib genromfs xxd curl unzip \
+  protobuf-compiler python3-protobuf zlib1g-dev libcmocka-dev \
+  libsodium-dev libmbedtls-dev
 ```
 
 The system UI's fonts and icons are made with freetype-py and PyMuPDF,

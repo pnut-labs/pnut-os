@@ -25,6 +25,14 @@ ifeq ($(CONFIG_NET_TCP)$(CONFIG_LIBC_NETDB),yy)
 CSRCS += http.c
 endif
 
+# Cryptography (pnut/crypto.h), on nuttx-apps' libsodium and Mbed TLS,
+# whose headers their Make.defs name.  The linker drops the functions that
+# no program calls.
+
+ifneq ($(CONFIG_PNUT_LIB_CRYPTO),)
+CSRCS += crypto.c
+endif
+
 # An MP3 decoder (pnut/mp3.h): minimp3, which the top-level Makefile
 # fetches (make minimp3) and names (PNUT_MINIMP3); found in the build
 # otherwise, for a make of NuttX alone.  At -O2, not the build's -Os: it

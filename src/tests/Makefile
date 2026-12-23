@@ -37,6 +37,11 @@ MAINSRC  += $(UNITDIR)/test_worker.c
 PROGNAME += pnut_test_background
 MAINSRC  += $(UNITDIR)/test_background.c
 
+ifneq ($(CONFIG_PNUT_LIB_CRYPTO),)
+PROGNAME += pnut_test_crypto
+MAINSRC  += $(UNITDIR)/test_crypto.c
+endif
+
 # The system program's tests, with its modules, which it compiles
 
 ifneq ($(CONFIG_PNUT_SYSTEM),)

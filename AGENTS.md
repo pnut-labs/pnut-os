@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, a JSON reader, an MP3 decoder; its headers in `src/lib/include/pnut/` |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, an HTTP client, a JSON reader, an MP3 decoder, cryptography; its headers in `src/lib/include/pnut/` |
 | `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
@@ -92,7 +92,7 @@ the tools.
 | Command | Does | Needs |
 |---|---|---|
 | `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
-| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
+| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium, Mbed TLS; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
 | One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; `test_ui_langs` and `test_daynames`, `make packs`) | the same |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
 | `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |

@@ -61,9 +61,16 @@ CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
 
 CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
 
-# Settings' secrets: libsodium (libsodium-dev), as on the targets
+# Settings' secrets and libpnut's cryptography: libsodium (libsodium-dev),
+# as on the targets; and AES, Mbed TLS (libmbedtls-dev), which pkg-config
+# finds.  MBEDTLS_CFLAGS and MBEDTLS_LIBS name it where it does not.
 
-LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
+MBEDTLS_CFLAGS ?= $(shell pkg-config --cflags mbedcrypto 2> /dev/null)
+MBEDTLS_LIBS   ?= $(or $(shell pkg-config --libs mbedcrypto 2> /dev/null), \
+                       -lmbedcrypto)
+
+CFLAGS  += $(MBEDTLS_CFLAGS)
+LDLIBS  := $(CMOCKA_LIBS) -lsodium $(MBEDTLS_LIBS) -lpthread
 
 # The tests' clock (fake_clock.c): the computer's monotonic clock, less
 # the time a busy computer did not let the test run, so that a test's
@@ -327,6 +334,10 @@ $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
+# The cryptography's published vectors
+
+$(BUILD)/test_crypto: crypto_vectors.h
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
