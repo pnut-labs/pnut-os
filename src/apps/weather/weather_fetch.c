@@ -201,13 +201,13 @@ static void fetch_done(FAR struct pnut_loop_s *loop,
 
 /* Start one, the reader begun */
 
-static int fetch_start(FAR struct weather_fetch_s *f, FAR const char *url)
+static int fetch_start(FAR struct weather_fetch_s *f)
 {
   struct pnut_fetch_request_s req;
 
   memset(&req, 0, sizeof(req));
   req.method      = PNUT_FETCH_GET;
-  req.url         = url;
+  req.url         = f->url;
   req.agent       = WEATHER_AGENT;
   req.hosts       = f->source->hosts;
   req.nhosts      = f->source->nhosts;
@@ -251,7 +251,6 @@ int weather_fetch_forecast(FAR struct weather_fetch_s *f,
                            FAR const struct weather_place_s *place,
                            int64_t clock)
 {
-  char url[PNUT_HTTP_URL_MAX];
   int ret;
 
   if (weather_fetch_busy(f))
@@ -264,7 +263,7 @@ int weather_fetch_forecast(FAR struct weather_fetch_s *f,
       return -EAGAIN;
     }
 
-  ret = f->source->forecast_url(place, url, sizeof(url));
+  ret = f->source->forecast_url(place, f->url, sizeof(f->url));
   if (ret < 0)
     {
       return ret;
@@ -279,13 +278,12 @@ int weather_fetch_forecast(FAR struct weather_fetch_s *f,
   f->w.lon     = place->lon;
   f->w.height  = place->height;
   f->w.source  = f->source->id;
-  return fetch_start(f, url);
+  return fetch_start(f);
 }
 
 int weather_fetch_search(FAR struct weather_fetch_s *f,
                          FAR const char *words)
 {
-  char url[PNUT_HTTP_URL_MAX];
   char trimmed[WEATHER_WORDS_MAX + 1];
   size_t letters = 0;
   size_t len;
@@ -325,7 +323,7 @@ int weather_fetch_search(FAR struct weather_fetch_s *f,
 
   memcpy(trimmed, words, len);
   trimmed[len] = '\0';
-  ret = f->source->search_url(trimmed, url, sizeof(url));
+  ret = f->source->search_url(trimmed, f->url, sizeof(f->url));
   if (ret < 0)
     {
       return ret;
@@ -333,7 +331,7 @@ int weather_fetch_search(FAR struct weather_fetch_s *f,
 
   f->search = true;
   f->source->search_begin(f->reader, &f->matches);
-  return fetch_start(f, url);
+  return fetch_start(f);
 }
 
 bool weather_fetch_busy(FAR const struct weather_fetch_s *f)

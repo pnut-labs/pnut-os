@@ -30,6 +30,7 @@
 
 #include <pnut/compiler.h>
 #include <pnut/fetch.h>
+#include <pnut/http.h>
 #include <pnut/loop.h>
 
 #include "appperm.h"
@@ -121,6 +122,7 @@ struct weather_fetch_s
   bool search;
   uint8_t id;
   int64_t clock;
+  char url[PNUT_HTTP_URL_MAX];    /* Too large for the loop's stack */
 
   /* The worker's until the fetch is done or cancelled */
 
@@ -137,7 +139,7 @@ struct weather_fetch_s
  * Name: weather_fetch_init
  *
  * Description:
- *   Make a fetcher, before the loop runs or on it: about 2 KB, and the
+ *   Make a fetcher, before the loop runs or on it: about 2.5 KB, and the
  *   source's reader, 1 KB more of heap.
  *
  * Input Parameters:
