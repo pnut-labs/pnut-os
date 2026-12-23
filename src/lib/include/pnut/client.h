@@ -167,8 +167,9 @@ int pnut_call(FAR struct pnut_client_s *client, uint16_t iface,
  *   is called with its answer, and on PNUT_STATUS_OK the stream is open;
  *   item is then called for each item, and once for its end.  The stream
  *   holds one of the client's calls while it lasts, with no deadline.
- *   One whose opening timed out holds it until the late answer comes: a
- *   stream the service opened after all is then ended.
+ *   One whose opening timed out holds it until the late answer comes, as
+ *   one cancelled early does (pnut_stream_cancel()): a stream the service
+ *   opened after all is then ended.
  *
  * Input Parameters:
  *   As pnut_call(), and:
@@ -193,9 +194,14 @@ int pnut_stream_call(FAR struct pnut_client_s *client, uint16_t iface,
  * Description:
  *   Let an open stream's service send credit items more; end the stream,
  *   without its handlers called again.  Its end always has room in the
- *   send buffer.  A stream whose opening answer has not come yet may be
- *   cancelled too: the service is told it is over once that answer comes,
- *   and until then the stream holds one of the client's calls.
+ *   send buffer.
+ *
+ *   A stream whose opening answer has not come yet may be cancelled too:
+ *   the service is told it is over once that answer comes.  Until then, or
+ *   until the connection is lost, the stream holds one of the client's
+ *   calls, with no time limit.  The service may still be opening it: one
+ *   that serves a single caller at a time, as Radio does, then answers a
+ *   new stream busy, to the same client too.  Ask again a little later.
  *
  * Returned Value:
  *   Zero (OK); -ENOENT for no stream of that number; -ENOTCONN; -EBUSY,

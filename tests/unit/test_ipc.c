@@ -1340,6 +1340,40 @@ static void test_ipc_cancel_full_more(void **state)
   cancel_full(*state, 1);
 }
 
+/* The room kept for the streams' ends is beside the configuration's
+ * buffer, not of it: with every other call an open stream, one more opens
+ * with the largest request there is.  It takes the last byte where the
+ * buffer is the smallest, one message (test_ipc_small).
+ */
+
+static void test_ipc_whole_message(void **state)
+{
+  static const uint8_t big[PNUT_MSG_PAYLOAD_MAX];
+  FAR struct fixture_s *f = *state;
+  struct pnut_msghdr_s req;
+  uint16_t seq;
+  int i;
+
+  wire_open(f, 0);
+  for (i = 0; i < CONFIG_PNUT_LIB_INFLIGHT - 1; i++)
+    {
+      assert_int_equal(pnut_stream_call(f->client, IFACE, M_LATER, 1, NULL,
+                                        0, 5, 0, on_reply, on_item, f,
+                                        &seq), 0);
+      assert_true(wire_get(f, &req));
+      wire_put(f, PNUT_KIND_REPLY, &req, PNUT_STATUS_OK);
+    }
+
+  spin(f, 10);
+  assert_int_equal(f->replies, CONFIG_PNUT_LIB_INFLIGHT - 1);
+  assert_int_equal(pnut_stream_call(f->client, IFACE, M_LATER, 1, big,
+                                    sizeof(big), 5, 0, on_reply, on_item,
+                                    f, &seq), 0);
+  assert_true(wire_get(f, &req));
+  assert_int_equal(req.seq, seq);
+  assert_int_equal(req.len, sizeof(big));
+}
+
 /* Every number once round, while one is a cancelled stream's whose answer
  * is still owed: no other call takes it, or it would be given that answer
  */
@@ -1433,6 +1467,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ipc_cancel_full, setup, teardown),
     cmocka_unit_test_setup_teardown(test_ipc_cancel_full_more, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_ipc_whole_message, setup, teardown),
     cmocka_unit_test_setup_teardown(test_ipc_cancel_number, setup, teardown),
   };
 
