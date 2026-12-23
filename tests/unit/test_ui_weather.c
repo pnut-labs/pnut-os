@@ -37,6 +37,7 @@
 #include "app.h"
 #include "apptpl.h"
 #include "blocks.h"
+#include "dates.h"
 #include "keymap.h"
 #include "perm.h"
 #include "text.h"
@@ -44,6 +45,7 @@
 #include "weather_fixture.h"
 #include "weather_rules.h"
 #include "weather_store.h"
+#include "weather_words.h"
 #include "weatherapp.h"
 
 /****************************************************************************
@@ -1325,6 +1327,52 @@ static void widest(int code)
   widest_look("now, calm");
 }
 
+/* Now's line of the later days, in every week and with each of them the
+ * one that is named
+ */
+
+static void widest_weeks(void)
+{
+  FAR struct weather_s *w = &g_d->spots[1].w;
+  FAR const char *name = "weeks";
+  static const uint8_t codes[] =
+  {
+    53, 81, 63, 73, 66, 95
+  };
+
+  char text[WEATHER_TEXT_MAX];
+  size_t c;
+  int from;
+  int day;
+  int i;
+
+  textdomain(WEATHER_APP_ID);
+  for (from = 0; from < 7; from++)
+    {
+      w->date = dates_add(20261218, from);
+      for (day = 2; day < WEATHER_DAYS; day++)
+        {
+          for (c = 0; c < sizeof(codes); c++)
+            {
+              for (i = 0; i < WEATHER_DAYS; i++)
+                {
+                  w->days[i].code = i == day ? codes[c] : 0;
+                }
+
+              weather_days_text(w, 2, text, sizeof(text));
+              whole(name, text, sizeof(text));
+              if (wide(text, &g_ui_text) > g_item_icon)
+                {
+                  bad("%d px of %d: %s", (int)wide(text, &g_ui_text),
+                      (int)g_item_icon, text);
+                }
+            }
+        }
+    }
+
+  textdomain(UI_DOMAIN);
+}
+
 static void test_weather_widest(void **state)
 {
   static const struct scene_s scenes[] =
@@ -1351,6 +1399,8 @@ static void test_weather_widest(void **state)
       slot(langs[i]);
       pnut_language_apply(CONFIG_LIBC_LOCALE_PATH);     /* As the loop */
       assert_true((getenv("LANG") != NULL) == (langs[i] != NULL));
+      begin();
+      widest_weeks();
       for (units = 0; units < 2; units++)
         {
           for (code = 0; code < 100; code++)

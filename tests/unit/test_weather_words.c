@@ -195,6 +195,23 @@ static void test_words_now(void **state)
   assert_string_equal(days(2),
                       "Sun 20 " DASH " Sun 27" DOT "snow on Mon");
   assert_string_equal(days(9), "Sun 27" DOT "dry");
+
+  /* A weekday that comes twice in them: by its date, the first and the last
+   * of the eight; no longer twice once the first has passed
+   */
+
+  g_w.days[2].code = 75;
+  assert_string_equal(days(2), "Sun 20 " DASH " Sun 27" DOT "snow on 20");
+  g_w.days[2].code = 0;
+  g_w.days[3].code = 0;
+  g_w.days[6].code = 0;
+  g_w.days[8].code = 0;
+  g_w.days[9].code = 71;
+  assert_string_equal(days(2), "Sun 20 " DASH " Sun 27" DOT "snow on 27");
+  assert_string_equal(days(3), "Mon 21 " DASH " Sun 27" DOT "snow on Sun");
+  g_w.days[9].code = 66;
+  assert_string_equal(days(3), "Mon 21 " DASH " Sun 27" DOT "ice on Sun");
+  setup(state);
   assert_string_equal(days(10), "");
 
   /* The other nights, and a change of kind */
@@ -612,6 +629,9 @@ static void test_words_french(void **state)
                       "Averses, rafales 14 m/s");
   assert_string_equal(days(2),
                       "dim. 20 " DASH " dim. 27" DOT "neige lun.");
+  g_w.days[2].code = 75;
+  assert_string_equal(days(2),
+                      "dim. 20 " DASH " dim. 27" DOT "neige le 20");
   assert_string_equal(state_text(HOUR(24 * 3 + 15), true, WEATHER_OK),
                       "Date de 3 jours");
   g_w.fetched = FIX_START + 86400;
@@ -690,6 +710,18 @@ static void test_words_fit(void **state)
       assert_true(strlen(feels(FIX_NOW)) < WEATHER_TEXT_MAX);
       assert_true(strlen(temps(1)) < VALUE_MAX);
       assert_true(strlen(temps(6)) < VALUE_MAX);
+
+      /* A pole's winter in the longest digits: the mark of a less sure day
+       * takes the high's degree sign's place
+       */
+
+      g_units.temperature = PNUT_UNIT_F;
+      assert_string_equal(temps(1), MINUS "68" DEG " " MINUS "128" DEG);
+      g_w.days[6].high = -750;
+      assert_string_equal(temps(6), "~" MINUS "103 " MINUS "128" DEG);
+      assert_true(strlen(temps(6)) < VALUE_MAX);
+      g_w.days[6].high = -555;
+      g_units.temperature = PNUT_UNIT_C;
       assert_true(strlen(state_text(FIX_NOW, true, 1)) < WEATHER_TEXT_MAX);
       assert_true(strlen(state_text(SAT(14), true, 1)) < WEATHER_TEXT_MAX);
       assert_true(strlen(state_text(HOUR(24 * 9), true, 1)) <

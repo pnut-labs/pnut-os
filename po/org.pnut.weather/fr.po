@@ -168,7 +168,7 @@ msgstr "neige"
 
 #: src/apps/weather/weather_words.c
 msgctxt "inside"
-msgid "freezing rain"
+msgid "ice"
 msgstr "verglas"
 
 #: src/apps/weather/weather_words.c
@@ -315,6 +315,11 @@ msgstr "%s, rafales %s"
 msgctxt "inside"
 msgid "dry"
 msgstr "sec"
+
+#: src/apps/weather/weather_words.c
+msgctxt "inside"
+msgid "%s on %d"
+msgstr "%s le %d"
 
 #: src/apps/weather/weather_words.c
 msgctxt "inside"
@@ -814,6 +819,10 @@ msgstr "Supprimer %s ?"
 #: src/apps/weather/weatherapp_show.c
 msgid "Its forecast goes with it."
 msgstr "Sa prévision part avec."
+
+#~ msgctxt "inside"
+#~ msgid "freezing rain"
+#~ msgstr "verglas"
 
 #~ msgid "Heavy snow showers"
 #~ msgstr "Fortes averses de neige"

@@ -42,6 +42,7 @@
  ****************************************************************************/
 
 #define WEATHER_TEXT_MAX  65
+#define WEATHER_TEMPS_MAX 17      /* A row's value (pnut/ui.proto) */
 
 /* The app's strings, English, translated in its own domain, its id (RFC
  * 0037), which main() names (textdomain()): _() a text, C_() one in a
@@ -127,7 +128,7 @@ FAR char *weather_feels_text(FAR const struct weather_now_s *now,
 /* The items, short enough for their line on screen in any language:
  * tonight, "0° · Rain 4 mm, stops 22:00"; a day, tomorrow, "6° 0° ·
  * Showers, gusts 14 m/s"; the days from day from to the last, "Sun 20 –
- * Sun 27 · snow on Mon"
+ * Sun 27 · snow on Mon", the date for a weekday there twice, "snow on 27"
  */
 
 FAR char *weather_tonight_text(FAR const struct weather_s *w, int64_t now,
@@ -142,8 +143,8 @@ FAR char *weather_days_text(FAR const struct weather_s *w, int from,
 /* The days' screens ********************************************************/
 
 /* A day's row: its detail, "Light snow 2 cm"; and its value, high and
- * low, "6° 0°", on the less sure days "~3° −2°": 17 bytes, a row's
- * value, hold it
+ * low, "6° 0°", on the less sure days "~3° −2°", in WEATHER_TEMPS_MAX
+ * bytes always
  */
 
 FAR char *weather_day_detail(FAR const struct weather_s *w, int i,

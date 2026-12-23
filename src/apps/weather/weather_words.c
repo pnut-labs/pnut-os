@@ -33,6 +33,7 @@
 #define WORDS_DOT        " \xc2\xb7 "
 
 #define WORDS_CHANCE     20       /* Percent from which a dry one says it */
+#define WORDS_DEGREE     "\xc2\xb0"
 
 /****************************************************************************
  * Private Types
@@ -81,7 +82,9 @@ static const struct words_code_s g_words[] =
   { 99, N_("Storm, heavy hail") }
 };
 
-/* What falls, first in a line and inside one, by enum weather_kind_e */
+/* What falls, first in a line and inside one, by enum weather_kind_e: inside
+ * one, freezing rain is the ice it leaves, as the days' line has no room
+ */
 
 static FAR const char * const g_words_kinds[WEATHER_KINDS] =
 {
@@ -101,7 +104,7 @@ static FAR const char * const g_words_inside[WEATHER_KINDS] =
   NC_("inside", "showers"),
   NC_("inside", "rain"),
   NC_("inside", "snow"),
-  NC_("inside", "freezing rain"),
+  NC_("inside", "ice"),
   NC_("inside", "thunder")
 };
 
@@ -583,11 +586,25 @@ FAR char *weather_days_text(FAR const struct weather_s *w, int from,
       return buf;
     }
 
+  /* The first of eight days or the last: their weekday is the same, and
+   * the date tells which, as the line has it
+   */
+
   date = dates_add(w->date, worst);
-  words_add(buf, size, C_("inside", "%s on %s"),
-            weather_kind_word(weather_kind(w->days[worst].code), true),
-            pnut_weekday_name(dates_wday(dates_days(date)),
-                              PNUT_DAYNAME_SHORT));
+  if (worst - 7 >= from || worst + 7 < WEATHER_DAYS)
+    {
+      words_add(buf, size, C_("inside", "%s on %d"),
+                weather_kind_word(weather_kind(w->days[worst].code), true),
+                DATES_DAY(date));
+    }
+  else
+    {
+      words_add(buf, size, C_("inside", "%s on %s"),
+                weather_kind_word(weather_kind(w->days[worst].code), true),
+                pnut_weekday_name(dates_wday(dates_days(date)),
+                                  PNUT_DAYNAME_SHORT));
+    }
+
   return buf;
 }
 
@@ -608,10 +625,24 @@ FAR char *weather_day_temps(FAR const struct weather_s *w, int i,
 {
   char high[16];
   char low[16];
+  FAR const char *mark = i >= WEATHER_LESS_SURE ? "~" : "";
+  size_t len;
 
-  snprintf(buf, size, "%s%s %s", i >= WEATHER_LESS_SURE ? "~" : "",
-           weather_temp_text(units, w->days[i].high, high, sizeof(high)),
-           weather_temp_text(units, w->days[i].low, low, sizeof(low)));
+  weather_temp_text(units, w->days[i].high, high, sizeof(high));
+  weather_temp_text(units, w->days[i].low, low, sizeof(low));
+
+  /* Both of three digits below zero, as a pole's winter is in Fahrenheit:
+   * with the mark, the high goes without its degree sign
+   */
+
+  len = strlen(high);
+  if (strlen(mark) + len + 1 + strlen(low) >= WEATHER_TEMPS_MAX &&
+      len > strlen(WORDS_DEGREE))
+    {
+      high[len - strlen(WORDS_DEGREE)] = '\0';
+    }
+
+  snprintf(buf, size, "%s%s %s", mark, high, low);
   return buf;
 }
 
