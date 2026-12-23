@@ -32,6 +32,9 @@
 // Update of the chart or of the tag.  So an app reads the level in
 // Welcome first, and below 6 sends the same content as text, in a
 // Detail's items.
+// Level 7: Board (pieces on squares: chess, draughts, reversi), its
+// pictures from the app's own files (UiBoard, and AppPictures in
+// pnut/manifest.proto).
 
 syntax = "proto3";
 
@@ -54,7 +57,8 @@ service Ui {
 
   // A whole screen, new or replaced, or a sheet over the screen; only
   // from the open app (denied, NOT_OPEN), in a template its manifest
-  // lists (denied, NOT_LISTED), and one that holds together (invalid,
+  // lists, a Board with pictures it lists (denied, NOT_LISTED), and one
+  // that holds together (invalid,
   // MALFORMED).  A template of a newer catalogue level than the system
   // UI's is skipped as the message is decoded, so the Show has none:
   // invalid, UNKNOWN_TEMPLATE, and the app falls back to an older one.
@@ -131,6 +135,7 @@ enum UiTemplate {
   UI_TEMPLATE_READOUT = 13;       // Catalogue level 4
   UI_TEMPLATE_MONTH = 14;         // Catalogue level 4
   UI_TEMPLATE_GRID = 15;          // Catalogue level 5
+  UI_TEMPLATE_BOARD = 16;         // Catalogue level 7
 }
 
 message UiReply {
@@ -144,7 +149,8 @@ message UiError {
     ANOTHER_APP = 2;              // Open: another app is open (busy)
     BAD_ID = 3;                   // Open: an id that is not one
     NOT_OPEN = 4;                 // Not from the open app
-    NOT_LISTED = 5;               // A template its manifest does not list
+    NOT_LISTED = 5;               // A template, or a Board's pictures, its
+                                  // manifest does not list
     UNKNOWN_TEMPLATE = 6;         // None, or one of a newer level
     MALFORMED = 7;                // A description that does not hold
                                   // together
@@ -281,9 +287,11 @@ message UiInput {
     MIDDLE = 3;                   // Empty, a read-only Editor: the primary
                                   // action; List: a row's own (UiRow.acts,
                                   // box), row its id; a box's: on, its new
-                                  // state
+                                  // state; Board: the app's own, square the
+                                  // cursor's (0: hidden)
     BACK = 4;                     // Answered with Show, a Confirm or Leave;
-                                  // an Editor's Cancel
+                                  // an Editor's Cancel; a Board's, with an
+                                  // Update of the board too
     CONFIRMED = 5;                // Confirm
     CANCELLED = 6;                // Confirm, Busy, Choice's sheet, the
                                   // pickers
@@ -305,6 +313,17 @@ message UiInput {
                                   // the grid
     CELL_CHOSEN = 26;             // Grid: a cell tapped, row its number
                                   // from 1, row by row
+
+    // Board (UiBoard), its squares numbered from 1, row by row from the
+    // top left.  The first two carry a serial, which the app's answer
+    // names; the third needs none.
+    SQUARE_CHOSEN = 30;           // square: a tap on it, or Enter with the
+                                  // cursor on it, no other picked up
+    PIECE_MOVED = 31;             // from and square, from one to the other:
+                                  // a drag, or a square chosen while the
+                                  // app marks another picked up
+    CURSOR_MOVED = 32;            // square: where the cursor is now, 0
+                                  // hidden
   }
 
   // A move's way (Grid)
@@ -334,6 +353,12 @@ message UiInput {
   // asks before it throws the changes away)
   bool edited = 23;
   uint32 view = 20;               // VIEW_CHOSEN's: the view's id
+
+  // A Board's: the squares, from 1; the serial, never 0, that the board
+  // answering it names (UiBoard's answers)
+  uint32 square = 33;
+  uint32 from = 34;
+  uint32 serial = 35;
 
   // Made while the system UI handled a person's own key or tap; false for
   // keys from the developer's shell (RFC 0027) and with no key in hand
@@ -1020,6 +1045,124 @@ message UiGridCell {
   Style style = 2;
 }
 
+// A Board (catalogue level 7): a game of pieces on squares, rows by
+// columns of them, up to 8 by 8 (chess, draughts, reversi, a puzzle), as
+// large as the screen allows, over a line of the app's words.  It holds
+// no rules: what a square shows and what a move does are the app's, sent
+// whole each time; the system UI draws again only what changed.  A board
+// seen from the other side is sent turned, its labels too.
+//
+// The cursor is the system UI's.  W, A, S and D move it a square, a held
+// key on and on, never past the edge, and the app is told where it is
+// (CURSOR_MOVED, only its newest place: one not sent yet gives way to the
+// next), which it may answer with an Update (the line's words).  A tap
+// hides it; the next of those keys shows it again, on the square tapped.
+// Enter and E choose its square, as a tap does.  The Show's focus is the
+// square it is on at first (0: the first); a Show of the same screen again
+// keeps it where it is, unless it gives another.
+//
+// Squares chosen, and drags, reach the app one at a time, each with a
+// serial.  While the board marks a square PICKED_UP, any other chosen, by
+// a tap or with the cursor, comes as one move from it (PIECE_MOVED), as a
+// drag from one square to another always does; otherwise as SQUARE_CHOSEN.
+// So a piece picked up and put on a square is told as the app marked it,
+// and a piece placed (reversi) is a square chosen.  The app answers each
+// with an Update of the board, the same one when nothing changed, or a
+// Show of it, whose answers is that serial; a board that names none (after
+// CURSOR_MOVED, or for the other side's move) is drawn, and lets nothing
+// go.  Up to 8 more wait, in order, each read against the board as it
+// stands once it goes; past 8 a tap or a drag does nothing.  The app owes
+// the answer: after 3 s without it the system UI shows "Waiting for", and
+// after 10 s "isn't responding".  An app that thinks for long, such as an
+// engine, answers the owner's move at once, and sends its own later.
+//
+// Those waiting are dropped once their board is no longer in view: at a
+// sheet, at another screen, at "Waiting for", and under a screen of the
+// system UI's own.  A sheet or another Show ends the answer owed too,
+// whatever it names; one of the same board that names no serial drops
+// those waiting.
+//
+// The primary action's label is the app's own action (MIDDLE); without
+// one it is Select, which chooses the cursor's square as Enter does.
+// With the cursor hidden, Enter is the app's action.  An option's letter
+// typed on the board chooses it, as in Options.  Not on a sheet.
+//
+// MALFORMED: rows or columns not 1 to 8; squares, marks or labels of more
+// than there are; in squares, anything but a letter and "."; a mark that
+// is none of these; two squares picked up; a focus past the last square.
+message UiBoard {
+  // The squares' shade: the system UI's own, dots on e-paper, a grey on
+  // an LCD
+  enum Shade {
+    PLAIN = 0;
+    SHADED = 1;                   // Every other square, the top left one
+                                  // plain: chess's and draughts' boards
+    SHADED_FIRST = 2;             // ... the top left one shaded
+  }
+
+  // What the app marks on a square: what each means is its own, but for
+  // PICKED_UP.  Values add up, so that a square may have several.  Each
+  // is drawn in a part of the square of its own, in paper where it crosses
+  // ink.
+  enum Mark {
+    UNMARKED = 0;
+    BOX = 1;                      // A small square in the middle
+    TRIANGLES = 2;                // Two corners filled
+    BRACKETS = 4;                 // The same two corners, as brackets
+    PICKED_UP = 8;                // A double frame: the piece being moved,
+                                  // one square at most
+    DASHED = 16;                  // A dashed frame
+  }
+
+  uint32 rows = 1;                // 1 to 8
+  uint32 columns = 2;             // 1 to 8
+  Shade shade = 3;
+
+  // The set the squares' letters name pictures of: one the manifest lists
+  // (NOT_LISTED otherwise; AppPictures); empty: none.  A set whose file is
+  // missing or damaged leaves the squares without pictures.
+  string pictures = 4 [(nanopb).max_size = 17];
+
+  // A letter for each square, row by row from the top left: its picture
+  // in the set, "." for none; a letter the set does not have draws
+  // nothing, as do those not given.  Chess's first row could be
+  // "rnbqkbnr".
+  string squares = 5 [(nanopb).max_size = 65];
+
+  // A byte for each square, in the same order: its marks, added up; those
+  // not given 0
+  bytes marks = 6 [(nanopb).max_size = 64];
+
+  // A character for each row, from the top, at the board's left, and for
+  // each column, from the left, inside its bottom square; a space for
+  // none.  A column's is left out where the cursor, or a mark, needs its
+  // corner.
+  string row_labels = 7 [(nanopb).max_size = 33];
+  string column_labels = 8 [(nanopb).max_size = 33];
+
+  UiBoardLine line = 9;
+
+  // The right softkey's label; empty: Back.  It sends BACK all the same,
+  // which a board may answer with an Update ("Cancel": a piece put down).
+  string right = 10 [(nanopb).max_size = 17];
+
+  // The serial of the SQUARE_CHOSEN or the PIECE_MOVED this board
+  // answers; 0: none
+  uint32 answers = 11;
+}
+
+// The line under a Board, in small letters: words at the left, an icon of
+// the system's set after them, more words after it ("4… Be7", a tick,
+// "delivered 10:52"), and words at the right ("their move"); inverted, for
+// the other side's turn.  Too long, the words at the left are cut.
+message UiBoardLine {
+  string left = 1 [(nanopb).max_size = 49];
+  string icon = 2 [(nanopb).max_size = 17];
+  string after = 3 [(nanopb).max_size = 33];
+  string right = 4 [(nanopb).max_size = 33];
+  bool inverted = 5;
+}
+
 // The header's tag (catalogue level 6), at its right on a screen of any
 // template: a few words, a time, or both, the words first ("as of 13:40").
 // The time is the system UI's to write: the clock today, the day and the
@@ -1040,7 +1183,8 @@ message UiShowRequest {
   string title = 2 [(nanopb).max_size = 49];
   bool sheet = 3;                 // Over the screen: Confirm, Busy,
                                   // Choice, and the pickers always
-  uint32 focus = 4;               // The row or item focused; 0: the first
+  uint32 focus = 4;               // The row or item focused, a Board's
+                                  // cursor's square; 0: the first
 
   // The primary action's label (the middle softkey), and whether it is
   // off for now; empty: the template's own
@@ -1065,6 +1209,7 @@ message UiShowRequest {
     UiReadout readout = 22;
     UiMonth month = 23;           // Catalogue level 4
     UiGrid grid = 32;             // Catalogue level 5
+    UiBoard board = 33;           // Catalogue level 7
   }
 
   // On e-paper (RFC 0037), a Show nobody's key caused is gathered for 1 s
@@ -1129,6 +1274,11 @@ message UiUpdateRequest {
     // window the owner moved to (UiChart)
     UiChart chart = 24;           // Catalogue level 6
     UiTag tag = 25;               // The header's; empty: none.  Level 6
+    // A Board replaced: only the squares, labels and words that changed
+    // are drawn again.  Its tag and its primary action's label change by
+    // Updates of their own; sent one after the other they are drawn
+    // together.
+    UiBoard board = 26;           // Catalogue level 7
   }
 
   // As a Show's (e-paper)

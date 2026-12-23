@@ -2,8 +2,8 @@
 // Copyright 2026 Mateusz Pianka
 
 // An app's manifest (RFC 0008), as far as the system UI reads it so far
-// (RFC 0037): the app's icon and name, the templates it may show, and its
-// notification channels (RFC 0020).
+// (RFC 0037): the app's icon and name, the templates it may show, its
+// notification channels (RFC 0020), and the pictures its Boards draw.
 // Until Packages exists (RFC 0009), a built-in app's manifest is the file
 // /etc/apps/<id>.manifest, this message encoded.
 
@@ -24,9 +24,28 @@ message AppChannel {
   NotificationLevel level = 4;
 }
 
+// A set of pictures for the app's Boards (ui.proto's UiBoard): one file, a
+// strip of square cells, a letter for each, their side in pixels.  Each
+// pixel is clear, paper or ink, so that a light piece can stand on a
+// shaded square.  tools/mkpictures.py makes the file from a drawing in
+// text; the system UI reads it from the app's folder, a built-in app's
+// being /usr/lib/apps/<id>.
+//
+// A picture is drawn in the middle of its square, whole pixels alone: 1,
+// 2 or 3 times as big, the largest that fits.  One 22 px wide leaves room
+// for the cursor on the first device's squares of 28.
+message AppPictures {
+  string name = 1 [(nanopb).max_size = 17];   // What a Board names: a to z,
+                                              // 0 to 9 and "-"
+  string file = 2 [(nanopb).max_size = 33];   // In the app's folder
+  uint32 size = 3;                            // Pixels, 2 to 64
+  string letters = 4 [(nanopb).max_size = 53];  // A to Z, a to z, each once
+}
+
 message AppManifest {
   string icon = 1 [(nanopb).max_size = 17];   // From the system's set
   string name = 2 [(nanopb).max_size = 33];
   repeated UiTemplate templates = 3 [(nanopb).max_count = 32];
   repeated AppChannel channels = 4 [(nanopb).max_count = 8];
+  repeated AppPictures pictures = 8 [(nanopb).max_count = 4];
 }

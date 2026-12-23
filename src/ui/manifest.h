@@ -60,7 +60,8 @@ int manifest_load(FAR const char *dir, FAR const char *id,
                   FAR struct manifest_s *m);
 
 /* The whole manifest, decoded into in, which the caller takes from the
- * heap: with its channels it is some 1.5 KB, too much for a loop's stack.
+ * heap: with its channels and its pictures it is some 2 KB, too much for a
+ * loop's stack.
  * manifest_load()'s errors.
  */
 
