@@ -22,12 +22,13 @@
  * focuses it.  The app may replace an item (Update): a level the same as
  * drawn draws nothing.
  *
- * Above the items, a headline (UiHeadline), which takes no focus, and a
- * chart (UiChart, chart.c), the first to take it.  Focused, A and D move
- * the chart's window as they step a level: at once, a key held one move,
- * the app told (value changed, with the window's number), the header's
- * page showing it.  The window the owner moved to stays through the app's
- * Updates of the chart, until its next Show.
+ * Above the items, a headline (UiHeadline), which takes no focus, its time
+ * kept as the days pass, and a chart (UiChart, chart.c), the first to take
+ * it.  Focused, A and D move the chart's window as they step a level: at
+ * once, a key held one move, the app told (value changed, with the
+ * window's number), the header's page showing it.  The window the owner
+ * moved to stays through the app's Updates of the chart, until its next
+ * Show.
  */
 
 /****************************************************************************
@@ -126,31 +127,39 @@ static void tpl_detail_page(FAR struct screen_s *s)
     }
 }
 
-/* Whether a headline holds together: something in it, a number's decimals
- * no more than are written
+/* Whether a headline holds together: a time that can be written, a number's
+ * decimals no more than are.  One with nothing in it is drawn empty: its
+ * value may be of a kind only a newer system UI knows.
  */
 
 static bool tpl_detail_headline_ok(FAR const pnut_ui_headline_t *h)
 {
-  bool any = h->icon[0] != '\0' || h->bold[0] != '\0';
-  int i;
-
-  for (i = 0; i < h->lines_count; i++)
-    {
-      any = any || h->lines[i][0] != '\0';
-    }
-
   switch (h->which_value)
     {
-      case PNUT_UI_HEADLINE_TEXT_TAG:
-        return any || h->value.text[0] != '\0';
+      case PNUT_UI_HEADLINE_AT_TAG:
+        return describe_time_ok(h->value.at);
 
       case PNUT_UI_HEADLINE_NUMBER_TAG:
         return h->value.number.decimals <= CHART_DECIMALS;
 
       default:
-        return any || h->which_value != 0;
+        return true;
     }
+}
+
+/* A headline's time as it is written now, into the first of the texts */
+
+static FAR const char *tpl_detail_at(FAR struct screen_s *s, int64_t at)
+{
+  FAR const struct ui_status_s *status = &s->ui->status;
+  FAR char *value = s->ui->texts[0];
+  struct tm now;
+  struct tm tm;
+
+  status_local(status, status_now(status), &now);
+  status_local(status, (time_t)at, &tm);
+  describe_when(&now, &tm, value, UI_TEXT_MAX);
+  return value;
 }
 
 /* The headline's block, made last in the column */
@@ -158,14 +167,13 @@ static bool tpl_detail_headline_ok(FAR const pnut_ui_headline_t *h)
 static void tpl_detail_headline(FAR struct screen_s *s,
                                 FAR const pnut_ui_headline_t *h)
 {
-  FAR const struct ui_status_s *status = &s->ui->status;
+  FAR struct tpl_detail_s *t = tpl_detail_of(s);
   FAR char *value = s->ui->texts[0];
   FAR char *text = s->ui->text_long;
   FAR const char *lines[BLOCK_HEADLINE_LINES];
   char unit[sizeof(h->value.number.unit) * 4];
   char bold[sizeof(h->bold) * 4];
-  struct tm now;
-  struct tm at;
+  FAR lv_obj_t *head;
   int i;
 
   value[0] = '\0';
@@ -176,9 +184,7 @@ static void tpl_detail_headline(FAR struct screen_s *s,
         break;
 
       case PNUT_UI_HEADLINE_AT_TAG:
-        status_local(status, status_now(status), &now);
-        status_local(status, (time_t)h->value.at, &at);
-        describe_when(&now, &at, value, UI_TEXT_MAX);
+        tpl_detail_at(s, h->value.at);
         break;
 
       case PNUT_UI_HEADLINE_NUMBER_TAG:
@@ -202,8 +208,13 @@ static void tpl_detail_headline(FAR struct screen_s *s,
                           UI_TEXT_MAX) : "";
     }
 
-  block_headline(tpl_detail_of(s)->list.box, app_icon(h->icon), value,
-                 app_text(h->bold, bold, sizeof(bold)), lines);
+  head = block_headline(t->list.box, app_icon(h->icon), value,
+                        app_text(h->bold, bold, sizeof(bold)), lines);
+  if (h->which_value == PNUT_UI_HEADLINE_AT_TAG)
+    {
+      t->timed = head;
+      t->at    = h->value.at;
+    }
 }
 
 /* Whether an item holds together: a level's max 1 to BLOCK_LEVEL_MAX,
@@ -568,6 +579,11 @@ static int tpl_detail_update(FAR struct screen_s *s,
 void tpl_detail_tick(FAR struct screen_s *s)
 {
   FAR struct tpl_detail_s *t = tpl_detail_of(s);
+
+  if (t->timed != NULL)
+    {
+      block_headline_set(t->timed, tpl_detail_at(s, t->at));
+    }
 
   if (t->chart.block != NULL)
     {

@@ -1421,7 +1421,7 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
 }
 
 /* A minute passed, or the zone changed: the tag's time (its clock today is
- * its day tomorrow), and a chart's now
+ * its day tomorrow), a headline's, and a chart's now
  */
 
 static void app_status(FAR struct screen_s *s, uint8_t what)

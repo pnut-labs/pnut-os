@@ -311,7 +311,8 @@ FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
  * BLOCK_HEADLINE_LINES lines of text, each cut to one line; an empty part
  * leaves its room, but the icon's, which the texts take.  The value is in
  * the largest font that draws all of it whole: the Numerals M, big,
- * large's bold, the text's bold, cut in the last.  It takes no focus.
+ * large's bold, the text's bold, cut in the last.  It takes no focus.  Its
+ * value is set again in place, drawn only where it changed.
  */
 
 #define BLOCK_HEADLINE_H      100
@@ -320,6 +321,7 @@ FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
 FAR lv_obj_t *block_headline(FAR lv_obj_t *parent, FAR const char *icon,
                              FAR const char *value, FAR const char *bold,
                              FAR const char * const *lines);
+void block_headline_set(FAR lv_obj_t *head, FAR const char *value);
 
 /* A level of an app's detail (UiLevel), 40 px: a label in capitals over a
  * bar of max steps (1 to BLOCK_LEVEL_MAX), value of them filled, and the

@@ -358,7 +358,7 @@ static void headline_look(void)
               shows_in("Example data", &g_ui_text) &&
               block_id(head) == 0 &&
               lv_obj_get_height(head) == BLOCK_HEADLINE_H &&
-              lv_obj_get_style_text_font(lv_obj_get_child(head, 0), 0) ==
+              lv_obj_get_style_text_font(lv_obj_get_child(head, 1), 0) ==
               &g_ui_icons_44;
   g_seen[1] = ui_top(&g_ui)->focus == 1 && g_app.nevents == 1;
   save("app-headline");
@@ -492,6 +492,102 @@ static void test_headline_values(void **state)
   values_check("Nothing until tomorrow, 7", &g_ui_large_bold);
   strcpy(h->icon, "music");
   values_check("Nothing until tomorrow, 7", &g_ui_text_bold);
+}
+
+/****************************************************************************
+ * Name: test_headline_time
+ *
+ * Description:
+ *   A headline's time a day later, as the minute that passes finds it,
+ *   with no Update: its day, in the font that draws it; nothing drawn by a
+ *   minute that changes nothing.
+ ****************************************************************************/
+
+static void time_same(void)
+{
+  lv_obj_get_coords(lv_obj_get_child(detail()->list.box, 0), &g_head);
+  g_seen[0] = shows_in("13:40", &g_ui_num_m);
+  updates_mark();
+  g_now += 60;
+  publish_time();
+}
+
+static void time_later(void)
+{
+  g_seen[1] = shows_in("13:40", &g_ui_num_m) && g_upd_bottom >= 0 &&
+              g_upd_bottom < g_head.y1;   /* The header's clock alone */
+  g_now += CHARTS_DAY;
+  publish_time();
+}
+
+static void time_day(void)
+{
+  g_seen[2] = shows_in("22 Sep", &g_ui_big) && !shows("13:40") &&
+              g_upd_bottom >= g_head.y1;
+}
+
+static void test_headline_time(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 1000, time_same },
+    { 1600, time_later },
+    { 2200, time_day },
+    { 2300, NULL },
+  };
+
+  FAR pnut_ui_detail_t *d = fresh("weather", "Sample Ridge");
+
+  d->has_headline = true;
+  charts_headline(&d->headline, "wx-rain", "Rain from then", "", "", "");
+  d->headline.which_value = PNUT_UI_HEADLINE_AT_TAG;
+  d->headline.value.at = CHARTS_HOUR - 1200;
+  run_steps(steps, 7);
+  g_now = FAKE_NOW;
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+}
+
+/****************************************************************************
+ * Name: test_headline_cut
+ *
+ * Description:
+ *   A bold line, a line and a value too long are cut after a letter, an
+ *   ellipsis right after it, no space between.
+ ****************************************************************************/
+
+static void cut_look(void)
+{
+  g_seen[0] = shows("Rain from the early noon\xe2\x80\xa6") &&
+              shows("Feels colder than it is, as the\xe2\x80\xa6") &&
+              shows("Nothing until the day on\xe2\x80\xa6");
+}
+
+static void test_headline_cut(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, cut_look },
+    { 400, NULL },
+  };
+
+  FAR pnut_ui_detail_t *d = fresh("weather", "Sample Ridge");
+
+  d->has_headline = true;
+  charts_headline(&d->headline, "wx-rain",
+                  "Rain from the early noon Wednesday",
+                  "Feels colder than it is, as the wind blows", "", "");
+  d->headline.which_value = PNUT_UI_HEADLINE_TEXT_TAG;
+  strcpy(d->headline.value.text, "Nothing until the day on Wed 23");
+  run_steps(steps, 5);
+  assert_true(g_seen[0]);
 }
 
 /****************************************************************************
@@ -1367,11 +1463,12 @@ static void test_chart_clock(void **state)
  * Name: test_chart_refused
  *
  * Description:
- *   Refused, invalid with MALFORMED: a headline with nothing in it or with
- *   five decimals; a chart that does not hold together, in a Show and in
- *   an Update; a focus on nothing.  An Update of another chart, of an item
- *   by the chart's id, or of a chart on a Detail without one, too.  None
- *   of them takes the screen shown before off.
+ *   Refused, invalid with MALFORMED: a headline with five decimals, or a
+ *   time before 1970 or past the year 9999; a chart that does not hold
+ *   together, in a Show and in an Update; a focus on nothing.  An Update
+ *   of another chart, of an item by the chart's id, or of a chart on a
+ *   Detail without one, too.  None of them takes the screen shown before
+ *   off.
  ****************************************************************************/
 
 static int g_bad;
@@ -1474,13 +1571,22 @@ static void refused_look(void)
 
 static void refused_other(void)
 {
+  static const int64_t times[] =
+  {
+    -1, CHARTS_LAST + 1, INT64_MIN, INT64_MAX
+  };
+
   FAR pnut_ui_detail_t *d = &g_show.content.detail;
 
   switch (g_bad)
     {
       case 0:
-        memset(&d->headline, 0, sizeof(d->headline));
-        d->has_headline = true;           /* Nothing in it */
+      case 6:
+      case 7:
+      case 8:
+        d->has_headline = true;
+        d->headline.which_value = PNUT_UI_HEADLINE_AT_TAG;
+        d->headline.value.at = times[g_bad != 0 ? g_bad - 5 : 0];
         break;
 
       case 1:
@@ -1558,7 +1664,7 @@ static void test_chart_refused(void **state)
       assert_true(g_seen[2]);
     }
 
-  for (g_bad = 0; g_bad < 6; g_bad++)
+  for (g_bad = 0; g_bad < 9; g_bad++)
     {
       memset(g_seen, 0, sizeof(g_seen));
       forecast();
@@ -1912,7 +2018,9 @@ static void test_chart_too_large(void **state)
  * Description:
  *   What an app gets from a system UI older than its block, seen with a
  *   block no level has yet: a Detail with it is drawn without it; a Show
- *   whose focus names it, and an Update of it, are refused, MALFORMED.
+ *   whose focus names it, and an Update of it, are refused, MALFORMED.  A
+ *   headline of nothing but a kind of value no level has yet is drawn
+ *   empty, its room kept, as one of nothing at all.
  *   test_ui_proto.c has a level 5 system UI read a headline and a chart.
  ****************************************************************************/
 
@@ -1965,9 +2073,43 @@ static void newer_update(void)
                              raw_done, NULL), 0);
 }
 
+static void newer_value(void)
+{
+  struct bytes_s value;
+  struct bytes_s head;
+  struct bytes_s detail;
+
+  g_seen[2] = g_raw_status == PNUT_STATUS_INVALID && shows("KEPT");
+  value.n  = 0;
+  head.n   = 0;
+  detail.n = 0;
+  put_number(&value, 1, 45);
+  put_bytes(&head, 15, value.b, value.n);
+  put_bytes(&detail, PNUT_UI_DETAIL_HEADLINE_TAG, head.b, head.n);
+  g_raw.n = 0;
+  put_number(&g_raw, PNUT_UI_SHOW_REQUEST_SCREEN_TAG, SCREEN);
+  put_bytes(&g_raw, PNUT_UI_SHOW_REQUEST_DETAIL_TAG, detail.b, detail.n);
+  raw_send();
+}
+
+static bool headline_empty(void)
+{
+  FAR lv_obj_t *head = lv_obj_get_child(detail()->list.box, 0);
+
+  return !shows("KEPT") && head != NULL &&
+         lv_obj_get_height(head) == BLOCK_HEADLINE_H;
+}
+
+static void newer_empty(void)
+{
+  g_seen[3] = g_raw_status == PNUT_STATUS_OK && headline_empty();
+  fresh("weather", "Sample Ridge")->has_headline = true;
+  show();
+}
+
 static void newer_look(void)
 {
-  g_seen[2] = g_raw_status == PNUT_STATUS_INVALID && shows("KEPT");
+  g_seen[4] = g_app.status == PNUT_STATUS_OK && headline_empty();
 }
 
 static void test_chart_newer(void **state)
@@ -1979,15 +2121,21 @@ static void test_chart_newer(void **state)
     { 200, newer_show },
     { 300, newer_focus },
     { 400, newer_update },
-    { 500, newer_look },
-    { 600, NULL },
+    { 500, newer_value },
+    { 600, newer_empty },
+    { 700, newer_look },
+    { 800, NULL },
   };
 
+  int i;
+
   g_icon = "weather";
-  run_steps(steps, 7);
-  assert_true(g_seen[0]);
-  assert_true(g_seen[1]);
-  assert_true(g_seen[2]);
+  g_app.status = -1;
+  run_steps(steps, 9);
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
 }
 
 static int setup(void **state)
@@ -2012,6 +2160,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_headline_shown, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_headline_values, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_time, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_cut, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_headline_scrolls, setup,
                                     fake_teardown),

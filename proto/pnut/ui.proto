@@ -561,9 +561,10 @@ message UiQuantity {
 // its items and its chart (the weather now, the song playing, the
 // battery).  An icon of the system's set, 44 px; a large value beside it;
 // a bold line and up to 3 lines of text under the value, a line each, cut
-// with an ellipsis.  A part not given leaves its room empty, the icon's
-// apart, whose room the texts take; none given is MALFORMED.  It takes no
-// focus and sends nothing.  It changes with a new Show.
+// with an ellipsis.  A part not given, or a value of a kind this system UI
+// does not know, leaves its room empty, the icon's apart, whose room the
+// texts take.  It takes no focus and sends nothing.  It changes with a new
+// Show.
 message UiHeadline {
   string icon = 1 [(nanopb).max_size = 17];
 
@@ -572,7 +573,10 @@ message UiHeadline {
   // draws all of it in its room.
   oneof value {
     string text = 2 [(nanopb).max_size = 33];
-    int64 at = 3;                 // A time, UTC seconds, as a row's
+    int64 at = 3;                 // A time, UTC seconds, from 1970 to
+                                  // 9999 (MALFORMED otherwise), as a
+                                  // row's: its clock today, once that day
+                                  // has passed its date, with no Show
     UiQuantity number = 4;
     uint32 duration = 5;          // Seconds: "3:42", "1:02:05"
   }

@@ -57,7 +57,8 @@ struct tpl_list_s
  * column that scrolls; an item's block is numbered by its index + 1 when
  * the app numbered the item, the chart's by TPL_DETAIL_CHART + 1, past
  * theirs; a level's value and max as drawn (max 0: not a level); whether
- * the owner moved the chart's window since the Show
+ * the owner moved the chart's window since the Show; the headline whose
+ * value is a time (NULL: none), and that time
  */
 
 #define TPL_DETAIL_ITEMS \
@@ -74,6 +75,8 @@ struct tpl_detail_s
   uint8_t count;
   bool headed;                    /* A headline, or a chart, on top */
   bool moved;
+  FAR lv_obj_t *timed;
+  int64_t at;
   struct chart_s chart;           /* No block: none */
 };
 
@@ -519,8 +522,8 @@ extern const struct app_tpl_s g_tpl_grid;
 
 void app_own_tag(FAR struct screen_s *s, FAR const char *tag);
 
-/* A minute passed, or the zone changed: a Detail's chart drawn again where
- * it changes it
+/* A minute passed, or the zone changed: a Detail's headline's time and its
+ * chart drawn again where it changes them
  */
 
 void tpl_detail_tick(FAR struct screen_s *s);
