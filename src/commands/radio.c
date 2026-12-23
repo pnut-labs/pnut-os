@@ -104,7 +104,7 @@ static FAR const char * const g_radio_failures[] =
   "LoRa is off: no program is chosen for the radio (settings set radio "
   "lora.app <program>)",
   "without the permission for the LoRa radio",
-  "Radio cannot tell yet: ask again in a moment",
+  "the radio is not ready yet: ask again in a moment",
   "somebody else was sending on the channel: not sent"
 };
 

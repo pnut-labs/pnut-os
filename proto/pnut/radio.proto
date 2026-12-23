@@ -72,15 +72,19 @@ message RadioError {
     AIRPLANE = 7;                 // Airplane mode: off the air
     NO_PLAN = 8;                  // No region confirmed yet: nothing is
                                   // sent
-    SENDING = 9;                  // The send before not finished
+    SENDING = 9;                  // The send before not finished, or the
+                                  // radio still being set up
     CONFIG = 10;                  // A configuration the radio cannot take
     FAILED = 11;                  // The radio failed
     OFF = 12;                     // LoRa is off: the owner chose no
                                   // program
     PERMISSION = 13;              // The caller has not the radio's
                                   // permission
-    NOT_YET = 14;                 // Radio cannot tell yet: it is starting,
-                                  // or who calls is not known; ask again
+    NOT_YET = 14;                 // Not ready to open: Radio is starting,
+                                  // who calls is not known yet, or the
+                                  // radio still ends the last caller's
+                                  // packet or switches its antenna; ask
+                                  // again in wait_s seconds (pnut.Error)
     CHANNEL_BUSY = 15;            // Somebody else was sending all the time
                                   // Radio waited: not sent
   }

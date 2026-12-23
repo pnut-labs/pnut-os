@@ -57,7 +57,9 @@
 
 #define RADIO_DIAGNOSTICS  "ui"
 
-/* A caller that cannot be told yet asks again after this, in seconds */
+/* An Open that cannot be answered yet is asked again after this, in
+ * seconds
+ */
 
 #define RADIO_NOT_YET_S    1
 
@@ -238,7 +240,7 @@ static void radio_refuse(FAR struct radio_s *radio,
         break;
 
       case PNUT_RADIO_ERROR_CODE_NOT_YET:
-        text = "cannot be told yet: ask again";
+        text = "not ready yet: ask again";
         break;
 
       case PNUT_RADIO_ERROR_CODE_AIRPLANE:
@@ -1174,7 +1176,8 @@ static bool radio_check(FAR struct radio_s *radio,
  *   An Open of a program that has the permission, and is known: the radio
  *   goes to it if the owner's choice says so and nobody has it.  It is set
  *   up on the worker, answered once it listens (or failed with why); in
- *   airplane mode at once, set up when it ends.
+ *   airplane mode at once, set up when it ends.  While the worker is busy
+ *   with what came before, the program is told to ask again.
  *
  ****************************************************************************/
 
@@ -1184,23 +1187,40 @@ static void radio_open(FAR struct radio_s *radio,
                        FAR const struct radio_who_s *who)
 {
   struct radio_lora_s lora;
+  uint32_t wait_s = 0;
   uint32_t code;
 
   code = radio_choice(radio, who);
-  if (code == PNUT_RADIO_ERROR_CODE_NONE &&
-      (radio->held || radio->opening))
+  if (code != PNUT_RADIO_ERROR_CODE_NONE)
+    {
+      /* Both names, for a choice that is misspelt */
+
+      pnut_log(&radio->module, PNUT_LOG_INFO,
+               "Not opened for %s (%d): the owner chose %s for LoRa",
+               who->shell ? "the shell" : who->program, (int)req->pid,
+               radio->settings.values.lora_app);
+    }
+  else if (radio->held || radio->opening)
     {
       code = PNUT_RADIO_ERROR_CODE_BUSY;
+    }
+  else if (radio->job != RADIO_JOB_NONE)
+    {
+      /* The packet of the program before is still on its way, or the
+       * antenna line is being switched
+       */
+
+      code   = PNUT_RADIO_ERROR_CODE_NOT_YET;
+      wait_s = RADIO_NOT_YET_S;
     }
 
   if (code != PNUT_RADIO_ERROR_CODE_NONE)
     {
-      radio_refuse(radio, req, code, 0);
+      radio_refuse(radio, req, code, wait_s);
       return;
     }
 
-  if (!radio_idle(radio, req) ||
-      !radio_check(radio, req, in->has_lora, &in->lora, in->listen,
+  if (!radio_check(radio, req, in->has_lora, &in->lora, in->listen,
                    in->listen_us, in->sleep_us, &lora))
     {
       return;
@@ -1589,7 +1609,25 @@ static void radio_settings_changed(FAR struct pnut_settings_cache_s *cache,
   uint32_t code;
 
   radio_plan(radio);
-  radio_antenna(radio);
+
+  /* No region any more: nor does a packet go that the worker looks at the
+   * channel for
+   */
+
+  if (radio->plan == NULL)
+    {
+      radio_send_stop(radio, PNUT_RADIO_ERROR_CODE_NO_PLAN);
+    }
+
+  /* The antenna line for its own setting alone: the program the owner
+   * chose opens the radio at once, and would find the worker busy
+   */
+
+  if (index == PNUT_RADIO_SETTINGS_LORA_ANTENNA ||
+      index == PNUT_SETTINGS_CACHE_ALL)
+    {
+      radio_antenna(radio);
+    }
 
   /* The owner's choice leaves out the program that has the radio */
 
