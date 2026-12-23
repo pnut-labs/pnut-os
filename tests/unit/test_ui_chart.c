@@ -15,8 +15,9 @@
  * D (Find held too) and taps on its halves moving its window, each move in
  * one partial refresh, never a full one, and told (value changed); the
  * ends; a key held one move; the owner's window kept through the app's
- * Updates; the invalid refused, and what a newer app may send skipped.
- * The pictures go to SCREENS_DIR.
+ * Updates.  A headline replaced by an Update: drawn as a Show draws it,
+ * only what changed, all else on the screen kept.  The invalid refused,
+ * and what a newer app may send skipped.  The pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -45,6 +46,7 @@
 #define SCREEN    7               /* The Detail's screen id */
 #define CHART_ID  40
 #define ITEM_ID   3
+#define SHEET     8               /* A Confirm's, over it */
 
 /* The start of 48 hours the last of which is the year 9999's last second */
 
@@ -56,7 +58,9 @@
 
 static const int g_templates[] =
 {
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_DETAIL
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_DETAIL,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM
 };
 
 static pnut_ui_show_request_t g_show;
@@ -69,6 +73,7 @@ static int g_at;                  /* g_updates, g_fulls at a step */
 static int g_fulls_at;
 static int g_moves;
 static lv_area_t g_head;          /* The headline's block, on screen */
+static uint8_t g_was[FAKE_STRIDE * FAKE_HEIGHT];
 static struct chart_s g_chart;    /* The chart as picture() saw it */
 
 /****************************************************************************
@@ -156,6 +161,18 @@ static void update_chart(void)
   g_update.screen = SCREEN;
   g_update.which_change = PNUT_UI_UPDATE_REQUEST_CHART_TAG;
   g_update.now = true;
+  app_send_update(&g_app, &g_update);
+}
+
+/* The app's Update of the headline: one with now on is drawn at once */
+
+static void update_headline(FAR const pnut_ui_headline_t *h, bool now)
+{
+  memset(&g_update, 0, sizeof(g_update));
+  g_update.screen = SCREEN;
+  g_update.which_change = PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG;
+  g_update.change.headline = *h;
+  g_update.now = now;
   app_send_update(&g_app, &g_update);
 }
 
@@ -326,7 +343,7 @@ static void run_show(FAR const char *name)
     { 450, NULL },
   };
 
-  write_manifest(FAKE_NOTES, g_icon, 1, g_templates);
+  write_manifest(FAKE_NOTES, g_icon, 3, g_templates);
   g_picture = name;
   run(steps, 5);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
@@ -336,7 +353,7 @@ static void run_show(FAR const char *name)
 
 static void run_steps(FAR const struct step_s *steps, int nsteps)
 {
-  write_manifest(FAKE_NOTES, g_icon, 1, g_templates);
+  write_manifest(FAKE_NOTES, g_icon, 3, g_templates);
   run(steps, nsteps);
 }
 
@@ -695,6 +712,717 @@ static void test_headline_scrolls(void **state)
   assert_true(g_seen[0]);
   assert_true(g_seen[1]);
   assert_true(g_seen[2]);
+}
+
+/****************************************************************************
+ * Name: test_headline_update
+ *
+ * Description:
+ *   The app's Update of the headline: one line grows to three, under the
+ *   same icon, value and bold line.  Its block and the items under it stay
+ *   where they are, the focus too; the two new lines are all that goes to
+ *   the screen, in one partial refresh.  The same Update again draws
+ *   nothing.
+ ****************************************************************************/
+
+static lv_area_t g_item;          /* The first item, on screen */
+static int g_areas;
+
+static void item_area(FAR lv_area_t *a)
+{
+  lv_obj_get_coords(lv_obj_get_child(detail()->list.box, 1), a);
+}
+
+/* Something is to be drawn again, whether the screen then differs or not */
+
+static void area_counted(lv_event_t *e)
+{
+  g_areas++;
+}
+
+static void grows_send(void)
+{
+  pnut_ui_headline_t h = g_show.content.detail.headline;
+
+  lv_obj_get_coords(detail()->head, &g_head);
+  item_area(&g_item);
+  g_seen[0] = shows("Feels 1\xc2\xb0 \xc2\xb7 wind 5 m/s W") &&
+              !shows("Example data");
+  h.lines_count = 3;
+  strcpy(h.lines[1], "Example data");
+  strcpy(h.lines[2], "Snow above 1200 m");
+  mark();
+  updates_mark();
+  update_headline(&h, true);
+}
+
+static void grows_seen(void)
+{
+  int32_t line = lv_font_get_line_height(&g_ui_text);
+  int32_t second = g_head.y1 + 34 + 2 * line;   /* The value's, the bold's */
+  lv_area_t head;
+  lv_area_t item;
+
+  lv_obj_get_coords(detail()->head, &head);
+  item_area(&item);
+  g_seen[1] = g_app.status == PNUT_STATUS_OK && one_partial() &&
+              shows("Feels 1\xc2\xb0 \xc2\xb7 wind 5 m/s W") &&
+              shows("Example data") && shows("Snow above 1200 m");
+  g_seen[2] = memcmp(&head, &g_head, sizeof(head)) == 0 &&
+              memcmp(&item, &g_item, sizeof(item)) == 0 &&
+              ui_top(&g_ui)->focus == 3 && g_app.nevents == g_from;
+  g_seen[3] = g_upd_top >= second && g_upd_bottom < second + 2 * line;
+  mark();
+  g_areas = 0;
+  lv_display_add_event_cb(g_ui.display.disp, area_counted,
+                          LV_EVENT_INVALIDATE_AREA, NULL);
+  app_send_update(&g_app, &g_update);
+}
+
+static void grows_same(void)
+{
+  g_seen[4] = g_app.status == PNUT_STATUS_OK && g_app.replies == 3 &&
+              g_updates == g_at && g_areas == 0;
+}
+
+static void test_headline_update(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 1000, grows_send },
+    { 1600, grows_seen },
+    { 2200, grows_same },
+    { 2300, NULL },
+  };
+
+  int i;
+
+  now()->headline.lines_count = 1;
+  g_show.focus = 3;                       /* The last item */
+  run_steps(steps, 7);
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_headline_redrawn
+ *
+ * Description:
+ *   A headline after an Update is drawn, pixel for pixel, as a Show of it
+ *   draws it: its icon gone, and come back, which moves its texts; the same
+ *   value where the room, and so the font, is another; each kind of value
+ *   after another; its longest lines, cut; all of it empty, and full again.
+ ****************************************************************************/
+
+#define TURNS  9
+
+static int g_turn;
+
+static FAR pnut_ui_headline_t *turn(int i)
+{
+  static pnut_ui_headline_t h;
+
+  charts_headline(&h, "wx-rain", "Rain from 16:00", "Feels colder", "", "");
+  h.which_value = PNUT_UI_HEADLINE_TEXT_TAG;
+  strcpy(h.value.text, "4\xc2\xb0");
+  switch (i)
+    {
+      case 1:
+        h.icon[0] = '\0';
+        break;
+
+      case 2:
+        h.icon[0] = '\0';
+        strcpy(h.value.text, "Nothing until tomorrow, 7");
+        break;
+
+      case 3:
+        strcpy(h.icon, "wx-snow");
+        strcpy(h.value.text, "Nothing until tomorrow, 7");
+        break;
+
+      case 4:
+        memset(&h.value, 0, sizeof(h.value));
+        h.which_value = PNUT_UI_HEADLINE_AT_TAG;
+        h.value.at = CHARTS_HOUR - 1200;
+        h.lines_count = 0;
+        break;
+
+      case 5:
+        memset(&h.value, 0, sizeof(h.value));
+        h.which_value = PNUT_UI_HEADLINE_DURATION_TAG;
+        h.value.duration = 3725;
+        strcpy(h.lines[2], "The third line alone");
+        break;
+
+      case 6:
+        memset(&h.value, 0, sizeof(h.value));
+        h.which_value = PNUT_UI_HEADLINE_NUMBER_TAG;
+        h.value.number.value = -45;
+        h.value.number.decimals = 1;
+        strcpy(h.value.number.unit, " mm");
+        strcpy(h.bold, "Rain from the early noon Wednesday");
+        strcpy(h.lines[0], "Feels colder than it is, as the wind blows");
+        break;
+
+      case 7:
+        memset(&h, 0, sizeof(h));
+        break;
+
+      default:
+        break;
+    }
+
+  return &h;
+}
+
+static void redrawn_from(void)
+{
+  g_show.content.detail.headline = *turn(g_turn);
+  show();
+}
+
+static void redrawn_update(void)
+{
+  g_seen[0] = g_seen[0] && g_app.status == PNUT_STATUS_OK;
+  update_headline(turn(g_turn + 1), true);
+}
+
+static void redrawn_show(void)
+{
+  g_seen[0] = g_seen[0] && g_app.status == PNUT_STATUS_OK;
+  display_draw_now(&g_ui.display);
+  memcpy(g_was, g_frame, sizeof(g_was));
+  g_show.content.detail.headline = *turn(g_turn + 1);
+  show();
+}
+
+static void redrawn_same(void)
+{
+  display_draw_now(&g_ui.display);
+  if (memcmp(g_was, g_frame, sizeof(g_was)) != 0)
+    {
+      printf("turn %d: an Update is not drawn as a Show\n", g_turn);
+      g_seen[0] = false;
+    }
+
+  g_turn++;
+}
+
+static void test_headline_redrawn(void **state)
+{
+  static struct step_s steps[2 + 4 * (TURNS - 1) + 1];
+  int n = 0;
+  int i;
+
+  steps[n].at    = 20;
+  steps[n++].run = connect_app;
+  steps[n].at    = 60;
+  steps[n++].run = open_app;
+  for (i = 0; i < 4 * (TURNS - 1); i++)
+    {
+      steps[n].at    = 200 + 60 * i;
+      steps[n++].run = i % 4 == 0 ? redrawn_from :
+                       i % 4 == 1 ? redrawn_update :
+                       i % 4 == 2 ? redrawn_show : redrawn_same;
+    }
+
+  steps[n].at    = 200 + 60 * i;
+  steps[n++].run = NULL;
+
+  now();
+  g_turn = 0;
+  g_seen[0] = true;
+  run_steps(steps, n);
+  assert_true(g_seen[0]);
+  assert_int_equal(g_turn, TURNS - 1);
+}
+
+/****************************************************************************
+ * Name: test_headline_kept
+ *
+ * Description:
+ *   All else on the screen stays through an Update of the headline: the
+ *   window the owner moved the chart to, the focus on the last item and
+ *   the column scrolled down to it, where the headline, out of view, sends
+ *   nothing to the screen; the options, and the views' menu, open over it,
+ *   their focus too, and drawn over the new headline as over any; a sheet.
+ *   Each gone, the new headline is there.
+ ****************************************************************************/
+
+static int32_t g_scrolled;
+
+static FAR struct app_scr_s *app_scr(void)
+{
+  return ui_top(&g_ui)->state;
+}
+
+static void kept_bold(FAR const char *bold)
+{
+  pnut_ui_headline_t h = g_show.content.detail.headline;
+
+  strcpy(h.bold, bold);
+  mark();
+  update_headline(&h, true);
+}
+
+static void kept_down(void)
+{
+  int i;
+
+  next();
+  for (i = 0; i < 3; i++)
+    {
+      down();
+    }
+}
+
+static void kept_scrolled(void)
+{
+  g_scrolled = lv_obj_get_scroll_y(detail()->list.box);
+  g_seen[0] = ui_top(&g_ui)->focus == 3 && chart()->window == 1 &&
+              g_scrolled >= BLOCK_HEADLINE_H;
+  kept_bold("Out of view");
+}
+
+static void kept_last(void)
+{
+  g_seen[1] = g_app.status == PNUT_STATUS_OK && shows("Out of view") &&
+              g_updates == g_at && ui_top(&g_ui)->focus == 3 &&
+              lv_obj_get_scroll_y(detail()->list.box) == g_scrolled &&
+              chart()->window == 1 && strcmp(page(), "2/2") == 0;
+  key('w', false);
+  key('w', false);
+  key('w', false);
+}
+
+static void kept_top(void)
+{
+  g_seen[2] = ui_top(&g_ui)->focus == TPL_DETAIL_CHART + 1 &&
+              lv_obj_get_scroll_y(detail()->list.box) == 0;
+  kept_bold("Under the options");
+}
+
+/* The options, or the views' menu, open with its second row focused; the
+ * frame is taken, then the headline goes, and comes back as it was: were
+ * it drawn over them, the frame would be another
+ */
+
+static void kept_options(void)
+{
+  g_seen[3] = one_partial() && chart()->window == 1 &&
+              strcmp(page(), "2/2") == 0;
+  key(KEYMAP_F1, true);
+  down();
+}
+
+static void kept_close(void)
+{
+  key(KEYMAP_F3, true);
+}
+
+static void kept_menu(void)
+{
+  g_seen[10] = g_ui.options.box == NULL;
+  tap(60, 3 + 13 + 13);                   /* The title */
+  down();
+}
+
+static void kept_other(void)
+{
+  display_draw_now(&g_ui.display);
+  memcpy(g_was, g_frame, sizeof(g_was));
+  kept_bold("Another");
+}
+
+static void kept_back(void)
+{
+  g_seen[4] = g_app.status == PNUT_STATUS_OK && shows("Another") &&
+              (g_ui.options.box != NULL ? g_ui.options.focus == 1 :
+               app_scr()->menu.box != NULL && app_scr()->menu.focus == 1);
+  g_seen[g_ui.options.box != NULL ? 5 : 6] = g_seen[4];
+  kept_bold("Under the options");
+}
+
+static void kept_same(void)
+{
+  display_draw_now(&g_ui.display);
+  g_seen[7] = memcmp(g_was, g_frame, sizeof(g_was)) == 0;
+  g_seen[g_ui.options.box != NULL ? 8 : 9] = g_seen[7];
+}
+
+static void kept_sheet(void)
+{
+  static pnut_ui_show_request_t sheet;
+
+  g_seen[10] = g_seen[10] && app_scr()->menu.box == NULL;
+  memset(&sheet, 0, sizeof(sheet));
+  sheet.screen = SHEET;
+  sheet.sheet = true;
+  sheet.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  strcpy(sheet.content.confirm.question, "Update now?");
+  strcpy(sheet.content.confirm.confirm, "Update");
+  app_send_show(&g_app, &sheet);
+}
+
+static void kept_under(void)
+{
+  g_seen[11] = app_scr()->sheet.screen == SHEET;
+  kept_bold("Under the sheet");
+}
+
+static void kept_cancel(void)
+{
+  g_seen[12] = g_app.status == PNUT_STATUS_OK && shows("Update now?") &&
+               app_scr()->sheet.screen == SHEET &&
+               shows("Under the sheet");
+  key(KEYMAP_F3, true);
+}
+
+static void kept_end(void)
+{
+  g_seen[13] = app_scr()->sheet.screen == 0 && !shows("Update now?") &&
+               shows("Under the sheet") && chart()->window == 1 &&
+               ui_top(&g_ui)->focus == TPL_DETAIL_CHART + 1;
+}
+
+static void test_headline_kept(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 1000, kept_down },
+    { 1700, kept_scrolled },
+    { 2300, kept_last },
+    { 3000, kept_top },
+    { 3600, kept_options },
+    { 3700, kept_other },
+    { 3800, kept_back },
+    { 3900, kept_same },
+    { 4000, kept_close },
+    { 4100, kept_menu },
+    { 4200, kept_other },
+    { 4300, kept_back },
+    { 4400, kept_same },
+    { 4500, kept_close },
+    { 4600, kept_sheet },
+    { 4700, kept_under },
+    { 4800, kept_cancel },
+    { 4900, kept_end },
+    { 5000, NULL },
+  };
+
+  FAR pnut_ui_detail_t *d = forecast();
+  int i;
+
+  d->has_headline = true;
+  charts_headline(&d->headline, "wx-rain", "Rain from 16:00", "Feels colder",
+                  "Example data", "");
+  d->items_count = 3;
+  for (i = 0; i < 3; i++)
+    {
+      charts_text(&d->items[i], i + 1, "More", "An item", "");
+    }
+
+  g_show.options_count = 2;
+  g_show.options[1].id = 6;
+  strcpy(g_show.options[1].label, "Places");
+  g_show.has_views = true;
+  g_show.views.view = 1;
+  g_show.views.views_count = 2;
+  g_show.views.views[0].id = 1;
+  strcpy(g_show.views.views[0].label, "Hours");
+  g_show.views.views[1].id = 2;
+  strcpy(g_show.views.views[1].label, "Days");
+  run_steps(steps, 22);
+  for (i = 0; i < 14; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_headline_answers
+ *
+ * Description:
+ *   An Update of the headline is drawn when the others are.  Nobody's key
+ *   having caused it, it is gathered: for 1 s.  In a key's window it is
+ *   drawn with the key's redraw, one refresh for both: an option chosen,
+ *   whose answer it is; the chart's window moved, nine times, never a full
+ *   refresh, though one is long due.
+ ****************************************************************************/
+
+static void answers_bold(FAR const char *bold)
+{
+  pnut_ui_headline_t h = g_show.content.detail.headline;
+
+  strcpy(h.bold, bold);
+  update_headline(&h, false);
+}
+
+static void answers_idle(void)
+{
+  mark();
+  answers_bold("Gathered");
+}
+
+static void answers_waits(void)
+{
+  g_seen[0] = shows("Gathered") && g_updates == g_at;
+}
+
+static void answers_drawn(void)
+{
+  g_seen[1] = one_partial();
+  key(KEYMAP_F1, true);
+}
+
+static void answers_option(void)
+{
+  mark();
+  key('u', false);
+}
+
+static void answers_answer(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  g_seen[2] = app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_OPTION_CHOSEN,
+                         &in) == 1;
+  answers_bold("Updated");
+}
+
+static void answers_once(void)
+{
+  g_seen[3] = one_partial() && shows("Updated") &&
+              g_ui.options.box == NULL;
+}
+
+static void answers_move(void)
+{
+  if (g_moves++ == 0)
+    {
+      mark();
+    }
+
+  key(chart()->window == 0 ? 'd' : 'a', false);
+  answers_bold(g_moves % 2 == 0 ? "Even" : "Odd");
+}
+
+static void answers_moved(void)
+{
+  g_seen[4] = g_updates == g_at + 9 && g_fulls == g_fulls_at &&
+              shows("Odd");
+}
+
+static void test_headline_answers(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 3000, answers_idle },
+    { 3700, answers_waits },
+    { 4300, answers_drawn },
+    { 5000, answers_option },
+    { 5050, answers_answer },
+    { 6800, answers_once },
+    { 7000, answers_move },
+    { 7600, answers_move },
+    { 8200, answers_move },
+    { 8800, answers_move },
+    { 9400, answers_move },
+    { 10000, answers_move },
+    { 10600, answers_move },
+    { 11200, answers_move },
+    { 11800, answers_move },
+    { 12400, answers_moved },
+    { 12500, NULL },
+  };
+
+  FAR pnut_ui_detail_t *d = forecast();
+  int i;
+
+  assert_true(REDRAW_FULL_AFTER < 9);
+  d->has_headline = true;
+  charts_headline(&d->headline, "wx-rain", "Rain from 16:00", "Feels colder",
+                  "Example data", "");
+  run_steps(steps, 20);
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_headline_retimed
+ *
+ * Description:
+ *   A time given by an Update ages as a Show's; one an Update replaced by
+ *   words is written no more.
+ ****************************************************************************/
+
+static void retimed_time(void)
+{
+  pnut_ui_headline_t h = g_show.content.detail.headline;
+
+  memset(&h.value, 0, sizeof(h.value));
+  h.which_value = PNUT_UI_HEADLINE_AT_TAG;
+  h.value.at = CHARTS_HOUR - 1200;
+  update_headline(&h, true);
+}
+
+static void retimed_later(void)
+{
+  g_seen[0] = shows_in("13:40", &g_ui_num_m);
+  g_now += CHARTS_DAY;
+  publish_time();
+}
+
+static void retimed_words(void)
+{
+  g_seen[1] = shows_in("22 Sep", &g_ui_big);
+  update_headline(&g_show.content.detail.headline, true);
+}
+
+static void retimed_after(void)
+{
+  g_seen[2] = shows_in("4\xc2\xb0", &g_ui_num_m) && !shows("22 Sep");
+  g_now += CHARTS_DAY;
+  publish_time();
+}
+
+static void retimed_kept(void)
+{
+  g_seen[3] = shows_in("4\xc2\xb0", &g_ui_num_m) && !shows("22 Sep");
+}
+
+static void test_headline_retimed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 300, retimed_time },
+    { 400, retimed_later },
+    { 500, retimed_words },
+    { 600, retimed_after },
+    { 700, retimed_kept },
+    { 800, NULL },
+  };
+
+  int i;
+
+  now();
+  run_steps(steps, 9);
+  g_now = FAKE_NOW;
+  for (i = 0; i < 4; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_headline_refused
+ *
+ * Description:
+ *   An Update of the headline is refused, invalid with MALFORMED: on a
+ *   Detail shown without one, which stays so; on another template; with
+ *   five decimals, or a time no date is written for, the headline shown
+ *   before kept, whole.  One for a screen no longer on top is dropped.
+ ****************************************************************************/
+
+static int g_no;                  /* Which of them */
+static FAR const char *g_kept;
+
+static void no_send(void)
+{
+  pnut_ui_headline_t h;
+
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && shows(g_kept);
+  charts_headline(&h, "music", "Refused", "Refused", "", "");
+  if (g_no == 2)
+    {
+      h.which_value = PNUT_UI_HEADLINE_NUMBER_TAG;
+      h.value.number.decimals = 5;
+    }
+  else if (g_no == 3 || g_no == 4)
+    {
+      h.which_value = PNUT_UI_HEADLINE_AT_TAG;
+      h.value.at = g_no == 3 ? -1 : CHARTS_LAST + 1;
+    }
+
+  mark();
+  update_headline(&h, true);
+}
+
+static void no_look(void)
+{
+  g_seen[1] = g_app.status == PNUT_STATUS_INVALID &&
+              g_app.code == PNUT_UI_ERROR_CODE_MALFORMED &&
+              shows(g_kept) && !shows("Refused") && g_updates == g_at;
+  g_update.screen = SCREEN + 1;
+  app_send_update(&g_app, &g_update);
+}
+
+static void no_other(void)
+{
+  g_seen[2] = g_app.status == PNUT_STATUS_OK && shows(g_kept) &&
+              !shows("Refused");
+}
+
+static void test_headline_refused(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show },
+    { 1000, no_send },
+    { 1100, no_look },
+    { 1200, no_other },
+    { 1300, NULL },
+  };
+
+  FAR pnut_ui_list_t *l = &g_show.content.list;
+  int i;
+
+  for (g_no = 0; g_no < 5; g_no++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      g_kept = "Rain from 16:00";
+      now();
+      if (g_no == 0)
+        {
+          g_show.content.detail.has_headline = false;
+          g_kept = "TONIGHT";
+        }
+      else if (g_no == 1)
+        {
+          fresh("weather", "Sample Ridge");
+          g_show.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+          l->count = 1;
+          l->rows_count = 1;
+          l->rows[0].id = 1;
+          strcpy(l->rows[0].title, "Today");
+          g_kept = "Today";
+        }
+
+      run_steps(steps, 7);
+      for (i = 0; i < 3; i++)
+        {
+          assert_true(g_seen[i]);
+        }
+    }
 }
 
 /****************************************************************************
@@ -2272,6 +3000,18 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_headline_escaped, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_headline_scrolls, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_update, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_redrawn, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_kept, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_answers, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_retimed, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_refused, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_shown, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_chart_moves, setup, fake_teardown),

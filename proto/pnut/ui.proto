@@ -29,8 +29,8 @@
 // older level skips each as it decodes the message and draws the rest,
 // a Detail of its items alone, a header without its tag.  Two cases it
 // answers invalid (MALFORMED): a Show whose focus names the chart, and an
-// Update of the chart or of the tag.  So an app reads the level in
-// Welcome first, and below 6 sends the same content as text, in a
+// Update of the headline, of the chart or of the tag.  So an app reads the
+// level in Welcome first, and below 6 sends the same content as text, in a
 // Detail's items.
 
 syntax = "proto3";
@@ -558,8 +558,14 @@ message UiQuantity {
 // a bold line and up to 3 lines of text under the value, a line each, cut
 // with an ellipsis.  A part not given, or a value of a kind this system UI
 // does not know, leaves its room empty, the icon's apart, whose room the
-// texts take.  It takes no focus and sends nothing.  It changes with a new
-// Show.
+// texts take: so its height is the same whatever it holds.  It takes no
+// focus and sends nothing.
+//
+// An Update replaces all of it in place: a part it does not give is empty.
+// The rest of the screen stays: the focus, how far it is scrolled, a menu
+// or a sheet open over it, the chart's window.  Only what changed is drawn
+// again, nothing when it is the same.  A Detail shown without a headline
+// takes none in an Update (MALFORMED): it gets one with a new Show.
 message UiHeadline {
   string icon = 1 [(nanopb).max_size = 17];
 
@@ -1129,6 +1135,8 @@ message UiUpdateRequest {
     // window the owner moved to (UiChart)
     UiChart chart = 24;           // Catalogue level 6
     UiTag tag = 25;               // The header's; empty: none.  Level 6
+    // The Detail's headline, all of it, replaced in place (UiHeadline)
+    UiHeadline headline = 27;     // Catalogue level 6
   }
 
   // As a Show's (e-paper)

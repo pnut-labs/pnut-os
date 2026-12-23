@@ -23,8 +23,9 @@
  * drawn draws nothing.
  *
  * Above the items, a headline (UiHeadline), which takes no focus, its time
- * kept as the days pass, and a chart (UiChart, chart.c), the first to take
- * it.  Focused, A and D move the chart's window as they step a level: at
+ * kept as the days pass, and which the app may replace in place, drawn only
+ * where it changed; and a chart (UiChart, chart.c), the first to take the
+ * focus.  Focused, A and D move the chart's window as they step a level: at
  * once, a key held one move, the app told (value changed, with the
  * window's number), the header's page showing it.  The window the owner
  * moved to stays through the app's Updates of the chart, until its next
@@ -168,7 +169,9 @@ static FAR const char *tpl_detail_at(FAR struct screen_s *s, int64_t at)
 #  error "A headline has more lines than there are texts"
 #endif
 
-/* The headline's block, made last in the column */
+/* The headline as the app gives it, in a Show or an Update, written into
+ * its block, made last in the column if there is none yet
+ */
 
 static void tpl_detail_headline(FAR struct screen_s *s,
                                 FAR const pnut_ui_headline_t *h)
@@ -178,7 +181,6 @@ static void tpl_detail_headline(FAR struct screen_s *s,
   FAR const char *lines[BLOCK_HEADLINE_LINES];
   char unit[sizeof(h->value.number.unit) * 4];
   char bold[sizeof(h->bold) * 4];
-  FAR lv_obj_t *head;
   int i;
 
   value[0] = '\0';
@@ -213,13 +215,15 @@ static void tpl_detail_headline(FAR struct screen_s *s,
                           UI_TEXT_MAX) : "";
     }
 
-  head = block_headline(t->list.box, app_icon(h->icon), value,
-                        app_text(h->bold, bold, sizeof(bold)), lines);
-  if (h->which_value == PNUT_UI_HEADLINE_AT_TAG)
+  if (t->head == NULL)
     {
-      t->timed = head;
-      t->at    = h->value.at;
+      t->head = block_headline(t->list.box);
     }
+
+  block_headline_set(t->head, app_icon(h->icon), value,
+                     app_text(h->bold, bold, sizeof(bold)), lines);
+  t->timed = h->which_value == PNUT_UI_HEADLINE_AT_TAG;
+  t->at    = t->timed ? h->value.at : 0;
 }
 
 /* Whether an item holds together: a level's max 1 to BLOCK_LEVEL_MAX,
@@ -499,6 +503,22 @@ static void tpl_detail_event(FAR struct screen_s *s, uint16_t id)
     }
 }
 
+/* The headline replaced in place: no other block moves, as its height is
+ * the same whatever it holds
+ */
+
+static int tpl_detail_update_headline(FAR struct screen_s *s,
+                                      FAR const pnut_ui_headline_t *h)
+{
+  if (tpl_detail_of(s)->head == NULL || !tpl_detail_headline_ok(h))
+    {
+      return -EINVAL;
+    }
+
+  tpl_detail_headline(s, h);
+  return 0;
+}
+
 /* The chart of that id replaced in place: the focus kept, and the window
  * the owner moved to, or the last if there are fewer now
  */
@@ -520,7 +540,8 @@ static int tpl_detail_update_chart(FAR struct screen_s *s,
 }
 
 /* An Update: the item of that id replaced, the focus kept; a level that
- * stays one set in place, drawn only where it changed; or the chart
+ * stays one set in place, drawn only where it changed; or the headline, or
+ * the chart
  */
 
 static int tpl_detail_update(FAR struct screen_s *s,
@@ -532,6 +553,11 @@ static int tpl_detail_update(FAR struct screen_s *s,
   FAR lv_obj_t *row;
   bool focused;
   int i;
+
+  if (in->which_change == PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG)
+    {
+      return tpl_detail_update_headline(s, &in->change.headline);
+    }
 
   if (in->which_change == PNUT_UI_UPDATE_REQUEST_CHART_TAG)
     {
@@ -585,9 +611,9 @@ void tpl_detail_tick(FAR struct screen_s *s)
 {
   FAR struct tpl_detail_s *t = tpl_detail_of(s);
 
-  if (t->timed != NULL)
+  if (t->timed)
     {
-      block_headline_set(t->timed, tpl_detail_at(s, t->at));
+      block_headline_value(t->head, tpl_detail_at(s, t->at));
     }
 
   if (t->chart.block != NULL)

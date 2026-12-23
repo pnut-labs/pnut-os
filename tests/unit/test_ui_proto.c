@@ -427,8 +427,8 @@ static void test_detail_fits(void **state)
  *   A full Detail, twelve items under a headline and a chart, each at its
  *   limits (48 points of a line and of bars, the most a value takes; three
  *   notes for each of two windows), in a Show with every option, view and
- *   the header's tag, fits one message (RFC 0037, about 3.9 KB); so does
- *   the chart's Update.
+ *   the header's tag, fits one message (RFC 0037, about 3.9 KB); so do
+ *   the chart's Update and the headline's.
  ****************************************************************************/
 
 static void fill_series(FAR pnut_ui_series_t *s)
@@ -549,6 +549,12 @@ static void test_chart_fits(void **state)
   up.quiet = true;
   up.which_change = PNUT_UI_UPDATE_REQUEST_CHART_TAG;
   up.change.chart = d->chart;
+  assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
+              PNUT_UI_UPDATE_REQUEST_SIZE);
+
+  up.which_change = PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG;
+  memset(&up.change, 0, sizeof(up.change));
+  up.change.headline = d->headline;
   assert_true(encoded(PNUT_UI_UPDATE_REQUEST_FIELDS, &up) <=
               PNUT_UI_UPDATE_REQUEST_SIZE);
 }
