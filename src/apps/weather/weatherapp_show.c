@@ -1104,6 +1104,12 @@ FAR char *weatherapp_zone(FAR struct weatherapp_s *d, int64_t at,
   int32_t offset;
   struct tm tm;
 
+  if (at == WEATHERAPP_NO_ZONE)
+    {
+      buf[0] = '\0';
+      return buf;
+    }
+
   at = at != 0 ? at : weatherapp_clock(d);
   pnut_tz_local(&d->tz, (time_t)at, &tm, &offset);
   return weather_zone_text(&weatherapp_spot(d)->w, at, offset, brief, buf,

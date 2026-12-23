@@ -474,9 +474,12 @@ void weatherapp_units(FAR struct weatherapp_s *d,
  * "" for as it should be, or with busy, that it is being updated, if so:
  * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40";
  * whose the times are, "Times in UTC+4", in brief "UTC+4", "" for a place
- * whose clocks are the phone's at the instant at, 0 for now; the service's
- * name for its credit, with that
+ * whose clocks are the phone's at the instant at, 0 for now, and for
+ * WEATHERAPP_NO_ZONE, where a chart says it; the service's name for its
+ * credit, with that
  */
+
+#define WEATHERAPP_NO_ZONE  (-1)
 
 uint8_t weatherapp_stands(FAR struct weatherapp_s *d);
 FAR char *weatherapp_state(FAR struct weatherapp_s *d, bool busy,

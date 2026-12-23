@@ -4247,14 +4247,16 @@ static void test_chart_time(void **state)
  *   the last hour shown, has its chart in its own time: by its zone's name,
  *   if the phone knows it and it agrees with the forecast, or else by the
  *   forecast's offset.  Whose time it is, the first note of each window
- *   says, right under the hours, and the credit under the chart; where the
- *   clocks part later, it is the time from then on.  Hours that come to be
- *   apart as time passes: the chart changes in its place, the owner's
- *   window kept.  Below catalogue level 6, text.
+ *   says, right under the hours, and nothing else: of that window's hours
+ *   alone, and where the clocks part in it, the time from then on.  Hours
+ *   that come to be apart as time passes: the chart changes in its place,
+ *   the owner's window kept.  Below catalogue level 6, text.
  ****************************************************************************/
 
+#define CREDIT  "Open-Meteo.com"
 #define SPRING  1806195600        /* 28 Mar 2027, 01:00 UTC: the phone's
                                    * clock goes from UTC+1 to UTC+2 */
+#define AUTUMN  1824944400        /* 31 Oct 2027, 01:00 UTC: and back */
 
 static FAR const pnut_ui_detail_t *hours_from(int64_t start, int32_t offset,
                                               bool tomorrow)
@@ -4301,15 +4303,24 @@ static FAR const pnut_ui_chart_t *in_zone(FAR const char *zone)
   return &g_app->show.content.detail.chart;
 }
 
-static bool noted(FAR const pnut_ui_chart_t *c, FAR const char *zone)
+/* Whose times the first window's note says, and each later one's, "" for
+ * the phone's; what is at the chart's right; and the credit under it, which
+ * does not say whose
+ */
+
+static bool noted(FAR const pnut_ui_chart_t *c, FAR const char *source,
+                  FAR const char *credit, FAR const char *first,
+                  FAR const char *then)
 {
+  FAR const char *zone;
   char label[48];
   int i;
 
-  snprintf(label, sizeof(label), "Rain%s%s", zone[0] != '\0' ? DOT : "",
-           zone);
   for (i = 0; i < c->notes_count; i++)
     {
+      zone = i == 0 ? first : then;
+      snprintf(label, sizeof(label), "Rain%s%s",
+               zone[0] != '\0' ? DOT "Times in " : "", zone);
       if (strcmp(c->notes[i].notes[0].label, label) != 0 ||
           strcmp(c->notes[i].notes[1].label, "Wind") != 0 ||
           strcmp(c->notes[i].notes[2].label, "Sun") != 0)
@@ -4318,32 +4329,33 @@ static bool noted(FAR const pnut_ui_chart_t *c, FAR const char *zone)
         }
     }
 
-  return c->notes_count > 0 && strcmp(c->source, "Open-Meteo.com") == 0;
+  return c->notes_count > 0 && strcmp(c->source, source) == 0 &&
+         strcmp(g_app->show.content.detail.items[0].value.text,
+                credit) == 0;
 }
 
 static bool by_phone(FAR const pnut_ui_chart_t *c)
 {
-  return c->which_clock == 0 && noted(c, "") &&
-         strcmp(g_app->show.content.detail.items[0].value.text,
-                "Open-Meteo.com") == 0;
+  return c->which_clock == 0 && noted(c, CREDIT, CREDIT, "", "");
 }
 
-/* ... in the time of its zone, by name, or by its offset; said as says */
+/* ... in the time of its zone, by name, or by its offset */
+
+static bool by_clock(FAR const pnut_ui_chart_t *c, FAR const char *zone,
+                     int32_t offset)
+{
+  return zone != NULL ? c->which_clock == PNUT_UI_CHART_ZONE_TAG &&
+                        strcmp(c->clock.zone, zone) == 0 :
+                        c->which_clock == PNUT_UI_CHART_UTC_OFFSET_TAG &&
+                        c->clock.utc_offset == offset;
+}
+
+/* ... said as says in each window */
 
 static bool by_place(FAR const pnut_ui_chart_t *c, FAR const char *zone,
                      int32_t offset, FAR const char *says)
 {
-  char times[32];
-  char full[64];
-
-  snprintf(times, sizeof(times), "Times in %s", says);
-  snprintf(full, sizeof(full), "Open-Meteo.com" DOT "%s", times);
-  return (zone != NULL ? c->which_clock == PNUT_UI_CHART_ZONE_TAG &&
-                         strcmp(c->clock.zone, zone) == 0 :
-                         c->which_clock == PNUT_UI_CHART_UTC_OFFSET_TAG &&
-                         c->clock.utc_offset == offset) &&
-         noted(c, times) &&
-         strcmp(g_app->show.content.detail.items[0].value.text, full) == 0;
+  return by_clock(c, zone, offset) && noted(c, CREDIT, CREDIT, says, says);
 }
 
 static bool by_offset(int64_t start, int32_t offset, bool tomorrow,
@@ -4370,8 +4382,8 @@ static void chart_apart(void)
   assert_int_equal(chart()->clock.utc_offset, 3600);
   assert_string_equal(chart()->notes[1].notes[0].label,
                       "Rain" DOT "Times in UTC+1");
-  assert_true(value(WEATHERAPP_ITEM_SOURCE,
-                    "Open-Meteo.com" DOT "Times in UTC+1"));
+  assert_string_equal(chart()->notes[0].notes[0].label, "Rain");
+  assert_true(value(WEATHERAPP_ITEM_SOURCE, "Open-Meteo.com"));
   assert_int_equal(g_window, 2);
   assert_int_equal(g_shows, 0);
 }
@@ -4380,6 +4392,7 @@ static void test_chart_clock(void **state)
 {
   static struct weather_s w;
   FAR const pnut_ui_detail_t *dt;
+  FAR const pnut_ui_chart_t *c;
 
   g_app = calloc(1, sizeof(*g_app));
   assert_non_null(g_app);
@@ -4402,24 +4415,45 @@ static void test_chart_clock(void **state)
 
   assert_true(by_phone(&hours_from(SPRING - 48 * 3600, 3600,
                                    false)->chart));
-  assert_true(by_offset(SPRING - 47 * 3600, 3600, false, "UTC+1"));
-  assert_true(by_place(in_zone("Africa/Lagos"), "Africa/Lagos", 0,
-                       "UTC+1"));
+  c = &hours_from(SPRING - 47 * 3600, 3600, false)->chart;
+  assert_true(by_clock(c, NULL, 3600) &&
+              noted(c, CREDIT, CREDIT, "", "UTC+1"));
+  c = in_zone("Africa/Lagos");
+  assert_true(by_clock(c, "Africa/Lagos", 0) &&
+              noted(c, CREDIT, CREDIT, "", "UTC+1"));
   assert_true(by_offset(SPRING - 3600, 3600, false, "UTC+1"));
 
-  /* Tomorrow's: its own hours alone; now, though they are not */
+  /* Tomorrow's: its own hours alone, whatever now is */
 
   assert_true(by_phone(&hours_from(SPRING - 47 * 3600, 3600, true)->chart));
   assert_true(by_offset(SPRING - 20 * 3600, 3600, true, "UTC+1"));
-  assert_true(by_offset(SPRING - 2 * 3600, 7200, true, "UTC+2"));
+  assert_true(by_phone(&hours_from(SPRING - 2 * 3600, 7200, true)->chart));
 
-  /* The place's goes on, the phone's does not: its time from then on */
+  /* The place's goes on, the phone's does not: its time from then on, in
+   * the first window or only in the second
+   */
 
   hours_from(SPRING - 20 * 3600, 3600, false);
   assert_int_equal(pnut_tz_parse("EXM-1", &g_app->tz), 0);
   assert_true(by_phone(in_zone("")));
   assert_true(by_place(in_zone("Africa/Ceuta"), "Africa/Ceuta", 0,
                        "UTC+2"));
+  hours_from(SPRING - 30 * 3600, 3600, false);
+  assert_int_equal(pnut_tz_parse("EXM-1", &g_app->tz), 0);
+  c = in_zone("Africa/Ceuta");
+  assert_true(by_clock(c, "Africa/Ceuta", 0) &&
+              noted(c, CREDIT, CREDIT, "", "UTC+2"));
+
+  /* It goes back: each window says its own; tomorrow it is the phone's */
+
+  hours_from(AUTUMN - 20 * 3600, 7200, false);
+  assert_int_equal(pnut_tz_parse("EXM-5", &g_app->tz), 0);
+  c = in_zone("Africa/Ceuta");
+  assert_true(by_clock(c, "Africa/Ceuta", 0) &&
+              noted(c, CREDIT, CREDIT, "UTC+2", "UTC+1"));
+  hours_from(AUTUMN - 3 * 3600, 7200, true);
+  assert_int_equal(pnut_tz_parse("EXM-1", &g_app->tz), 0);
+  assert_true(by_phone(in_zone("Africa/Ceuta")));
 
   /* As text for an older system UI */
 
@@ -4436,6 +4470,10 @@ static void test_chart_clock(void **state)
   weatherapp_build(g_app);
   assert_string_equal(dt->items[0].value.text,
                       "Open-Meteo.com" DOT "Times in UTC+1");
+  hours_from(SPRING - 2 * 3600, 7200, true);
+  g_app->level = 5;
+  weatherapp_build(g_app);
+  assert_string_equal(dt->items[0].value.text, "Open-Meteo.com");
   free(g_app);
 
   /* The next hour comes, whose last one shown is the first apart */
@@ -4556,14 +4594,17 @@ static void test_chart_tag(void **state)
   assert_true(tagged("not updated") &&
               under("Old forecast" DOT "no answer"));
 
-  /* ... in another place's time: the header the same */
+  /* ... in another place's time: the same, the forecast's time too */
 
   d->spots[1].w.offset = 4 * 3600;
-  assert_true(tagged("not updated") && under("Old" DOT "18 Dec 14:05"));
-  assert_string_equal(d->show.content.detail.chart.source,
-                      "Old" DOT "Open-Meteo.com");
+  assert_true(tagged("not updated") &&
+              under("Old forecast" DOT "no answer"));
+  assert_true(noted(&d->show.content.detail.chart, "Old" DOT CREDIT,
+                    CREDIT DOT "18 Dec 14:05", "UTC+4", "UTC+4"));
   g_now -= 20 * 3600;
-  assert_true(tagged("not updated") && under("As of 14:05"));
+  assert_true(tagged("not updated") && under("Couldn't update at 14:05"));
+  assert_true(noted(&d->show.content.detail.chart, CREDIT,
+                    CREDIT DOT "14:05", "UTC+4", "UTC+4"));
   d->force = true;
   assert_true(tagged(UPDATING) && under("Updating\xe2\x80\xa6"));
   d->force = false;
