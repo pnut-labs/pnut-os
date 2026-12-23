@@ -121,7 +121,8 @@ struct pnut_fetch_request_s
    * the file it goes into, written beside it as <path>.new and renamed
    * over it once whole (RFC 0011), its folders made: a failed fetch
    * never leaves half a file, nor replaces the last good one.  Whether
-   * the content is the app's own is for piece, below, to say.
+   * the content is the app's own is for piece, below, to say.  One fetch
+   * into a path at a time: two would write the same <path>.new.
    */
 
   FAR const char *path;
@@ -163,8 +164,10 @@ struct pnut_fetch_answer_s
    */
 
   int ret;
-  int status;                     /* The HTTP status; 0 for none */
-  int redirects;                  /* Redirects followed */
+  int status;                     /* The last response's HTTP status; 0
+                                   * for none, or none since a redirect */
+  int redirects;                  /* Redirects followed, one to a host
+                                   * then refused among them */
   FAR const char *type;           /* Content-Type, or "" */
   FAR const uint8_t *body;        /* Into memory: the body, a NUL after
                                    * it; NULL for a file or pieces */
@@ -199,8 +202,9 @@ typedef CODE void
  *
  *   A fetch takes one of the loop's timers until it is answered, and one
  *   of its jobs until its worker is done: a fetch started again from the
- *   done callback of one answered at its deadline needs a timer more, the
- *   first one given back only once that callback returns.
+ *   done callback of one answered at its deadline needs a timer and a job
+ *   more, the first timer given back only once that callback returns, the
+ *   job once the worker has stopped.
  *
  *   The deadline counts from now.  When it passes, the done callback is
  *   called at once with -ETIMEDOUT, without waiting for the worker (but
@@ -235,20 +239,21 @@ typedef CODE void
  * Returned Value:
  *   Zero (OK): done will be called, unless the fetch is cancelled.
  *   Otherwise a negated errno value, and done is never called:
- *     -EINVAL           no request, no URL, another method, no deadline
- *                       or no cap, a loop whose workers' stacks are
- *                       smaller than PNUT_FETCH_STACK, a header refused
- *                       or too long, more than PNUT_FETCH_HOSTS hosts, a
- *                       host longer than PNUT_FETCH_HOST_MAX, or a
+ *     -EINVAL           no loop, request, done or URL, another method, no
+ *                       deadline or no cap, a loop whose workers' stacks
+ *                       are smaller than PNUT_FETCH_STACK, a header
+ *                       refused or too long, more than PNUT_FETCH_HOSTS
+ *                       hosts, a host longer than PNUT_FETCH_HOST_MAX, a
  *                       User-Agent longer than PNUT_FETCH_AGENT_MAX or
- *                       with a control character
- *     -EPROTONOSUPPORT, -ENAMETOOLONG  the URL, as pnut_http_parse_url();
- *                       -ENAMETOOLONG too for a path, or its name with
- *                       ".new", too long
+ *                       with a control character, or a path that ends in
+ *                       "/"
+ *     -EPROTONOSUPPORT, -EINVAL, -ENAMETOOLONG  the URL, as
+ *                       pnut_http_parse_url(); -ENAMETOOLONG too for a
+ *                       path, or its name with ".new", too long
  *     -EPERM            the URL's host is not one of the hosts
  *     -EBUSY            the loop's jobs or timers are all taken
  *     -ENOSYS           the loop has no worker
- *     -ENOMEM
+ *     -ENOMEM, or eventfd()'s error
  *   The done callback's answer is zero, or:
  *     -ETIMEDOUT        the deadline passed
  *     -EFBIG            the body is larger than the cap
@@ -259,9 +264,15 @@ typedef CODE void
  *                       body: never taken as an answer
  *     -EIO              the body cut short: fewer bytes than its
  *                       Content-Length, or chunks without the last
- *     pnut_http_get()'s and pnut_http_read()'s errors (-EPERM for a
- *     redirect to another host), the file's (-ENOSPC, ...), or the piece
- *     handler's
+ *     -EPERM            a redirect to a host that is not one of the hosts
+ *     -EPROTONOSUPPORT, -EINVAL  a redirect to https://, or to a URL of
+ *                       another kind
+ *     -ENAMETOOLONG     the request longer than PNUT_HTTP_BUFFER: a long
+ *                       URL with long headers, or with many spaces and
+ *                       bytes outside ASCII, sent as three bytes each; or
+ *                       a redirect's URL too long
+ *     pnut_http_get()'s and pnut_http_read()'s other errors, the file's
+ *     (-ENOSPC, ...), or the piece handler's
  *
  ****************************************************************************/
 
@@ -278,9 +289,9 @@ int pnut_fetch_start(FAR struct pnut_loop_s *loop,
  *   the worker (but for a call of the piece handler under way), and the
  *   done callback is not called.  The fetch stops at the worker's next
  *   step, as at its deadline.  It may be called from the fetch's own done
- *   callback, where it does nothing.  A fetch cancelled as its body ends,
- *   in the piece handler's last call or after it, may still replace the
- *   file.
+ *   callback, where it does nothing, as with NULL.  A fetch cancelled as
+ *   its body ends, in the piece handler's last call or after it, may still
+ *   replace the file.
  *
  ****************************************************************************/
 
