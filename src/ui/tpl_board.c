@@ -231,6 +231,19 @@ static void board_take(FAR pnut_ui_board_t *out,
     }
 }
 
+/* Whether two boards' squares differ: their pictures or their marks.  The
+ * words of the line alone ("Nothing to play there") are no move.
+ */
+
+static bool board_differs(FAR const pnut_ui_board_t *a,
+                          FAR const pnut_ui_board_t *b)
+{
+  return a->rows != b->rows || a->columns != b->columns ||
+         strcmp(a->pictures, b->pictures) != 0 ||
+         strcmp(a->squares, b->squares) != 0 ||
+         memcmp(a->marks.bytes, b->marks.bytes, sizeof(a->marks.bytes)) != 0;
+}
+
 /* The square marked picked up, from 1; 0: none */
 
 static int board_picked(FAR const pnut_ui_board_t *in)
@@ -431,7 +444,7 @@ static void board_set(FAR struct screen_s *s, FAR struct tpl_board_s *b)
 }
 
 /* The board as the app gives it now (it holds together): drawn where it
- * differs.  Whether it does.
+ * differs.  Whether its squares do.
  */
 
 static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
@@ -439,6 +452,7 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
 {
   bool labelled = in->row_labels[0] != '\0';
   bool first = b->in.rows == 0;
+  bool differs;
   bool right;
 
   board_take(&b->next, in);
@@ -447,6 +461,17 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
       return false;
     }
 
+  /* A board of another size is another board: the squares that wait, and
+   * the one under a finger, were of the one that goes
+   */
+
+  if (b->next.rows != b->in.rows || b->next.columns != b->in.columns)
+    {
+      b->nwaiting = 0;
+      b->pressed  = false;
+    }
+
+  differs = board_differs(&b->next, &b->in);
   right = strcmp(b->in.right, b->next.right) != 0;
   if (strcmp(b->in.pictures, b->next.pictures) != 0)
     {
@@ -478,7 +503,7 @@ static bool board_show(FAR struct screen_s *s, FAR struct tpl_board_s *b,
       app_right_changed(s);
     }
 
-  return true;
+  return differs;
 }
 
 /* A square chosen, or a drag, told the app: read against the board as it
@@ -543,8 +568,10 @@ static void board_next(FAR struct screen_s *s, FAR struct tpl_board_s *b)
     }
   else
     {
-      b->typed.told = act.kind == TPL_BOARD_SUBMIT ? act.square :
-                                                     b->typed.len;
+      b->typed.told   = act.kind == TPL_BOARD_SUBMIT ? act.square :
+                                                       b->typed.len;
+      b->typed.cut    = false;
+      b->typed.serial = b->asked;
       app_text_board(s, b->typed.text, b->typed.told,
                      act.kind == TPL_BOARD_SUBMIT, b->asked);
     }
@@ -693,7 +720,12 @@ static void board_edited(FAR struct screen_s *s, FAR struct tpl_board_s *b)
   int i;
 
   t->text[t->len] = '\0';
-  t->told = LV_MIN(t->told, t->len);
+  if (t->told > t->len)
+    {
+      t->told = t->len;
+      t->cut  = true;
+    }
+
   if (board_waiting(b, TPL_BOARD_SUBMIT, &i) > 0 &&
       b->waiting[i].square > t->len)
     {
@@ -740,17 +772,19 @@ static void board_submit(FAR struct screen_s *s, FAR struct tpl_board_s *b)
     }
 }
 
-/* The text the app was last told of taken off the line, as it asks (clear):
- * what was typed since stays.  Whether there was any.
+/* The text the app was last told of, under this serial, taken off the line,
+ * as it asks (clear): what was typed since stays.  Cut into since, all of it
+ * goes: what stands there mends a text that is played.  Whether there was
+ * any.
  */
 
-static bool board_played(FAR struct tpl_board_s *b)
+static bool board_played(FAR struct tpl_board_s *b, uint32_t serial)
 {
   FAR struct tpl_board_typed_s *t = &b->typed;
-  uint8_t told = t->told;
+  uint8_t told = t->cut ? t->len : t->told;
   int i;
 
-  if (told == 0)
+  if (t->told == 0 || serial != t->serial)
     {
       return false;
     }
@@ -787,7 +821,7 @@ static bool board_line_set(FAR struct screen_s *s, FAR struct tpl_board_s *b,
                            FAR const pnut_ui_board_t *in)
 {
   bool had = board_takes(b);
-  bool went = in->clear && board_played(b);
+  bool went = in->clear && board_played(b, in->answers);
 
   strlcpy(b->accept, in->accept, sizeof(b->accept));
   b->max = in->max == 0 || in->max > TPL_BOARD_TYPED ? TPL_BOARD_TYPED :
@@ -1298,11 +1332,15 @@ bool tpl_board_keep(FAR struct screen_s *old,
       keep->answered  = true;
       keep->answer_by = b->answer_by;
       keep->counts    = b->sent != TPL_BOARD_LIVE &&
-                        (memcmp(&b->next, &b->in, sizeof(b->in)) != 0 ||
-                         (board->clear && b->typed.told > 0)) &&
+                        (board_differs(&b->next, &b->in) ||
+                         (board->clear && b->typed.told > 0 &&
+                          b->typed.serial == b->asked)) &&
                         board_picked(&b->next) == 0;
-      keep->nwaiting  = b->nwaiting;
-      memcpy(keep->waiting, b->waiting, sizeof(keep->waiting));
+      if (b->next.rows == b->in.rows && b->next.columns == b->in.columns)
+        {
+          keep->nwaiting = b->nwaiting;
+          memcpy(keep->waiting, b->waiting, sizeof(keep->waiting));
+        }
     }
 
   return true;

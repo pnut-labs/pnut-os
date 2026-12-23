@@ -528,8 +528,9 @@ static void test_line_slow(void **state)
  *
  * Description:
  *   A text submitted that waits and is then cut into is not submitted: the
- *   owner thought again.  One that is with the app already is, and what is
- *   left of it goes when the app takes it off.
+ *   owner thought again.  One that is with the app already is, and when the
+ *   app takes it off all of the line goes, what mended it too, submitted
+ *   again or not: a letter left of it would mean nothing.
  ****************************************************************************/
 
 static void mended_type(void)
@@ -560,14 +561,52 @@ static void mended_cut(void)
 {
   g_seen[1] = is_typed(3, "c3", true);
   key(KEYMAP_BACKSPACE, true);
-  type("d");
+  type("5");
+  answer_clear();
+}
+
+static void mended_gone(void)
+{
+  g_seen[2] = strcmp(chip(), "") == 0 && typed(4) == NULL &&
+              board()->asked == 0 && board()->nwaiting == 0;
+  mark();
+  type("c3");
+}
+
+static void mended_again(void)
+{
+  key(KEYMAP_ENTER, true);
+}
+
+static void mended_resubmit(void)
+{
+  key(KEYMAP_BACKSPACE, true);
+  type("5");
+  key(KEYMAP_ENTER, true);
+  answer_clear();
+}
+
+/* Told again, the line is whole: what is typed after it stays */
+
+static void mended_whole(void)
+{
+  g_seen[3] = strcmp(chip(), "") == 0 && is_typed(2, "c3", true) &&
+              typed(3) == NULL && board()->nwaiting == 0;
+  mark();
+  type("cd");
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void mended_after(void)
+{
+  g_seen[4] = is_typed(1, "c", false);
+  type("5");
   answer_clear();
 }
 
 static void mended_left(void)
 {
-  g_seen[2] = strcmp(chip(), "d|") == 0 && is_typed(4, "d", false) &&
-              typed(5) == NULL;
+  g_seen[5] = strcmp(chip(), "5|") == 0 && is_typed(2, "5", false);
 }
 
 static void test_line_mended(void **state)
@@ -584,14 +623,22 @@ static void test_line_mended(void **state)
     { 480, answer_kept },
     { 520, mended_enter },
     { 560, mended_cut },
-    { 620, mended_left },
-    { 700, NULL },
+    { 620, mended_gone },
+    { 660, answer_kept },
+    { 700, answer_kept },
+    { 740, mended_again },
+    { 780, mended_resubmit },
+    { 840, mended_whole },
+    { 880, answer_kept },
+    { 920, mended_after },
+    { 980, mended_left },
+    { 1060, NULL },
   };
 
   int i;
 
-  run(steps, 12);
-  for (i = 0; i < 3; i++)
+  run(steps, 20);
+  for (i = 0; i < 6; i++)
     {
       assert_true(g_seen[i]);
     }
@@ -1071,8 +1118,10 @@ static void test_line_waiting(void **state)
  *   A sheet that answers the text submitted (a piece to promote to): the
  *   answer owed ends, though the sheet names no serial, and what waits is
  *   dropped; the sheet's keys are its own, none typed under it, though a
- *   board that names no serial takes what was submitted off meanwhile.
- *   Closed, the line has the keys again, and what was typed since.
+ *   board that names the text's serial takes what was submitted off
+ *   meanwhile, and one that names none takes nothing.  Closed, the line has
+ *   the keys again, and what was typed since; the same board come late,
+ *   once that is told, takes nothing of it.
  ****************************************************************************/
 
 static void sheet_submit(void)
@@ -1094,11 +1143,28 @@ static void sheet_show(void)
   app_send_show(&g_app, in);
 }
 
+/* The text submitted taken off, by its serial or by none */
+
+static void sheet_clear(uint32_t serial)
+{
+  FAR pnut_ui_update_request_t *out = update_begin();
+
+  game_board(&g_game, &out->change.board, serial);
+  out->change.board.clear = true;
+  app_send_update(&g_app, out);
+}
+
 static void sheet_type(void)
 {
   g_seen[0] = is_typed(1, "e8", true) && board()->asked == 0 &&
               board()->nwaiting == 0 && !ui_top(&g_ui)->typing;
-  answer_clear();
+  sheet_clear(0);
+}
+
+static void sheet_named(void)
+{
+  g_seen[4] = strcmp(chip(), "e8a|") == 0;
+  sheet_clear(typed(1)->serial);
 }
 
 static void sheet_close(void)
@@ -1120,6 +1186,12 @@ static void sheet_played(void)
 static void sheet_left(void)
 {
   g_seen[3] = strcmp(chip(), "a3|") == 0 && is_typed(2, "a3", false);
+  sheet_clear(typed(1)->serial);
+}
+
+static void sheet_late(void)
+{
+  g_seen[5] = strcmp(chip(), "a3|") == 0 && board()->asked != 0;
 }
 
 static void test_line_sheet(void **state)
@@ -1133,16 +1205,18 @@ static void test_line_sheet(void **state)
     { 340, answer_kept },
     { 380, sheet_show },
     { 440, sheet_type },
+    { 470, sheet_named },
     { 500, sheet_close },
     { 560, sheet_played },
     { 620, sheet_left },
-    { 700, NULL },
+    { 680, sheet_late },
+    { 760, NULL },
   };
 
   int i;
 
-  run(steps, 11);
-  for (i = 0; i < 4; i++)
+  run(steps, 13);
+  for (i = 0; i < 6; i++)
     {
       assert_true(g_seen[i]);
     }
@@ -1289,6 +1363,83 @@ static void test_line_shown(void **state)
   g_screen = BOARD;
   run(steps, 8);
   for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_line_home
+ *
+ * Description:
+ *   Home with a move half typed, and the app opened again: its board, shown
+ *   anew, has an empty line, which takes the keys from its start.
+ ****************************************************************************/
+
+static void home_type(void)
+{
+  type("d4");
+}
+
+static void home_hold(void)
+{
+  input_key(&g_input, KEYMAP_ALT, true, true);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void home_let_go(void)
+{
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+  input_key(&g_input, KEYMAP_ALT, true, false);
+}
+
+static void home_open(void)
+{
+  g_seen[0] = ui_top(&g_ui)->cls == &g_scr_home &&
+              app_events_of(&g_app, PNUT_UI_EVENT_HIDDEN_TAG) == 1;
+  assert_int_equal(host_start(&g_ui.host, FAKE_NOTES), 0);
+}
+
+static void home_show(void)
+{
+  g_seen[1] = app_events_of(&g_app, PNUT_UI_EVENT_SHOWN_TAG) == 1;
+  show_line();
+}
+
+static void home_look(void)
+{
+  g_seen[2] = strcmp(chip(), "") == 0 && ui_top(&g_ui)->typing;
+  type("c");
+}
+
+static void home_typed(void)
+{
+  g_seen[3] = is_typed(0, "c", false);
+}
+
+static void test_line_home(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 300, home_type },
+    { 340, play },
+    { 380, play },
+    { 420, home_hold },
+    { 1600, home_let_go },
+    { 1700, home_open },
+    { 1800, home_show },
+    { 1900, home_look },
+    { 1950, home_typed },
+    { 2050, NULL },
+  };
+
+  int i;
+
+  run(steps, 13);
+  for (i = 0; i < 4; i++)
     {
       assert_true(g_seen[i]);
     }
@@ -1639,6 +1790,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_line_sheet, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_views, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_shown, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_line_home, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_none, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_hand, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_off, setup, fake_teardown),

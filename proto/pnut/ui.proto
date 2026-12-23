@@ -1114,8 +1114,8 @@ message UiGridCell {
 // and a piece placed (reversi) is a square chosen.  The app answers each
 // with an Update of the board, the same one when nothing changed, or a
 // Show of it, whose answers is that serial; a board that names none (after
-// CURSOR_MOVED, or for the other side's move) is drawn, and lets nothing
-// go.  Up to 8 more wait, in order, each read against the board as it
+// CURSOR_MOVED or BACK, or for the other side's move) is drawn, and lets
+// nothing go.  Up to 8 more wait, in order, each read against the board as it
 // stands once it goes; past 8 a tap or a drag does nothing.  The app owes
 // the answer: after 3 s without it the system UI shows "Waiting for", and
 // after 10 s "isn't responding".  An app that thinks for long, such as an
@@ -1123,7 +1123,8 @@ message UiGridCell {
 //
 // Those waiting are dropped once their board is no longer in view: at a
 // sheet, at another screen, at "Waiting for", and under a screen of the
-// system UI's own.  A sheet or another Show ends the answer owed too,
+// system UI's own; and once the board has other rows or columns, whose
+// squares they are not.  A sheet or another Show ends the answer owed too,
 // whatever it names; one of the same board that names no serial drops
 // those waiting.
 //
@@ -1153,9 +1154,14 @@ message UiGridCell {
 // the app's action.  Backspace deletes; Alt and Backspace, and the right
 // softkey, which reads Clear meanwhile, delete all of it.  The app takes
 // the text it was told off the line with clear, once it is played; what it
-// cannot play stays, for the owner to mend.  A Show of the same screen
-// keeps the text.  A Text waiting is dropped when the squares are; the
-// next key tells all of the text again.
+// cannot play stays, for the owner to mend.  A Text waiting is dropped when
+// the squares are; the next key tells all of the text again.
+//
+// A Show of the same screen keeps the text.  Shown anew, after another
+// screen of the app's or after Home, the board has an empty line, and no
+// event says so.  So an app forgets what was typed when it shows another
+// screen, and as it answers SHOWN: were any of it still there, the next key
+// or Enter tells it whole.
 //
 // MALFORMED: rows or columns not 1 to 8; squares, marks or labels of more
 // than there are; in squares, anything but a letter and "."; a mark that
@@ -1230,8 +1236,11 @@ message UiBoard {
   // The characters the line holds at most; 0, or more than 16: 16
   uint32 max = 13;
 
-  // The text the line's last UiText told is done with (a move played):
-  // taken off the line.  Characters typed since stay, and are told next.
+  // The text of the UiText that answers names is done with (a move played):
+  // taken off the line.  Its serial still serves once a sheet has ended the
+  // answer owed (what to promote to).  Characters typed since stay, and are
+  // told next; a text the owner has cut into since goes, all of it.  With no
+  // serial, or one before the last text's, nothing is taken.
   bool clear = 14;
 }
 

@@ -45,7 +45,7 @@
 #define ROW_FIRST     11          /* A Detail's items */
 #define ROW_LEVEL     12
 
-#define CASES         16
+#define CASES         17
 #define CASE_FIRST    1000        /* When the first case acts (ms) */
 #define CASE_MS       800         /* From a case to the next */
 #define CASE_ANSWER   60          /* The app's answer, after the act */
@@ -694,6 +694,7 @@ static void close_own(void)
  */
 
 static uint32_t g_picked;
+static uint32_t g_words;          /* The line's, others each time; 0: none */
 
 static uint32_t square_told(void)
 {
@@ -722,6 +723,13 @@ static void board(FAR pnut_ui_board_t *b, uint32_t answers)
   if (g_picked != 0)
     {
       b->marks.bytes[g_picked - 1] |= PNUT_UI_BOARD_MARK_PICKED_UP;
+    }
+
+  if (g_words != 0)
+    {
+      b->has_line = true;
+      snprintf(b->line.left, sizeof(b->line.left),
+               "Nothing to play there, %u", (unsigned int)g_words);
     }
 
   b->answers = answers;
@@ -781,6 +789,15 @@ static void board_same(void)
   update_board(g_picked, square_told());
 }
 
+/* The same squares, and why nothing was played */
+
+static void board_words(void)
+{
+  g_n--;
+  g_words++;
+  update_board(g_picked, square_told());
+}
+
 /* The tag, then the board: the tag's Update answers nothing */
 
 static void board_tag(void)
@@ -822,6 +839,13 @@ static void board_again(void)
   in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
   board(&in->content.board, answers);
   app_send_show(&g_app, in);
+}
+
+static void board_again_words(void)
+{
+  g_n--;
+  g_words++;
+  board_again();
 }
 
 /* A square tapped, and two at once; a drag */
@@ -1321,9 +1345,9 @@ static void test_ghosts_shown_again(void **state)
  *   another, put down with Back, a jump of a run after which the piece is
  *   still picked up: partial.  The move, once none is left picked up, by a
  *   tap or a drag, and a piece placed: full.  A square whose answer changes
- *   nothing: no refresh, or a partial one for the cursor that went; so is
- *   the cursor's step, and the app's own change.  An option, the app's own
- *   action: full, as anywhere.
+ *   nothing: no refresh, or a partial one for the cursor that went, or for
+ *   the words that say why; so is the cursor's step, and the app's own
+ *   change.  An option, the app's own action: full, as anywhere.
  ****************************************************************************/
 
 static void test_ghosts_board(void **state)
@@ -1346,16 +1370,19 @@ static void test_ghosts_board(void **state)
     { "the app's action", key_middle, board_own, TOOK_FULL },
     { "the cursor shown", key_a, NULL, TOOK_PARTIAL },
     { "nothing played, it hidden", tap_board, board_same, TOOK_PARTIAL },
+    { "nothing played, it says", tap_board, board_words, TOOK_PARTIAL },
   };
 
-  cases_run(show_board, cases, 16);
+  g_words = 0;
+  cases_run(show_board, cases, 17);
 }
 
 /****************************************************************************
  * Name: test_ghosts_board_answers
  *
  * Description:
- *   The board shown again whole, as the answer: full.  An answer that is
+ *   The board shown again whole, as the answer: full; partial if its words
+ *   alone are others.  An answer that is
  *   late: partial.  One the app marks quiet: full, since an answer owed is
  *   drawn at once all the same.  Two taps, a piece and its square, the first
  *   answered as it is picked up: the second's answer, in a time of its own,
@@ -1368,13 +1395,16 @@ static void test_ghosts_board_answers(void **state)
   {
     { "the cursor hidden", tap_board, board_same, TOOK_PARTIAL },
     { "shown again, the answer", tap_board, board_again, TOOK_FULL },
+    { "shown again, its words", tap_board, board_again_words,
+      TOOK_PARTIAL },
     { "a square not answered", tap_board, NULL, TOOK_NONE },
     { "its answer, late", NULL, board_done, TOOK_PARTIAL },
     { "a quiet answer", tap_board, board_quiet, TOOK_FULL },
     { "a piece and its square", tap_board_answered, board_done, TOOK_FULL },
   };
 
-  cases_run(show_board, cases, 6);
+  g_words = 0;
+  cases_run(show_board, cases, 7);
 }
 
 /****************************************************************************

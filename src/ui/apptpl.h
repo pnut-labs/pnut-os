@@ -412,7 +412,9 @@ struct tpl_board_act_s
 };
 
 /* The typed line: what is typed, and how many of its first characters are
- * of the text last told the app, which it may take off (UiBoard's clear)
+ * of the text last told the app, which it may take off (UiBoard's clear) by
+ * the serial that was told under; whether the owner has cut into that text
+ * since
  */
 
 struct tpl_board_typed_s
@@ -420,6 +422,8 @@ struct tpl_board_typed_s
   char text[TPL_BOARD_TYPED + 1];
   uint8_t len;
   uint8_t told;
+  bool cut;
+  uint32_t serial;
 };
 
 struct tpl_board_s

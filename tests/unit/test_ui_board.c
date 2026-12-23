@@ -1139,6 +1139,101 @@ static void test_board_dropped(void **state)
 }
 
 /****************************************************************************
+ * Name: test_board_smaller
+ *
+ * Description:
+ *   Squares waiting, a finger down and the cursor on the last square, the
+ *   app answers the first with a board of 3 by 3, by an Update or shown
+ *   again: another board, so those chosen on the one before are dropped,
+ *   the finger let go chooses nothing, and the cursor goes to the first
+ *   square.  The next tap is told at once, a square of the new board.
+ ****************************************************************************/
+
+static bool g_again;
+
+static void smaller_taps(void)
+{
+  int16_t x;
+  int16_t y;
+
+  mark();
+  tap_square(10);
+  tap_square(4);
+  tap_square(60);
+  square_at(60, &x, &y);
+  input_touch(&g_input, x, y, true);
+}
+
+static void smaller_answer(void)
+{
+  FAR pnut_ui_show_request_t *in = show_begin();
+  FAR pnut_ui_update_request_t *out = update_begin();
+  FAR pnut_ui_board_t *b = g_again ? &in->content.board :
+                                     &out->change.board;
+
+  g_seen[0] = board()->nwaiting == 2 && board()->cursor == 60;
+  b->rows    = 3;
+  b->columns = 3;
+  b->answers = board()->asked;
+  if (g_again)
+    {
+      app_send_show(&g_app, in);
+    }
+  else
+    {
+      app_send_update(&g_app, out);
+    }
+}
+
+static void smaller_let_go(void)
+{
+  input_touch(&g_input, 120, 160, false);
+}
+
+static void smaller_look(void)
+{
+  g_seen[1] = is_told(0, CHOSEN, GAME_NONE, 10) && told(1) == NULL &&
+              board()->asked == 0 && board()->nwaiting == 0 &&
+              board()->cursor == 0 && board()->in.rows == 3;
+  tap_square(4);
+}
+
+static void smaller_told(void)
+{
+  g_seen[2] = is_told(1, CHOSEN, GAME_NONE, 4) && told(2) == NULL;
+}
+
+static void test_board_smaller(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 300, smaller_taps },
+    { 350, smaller_answer },
+    { 400, smaller_let_go },
+    { 450, smaller_look },
+    { 500, smaller_told },
+    { 600, NULL },
+  };
+
+  int i;
+  int j;
+
+  for (i = 0; i < 2; i++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      g_again = i > 0;
+      run(steps, 9);
+      for (j = 0; j < 3; j++)
+        {
+          assert_true(g_seen[j]);
+        }
+    }
+}
+
+/****************************************************************************
  * Name: test_board_waiting
  *
  * Description:
@@ -1392,6 +1487,85 @@ static void test_board_back(void **state)
 }
 
 /****************************************************************************
+ * Name: test_board_back_between
+ *
+ * Description:
+ *   Two squares tapped, then Back, before the app answers any.  It answers
+ *   them in turn: the first square, by its serial, which lets the second
+ *   go; Back, by a board that names no serial, or the serial of the square
+ *   answered already.  Back's wait is over with that, and the second
+ *   square's goes on: "Waiting for" once its time is up, and nothing more
+ *   once it is answered.
+ ****************************************************************************/
+
+static bool g_late;               /* Back's answer names the old serial */
+
+static void between_taps(void)
+{
+  mark();
+  tap_square(SQ("c3"));
+  tap_square(SQ("d4"));
+  key(KEYMAP_F3, true);
+}
+
+static void between_back(void)
+{
+  g_seen[0] = back_count() == 1 && board()->asked != 0;
+  answer(g_late ? told(0)->serial : 0);
+}
+
+static void between_goes_on(void)
+{
+  g_seen[1] = !waiting_up();      /* 500 ms of its own, from Back's answer */
+}
+
+static void between_waiting(void)
+{
+  g_seen[2] = waiting_up();
+}
+
+static void between_done(void)
+{
+  g_seen[3] = !waiting_up() && g_game.at[SQ("d4")] == 'w' &&
+              board()->asked == 0;
+}
+
+static void test_board_back_between(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 300, between_taps },
+    { 350, play },
+    { 600, between_back },
+    { 1000, between_goes_on },
+    { 1250, between_waiting },
+    { 1300, play },
+    { 2000, between_done },
+    { 2100, NULL },
+  };
+
+  int i;
+  int j;
+
+  ui_times_default(&g_times);
+  g_times.busy = 500;
+  for (i = 0; i < 2; i++)
+    {
+      memset(g_seen, 0, sizeof(g_seen));
+      game_start(&g_game, false);
+      g_late = i > 0;
+      run(steps, 11);
+      for (j = 0; j < 4; j++)
+        {
+          assert_true(g_seen[j]);
+        }
+    }
+}
+
+/****************************************************************************
  * Name: test_board_by_hand
  *
  * Description:
@@ -1495,85 +1669,6 @@ static void test_board_slow(void **state)
   run(steps, 8);
   assert_true(g_seen[0]);
   assert_true(g_seen[1]);
-}
-
-/****************************************************************************
- * Name: test_board_back_between
- *
- * Description:
- *   Two squares tapped, then Back, before the app answers any.  It answers
- *   them in turn: the first square, by its serial, which lets the second
- *   go; Back, by a board that names no serial, or the serial of the square
- *   answered already.  Back's wait is over with that, and the second
- *   square's goes on: "Waiting for" once its time is up, and nothing more
- *   once it is answered.
- ****************************************************************************/
-
-static bool g_late;               /* Back's answer names the old serial */
-
-static void between_taps(void)
-{
-  mark();
-  tap_square(SQ("c3"));
-  tap_square(SQ("d4"));
-  key(KEYMAP_F3, true);
-}
-
-static void between_back(void)
-{
-  g_seen[0] = back_count() == 1 && board()->asked != 0;
-  answer(g_late ? told(0)->serial : 0);
-}
-
-static void between_goes_on(void)
-{
-  g_seen[1] = !waiting_up();      /* 500 ms of its own, from Back's answer */
-}
-
-static void between_waiting(void)
-{
-  g_seen[2] = waiting_up();
-}
-
-static void between_done(void)
-{
-  g_seen[3] = !waiting_up() && g_game.at[SQ("d4")] == 'w' &&
-              board()->asked == 0;
-}
-
-static void test_board_back_between(void **state)
-{
-  static const struct step_s steps[] =
-  {
-    { 20, connect_app },
-    { 60, open_app },
-    { 200, show_game },
-    { 300, between_taps },
-    { 350, play },
-    { 600, between_back },
-    { 1000, between_goes_on },
-    { 1250, between_waiting },
-    { 1300, play },
-    { 2000, between_done },
-    { 2100, NULL },
-  };
-
-  int i;
-  int j;
-
-  ui_times_default(&g_times);
-  g_times.busy = 500;
-  for (i = 0; i < 2; i++)
-    {
-      memset(g_seen, 0, sizeof(g_seen));
-      game_start(&g_game, false);
-      g_late = i > 0;
-      run(steps, 11);
-      for (j = 0; j < 4; j++)
-        {
-          assert_true(g_seen[j]);
-        }
-    }
 }
 
 /****************************************************************************
@@ -2059,6 +2154,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_board_touch, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_order, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_dropped, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_smaller, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_waiting, setup,
                                     fake_teardown),
