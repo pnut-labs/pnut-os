@@ -110,8 +110,8 @@ struct pnut_keyfile_s
 
   FAR const char *path;
   FAR const char *purpose;
-  pthread_mutex_t lock;           /* Held while the file is sealed, written
-                                   * or read: buf is one of the three's */
+  pthread_mutex_t lock;           /* Held by a seal, a save or a read: one
+                                   * at a time uses buf */
   FAR uint8_t *buf;               /* The file, sealed */
   size_t size;                    /* Its room */
   size_t len;                     /* Sealed and not saved, or saved */
