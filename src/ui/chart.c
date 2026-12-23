@@ -343,7 +343,7 @@ static bool chart_drawn(FAR const struct chart_draw_s *d,
 /* A box filled with the ink, its corners relative to the plot */
 
 static void chart_box(FAR const struct chart_draw_s *d, int32_t x1,
-                      int32_t y1, int32_t x2, int32_t y2, int32_t radius)
+                      int32_t y1, int32_t x2, int32_t y2)
 {
   lv_draw_rect_dsc_t dsc;
   lv_area_t box;
@@ -359,7 +359,6 @@ static void chart_box(FAR const struct chart_draw_s *d, int32_t x1,
 
   lv_draw_rect_dsc_init(&dsc);
   dsc.bg_color = d->ink;
-  dsc.radius   = radius;
   lv_draw_rect(d->layer, &dsc, &box);
 }
 
@@ -451,7 +450,7 @@ static void chart_segment(FAR const struct chart_draw_s *d, int32_t x1,
           if (next != at)
             {
               chart_box(d, x1 + from, at, x1 + i + CHART_PEN - 1,
-                        at + CHART_PEN - 1, 0);
+                        at + CHART_PEN - 1);
               from = i + 1;
             }
         }
@@ -467,7 +466,7 @@ static void chart_segment(FAR const struct chart_draw_s *d, int32_t x1,
         {
           chart_box(d, at, dy < 0 ? y1 - i : y1 + from,
                     at + CHART_PEN - 1,
-                    (dy < 0 ? y1 - from : y1 + i) + CHART_PEN - 1, 0);
+                    (dy < 0 ? y1 - from : y1 + i) + CHART_PEN - 1);
           from = i + 1;
         }
     }
@@ -514,7 +513,7 @@ static void chart_line(FAR const struct chart_draw_s *d, int32_t low)
         }
       else if (!chart_point(d, 1, low, &px, &py))
         {
-          chart_box(d, x - 1, y - 1, x + CHART_PEN, y + CHART_PEN, 0);
+          chart_box(d, x - 1, y - 1, x + CHART_PEN, y + CHART_PEN);
         }
 
       px = x;
@@ -600,17 +599,17 @@ static void chart_bars(FAR const struct chart_draw_s *d, int32_t top)
       h = chart_bar(bars, ch->in.bars.values[at], room);
       if (h > 0)
         {
-          chart_box(d, x, zero - h, x + w - 1, zero - 1, 0);
+          chart_box(d, x, zero - h, x + w - 1, zero - 1);
         }
       else if (h < 0)
         {
-          chart_box(d, x, zero + 1, x + w - 1, zero - h, 0);
+          chart_box(d, x, zero + 1, x + w - 1, zero - h);
         }
     }
 
   if (bars->lo < 0)
     {
-      chart_box(d, d->left, zero, d->right, zero, 0);
+      chart_box(d, d->left, zero, d->right, zero);
       chart_text(d, &g_ui_small, 0, CHART_PAD, CHART_AXIS - 5 - line / 2,
                  bars->lo_text);
     }
@@ -742,7 +741,7 @@ static void chart_day_starts(FAR const struct chart_draw_s *d, int32_t low,
       x = chart_day_x(d, i);
       for (y = CHART_DAY_Y + 2; y < CHART_AXIS; y += 2)
         {
-          chart_box(d, x, y, x, y, 0);
+          chart_box(d, x, y, x, y);
         }
 
       /* Up to the next day's line, or the plot's end */
@@ -778,7 +777,7 @@ static void chart_axis(FAR const struct chart_draw_s *d)
   int32_t w;
   uint32_t i;
 
-  chart_box(d, d->left, CHART_AXIS, d->right, CHART_AXIS, 0);
+  chart_box(d, d->left, CHART_AXIS, d->right, CHART_AXIS);
   every = every == 0 || every > ch->per ? ch->per : every;
   for (i = 0; i < ch->per; i += every)
     {
@@ -802,7 +801,7 @@ static void chart_axis(FAR const struct chart_draw_s *d)
         }
 
       x = chart_x(d, i, 0, 1);
-      chart_box(d, x, CHART_AXIS + 1, x, CHART_AXIS + CHART_TICK, 0);
+      chart_box(d, x, CHART_AXIS + 1, x, CHART_AXIS + CHART_TICK);
       w = chart_width(text, &g_ui_small, 0);
       x = x - w / 2 + w > last ? last - w : x - w / 2;
       if (x >= after)
@@ -898,8 +897,12 @@ static void chart_draw(FAR lv_event_t *e)
 
   if (chart_dot(&d, low, top, &x, &y))
     {
-      chart_box(&d, x - CHART_DOT, y - CHART_DOT, x + CHART_DOT,
-                y + CHART_DOT, CHART_DOT);
+      /* 7 px across, its corners off: of whole boxes, never smoothed */
+
+      chart_box(&d, x - CHART_DOT + 1, y - CHART_DOT, x + CHART_DOT - 1,
+                y + CHART_DOT);
+      chart_box(&d, x - CHART_DOT, y - CHART_DOT + 1, x + CHART_DOT,
+                y + CHART_DOT - 1);
     }
 
   /* The focus: a frame, never inverted, as the line would be lost; else
