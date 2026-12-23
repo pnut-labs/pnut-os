@@ -62,7 +62,27 @@
 #define UI_OPTIONS_HEAD     20
 #define UI_OPTIONS_ROW      30
 #define UI_OPTIONS_FOOT     40
-#define UI_ASKED_W          (UI_OPTIONS_W - 4 - 2 * 8)  /* A question's text */
+
+/* A question's words: as far from the frame as its answers' (X), a gap
+ * under the heading and one between the reasons and the system's words;
+ * the reasons' bullet, and how far they start after it
+ */
+
+#define UI_ASKED_X          6
+#define UI_ASKED_Y          4
+#define UI_ASKED_GAP_HEAD   2
+#define UI_ASKED_GAP_TEXT   3
+#define UI_ASKED_W          (UI_OPTIONS_W - 4 - 2 * UI_ASKED_X)
+#define UI_ASKED_INDENT     10
+#define UI_ASKED_BULLET     4
+#define UI_ASKED_BULLET_Y   7
+
+/* The header's title row, between the status bar's icons: covered by a
+ * question so tall that its top would cut the title through
+ */
+
+#define UI_TITLE_X          16
+#define UI_TITLE_Y          17
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 
@@ -343,10 +363,31 @@ static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
     }
 }
 
+/* The option above the one highlighted, or below it.  With none yet, S
+ * comes in at the first and W at the last.
+ */
+
+static void ui_options_move(FAR struct ui_options_s *o, bool down)
+{
+  if (o->focus == UI_OPTIONS_NONE)
+    {
+      ui_options_focus(o, down ? 0 : o->count - 1);
+    }
+  else if (down ? o->focus + 1 < o->count : o->focus > 0)
+    {
+      ui_options_focus(o, down ? o->focus + 1 : o->focus - 1);
+    }
+}
+
 static void ui_options_choose(FAR struct ui_s *ui, uint8_t index)
 {
   FAR struct ui_options_s *o = &ui->options;
   FAR struct screen_s *s = o->screen;
+
+  if (index == UI_OPTIONS_NONE)
+    {
+      return;                     /* A question, none highlighted yet */
+    }
 
   /* On a screen of the system UI's own, its answer is this key's redraw;
    * an app is told the option, and answers it (host.c)
@@ -398,12 +439,11 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
         switch (ch | 0x20)
           {
             case 'w':
-              ui_options_focus(o, o->focus > 0 ? o->focus - 1 : 0);
+              ui_options_move(o, false);
               break;
 
             case 's':
-              ui_options_focus(o, o->focus + 1 < o->count ? o->focus + 1 :
-                               o->focus);
+              ui_options_move(o, true);
               break;
 
             case 'e':
@@ -418,12 +458,11 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
         break;
 
       case UI_ACT_UP:
-        ui_options_focus(o, o->focus > 0 ? o->focus - 1 : 0);
+        ui_options_move(o, false);
         break;
 
       case UI_ACT_DOWN:
-        ui_options_focus(o, o->focus + 1 < o->count ? o->focus + 1 :
-                         o->focus);
+        ui_options_move(o, true);
         break;
 
       case UI_ACT_OPEN:
@@ -1620,7 +1659,8 @@ static int32_t ui_asked_width(FAR const char *line, FAR const char *end)
  * end.  NULL for nowhere.
  */
 
-static FAR char *ui_asked_break(FAR char *line, FAR char *end)
+static FAR char *ui_asked_break(FAR char *line, FAR char *end,
+                                int32_t width)
 {
   FAR char *p;
 
@@ -1628,7 +1668,7 @@ static FAR char *ui_asked_break(FAR char *line, FAR char *end)
     {
       if ((p[0] & 0xc0) != 0x80 && p[0] != '.' && p[0] != '-' &&
           *(p - 1) != '.' && *(p - 1) != '-' &&
-          ui_asked_width(line, p) <= UI_ASKED_W)
+          ui_asked_width(line, p) <= width)
         {
           return p;
         }
@@ -1637,12 +1677,99 @@ static FAR char *ui_asked_break(FAR char *line, FAR char *end)
   return NULL;
 }
 
-/* The options' box, under the options' head, or under a heading, a
- * title and a text
+/* One of a question's words, drawn in head if there is one: its height */
+
+static int32_t ui_asked_label(FAR lv_obj_t *head, FAR const char *text,
+                              FAR const lv_font_t *font, int32_t x,
+                              int32_t y, int32_t width)
+{
+  FAR lv_obj_t *label;
+  lv_point_t size;
+
+  if (head != NULL)
+    {
+      label = lv_label_create(head);
+      theme_label(label, font);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(label, width);
+      lv_obj_set_pos(label, x, y);
+      lv_label_set_text(label, text);
+    }
+
+  lv_text_get_size(&size, text, font, 0, 0, width, LV_TEXT_FLAG_NONE);
+  return size.y;
+}
+
+/* A title's width: the narrowest that takes no more lines than the whole
+ * width does, so that none ends with a word alone ("for:")
  */
 
-static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
-                           FAR const char *title, FAR const char *text,
+static int32_t ui_asked_even(FAR const char *title)
+{
+  int32_t width = UI_ASKED_W;
+  lv_point_t size;
+  int32_t lines;
+
+  lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width,
+                   LV_TEXT_FLAG_NONE);
+  for (lines = size.y; size.y == lines && width > UI_ASKED_W / 2; width -= 2)
+    {
+      lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width - 2,
+                       LV_TEXT_FLAG_NONE);
+    }
+
+  return size.y == lines ? width : width + 2;
+}
+
+/* A question's words laid out one under the other, drawn in head if there
+ * is one: how tall they are, their margins with them
+ */
+
+static int32_t ui_asked_lay(FAR const struct ui_question_s *q,
+                            FAR lv_obj_t *head)
+{
+  FAR lv_obj_t *label;            /* Or a bullet */
+  int32_t y = UI_ASKED_Y;
+  int i;
+
+  if (head != NULL)
+    {
+      label = lv_label_create(head);
+      theme_caps(label);
+      lv_label_set_text(label, q->heading);
+      lv_obj_set_pos(label, UI_ASKED_X, y);
+    }
+
+  y += lv_font_get_line_height(&g_ui_small) + UI_ASKED_GAP_HEAD;
+  y += ui_asked_label(head, q->title, &g_ui_text_bold, UI_ASKED_X, y,
+                      ui_asked_even(q->title));
+  for (i = 0; i < UI_REASONS && q->reasons[i] != NULL; i++)
+    {
+      if (head != NULL)
+        {
+          label = lv_obj_create(head);
+          theme_box(label);
+          lv_obj_set_style_bg_color(label, lv_color_black(), 0);
+          lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
+          lv_obj_set_pos(label, UI_ASKED_X, y + UI_ASKED_BULLET_Y);
+          lv_obj_set_size(label, UI_ASKED_BULLET, UI_ASKED_BULLET);
+        }
+
+      y += ui_asked_label(head, q->reasons[i], &g_ui_text,
+                          UI_ASKED_X + UI_ASKED_INDENT, y,
+                          UI_ASKED_W - UI_ASKED_INDENT);
+    }
+
+  y += UI_ASKED_GAP_TEXT;
+  y += ui_asked_label(head, q->text, &g_ui_text, UI_ASKED_X, y, UI_ASKED_W);
+  return y + UI_ASKED_Y;
+}
+
+/* The options' box, under the options' head, or under a question's words
+ */
+
+static int ui_options_make(FAR struct screen_s *s,
+                           FAR const struct ui_question_s *q,
                            FAR const char * const *items,
                            FAR const char *letters, uint8_t count,
                            CODE void (*chosen)(FAR struct screen_s *s,
@@ -1703,7 +1830,7 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
   lv_obj_set_style_border_color(o->box, lv_color_black(), 0);
   lv_obj_add_flag(o->box, LV_OBJ_FLAG_CLICKABLE);
 
-  if (title == NULL)
+  if (q == NULL)
     {
       head = lv_label_create(o->box);
       theme_caps(head);
@@ -1713,37 +1840,29 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
     }
   else
     {
-      /* The question: its heading, its title, its text, as tall as they
-       * need
-       */
+      /* The question's words, as tall as they need */
 
+      top  = ui_asked_lay(q, NULL);
       head = lv_obj_create(o->box);
       theme_box(head);
       lv_obj_set_pos(head, 0, 0);
-      lv_obj_set_size(head, UI_OPTIONS_W - 4, LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
-      lv_obj_set_style_pad_hor(head, 8, 0);
-      lv_obj_set_style_pad_ver(head, 8, 0);
-      lv_obj_set_style_pad_row(head, 3, 0);
-      label = lv_label_create(head);
-      theme_caps(label);
-      lv_label_set_text(label, heading);
-      label = lv_label_create(head);
-      theme_label(label, &g_ui_text_bold);
-      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(label, lv_pct(100));
-      lv_label_set_text(label, title);
-      label = lv_label_create(head);
-      theme_label(label, &g_ui_text);
-      lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(label, lv_pct(100));
-      lv_label_set_text(label, text);
-      lv_obj_update_layout(head);
-      top = lv_obj_get_height(head);
+      lv_obj_set_size(head, UI_OPTIONS_W - 4, top);
+      ui_asked_lay(q, head);
     }
 
   h = 2 + top + count * UI_OPTIONS_ROW + 2;
   y = 320 - UI_OPTIONS_FOOT - h;
+  if (q != NULL && y < BLOCK_HEADER_H)
+    {
+      label = lv_obj_create(o->catcher);
+      theme_box(label);
+      lv_obj_set_style_bg_color(label, lv_color_white(), 0);
+      lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
+      lv_obj_set_pos(label, UI_TITLE_X, UI_TITLE_Y);
+      lv_obj_set_size(label, 240 - 2 * UI_TITLE_X,
+                      BLOCK_HEADER_H - 2 - UI_TITLE_Y);
+    }
+
   lv_obj_set_pos(o->shadow, UI_OPTIONS_X + 4, y + 4);
   lv_obj_set_size(o->shadow, UI_OPTIONS_W, h);
   lv_obj_set_pos(o->box, UI_OPTIONS_X, y);
@@ -1779,13 +1898,14 @@ static int ui_options_make(FAR struct screen_s *s, FAR const char *heading,
     }
 
   /* A question: no input until it was drawn, and a while after the glass
-   * shows it (ui_drawn)
+   * shows it (ui_drawn); and no answer highlighted, none being the one to
+   * give
    */
 
   o->closed = closed;
-  o->armed  = title != NULL ? UI_ARMED_UNDRAWN : 0;
+  o->armed  = q != NULL ? UI_ARMED_UNDRAWN : 0;
 
-  ui_options_focus(o, 0);
+  ui_options_focus(o, q != NULL ? UI_OPTIONS_NONE : 0);
   ui_place(s->ui);
   return 0;
 }
@@ -1796,23 +1916,22 @@ int ui_options_lettered(FAR struct screen_s *s,
                         CODE void (*chosen)(FAR struct screen_s *s,
                                             int index))
 {
-  return ui_options_make(s, NULL, NULL, NULL, items, letters, count, chosen,
-                         NULL);
+  return ui_options_make(s, NULL, items, letters, count, chosen, NULL);
 }
 
-int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
-                     FAR const char *title, FAR const char *text,
+int ui_options_asked(FAR struct screen_s *s,
+                     FAR const struct ui_question_s *q,
                      FAR const char * const *items,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),
                      CODE void (*closed)(FAR struct screen_s *s, bool back))
 {
-  return ui_options_make(s, heading, title, text, items, letters, count,
-                         chosen, closed);
+  return ui_options_make(s, q, items, letters, count, chosen, closed);
 }
 
-void ui_options_asked_wrap(FAR char *text, size_t size)
+void ui_options_asked_wrap(FAR char *text, size_t size, bool reason)
 {
+  int32_t width = UI_ASKED_W - (reason ? UI_ASKED_INDENT : 0);
   FAR char *line = text;
   FAR char *space = NULL;         /* The line's last space that fits */
   FAR char *p = text;
@@ -1828,7 +1947,7 @@ void ui_options_asked_wrap(FAR char *text, size_t size)
 
       /* A word's end: past the edge, the line ends at the space before it */
 
-      if (space != NULL && ui_asked_width(line, p) > UI_ASKED_W)
+      if (space != NULL && ui_asked_width(line, p) > width)
         {
           *space = '\n';
           line   = space + 1;
@@ -1839,9 +1958,9 @@ void ui_options_asked_wrap(FAR char *text, size_t size)
        * the line is full
        */
 
-      if (ui_asked_width(line, p) > UI_ASKED_W)
+      if (ui_asked_width(line, p) > width)
         {
-          cut = ui_asked_break(line, p);
+          cut = ui_asked_break(line, p, width);
           if (cut == NULL || strlen(text) + 1 >= size)
             {
               return;             /* Left for LVGL to break */
@@ -1870,42 +1989,25 @@ void ui_options_asked_wrap(FAR char *text, size_t size)
     }
 }
 
-int ui_options_asked_lines(FAR const char *text)
+int ui_options_asked_lines(FAR const char *reason)
 {
   lv_point_t size;
 
-  if (text[0] == '\0')
+  if (reason[0] == '\0')
     {
       return 0;
     }
 
-  lv_text_get_size(&size, text, &g_ui_text, 0, 0, UI_ASKED_W,
-                   LV_TEXT_FLAG_NONE);
+  lv_text_get_size(&size, reason, &g_ui_text, 0, 0,
+                   UI_ASKED_W - UI_ASKED_INDENT, LV_TEXT_FLAG_NONE);
   return size.y / lv_font_get_line_height(&g_ui_text);
 }
 
-int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
-                             FAR const char *text, uint8_t count)
+int32_t ui_options_asked_top(FAR const struct ui_question_s *q,
+                             uint8_t count)
 {
-  int32_t width = UI_ASKED_W;
-  lv_point_t size;
-  int32_t top;
-
-  /* As ui_options_make() lays them out: the padding, the heading, the
-   * title and the text with the rows' gaps between them
-   */
-
-  top = 2 * 8 + 2 * 3;
-  lv_text_get_size(&size, heading, &g_ui_small, THEME_CAPS_SPACE, 0,
-                   LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-  top += size.y;
-  lv_text_get_size(&size, title, &g_ui_text_bold, 0, 0, width,
-                   LV_TEXT_FLAG_NONE);
-  top += size.y;
-  lv_text_get_size(&size, text, &g_ui_text, 0, 0, width,
-                   LV_TEXT_FLAG_NONE);
-  top += size.y;
-  return 320 - UI_OPTIONS_FOOT - (2 + top + count * UI_OPTIONS_ROW + 2);
+  return 320 - UI_OPTIONS_FOOT -
+         (2 + ui_asked_lay(q, NULL) + count * UI_OPTIONS_ROW + 2);
 }
 
 bool ui_options_open(FAR struct ui_s *ui)

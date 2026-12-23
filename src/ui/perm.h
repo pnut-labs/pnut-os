@@ -42,12 +42,14 @@
 #define PERM_APPS      64
 #define PERM_PENDING   8
 
-/* A sheet's title, the app's name in it; its text: the app's reason, its
- * hosts and the notice
+/* A sheet's title, the app's name in it; the app's reasons, each; the
+ * system's own words, the hosts among them
  */
 
-#define PERM_TITLE_MAX 192
-#define PERM_TEXT_MAX  640
+#define PERM_TITLE_MAX  192
+#define PERM_REASONS    3
+#define PERM_REASON_MAX (64 * 4 + 1)
+#define PERM_TEXT_MAX   640
 
 /* The answers' file, the system UI's own (RFC 0010), as the font's */
 
@@ -60,6 +62,12 @@
 #define PERM_INTERNET  PNUT_UI_PERMISSION_KIND_UI_PERMISSION_INTERNET
 #define PERM_LOCATION  PNUT_UI_PERMISSION_KIND_UI_PERMISSION_LOCATION
 
+/* Notifications' sheet: asked by Notifications, whose the answer is
+ * (notif.c), in the same form
+ */
+
+#define PERM_NOTIFY    (PERM_INTERNET + PERM_KINDS)
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -67,6 +75,7 @@
 struct ui_s;
 struct screen_s;
 struct host_app_s;
+struct ui_question_s;
 
 /* An app's answers, by kind less one; an empty id: a free slot */
 
@@ -86,6 +95,18 @@ struct perm_ask_s
   uint8_t kind;
 };
 
+/* A sheet's words, in the system's language: "Notes wants to use the
+ * internet for:", the app's reasons, and what the system says itself
+ */
+
+struct perm_words_s
+{
+  char title[PERM_TITLE_MAX];
+  char reasons[PERM_REASONS][PERM_REASON_MAX];
+  uint8_t nreasons;
+  char text[PERM_TEXT_MAX];
+};
+
 /* The system UI's own permission sheets (RFC 0019, RFC 0015, RFC 0035):
  * the owner's answers, kept in a file, and the asks waiting for a sheet
  */
@@ -100,8 +121,7 @@ struct perm_s
   bool sheet;                     /* A sheet is up ... */
   struct perm_ask_s asking;       /* ... for this ask */
   FAR struct pnut_timer_s *later;
-  char title[PERM_TITLE_MAX];
-  char text[PERM_TEXT_MAX];
+  struct perm_words_s words;      /* The last sheet's */
 };
 
 /****************************************************************************
@@ -116,8 +136,8 @@ int perm_start(FAR struct perm_s *p, FAR struct ui_s *ui,
                FAR const char *path);
 void perm_stop(FAR struct perm_s *p);
 
-/* Whether a manifest names the permission: its internet entry, or its
- * approximate location's reason; and app's, read
+/* Whether a manifest names the permission: its internet entry, with its
+ * hosts, or approximate location, each with a reason; and app's, read
  */
 
 bool perm_names(FAR const pnut_app_manifest_t *m, int kind);
@@ -167,15 +187,28 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
                CODE void (*chosen)(FAR struct screen_s *s, int index),
                CODE void (*closed)(FAR struct screen_s *s, bool back));
 
-/* A sheet's title and text for an app's manifest, cut to what fits over
- * the screen: the app's reason to two lines, then fewer hosts named (the
- * rest counted, "and 3 more"), then the rest of the reason; how rough, or
- * that nothing is encrypted, never.  0, -ENOENT for a permission the
- * manifest does not name, or -ENOMEM.
+/* A sheet's words for an app's manifest, PERM_NOTIFY's too, cut to what
+ * fits (perm_fit()): the app's reasons in its own catalogue, the rest the
+ * system's.  0, -ENOENT for a permission the manifest does not name,
+ * -E2BIG for a sheet that cannot show all the system has to say, which is
+ * not asked, or -ENOMEM.
  */
 
-int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
-                    FAR char *title, size_t tsize, FAR char *text,
-                    size_t size);
+int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
+               int kind, FAR struct perm_words_s *w);
+
+/* A sheet's words cut to the screen, with count answers: too tall, the
+ * last reason that takes more than a line is cut to one, then the one
+ * before it; then the last reason is left out, all but the first.  What
+ * the system says, each host in it, is never cut: -E2BIG when it does not
+ * fit the screen, 0 otherwise.
+ */
+
+int perm_fit(FAR struct perm_words_s *w, uint8_t count);
+
+/* The words as ui_options_asked() takes them: pointers into them */
+
+void perm_question(FAR const struct perm_words_s *w,
+                   FAR struct ui_question_s *q);
 
 #endif /* __PNUT_OS_UI_PERM_H */

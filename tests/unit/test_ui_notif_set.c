@@ -369,12 +369,15 @@ static void manifest(FAR const char *app, FAR const char *name,
   if (strcmp(app, POD) == 0)
     {
       m.has_internet = true;
-      strcpy(m.internet.reason, "Gets new episodes.");
+      m.internet.reasons_count = 2;
+      strcpy(m.internet.reasons[0], "finding new episodes");
+      strcpy(m.internet.reasons[1], "playing what you pick");
       m.internet.hosts_count = 2;
       strcpy(m.internet.hosts[0], "feeds.example.com");
       strcpy(m.internet.hosts[1], "cdn.example.org");
       m.has_location = true;
-      strcpy(m.location.approximate, "Finds shows near you.");
+      m.location.approximate_count = 1;
+      strcpy(m.location.approximate[0], "finding live shows near you");
     }
 
   m.channels_count = nchannels;
@@ -845,8 +848,8 @@ static void sheet_shows(FAR const char *text)
 
 static void pod_allow(void)
 {
-  sheet_shows("PERMISSION|Podcasts wants the internet|"
-              "Gets new episodes.\n"
+  sheet_shows("PERMISSION|Podcasts wants to use the internet for:|"
+              "finding new episodes|playing what you pick|"
               "Only feeds.example.com,\n"
               "cdn.example.org.\n"
               "Not encrypted: your network can see it.|"
@@ -878,9 +881,10 @@ static void pod_allowed(void)
 
 static void pod_deny(void)
 {
-  sheet_shows("PERMISSION|Podcasts wants your rough location|"
-              "Finds shows near you.\n"
-              "To a few km, with no height, only while it is on screen.|"
+  sheet_shows("PERMISSION|Podcasts wants to use your rough location for:|"
+              "finding live shows near you|"
+              "To a few km, with no height, only while\n"
+              "it is on screen.|"
               "Allow|Y|Don\xe2\x80\x99t allow|N");
   key('n', false);                        /* Don't allow */
 }

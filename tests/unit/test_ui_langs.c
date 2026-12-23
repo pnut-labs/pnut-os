@@ -587,53 +587,143 @@ static void test_langs_call(void **state)
  *
  * Description:
  *   The Internet and rough-location sheets in Polish and in French (perm.c),
- *   drawn over Home: each fits below the screen's header as measured in
- *   the system's fonts, its answers on one line beside their letters;
- *   eight long hosts cut to what fits, the notice whole; so too with the
- *   longest name and reason a manifest holds.  The app and its
+ *   drawn over Home: the system's sentence from its own catalogue, the
+ *   app's reasons from the app's.  The tallest a manifest may ask for is
+ *   whole, off the status bar, its answers on one line beside their
+ *   letters; so is one with the widest name.  The app, its words and its
  *   hosts are made up.
  ****************************************************************************/
 
-static void perm_manifest(FAR pnut_app_manifest_t *m, int nhosts)
+#define PERM_APP  "org.example.notes"
+
+static FAR const char * const g_perm_hosts[4] =
 {
+  "sync.notes.example.com", "share.notes.example.org",
+  "tiles.maps.example.net", "files.eu-west.example.com"
+};
+
+/* The app's words, the English sorted as a catalogue's are */
+
+static FAR const char * const g_perm_en[4] =
+{
+  "marking where you wrote a note",
+  "sharing a note by its link",
+  "showing the maps in your notes",
+  "syncing your notes"
+};
+
+static FAR const char * const g_perm_pl[4] =
+{
+  "oznaczać, gdzie powstała notatka",
+  "udostępniać notatkę przez link",
+  "pokazywać mapy w notatkach",
+  "synchronizować notatki"
+};
+
+static FAR const char * const g_perm_fr[4] =
+{
+  "noter le lieu où vous écrivez",
+  "partager une note par son lien",
+  "afficher les cartes de vos notes",
+  "synchroniser vos notes"
+};
+
+/* The app's own catalogue, in the slot beside the pack's: the slot a
+ * folder now, not a link to the pack
+ */
+
+static void perm_catalogue(FAR const char * const *words)
+{
+  static uint8_t mo[1024];
+  FAR uint32_t *w = (FAR uint32_t *)mo;
+  size_t at = 28 + 2 * 4 * 8;
+  char buf[512];
+  FILE *f;
+  int col;
+  int i;
+
+  snprintf(buf, sizeof(buf), "cd %s && rm %s && cp -rs %s/%s %s",
+           CONFIG_LIBC_LOCALE_PATH, g_lang, PACKS_DIR, g_lang, g_lang);
+  assert_int_equal(system(buf), 0);
+
+  memset(mo, 0, sizeof(mo));
+  w[0] = 0x950412de;
+  w[2] = 4;
+  w[3] = 28;
+  w[4] = 28 + 4 * 8;
+  for (col = 0; col < 2; col++)
+    {
+      for (i = 0; i < 4; i++)
+        {
+          FAR const char *t = col == 0 ? g_perm_en[i] : words[i];
+
+          w[7 + col * 8 + i * 2]     = strlen(t);
+          w[7 + col * 8 + i * 2 + 1] = at;
+          strcpy((FAR char *)mo + at, t);
+          at += strlen(t) + 1;
+          assert_true(at < sizeof(mo));
+        }
+    }
+
+  snprintf(buf, sizeof(buf), "%s/%s/LC_MESSAGES/%s.mo",
+           CONFIG_LIBC_LOCALE_PATH, g_lang, PERM_APP);
+  f = fopen(buf, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(mo, 1, at, f), at);
+  fclose(f);
+}
+
+static void perm_manifest(FAR pnut_app_manifest_t *m, int nreasons,
+                          int nhosts)
+{
+  static const uint8_t order[3] =
+  {
+    3, 1, 2
+  };
+
   int i;
 
   memset(m, 0, sizeof(*m));
   strcpy(m->name, "Notes");
   m->has_internet = true;
-  strcpy(m->internet.reason, "Syncs your notes.");
+  m->internet.reasons_count = nreasons;
+  for (i = 0; i < nreasons; i++)
+    {
+      strcpy(m->internet.reasons[i], g_perm_en[order[i]]);
+    }
+
   m->internet.hosts_count = nhosts;
   for (i = 0; i < nhosts; i++)
     {
-      if (nhosts <= 2)
-        {
-          strcpy(m->internet.hosts[i], i == 0 ? "sync.example.com" :
-                                                "files.example.org");
-        }
-      else
-        {
-          memset(m->internet.hosts[i], 'a', 51);
-          strcpy(&m->internet.hosts[i][51], ".example.com");
-        }
+      strcpy(m->internet.hosts[i], g_perm_hosts[i]);
     }
 
   m->has_location = true;
-  strcpy(m->location.approximate, "Notes where you wrote them.");
+  m->location.approximate_count = 1;
+  strcpy(m->location.approximate[0], g_perm_en[0]);
 }
 
 static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
-                      FAR const char *name)
+                      int nreasons, FAR const char *name)
 {
+  static struct perm_words_s w;
+  struct ui_question_s q;
   FAR const char *answers[2];
-  char title[PERM_TITLE_MAX];
-  char text[PERM_TEXT_MAX];
   lv_point_t size;
   int i;
 
-  assert_int_equal(perm_sheet_text(m, kind, title, sizeof(title), text,
-                                   sizeof(text)), 0);
-  assert_true(ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
-              BLOCK_HEADER_H);
+  assert_int_equal(perm_words(m, PERM_APP, kind, &w), 0);
+  assert_int_equal(w.nreasons, nreasons);
+
+  /* In the app's own words */
+
+  assert_string_equal(w.reasons[0],
+                      kind == PERM_LOCATION ?
+                      (strcmp(g_lang, "pl") == 0 ? g_perm_pl[0] :
+                                                   g_perm_fr[0]) :
+                      (strcmp(g_lang, "pl") == 0 ? g_perm_pl[3] :
+                                                   g_perm_fr[3]));
+  perm_question(&w, &q);
   answers[0] = UI_T_ALLOW;
   answers[1] = UI_T_DONT_ALLOW;
   for (i = 0; i < 2; i++)
@@ -645,10 +735,9 @@ static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
       assert_true(6 + size.x < 220 - 24);
     }
 
-  assert_int_equal(ui_options_asked(ui_top(&g_ui), UI_T_PERMISSION_HEAD,
-                                    title, text, answers, "yn", 2, NULL,
-                                    NULL), 0);
-  assert_true(lv_obj_get_y(g_ui.options.box) >= BLOCK_HEADER_H);
+  assert_int_equal(ui_options_asked(ui_top(&g_ui), &q, answers, "yn", 2,
+                                    NULL, NULL), 0);
+  assert_true(lv_obj_get_y(g_ui.options.box) >= 30);
   if (name != NULL)
     {
       save(name);
@@ -661,38 +750,36 @@ static void img_perm(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 2);
-  img_sheet(&m, PERM_INTERNET, "perm-internet");
+  perm_manifest(&m, 1, 2);
+  img_sheet(&m, PERM_INTERNET, 1, "perm-internet");
 }
 
 static void img_perm_location(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 2);
-  img_sheet(&m, PERM_LOCATION, "perm-location");
+  perm_manifest(&m, 1, 2);
+  img_sheet(&m, PERM_LOCATION, 1, "perm-location");
 }
 
 static void img_perm_many(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 8);
-  img_sheet(&m, PERM_INTERNET, "perm-internet-many");
+  perm_manifest(&m, 3, 4);
+  img_sheet(&m, PERM_INTERNET, 3, "perm-internet-many");
 }
 
-/* The longest name and reason a manifest holds, in the widest letters */
+/* The longest name a manifest holds, in the widest letters */
 
 static void img_perm_longest(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 8);
+  perm_manifest(&m, 1, 2);
   memset(m.name, 'W', sizeof(m.name) - 1);
-  memset(m.internet.reason, 'W', sizeof(m.internet.reason) - 1);
-  memset(m.location.approximate, 'W', sizeof(m.location.approximate) - 1);
-  img_sheet(&m, PERM_INTERNET, NULL);
-  img_sheet(&m, PERM_LOCATION, NULL);
+  img_sheet(&m, PERM_INTERNET, 1, NULL);
+  img_sheet(&m, PERM_LOCATION, 1, NULL);
 }
 
 static void test_langs_perm(void **state)
@@ -718,6 +805,7 @@ static void test_langs_perm(void **state)
     {
       g_lang = langs[i];
       slot(g_lang);
+      perm_catalogue(i == 0 ? g_perm_pl : g_perm_fr);
       run(steps, 6);
     }
 

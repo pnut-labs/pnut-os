@@ -14,7 +14,9 @@
  * sheet that waits for the owner.  An app asks with the Ask method before
  * it first needs one (host.c); the sheet comes over its own screen, only
  * while that screen is on top, and names what the app's manifest gives:
- * its name, its reason, its hosts.  Settings opens the same sheet for an
+ * its name, its reasons, a list that ends the system's sentence ("Notes
+ * wants to use the internet for:"), its hosts.  Notifications' own sheet
+ * takes its words here too.  Settings opens the same sheet for an
  * answer changed there (scr_notif_set.c), so that an app is never allowed
  * the internet without its hosts and the notice seen.  The owner's
  * answers are the system UI's own, kept in a file as the font's choice
@@ -57,27 +59,25 @@
 
 #define PERM_CUT      "\xe2\x80\xa6"   /* An ellipsis: a reason cut */
 
-/* The app's reason, its own words, when the sheet is too tall: cut to
- * this many lines first, then fewer hosts named, the system's
+/* A tall sheet may cover the header's title, the sheet naming the app
+ * itself, but not the status bar's icons, which end 2 px above this
  */
 
-#define PERM_REASON_LINES  2
+#define PERM_TOP      30
 
 /****************************************************************************
  * Private Types
  ****************************************************************************/
 
-/* A sheet's words while it is laid out: from the heap, some 2 KB being
- * much for the loop's stack
+/* The names and hosts of a sheet while its words are made: from the heap,
+ * over 1 KB being much for the loop's stack
  */
 
-struct perm_words_s
+struct perm_make_s
 {
   char name[UI_TEXT_MAX];
-  char reason[UI_TEXT_MAX];
   char host[UI_TEXT_MAX];
   char hosts[PERM_TEXT_MAX];
-  char what[PERM_TEXT_MAX];
 };
 
 /****************************************************************************
@@ -406,77 +406,89 @@ static void perm_try(FAR struct perm_s *p)
            a.app->id, a.kind);
 }
 
-/* "Only a.example.com, b.example.org and 3 more.", then the notice that
- * the connection is not encrypted: the first shown hosts named, each in
- * one piece, the rest counted
+/* "Only a.example.com, b.example.org.", every host named and each in one
+ * piece, or that it is any site; then the notice that the connection is
+ * not encrypted
  */
 
-static void perm_hosts(FAR const pnut_app_internet_t *net, pb_size_t shown,
-                       FAR struct perm_words_s *w)
+static void perm_hosts(FAR const pnut_app_internet_t *net,
+                       FAR struct perm_make_s *mk, FAR char *text,
+                       size_t size)
 {
-  FAR char *hosts = w->hosts;
-  FAR char *buf = w->what;
-  size_t size = sizeof(w->what);
+  bool any = false;
   pb_size_t i;
 
-  hosts[0] = '\0';
-  for (i = 0; i < shown; i++)
+  mk->hosts[0] = '\0';
+  for (i = 0; i < net->hosts_count; i++)
     {
+      any |= strcmp(net->hosts[i], "any") == 0;
       if (i > 0)
         {
-          strlcat(hosts, ", ", sizeof(w->hosts));
+          strlcat(mk->hosts, ", ", sizeof(mk->hosts));
         }
 
-      strlcat(hosts, app_text(net->hosts[i], w->host, sizeof(w->host)),
-              sizeof(w->hosts));
+      strlcat(mk->hosts, app_text(net->hosts[i], mk->host,
+                                  sizeof(mk->host)), sizeof(mk->hosts));
     }
 
-  if (shown < net->hosts_count)
+  /* "any" covers every host: none is named */
+
+  if (any)
     {
-      snprintf(buf, size, UI_T_NET_MORE(net->hosts_count - shown), hosts,
-               (unsigned int)(net->hosts_count - shown));
+      strlcpy(text, UI_T_NET_ANY, size);
     }
   else
     {
-      snprintf(buf, size, UI_T_NET_ONLY, hosts);
+      snprintf(text, size, UI_T_NET_ONLY, mk->hosts);
     }
 
-  ui_options_asked_wrap(buf, size);
-  strlcat(buf, "\n", size);
-  strlcat(buf, UI_T_NET_PLAIN, size);
+  strlcat(text, "\n", size);
+  strlcat(text, UI_T_NET_PLAIN, size);
 }
 
-/* A reason's last word, or its last character, given up for an ellipsis;
- * one of the ellipsis alone, empty
+/* One more of the app's reasons, in its own catalogue */
+
+static void perm_reason(FAR struct perm_words_s *w, FAR const char *app,
+                        FAR const char *reason)
+{
+  if (reason[0] != '\0' && w->nreasons < PERM_REASONS)
+    {
+      app_text(ui_trd(app, reason), w->reasons[w->nreasons],
+               PERM_REASON_MAX);
+      w->nreasons++;
+    }
+}
+
+/* A reason of more than a line cut to one: its first, then a word, or a
+ * character of a word alone, given up for an ellipsis at a time
  */
 
 static void perm_cut(FAR char *reason, size_t size)
 {
-  FAR char *end = reason + strlen(reason);
+  FAR char *end = strchr(reason, '\n');
   FAR char *p;
 
-  if (end - reason >= 3 && strcmp(end - 3, PERM_CUT) == 0)
+  while (end != NULL)
     {
-      end -= 3;
       *end = '\0';
-    }
-
-  p = strrchr(reason, ' ');
-  if (p == NULL && end > reason)
-    {
-      for (p = end - 1; p > reason && (*p & 0xc0) == 0x80; p--)
+      strlcat(reason, PERM_CUT, size);
+      if (ui_options_asked_lines(reason) <= 1)
         {
+          return;
+        }
+
+      reason[strlen(reason) - strlen(PERM_CUT)] = '\0';
+      end = strrchr(reason, ' ');
+      if (end == NULL)
+        {
+          for (p = reason + strlen(reason) - 1;
+               p > reason && (*p & 0xc0) == 0x80; p--)
+            {
+            }
+
+          end = p > reason ? p : NULL;
         }
     }
-
-  if (p == NULL || p == reason)
-    {
-      reason[0] = '\0';
-      return;
-    }
-
-  *p = '\0';
-  strlcat(reason, PERM_CUT, size);
 }
 
 /****************************************************************************
@@ -521,10 +533,11 @@ bool perm_names(FAR const pnut_app_manifest_t *m, int kind)
   switch (kind)
     {
       case PERM_INTERNET:
-        return m->has_internet && m->internet.hosts_count > 0;
+        return m->has_internet && m->internet.hosts_count > 0 &&
+               m->internet.reasons_count > 0;
 
       case PERM_LOCATION:
-        return m->has_location && m->location.approximate[0] != '\0';
+        return m->has_location && m->location.approximate_count > 0;
 
       default:
         return false;
@@ -685,6 +698,7 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
                CODE void (*closed)(FAR struct screen_s *s, bool back))
 {
   FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
+  struct ui_question_s q;
   FAR const char *items[2];
   int ret;
 
@@ -692,8 +706,7 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
         manifest_decode(p->ui->config.apps, app, m);
   if (ret == 0)
     {
-      ret = perm_sheet_text(m, kind, p->title, sizeof(p->title), p->text,
-                            sizeof(p->text));
+      ret = perm_words(m, app, kind, &p->words);
     }
 
   free(m);
@@ -704,8 +717,8 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
     {
       items[0] = UI_T_ALLOW;
       items[1] = UI_T_DONT_ALLOW;
-      ret = ui_options_asked(s, UI_T_PERMISSION_HEAD, p->title, p->text,
-                             items, "yn", 2, chosen, closed);
+      perm_question(&p->words, &q);
+      ret = ui_options_asked(s, &q, items, "yn", 2, chosen, closed);
     }
 
   if (ret < 0)
@@ -717,95 +730,104 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
   return ret;
 }
 
-int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
-                    FAR char *title, size_t tsize, FAR char *text,
-                    size_t size)
+int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
+               int kind, FAR struct perm_words_s *w)
 {
-  FAR struct perm_words_s *w;
-  pb_size_t hosts = 0;            /* The hosts named; 0: none to cut */
+  FAR struct perm_make_s *mk;
+  FAR const char *title;
   pb_size_t i;
 
-  if (!perm_names(m, kind))
+  if (kind != PERM_NOTIFY && !perm_names(m, kind))
     {
       return -ENOENT;
     }
 
-  w = malloc(sizeof(*w));
-  if (w == NULL)
+  mk = malloc(sizeof(*mk));
+  if (mk == NULL)
     {
       return -ENOMEM;
     }
 
-  app_name(m->name, w->name, sizeof(w->name));
-  if (kind == PERM_LOCATION)
+  w->nreasons = 0;
+  switch (kind)
     {
-      snprintf(title, tsize, UI_T_LOC_WANTS, w->name);
-      app_text(m->location.approximate, w->reason, sizeof(w->reason));
-      strlcpy(w->what, UI_T_LOC_ROUGH, sizeof(w->what));
-    }
-  else
-    {
-      snprintf(title, tsize, UI_T_NET_WANTS, w->name);
-      app_text(m->internet.reason, w->reason, sizeof(w->reason));
+      case PERM_INTERNET:
+        title = UI_T_NET_FOR;
+        for (i = 0; i < m->internet.reasons_count; i++)
+          {
+            perm_reason(w, app, m->internet.reasons[i]);
+          }
 
-      /* "any" covers every host: none is named */
+        perm_hosts(&m->internet, mk, w->text, sizeof(w->text));
+        break;
 
-      hosts = m->internet.hosts_count;
-      for (i = 0; i < m->internet.hosts_count; i++)
-        {
-          if (strcmp(m->internet.hosts[i], "any") == 0)
-            {
-              hosts = 0;
-            }
-        }
+      case PERM_LOCATION:
+        title = UI_T_LOC_FOR;
+        for (i = 0; i < m->location.approximate_count; i++)
+          {
+            perm_reason(w, app, m->location.approximate[i]);
+          }
 
-      if (hosts > 0)
-        {
-          perm_hosts(&m->internet, hosts, w);
-        }
-      else
-        {
-          snprintf(w->what, sizeof(w->what), "%s\n%s", UI_T_NET_ANY,
-                   UI_T_NET_PLAIN);
-        }
-    }
+        strlcpy(w->text, UI_T_LOC_ROUGH, sizeof(w->text));
+        break;
 
-  /* Too tall for the screen, measured as drawn: the app's reason, its own
-   * words, cut to PERM_REASON_LINES first, so that they never take the
-   * place of the hosts; then fewer hosts named, one at least; then the
-   * rest of the reason.  What the system says is always whole.
-   */
+      default:
+        for (i = 0; m->has_notifications &&
+                    i < m->notifications.reasons_count; i++)
+          {
+            perm_reason(w, app, m->notifications.reasons[i]);
+          }
 
-  for (; ; )
-    {
-      snprintf(text, size, "%s%s%s", w->reason,
-               w->reason[0] != '\0' ? "\n" : "", w->what);
-      if (ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
-          BLOCK_HEADER_H)
-        {
-          break;
-        }
-
-      if (ui_options_asked_lines(w->reason) > PERM_REASON_LINES)
-        {
-          perm_cut(w->reason, sizeof(w->reason));
-        }
-      else if (hosts > 1)
-        {
-          perm_hosts(&m->internet, --hosts, w);
-        }
-      else if (w->reason[0] != '\0')
-        {
-          perm_cut(w->reason, sizeof(w->reason));
-        }
-      else
-        {
-          break;                  /* A name and a host of the widest
-                                   * letters: over the header, on the
-                                   * screen whole */
-        }
+        title = w->nreasons > 0 ? UI_T_NOTIFY_FOR : UI_T_NOTIFY_WANTS;
+        strlcpy(w->text, UI_T_PERM_LATER, sizeof(w->text));
+        break;
     }
 
-  free(w);
-  return 0;
+  app_name(m->name[0] != '\0' ? m->name : app, mk->name, sizeof(mk->name));
+  snprintf(w->title, sizeof(w->title), title, mk->name);
+  free(mk);
+  return perm_fit(w, kind == PERM_NOTIFY ? 3 : 2);
+}
+
+int perm_fit(FAR struct perm_words_s *w, uint8_t count)
+{
+  struct ui_question_s q;
+  int i;
+
+  ui_options_asked_wrap(w->text, sizeof(w->text), false);
+  for (i = 0; i < w->nreasons; i++)
+    {
+      ui_options_asked_wrap(w->reasons[i], PERM_REASON_MAX, true);
+    }
+
+  /* Measured as drawn */
+
+  perm_question(w, &q);
+  for (i = w->nreasons - 1;
+       i >= 0 && ui_options_asked_top(&q, count) < PERM_TOP; i--)
+    {
+      perm_cut(w->reasons[i], PERM_REASON_MAX);
+    }
+
+  while (w->nreasons > 1 && ui_options_asked_top(&q, count) < PERM_TOP)
+    {
+      w->nreasons--;
+      perm_question(w, &q);
+    }
+
+  return ui_options_asked_top(&q, count) < 0 ? -E2BIG : 0;
+}
+
+void perm_question(FAR const struct perm_words_s *w,
+                   FAR struct ui_question_s *q)
+{
+  int i;
+
+  q->heading = UI_T_PERMISSION_HEAD;
+  q->title   = w->title;
+  q->text    = w->text;
+  for (i = 0; i < UI_REASONS; i++)
+    {
+      q->reasons[i] = i < w->nreasons ? w->reasons[i] : NULL;
+    }
 }

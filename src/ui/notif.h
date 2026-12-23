@@ -151,8 +151,6 @@ struct notif_s
   uint32_t none_held;
   uint32_t none_asking;
   FAR struct pnut_timer_s *reask;
-  char ask_title[160];
-  char ask_text[400];
 
   struct notif_app_s apps[NOTIF_APPS_KEPT];
   uint8_t apps_next;              /* The one replaced next */

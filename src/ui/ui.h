@@ -48,6 +48,14 @@
 #define UI_DEPTH    8
 #define UI_OPTIONS  8
 
+/* No option of a question's highlighted: until the owner moves to one */
+
+#define UI_OPTIONS_NONE  0xff
+
+/* A question's list, at most: the app's reasons */
+
+#define UI_REASONS  3
+
 /* Room on the stack past UI_DEPTH for the screens of layer 5 (RFC 0037):
  * a call's screen, the ringing screen under it, and the SIM PIN under
  * them, never refused for want of room
@@ -249,7 +257,7 @@ struct ui_options_s
   FAR lv_obj_t *rows[UI_OPTIONS];
   char letters[UI_OPTIONS];       /* An option's command letter, or 0 */
   uint8_t count;
-  uint8_t focus;
+  uint8_t focus;                  /* Or UI_OPTIONS_NONE, a question's */
 
   /* Told when they close with nothing chosen: the owner's Back (or a
    * softkey, or a tap outside), or not (a change of screen, other options)
@@ -497,34 +505,53 @@ int ui_options_lettered(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
 
+/* A question of the system's own (the permissions' sheets, perm.c): a
+ * heading in capitals; a title, in bold; the app's reasons, a list under
+ * it, each with a bullet, its lines after the first indented as far
+ * (NULL after the last); and the system's own words, a text.  So tall that
+ * it reaches the header, it hides the header's title, never cut through.
+ */
+
+struct ui_question_s
+{
+  FAR const char *heading;
+  FAR const char *title;
+  FAR const char *reasons[UI_REASONS];
+  FAR const char *text;
+};
+
 /* Where the top of a question laid out as ui_options_asked() lays it out,
  * with count options, comes on the screen, measured in the system's fonts:
- * what a sheet's text is cut to (perm.c), below BLOCK_HEADER_H
+ * what a sheet's words are cut to (perm.c)
  */
 
-int32_t ui_options_asked_top(FAR const char *heading, FAR const char *title,
-                             FAR const char *text, uint8_t count);
+int32_t ui_options_asked_top(FAR const struct ui_question_s *q,
+                             uint8_t count);
 
-/* The lines a part of its text takes; 0 for none */
+/* The lines a reason takes in the list; 0 for none */
 
-int ui_options_asked_lines(FAR const char *text);
+int ui_options_asked_lines(FAR const char *reason);
 
-/* A question's text wrapped at its spaces alone, each a line feed where a
- * line ends: LVGL breaks after a dot or a hyphen too, which would cut a
- * host's name in two.  A word wider than the line is broken inside a
- * label, never beside its dot or hyphen, so that a line's end never looks
- * like the name's: a line feed more, while text's size holds it.
+/* A question's text, or a reason of its list, wrapped at its spaces alone,
+ * each a line feed where a line ends: LVGL starts a line with the space it
+ * had no room for, and breaks after a dot or a hyphen too, which
+ * would cut a host's name in two.  A word wider than the line is broken
+ * inside a label, never beside its dot or hyphen, so that a line's end
+ * never looks like the name's: a line feed more, while text's size holds
+ * it.
  */
 
-void ui_options_asked_wrap(FAR char *text, size_t size);
+void ui_options_asked_wrap(FAR char *text, size_t size, bool reason);
 
-/* A question over the screen (Proto-Perm-Notif): the options, lettered,
- * under a heading in capitals, a title and a text; closed is told when
- * they close with nothing chosen
+/* A question over the screen: the options, lettered, under its words.
+ * None is highlighted as it opens, and Enter, E and the middle softkey do
+ * nothing until one is: S comes to the first, W to the last.  A letter or
+ * a tap chooses at once.  closed is told when they close with nothing
+ * chosen.
  */
 
-int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
-                     FAR const char *title, FAR const char *text,
+int ui_options_asked(FAR struct screen_s *s,
+                     FAR const struct ui_question_s *q,
                      FAR const char * const *items,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),

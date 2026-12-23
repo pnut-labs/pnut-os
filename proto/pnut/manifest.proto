@@ -25,25 +25,42 @@ message AppChannel {
   NotificationLevel level = 4;
 }
 
-// The Internet permission (RFC 0015): the app's reason, shown on the
-// system's sheet, and the hosts it talks to, which the sheet names too.
+// A permission's reasons are a list, one to three, up to 40 characters
+// each. The system's sheet writes the sentence and the app's list ends
+// it: "Notes wants to use the internet for:", then "syncing your notes".
+// So a reason starts with a small letter and has no full stop. They are
+// English here; the app's own catalogue translates them (RFC 0017).
+
+// The Internet permission (RFC 0015): the app's reasons, and the hosts it
+// talks to, every one of which the sheet names: up to four, 100
+// characters together.
 // A host is a domain, which covers the names under it ("example.com"
 // covers "api.example.com", not "badexample.com"), or "any", alone, for
 // every host. The library's fetch helper keeps to them (RFC 0023);
 // whether and how they are enforced otherwise is open (RFC 0015).
 message AppInternet {
-  string reason = 1 [(nanopb).max_size = 81];
+  repeated string reasons = 1 [(nanopb).max_count = 3,
+                               (nanopb).max_size = 65];
   repeated string hosts = 2 [(nanopb).max_count = 8,
                              (nanopb).max_size = 64];
 }
 
-// Location (RFC 0035): the app's reason for each permission it asks for,
-// empty for one it does not. Approximate location is the 0.05 degree
+// Location (RFC 0035): the app's reasons for each permission it asks for,
+// none for one it does not. Approximate location is the 0.05 degree
 // grid, with no height; precise is asked for on its own sheet. Nothing
 // checks them yet (RFC 0035, Open questions).
 message AppLocation {
-  string approximate = 1 [(nanopb).max_size = 81];
-  string precise = 2 [(nanopb).max_size = 81];
+  repeated string approximate = 1 [(nanopb).max_count = 3,
+                                   (nanopb).max_size = 65];
+  repeated string precise = 2 [(nanopb).max_count = 3,
+                               (nanopb).max_size = 65];
+}
+
+// Notifications (RFC 0020): the app's reasons for posting them, for the
+// sheet that asks before its first
+message AppNotifications {
+  repeated string reasons = 1 [(nanopb).max_count = 3,
+                               (nanopb).max_size = 65];
 }
 
 // Scheduled runs (RFC 0008): every so many minutes, 15 at least, each run
@@ -64,4 +81,5 @@ message AppManifest {
   AppInternet internet = 5;       // None: the app asks for no Internet
   AppLocation location = 6;       // None: no location
   AppSchedule schedule = 7;       // None: no scheduled runs
+  AppNotifications notifications = 8;   // None: asked with no reason
 }

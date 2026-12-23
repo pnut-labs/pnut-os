@@ -344,7 +344,11 @@ static void manifest(FAR const char *app, FAR const char *icon)
 
   memset(&m, 0, sizeof(m));
   strcpy(m.icon, icon);
-  strcpy(m.name, "An app");
+  strcpy(m.name, "Notes");
+  m.has_notifications = true;
+  m.notifications.reasons_count = 2;
+  strcpy(m.notifications.reasons[0], "reminding you of a note");
+  strcpy(m.notifications.reasons[1], "changes to a note you share");
   m.channels_count = 1;
   strcpy(m.channels[0].id, "new");
   strcpy(m.channels[0].name, "New messages");
@@ -2180,7 +2184,7 @@ static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
 static bool sheet(void)
 {
   return ui_options_open(&g_ui) &&
-         shown_in(g_ui.options.box, "An app wants to notify you");
+         shown_in(g_ui.options.box, "Notes wants to use notifications for:");
 }
 
 static void ask_arrives(void)
@@ -2196,10 +2200,12 @@ static void ask_shown(void)
 {
   assert_true(sheet());
   assert_true(shown_in(g_ui.options.box, "PERMISSION"));
+  assert_true(shown_in(g_ui.options.box, "reminding you of a note"));
+  assert_true(shown_in(g_ui.options.box, "changes to a note you share"));
   assert_true(shown_in(g_ui.options.box,
-                       "About all conversations. You can change each "
-                       "kind later in Settings."));
+                       "You can change each kind later in\nSettings."));
   assert_int_equal(g_ui.options.count, 3);
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
   assert_true(shown_in(g_ui.options.rows[0], "Allow"));
   assert_true(shown_in(g_ui.options.rows[0], "Y"));
   assert_true(shown_in(g_ui.options.rows[1], "Allow quietly"));

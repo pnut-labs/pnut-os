@@ -25,7 +25,9 @@
  * Included Files
  ****************************************************************************/
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
 #include <time.h>
@@ -37,6 +39,7 @@
 #include "icons.h"
 #include "manifest.h"
 #include "notif.h"
+#include "perm.h"
 #include "text.h"
 #include "ui.h"
 
@@ -456,22 +459,46 @@ static void notif_sheet_closed(FAR struct screen_s *s, bool back)
   notif_ask_later(n);
 }
 
-/* "About all conversations.": a description in sentence case starts
- * lower inside the sentence
+/* An app's sheet put over the screen, laid out as every permission's
+ * (perm.c): the app's reasons for notifying, from its manifest, none for
+ * an app without one.  0, or a negated errno value.
  */
 
-static void notif_about(FAR const char *desc, FAR char *buf, size_t size)
+static int notif_sheet(FAR struct notif_s *n, FAR struct screen_s *s,
+                       FAR const char *app)
 {
-  char lower[UI_TEXT_MAX];
+  FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
+  FAR struct perm_words_s *w = malloc(sizeof(*w));
+  FAR const char *items[3];
+  struct ui_question_s q;
+  int ret = -ENOMEM;
 
-  app_text(desc, lower, sizeof(lower));
-  if (lower[0] >= 'A' && lower[0] <= 'Z' && lower[1] >= 'a' &&
-      lower[1] <= 'z')
+  if (m != NULL && w != NULL)
     {
-      lower[0] = lower[0] - 'A' + 'a';
+      if (n->ui->config.apps == NULL ||
+          manifest_decode(n->ui->config.apps, app, m) < 0)
+        {
+          memset(m, 0, sizeof(*m));
+        }
+
+      ret = perm_words(m, app, PERM_NOTIFY, w);
     }
 
-  snprintf(buf, size, UI_T_PERM_ABOUT, lower);
+  /* Y, U and N: never a steering letter (RFC 0037), Q being Back */
+
+  if (ret == 0)
+    {
+      items[0] = UI_T_ALLOW;
+      items[1] = UI_T_ALLOW_QUIETLY;
+      items[2] = UI_T_DONT_ALLOW;
+      perm_question(w, &q);
+      ret = ui_options_asked(s, &q, items, "yun", 3, notif_answered,
+                             notif_sheet_closed);
+    }
+
+  free(m);
+  free(w);
+  return ret;
 }
 
 static void notif_questions(FAR struct pnut_notifications_client_s *client,
@@ -482,12 +509,6 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
   FAR struct notif_s *n = arg;
   FAR const pnut_notification_question_t *q = NULL;
   FAR struct screen_s *s = ui_top(n->ui);
-  FAR const char *items[3];
-  struct manifest_s m;
-  char name[UI_TEXT_MAX];
-  char chan[64];
-  char desc[UI_TEXT_MAX];
-  char about[UI_TEXT_MAX];
   pb_size_t i;
   int j;
 
@@ -555,40 +576,9 @@ static void notif_questions(FAR struct pnut_notifications_client_s *client,
       return;
     }
 
-  /* "<App> wants to notify you", about its channel's kind */
-
-  if (n->ui->config.apps != NULL &&
-      manifest_load(n->ui->config.apps, q->app, &m) == 0)
-    {
-      app_name(m.name, name, sizeof(name));
-    }
-  else
-    {
-      app_name(q->app, name, sizeof(name));
-    }
-
-  about[0] = '\0';
-  if (n->ui->config.apps != NULL &&
-      manifest_channel(n->ui->config.apps, q->app, q->channel, chan,
-                       sizeof(chan), desc, sizeof(desc)) == 0)
-    {
-      notif_about(desc[0] != '\0' ? desc : chan, about, sizeof(about));
-    }
-
-  snprintf(n->ask_title, sizeof(n->ask_title), UI_T_PERM_WANTS, name);
-  snprintf(n->ask_text, sizeof(n->ask_text), "%s%s%s", about,
-           about[0] != '\0' ? " " : "", UI_T_PERM_LATER);
   strlcpy(n->ask_app, q->app, sizeof(n->ask_app));
   n->ask_held = q->held;
-
-  /* Y, U and N: never a steering letter (RFC 0037), Q being Back */
-
-  items[0] = UI_T_ALLOW;
-  items[1] = UI_T_ALLOW_QUIETLY;
-  items[2] = UI_T_DONT_ALLOW;
-  if (ui_options_asked(s, UI_T_PERMISSION_HEAD, n->ask_title, n->ask_text,
-                       items, "yun", 3, notif_answered,
-                       notif_sheet_closed) == 0)
+  if (notif_sheet(n, s, q->app) == 0)
     {
       n->sheet = true;
       pnut_log(&n->ui->module, PNUT_LOG_INFO, "app %s asked", q->app);
