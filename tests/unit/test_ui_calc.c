@@ -227,6 +227,105 @@ static void test_calc_error(void **state)
 }
 
 /****************************************************************************
+ * Name: test_calc_ghosts
+ *
+ * Description:
+ *   The app itself, a full refresh due each time: a sum typed and what it
+ *   comes to, partial; Enter, the result carried on into the line, full;
+ *   the next sum typed on after it, partial.
+ ****************************************************************************/
+
+static CODE int (*g_start)(FAR struct pnut_module_s *module,
+                           FAR struct pnut_loop_s *loop);
+static int g_fulls_at[4];
+static bool g_summed;
+
+static void app_started(FAR struct pnut_loop_s *loop,
+                        FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  assert_int_equal(g_start(&g_d->module, loop), 0);
+}
+
+/* Its module started a little after the step that starts it, as its task
+ * is once Service states is asked
+ */
+
+static int app_later(FAR struct pnut_module_s *module,
+                     FAR struct pnut_loop_s *loop)
+{
+  return pnut_timer_start(loop, 100, 0, app_started, NULL, NULL);
+}
+
+static void app_module(FAR struct pnut_loop_s *loop)
+{
+  g_start = g_d->module.start;
+  g_d->module.start = app_later;
+  assert_int_equal(pnut_module_add(loop, &g_d->module), 0);
+}
+
+static void ghosts_start(void)
+{
+  input_set_layout(&g_input, "blackberry-q20");
+  assert_int_equal(host_start(&g_ui.host, CALCULATOR), 0);
+}
+
+static void ghosts_due(int i)
+{
+  g_ui.display.redraw.partials = REDRAW_FULL_AFTER;
+  g_fulls_at[i] = g_fulls;
+}
+
+static void ghosts_typed(void)            /* 1+2 */
+{
+  ghosts_due(0);
+  key('w', false);
+  key('o', false);
+  key('e', false);
+}
+
+static void ghosts_enter(void)
+{
+  g_summed = strcmp(g_d->typed, "1+2") == 0 &&
+             strcmp(g_d->result, "= 3") == 0;
+  ghosts_due(1);
+  key(KEYMAP_ENTER, true);
+}
+
+static void ghosts_on(void)               /* +3 */
+{
+  g_summed = g_summed && strcmp(g_d->typed, "3") == 0 && g_d->nlines == 1;
+  ghosts_due(2);
+  key('o', false);
+  key('r', false);
+}
+
+static void ghosts_end(void)
+{
+  g_summed = g_summed && strcmp(g_d->result, "= 6") == 0;
+  g_fulls_at[3] = g_fulls;
+}
+
+static void test_calc_ghosts(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, ghosts_start },
+    { 1500, ghosts_typed },
+    { 4000, ghosts_enter },
+    { 5000, ghosts_on },
+    { 7500, ghosts_end },
+    { 7600, NULL },
+  };
+
+  g_before = app_module;
+  run(steps, 6);
+  assert_true(g_summed);
+  assert_int_equal(g_fulls_at[1] - g_fulls_at[0], 0);
+  assert_int_equal(g_fulls_at[2] - g_fulls_at[1], 1);
+  assert_int_equal(g_fulls_at[3] - g_fulls_at[2], 0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -237,6 +336,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_calc_first, setup, teardown),
     cmocka_unit_test_setup_teardown(test_calc_sums, setup, teardown),
     cmocka_unit_test_setup_teardown(test_calc_error, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_calc_ghosts, setup, teardown),
   };
 
   return cmocka_run_group_tests_name("ui_calc", tests, NULL, NULL);

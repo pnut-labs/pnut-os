@@ -69,7 +69,7 @@
 
 #define FAKE_PID      1000
 
-/* The time the screens show: 2026-09-22 12:07:00 in Warsaw */
+/* The time the screens show: 2026-09-22 12:07:00 UTC, 14:07 by FAKE_RULE */
 
 #define FAKE_NOW      1790078820
 #define FAKE_RULE     "CET-1CEST,M3.5.0,M10.5.0/3"

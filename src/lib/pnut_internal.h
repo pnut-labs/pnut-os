@@ -60,6 +60,10 @@
 #  define CONFIG_PNUT_LIB_WORKER_STACKSIZE  4096
 #endif
 
+#ifndef CONFIG_PNUT_LIB_BACKGROUND_PRIORITY
+#  define CONFIG_PNUT_LIB_BACKGROUND_PRIORITY 50
+#endif
+
 #ifndef CONFIG_PNUT_LIB_BUDGET
 #  define CONFIG_PNUT_LIB_BUDGET            10
 #endif
@@ -168,6 +172,9 @@ struct pnut_job_s
   pnut_job_done_t done;
   pnut_job_drop_t drop;
   FAR void *arg;
+  bool background;                /* Run below every program's priority */
+  uint32_t hurries;               /* The loop's, as it was submitted */
+  int error;                      /* Its worker's priority not set */
 };
 
 /* Telling NxInit that the program is ready (RFC 0006), while the loop
@@ -247,6 +254,11 @@ struct pnut_loop_s
   FAR struct pnut_job_s *done_last;
   FAR pthread_t *threads;
   uint8_t nthreads;
+  int priority;                   /* The workers' own */
+  int background;                 /* And while they run a background job */
+  uint32_t hurries;               /* Times the background jobs were
+                                   * hurried: atomic, the workers read it
+                                   * without the lock */
   bool quit;
   bool sync;                      /* lock and cond are initialised */
 };

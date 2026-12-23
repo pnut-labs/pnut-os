@@ -101,6 +101,13 @@
 #define BLOCK_HEADLINE_FOOT  4        /* Under the value's baseline: a
                                        * comma's tail */
 
+/* ... its parts, its children by their index; then its rule */
+
+#define BLOCK_HEAD_VALUE     0
+#define BLOCK_HEAD_ICON      1
+#define BLOCK_HEAD_BOLD      2
+#define BLOCK_HEAD_LINES     3        /* BLOCK_HEADLINE_LINES of them */
+
 /* The header's title and tag: what the title keeps at least, beside a tag
  * and a page as wide as they may be; its text whole, every byte perhaps
  * \xNN (app.c)
@@ -1364,50 +1371,36 @@ static FAR const lv_font_t *block_headline_font(FAR const char *text,
   return &g_ui_text_bold;
 }
 
-/* A headline's bold line, or a line of its text, cut to its width */
+/* A text of a headline's, cut to its label's width */
 
-static void block_headline_line(FAR lv_obj_t *head,
+static void block_headline_line(FAR lv_obj_t *label,
                                 FAR const lv_font_t *font,
-                                FAR const char *text, int32_t x, int32_t y)
+                                FAR const char *text)
 {
   char cut[BLOCK_TITLE_MAX];
-  int32_t w = BLOCK_W - BLOCK_PAD - x;
-  FAR lv_obj_t *label = block_line(head, font,
-                                   block_cut(text, font, 0, w, cut,
-                                             sizeof(cut)));
 
-  lv_obj_set_width(label, w);
-  lv_obj_set_pos(label, x, y);
+  block_set_text(label, block_cut(text, font, 0,
+                                  lv_obj_get_style_width(label,
+                                                         LV_PART_MAIN),
+                                  cut, sizeof(cut)));
 }
 
-FAR lv_obj_t *block_headline(FAR lv_obj_t *parent, FAR const char *icon,
-                             FAR const char *value, FAR const char *bold,
-                             FAR const char * const *lines)
+FAR lv_obj_t *block_headline(FAR lv_obj_t *parent)
 {
   FAR lv_obj_t *head = block_box(parent, 0, 0, BLOCK_W, BLOCK_HEADLINE_H);
-  FAR lv_obj_t *label;
   int32_t line = lv_font_get_line_height(&g_ui_text);
-  int32_t x = icon != NULL ? BLOCK_HEADLINE_X : BLOCK_PAD;
   int i;
 
-  /* The value first (block_headline_set()) */
+  /* In the order of BLOCK_HEAD_VALUE and the others */
 
-  label = block_line(head, &g_ui_text_bold, "");
-  lv_obj_set_width(label, BLOCK_W - BLOCK_PAD - x);
-  lv_obj_set_x(label, x);
-  block_headline_set(head, value);
-
-  if (icon != NULL)
-    {
-      lv_obj_set_pos(block_label(head, &g_ui_icons_44, icon), BLOCK_PAD,
-                     BLOCK_PAD);
-    }
-
-  block_headline_line(head, &g_ui_text_bold, bold, x, BLOCK_HEADLINE_BOLD);
+  block_line(head, &g_ui_text_bold, "");
+  lv_obj_set_pos(block_label(head, &g_ui_icons_44, ""), BLOCK_PAD,
+                 BLOCK_PAD);
+  lv_obj_set_y(block_line(head, &g_ui_text_bold, ""), BLOCK_HEADLINE_BOLD);
   for (i = 0; i < BLOCK_HEADLINE_LINES; i++)
     {
-      block_headline_line(head, &g_ui_text, lines[i], x,
-                          BLOCK_HEADLINE_BOLD + (i + 1) * line);
+      lv_obj_set_y(block_line(head, &g_ui_text, ""),
+                   BLOCK_HEADLINE_BOLD + (i + 1) * line);
     }
 
   lv_obj_set_height(block_rule(head, 0, BLOCK_HEADLINE_H - 1, BLOCK_W,
@@ -1415,25 +1408,58 @@ FAR lv_obj_t *block_headline(FAR lv_obj_t *parent, FAR const char *icon,
   return head;
 }
 
-void block_headline_set(FAR lv_obj_t *head, FAR const char *value)
+void block_headline_set(FAR lv_obj_t *head, FAR const char *icon,
+                        FAR const char *value, FAR const char *bold,
+                        FAR const char * const *lines)
 {
-  FAR lv_obj_t *label = lv_obj_get_child(head, 0);
+  int32_t x = icon != NULL ? BLOCK_HEADLINE_X : BLOCK_PAD;
+  FAR lv_obj_t *label;
+  int i;
+
+  block_set_text(lv_obj_get_child(head, BLOCK_HEAD_ICON),
+                 icon != NULL ? icon : "");
+
+  /* Every text's place first: an icon that comes or goes moves them, and
+   * their width decides the value's font and where each is cut
+   */
+
+  for (i = 0; i < BLOCK_HEAD_LINES + BLOCK_HEADLINE_LINES; i++)
+    {
+      if (i != BLOCK_HEAD_ICON)
+        {
+          label = lv_obj_get_child(head, i);
+          lv_obj_set_x(label, x);
+          lv_obj_set_width(label, BLOCK_W - BLOCK_PAD - x);
+        }
+    }
+
+  block_headline_value(head, value);
+  block_headline_line(lv_obj_get_child(head, BLOCK_HEAD_BOLD),
+                      &g_ui_text_bold, bold);
+  for (i = 0; i < BLOCK_HEADLINE_LINES; i++)
+    {
+      block_headline_line(lv_obj_get_child(head, BLOCK_HEAD_LINES + i),
+                          &g_ui_text, lines[i]);
+    }
+}
+
+void block_headline_value(FAR lv_obj_t *head, FAR const char *value)
+{
+  FAR lv_obj_t *label = lv_obj_get_child(head, BLOCK_HEAD_VALUE);
   int32_t w = lv_obj_get_style_width(label, LV_PART_MAIN);
   FAR const lv_font_t *font = block_headline_font(value, w);
-  char cut[BLOCK_TITLE_MAX];
 
-  if (!block_set_text(label, block_cut(value, font, 0, w, cut,
-                                       sizeof(cut))))
+  if (lv_obj_get_style_text_font(label, LV_PART_MAIN) != font)
     {
-      return;
+      lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
     }
 
   /* Above the bold line, on one baseline in every font */
 
-  lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
   lv_obj_set_height(label, lv_font_get_line_height(font));
   lv_obj_set_y(label, BLOCK_HEADLINE_BOLD - BLOCK_HEADLINE_FOOT -
                       (lv_font_get_line_height(font) - font->base_line));
+  block_headline_line(label, font, value);
 }
 
 /* A level's bar: its steps across its width, those up to the value
