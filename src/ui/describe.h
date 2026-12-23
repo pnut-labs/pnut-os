@@ -170,7 +170,8 @@ size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
 
 /* An app's number, value times 10 to the power -decimals (9 at most), with
  * the owner's decimal sign, a minus sign before it, its unit after it as
- * the app gives it: "−4,5 mm".  A duration in seconds: "3:42", "1:02:05".
+ * the app gives it: "−4,5 mm", cut after a character where buf is short.
+ * A duration in seconds: "3:42", "1:02:05".
  */
 
 size_t describe_number(int64_t value, unsigned int decimals,

@@ -672,6 +672,15 @@ static void test_describe_number(void **state)
   assert_int_equal(describe_number(123456, 0, "", buf, 4), 3);
   assert_string_equal(buf, "123");
 
+  /* Never cut inside a character: a unit of 2 bytes, the minus of 3 */
+
+  assert_int_equal(describe_number(4, 0, "\xc2\xb0" "C", buf, 4), 3);
+  assert_string_equal(buf, "4\xc2\xb0");
+  assert_int_equal(describe_number(4, 0, "\xc2\xb0" "C", buf, 3), 1);
+  assert_string_equal(buf, "4");
+  assert_int_equal(describe_number(-4, 0, "", buf, 3), 0);
+  assert_string_equal(buf, "");
+
   describe_duration(0, buf, sizeof(buf));
   assert_string_equal(buf, "0:00");
   describe_duration(3599, buf, sizeof(buf));
@@ -707,6 +716,8 @@ static void test_describe_days(void **state)
   assert_string_equal(buf, "Tue 22 \xe2\x80\x93 Wed 23");
   describe_days(&from, &to, true, buf, sizeof(buf));
   assert_string_equal(buf, "22 Sep \xe2\x80\x93 23 Sep");
+  assert_int_equal(describe_days(&from, &to, true, buf, 10), 7);
+  assert_string_equal(buf, "22 Sep ");    /* Not half the dash */
 
   to = from;
   to.tm_year = 127;

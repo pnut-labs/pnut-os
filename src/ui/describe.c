@@ -140,6 +140,36 @@ static int describe_utf8(FAR const uint8_t *p)
   return len;
 }
 
+/* The length of a text snprintf() wrote into size bytes, n what it
+ * returned: cut short, a character it cut in two taken off
+ */
+
+static size_t describe_whole(FAR char *buf, size_t size, int n)
+{
+  size_t len;
+  size_t at;
+
+  if (n < 0 || (size_t)n < size)
+    {
+      return n < 0 ? 0 : (size_t)n;
+    }
+
+  len = size - 1;
+  at  = len;
+  while (at > 0 && (buf[at - 1] & 0xc0) == 0x80)
+    {
+      at--;
+    }
+
+  if (at > 0 && describe_utf8((FAR const uint8_t *)buf + at - 1) == 0)
+    {
+      len = at - 1;
+      buf[len] = '\0';
+    }
+
+  return len;
+}
+
 static uint32_t describe_point(FAR const uint8_t *p, int len)
 {
   uint32_t cp = len == 1 ? p[0] : len == 2 ? p[0] & 0x1f :
@@ -601,14 +631,16 @@ size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
     {
       if (dates)
         {
-          snprintf(days[i], sizeof(days[i]), UI_T_DAY, at->tm_mday,
-                   describe_month(at->tm_mon));
+          n = snprintf(days[i], sizeof(days[i]), UI_T_DAY, at->tm_mday,
+                       describe_month(at->tm_mon));
         }
       else
         {
-          snprintf(days[i], sizeof(days[i]), UI_T_WEEKDAY_DAY,
-                   describe_weekday(at->tm_wday), at->tm_mday);
+          n = snprintf(days[i], sizeof(days[i]), UI_T_WEEKDAY_DAY,
+                       describe_weekday(at->tm_wday), at->tm_mday);
         }
+
+      describe_whole(days[i], sizeof(days[i]), n);
     }
 
   if (from->tm_year == to->tm_year && from->tm_yday == to->tm_yday)
@@ -617,7 +649,7 @@ size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,
     }
 
   n = snprintf(buf, size, UI_T_CALL_SPAN, days[0], days[1]);
-  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+  return describe_whole(buf, size, n);
 }
 
 size_t describe_number(int64_t value, unsigned int decimals,
@@ -644,7 +676,7 @@ size_t describe_number(int64_t value, unsigned int decimals,
                    rest / one, UI_T_DECIMAL, (int)i, rest % one, unit);
     }
 
-  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+  return describe_whole(buf, size, n);
 }
 
 size_t describe_duration(uint32_t seconds, FAR char *buf, size_t size)
