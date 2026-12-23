@@ -1860,6 +1860,15 @@ static void test_chart_days(void **state)
   days_check(OCT_23, CHARTS_DAY, autumn, heads[0]);
   assert_int_equal(g_chart.now, 5);
 
+  /* In spring, once the clock went on: 00:00 on 1 April, 23:59 on it */
+
+  g_now = APR_3 - 2 * CHARTS_DAY;
+  days_check(MAR_27, CHARTS_DAY, spring, heads[1]);
+  assert_int_equal(g_chart.now, 5);
+  g_now = APR_3 - CHARTS_DAY - 60;
+  days_check(MAR_27, CHARTS_DAY, spring, heads[1]);
+  assert_int_equal(g_chart.now, 5);
+
   /* The day before the first, and the one after the last: at none */
 
   g_now = OCT_23 - 60;
