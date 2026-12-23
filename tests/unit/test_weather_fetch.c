@@ -311,6 +311,7 @@ static int setup(void **state)
   config.jobs = 2;
   config.stacksize = 131072;
   assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
+  unsetenv("LANG");               /* English, whatever the computer's */
 
   appperm_init(&g_perm, NULL, told, NULL);
   permit(PNUT_UI_ANSWER_UI_ANSWER_ALLOWED);
@@ -791,11 +792,67 @@ static void test_fetch_search(void **state)
   fake_server_end(s);
 
   assert_memory_equal(s->request[0], "GET /v1/search?count=5&format=json"
-                      "&name=Example%20%C5%81 HTTP/1.1\r\n", 63);
+                      "&language=en&name=Example%20%C5%81 HTTP/1.1\r\n",
+                      75);
   assert_non_null(strstr(s->request[0],
                          "\r\nHost: geocoding-api.open-meteo.com\r\n"));
   assert_null(strstr(s->request[0], "12.34"));
   assert_int_equal(files(), 0);
+}
+
+/****************************************************************************
+ * Name: test_fetch_language
+ *
+ * Description:
+ *   A search says the phone's language, "pl", "fr" or "en", and nothing
+ *   else that LANG may hold; a forecast says none.
+ ****************************************************************************/
+
+static void test_fetch_language(void **state)
+{
+  static FAR const char * const langs[][2] =
+  {
+    { NULL, "en" },
+    { "pl", "pl" },
+    { "fr", "fr" },
+    { "", "en" },
+    { "en_US.UTF-8", "en" },
+    { "pl_PL", "en" },
+    { "p", "en" },
+    { "xx", "en" },
+    { "fr&name=x", "en" }
+  };
+
+  FAR struct fake_server_s *s;
+  char asks[96];
+  size_t n = sizeof(langs) / sizeof(langs[0]);
+  size_t i;
+
+  for (i = 0; i < n; i++)
+    {
+      assert_int_equal(langs[i][0] != NULL ?
+                       setenv("LANG", langs[i][0], 1) : unsetenv("LANG"), 0);
+      s = fake_server_new(1);
+      fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\n\r\n"
+                        "{\"generationtime_ms\":0.5}");
+      fake_server_go(s);
+      g_port = s->port;
+      assert_int_equal(weather_fetch_search(&g_f, "Exampleton"), 0);
+      run((int)i + 1, 3000);
+      fake_server_end(s);
+      assert_int_equal(g_answer.fail, WEATHER_OK);
+      snprintf(asks, sizeof(asks), "GET /v1/search?count=5&format=json"
+               "&language=%s&name=Exampleton HTTP/1.1\r\n", langs[i][1]);
+      assert_memory_equal(s->request[0], asks, strlen(asks));
+    }
+
+  assert_int_equal(setenv("LANG", "pl", 1), 0);
+  s = serve();
+  assert_int_equal(weather_fetch_forecast(&g_f, &g_place, FIX_NOW), 0);
+  run((int)n + 1, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answer.fail, WEATHER_OK);
+  assert_null(strstr(s->request[0], "lang"));
 }
 
 /****************************************************************************
@@ -838,6 +895,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_not_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_search, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_language, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_destroyed, setup, teardown)
   };
 

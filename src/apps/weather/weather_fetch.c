@@ -199,6 +199,32 @@ static void fetch_done(FAR struct pnut_loop_s *loop,
   f->done(f, &answer, f->arg);
 }
 
+/* The language a search's names are asked for in: the phone's, which the
+ * loop took as it was made (pnut_language_apply()), if it is one of its
+ * packs' (po/languages); else English, and never what else LANG may hold
+ */
+
+static FAR const char *fetch_lang(void)
+{
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  FAR const char *lang = getenv("LANG");
+  size_t i;
+
+  for (i = 0; lang != NULL && i < sizeof(langs) / sizeof(langs[0]); i++)
+    {
+      if (strcmp(lang, langs[i]) == 0)
+        {
+          return langs[i];
+        }
+    }
+
+  return "en";
+}
+
 /* Start one, the reader begun */
 
 static int fetch_start(FAR struct weather_fetch_s *f)
@@ -323,7 +349,8 @@ int weather_fetch_search(FAR struct weather_fetch_s *f,
 
   memcpy(trimmed, words, len);
   trimmed[len] = '\0';
-  ret = f->source->search_url(trimmed, f->url, sizeof(f->url));
+  ret = f->source->search_url(trimmed, fetch_lang(), f->url,
+                              sizeof(f->url));
   if (ret < 0)
     {
       return ret;

@@ -83,13 +83,14 @@ struct weather_source_s
   size_t reader_size;
 
   /* The URL of a place's forecast, and of a search for words (trimmed,
-   * within the limits above); zero (OK), or -ENAMETOOLONG
+   * within the limits above), its places' names wanted in lang ("en", "pl",
+   * "fr"); zero (OK), or -ENAMETOOLONG
    */
 
   CODE int (*forecast_url)(FAR const struct weather_place_s *place,
                            FAR char *url, size_t size);
-  CODE int (*search_url)(FAR const char *words, FAR char *url,
-                         size_t size);
+  CODE int (*search_url)(FAR const char *words, FAR const char *lang,
+                         FAR char *url, size_t size);
 
   /* An answer to be read: a forecast into w, all of it but what it is for
    * (fetched, lat, lon, height); or a search's places into m

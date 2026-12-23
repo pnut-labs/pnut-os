@@ -17,7 +17,8 @@
  *   record holds is asked for.
  * - A day with no sun has its sunrise and sunset both at its start, one
  *   with no night has them a day apart: the record's form as it is.
- * - A search that finds nothing answers without "results".
+ * - A search that finds nothing answers without "results".  A name it does
+ *   not have in the language asked for, it gives in another.
  *
  * It logs nothing: a URL carries a position, or the owner's words.
  */
@@ -662,13 +663,14 @@ static int om_forecast_url(FAR const struct weather_place_s *place,
   return n < 0 || (size_t)n >= size ? -ENAMETOOLONG : OK;
 }
 
-static int om_search_url(FAR const char *words, FAR char *url, size_t size)
+static int om_search_url(FAR const char *words, FAR const char *lang,
+                         FAR char *url, size_t size)
 {
   int n;
   int ret;
 
   n = snprintf(url, size, "http://" OM_SEARCH_HOST "/v1/search?count=%d"
-               "&format=json&name=", WEATHER_MATCHES);
+               "&format=json&language=%s&name=", WEATHER_MATCHES, lang);
   if (n < 0 || (size_t)n >= size)
     {
       return -ENAMETOOLONG;

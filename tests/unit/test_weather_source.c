@@ -220,8 +220,8 @@ static void test_source_url(void **state)
  * Name: test_source_search_url
  *
  * Description:
- *   A search's request: the words escaped, the longest within the limit,
- *   no position in it.
+ *   A search's request: the language its names are wanted in, the words
+ *   escaped, the longest within the limit, no position in it.
  ****************************************************************************/
 
 static void test_source_search_url(void **state)
@@ -230,20 +230,20 @@ static void test_source_search_url(void **state)
   char url[PNUT_HTTP_URL_MAX];
   char words[WEATHER_WORDS_MAX + 1];
 
-  assert_int_equal(g_s->search_url("Example & \xc5\x81\xc3\xb3", url,
+  assert_int_equal(g_s->search_url("Example & \xc5\x81\xc3\xb3", "pl", url,
                                    sizeof(url)), 0);
   assert_string_equal(url, "http://geocoding-api.open-meteo.com/v1/search"
-                      "?count=5&format=json"
+                      "?count=5&format=json&language=pl"
                       "&name=Example%20%26%20%C5%81%C3%B3");
   assert_int_equal(pnut_http_parse_url(url, &parts), 0);
   assert_true(pnut_http_host_allowed(g_s->hosts, g_s->nhosts, parts.host));
 
   memset(words, '&', WEATHER_WORDS_MAX);
   words[WEATHER_WORDS_MAX] = '\0';
-  assert_int_equal(g_s->search_url(words, url, sizeof(url)), 0);
-  assert_int_equal(g_s->search_url("ab", url, 40), -ENAMETOOLONG);
-  assert_int_equal(g_s->search_url("abcd", url, 76), 0);
-  assert_int_equal(g_s->search_url("abcd", url, 75), -ENAMETOOLONG);
+  assert_int_equal(g_s->search_url(words, "en", url, sizeof(url)), 0);
+  assert_int_equal(g_s->search_url("ab", "en", url, 40), -ENAMETOOLONG);
+  assert_int_equal(g_s->search_url("abcd", "en", url, 88), 0);
+  assert_int_equal(g_s->search_url("abcd", "en", url, 87), -ENAMETOOLONG);
 }
 
 /****************************************************************************

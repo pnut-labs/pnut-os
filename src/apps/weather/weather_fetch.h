@@ -41,7 +41,9 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* The phone's name to the service, and nothing else about it */
+/* The phone's name to the service; a search says its language too, and
+ * neither says anything else about it
+ */
 
 #define WEATHER_AGENT        "pnut-os/0.1"
 
@@ -174,6 +176,9 @@ void weather_fetch_deinit(FAR struct weather_fetch_s *f);
  * Description:
  *   Ask for a place's forecast, kept as its last good one once it is
  *   whole; or for the places that words name, which are trimmed first.
+ *   Their names are asked for in the phone's language, if it is Polish or
+ *   French, else in English: what a search says of the phone is its words
+ *   and that.
  *
  * Input Parameters:
  *   place - The place, copied.

@@ -1388,6 +1388,9 @@ static void run(CODE void (*fn)(void))
   memset(&g_sheet, 0, sizeof(g_sheet));
   g_streaming = false;
 
+  /* The phone in English, whatever the computer's language */
+
+  unsetenv("LANG");
   pnut_loop_defaults(&config);
   config.rundir    = g_top;
   config.timers    = 32;
@@ -2554,9 +2557,10 @@ static void test_screens(void **state)
  * Description:
  *   A place searched for by name: the sheet while it is looked up; the
  *   ones found, told apart by region and height; the one chosen saved,
- *   shown, its forecast asked for with its height.  Found again, it is not
- *   saved twice.  None found, too few letters: a sheet says so, over the
- *   Form, its text as it was.
+ *   shown, its forecast asked for with its height.  Found again, in
+ *   another language by another name, it is not saved twice, and keeps the
+ *   name it was saved with.  None found, too few letters: a sheet says so,
+ *   over the Form, its text as it was.
  ****************************************************************************/
 
 static void search(void)
@@ -2577,7 +2581,8 @@ static void search(void)
   permit(APPPERM_INTERNET, ALLOWED);
   AWAIT(on(FOUND));
   assert_int_equal(g_sheets, 2);      /* The note, then Looking up */
-  assert_non_null(strstr(g_server->request[0], "name=Mockhaven HTTP"));
+  assert_non_null(strstr(g_server->request[0],
+                         "&language=en&name=Mockhaven HTTP"));
   assert_non_null(strstr(g_server->request[0],
                          "Host: geocoding-api.open-meteo.com"));
   assert_int_equal(c->items_count, 3);
@@ -2595,8 +2600,11 @@ static void search(void)
   assert_int_equal(g_asks[APPPERM_LOCATION], 0);
   assert_true(exists("places") && exists("forecast-1"));
 
-  /* The same again; Here was not chosen, so Places offers it */
+  /* The same again, the phone in another language since; Here was not
+   * chosen, so Places offers it
+   */
 
+  assert_int_equal(setenv("LANG", "pl", 1), 0);
   option('p');
   AWAIT(on(PLACES));
   assert_string_equal(row(WEATHERAPP_ROW_PLACE(0))->detail, "Use my area");
@@ -2609,9 +2617,12 @@ static void search(void)
   assert_string_equal(g_glass.content.form.rows[0].value.text, "Mockhaven");
   type("Mockhaven", true);
   AWAIT(on(FOUND));
+  assert_non_null(strstr(g_server->request[3], "&language=pl&"));
+  assert_string_equal(c->items[0].title, "Port Pr\xc3\xb3" "bny");
   act(FOUND, PNUT_UI_INPUT_ACTION_CHOICE_MADE, 1, 0);
   AWAIT(on(NOW));
   assert_int_equal(g_app->prefs.count, 1);
+  assert_string_equal(g_glass.title, "Mockhaven");
 
   option('p');
   AWAIT(on(PLACES));
@@ -2628,9 +2639,9 @@ static void test_search(void **state)
   serve_places(0, 3);
   serve_forecast(1);
   fake_server_reply(g_server, 2, "HTTP/1.1 200 OK\r\n\r\n%s",
-                    "{\"results\":[{\"name\":\"Mockhaven\",\"latitude\":"
-                    "-21.5,\"longitude\":-110.25,\"elevation\":120.0,"
-                    "\"country\":\"Testland\"}]}");
+                    "{\"results\":[{\"name\":\"Port Pr\xc3\xb3" "bny\","
+                    "\"latitude\":-21.5,\"longitude\":-110.25,"
+                    "\"elevation\":120.0,\"country\":\"Testland\"}]}");
   fake_server_reply(g_server, 3, "%s", g_server->reply[2]);
   serving();
   run(search);
