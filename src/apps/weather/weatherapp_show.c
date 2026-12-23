@@ -453,7 +453,7 @@ static void show_days(FAR struct weatherapp_s *d)
       if (i % WEATHERAPP_PAGE_DAYS == WEATHERAPP_PAGE_DAYS - 1 ||
           i == d->ndays - 1)
         {
-          weatherapp_state(d, text, sizeof(text));
+          weatherapp_state(d, true, text, sizeof(text));
           if (text[0] == '\0' && i >= WEATHERAPP_PAGE_DAYS)
             {
               strlcpy(text, _("~ is less sure"), sizeof(text));
@@ -1033,49 +1033,55 @@ void weatherapp_units(FAR struct weatherapp_s *d,
   weather_prefs_units(&d->prefs, &d->phone, units);
 }
 
-FAR char *weatherapp_state(FAR struct weatherapp_s *d, FAR char *buf,
-                           size_t size)
+uint8_t weatherapp_stands(FAR struct weatherapp_s *d)
+{
+  bool here = d->place == WEATHER_HERE;
+
+  /* That it is old before why, as it matters most */
+
+  return weatherapp_age(d) != WEATHER_AGE_NEW ? WEATHERAPP_STANDS_OLD :
+         here && show_elsewhere(d) ? WEATHERAPP_STANDS_ELSEWHERE :
+         here && (show_refused(d, APPPERM_LOCATION) ||
+                  show_loc_failed(d)) ? WEATHERAPP_STANDS_UNPLACED :
+         show_refused(d, APPPERM_INTERNET) ? WEATHERAPP_STANDS_REFUSED :
+         weatherapp_spot(d)->fail != WEATHER_OK ? WEATHERAPP_STANDS_FAILED :
+                                                  WEATHERAPP_STANDS_WELL;
+}
+
+FAR char *weatherapp_state(FAR struct weatherapp_s *d, bool busy,
+                           FAR char *buf, size_t size)
 {
   FAR const struct weatherapp_spot_s *spot = weatherapp_spot(d);
-  int64_t now = weatherapp_clock(d);
-  bool here = d->place == WEATHER_HERE;
   struct tm tm;
   int32_t offset = 0;
 
-  buf[0] = '\0';
-  if (d->force)
+  if (busy && d->force)
     {
       strlcpy(buf, _("Updating\xe2\x80\xa6"), size);
       return buf;
     }
 
-  /* That it is old before why, as it matters most */
+  switch (weatherapp_stands(d))
+    {
+      case WEATHERAPP_STANDS_ELSEWHERE:
+        strlcpy(buf, _("For where you last were"), size);
+        break;
 
-  pnut_tz_local(&d->tz, (time_t)spot->failed, &tm, &offset);
-  weather_state_text(&spot->w, now, d->online, spot->fail,
-                     spot->failed + offset, buf, size);
-  if (weatherapp_age(d) != WEATHER_AGE_NEW)
-    {
-      return buf;
-    }
+      case WEATHERAPP_STANDS_UNPLACED:
+        snprintf(buf, size, _("No position \xc2\xb7 %s"),
+                 show_refused(d, APPPERM_LOCATION) ?
+                 C_("position", "not allowed") : show_loc_word(d->loc));
+        break;
 
-  if (here && show_elsewhere(d))
-    {
-      strlcpy(buf, _("For where you last were"), size);
-    }
-  else if (here && show_refused(d, APPPERM_LOCATION))
-    {
-      snprintf(buf, size, _("No position \xc2\xb7 %s"),
-               C_("position", "not allowed"));
-    }
-  else if (here && show_loc_failed(d))
-    {
-      snprintf(buf, size, _("No position \xc2\xb7 %s"),
-               show_loc_word(d->loc));
-    }
-  else if (show_refused(d, APPPERM_INTERNET))
-    {
-      strlcpy(buf, _("Internet not allowed"), size);
+      case WEATHERAPP_STANDS_REFUSED:
+        strlcpy(buf, _("Internet not allowed"), size);
+        break;
+
+      default:
+        pnut_tz_local(&d->tz, (time_t)spot->failed, &tm, &offset);
+        weather_state_text(&spot->w, weatherapp_clock(d), d->online,
+                           spot->fail, spot->failed + offset, buf, size);
+        break;
     }
 
   return buf;
@@ -1127,7 +1133,7 @@ void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id)
   char stamp[32];
   char zone[32];
 
-  weatherapp_state(d, label, sizeof(label));
+  weatherapp_state(d, true, label, sizeof(label));
   weatherapp_credit(d, text, sizeof(text));
   show_stamp(d, weatherapp_spot(d)->w.fetched, stamp, sizeof(stamp));
   if (label[0] == '\0')

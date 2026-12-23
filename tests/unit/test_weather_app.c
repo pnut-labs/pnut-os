@@ -86,6 +86,7 @@
 #define DOT          " \xc2\xb7 "
 #define DEG          "\xc2\xb0"
 #define DASH         "\xe2\x80\x93"
+#define UPDATING     "updating\xe2\x80\xa6"
 
 /* Here, in the open ocean: a point of Location's rough grid, and another
  * far from it
@@ -592,7 +593,7 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
       g_focus = first_focus(in);
       g_window = in->content.detail.chart.shown;
       g_moved = false;
-      g_updating += line(0, "Updating\xe2\x80\xa6");
+      g_updating += strcmp(in->tag.text, UPDATING) == 0;
       g_shows++;
       memset(&g_sheet, 0, sizeof(g_sheet));     /* It goes with it */
     }
@@ -644,6 +645,7 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
       case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
         g_glass.tag = in->change.tag;
         found = g_ui_level >= 6;
+        g_updating += strcmp(in->change.tag.text, UPDATING) == 0;
         break;
 
       case PNUT_UI_UPDATE_REQUEST_CHART_TAG:
@@ -3700,7 +3702,8 @@ static void test_other_zone(void **state)
  *   said is left out, and the items it was in are gone.  A headline changes
  *   with a new Show, the focus where the app last knew it.  What it does
  *   not change goes in its place: with the forecast's time alone another,
- *   the tag, and the focus the app was not told of stays.
+ *   the tag, and the focus the app was not told of stays.  So does an
+ *   Update the owner chose, which the tag says while it is under way.
  ****************************************************************************/
 
 static void headline_shown(void)
@@ -3747,8 +3750,9 @@ static void headline_shown(void)
   AWAIT(headline()->value.number.value == 4);
   settle();
   assert_int_equal(headline()->lines_count, 2);
+  assert_string_equal(g_glass.tag.text, "as of");
   assert_int_equal(g_glass.tag.at, FIX_NOW);
-  assert_int_equal(g_shows, 3);
+  assert_int_equal(g_shows, 2);
   assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
 
   /* The rows open what they did */
@@ -3780,6 +3784,29 @@ static void headline_tag(void)
   assert_int_equal(g_focus, WEATHERAPP_ITEM_DAYS);
 }
 
+static void headline_update(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_updates, 0);
+  option('u');
+  AWAIT(g_updating == 1);
+  settle_held();
+  assert_string_equal(g_glass.tag.text, UPDATING);
+  assert_false(g_glass.tag.has_at);
+  assert_int_equal(headline()->lines_count, 2);
+  assert_true(line(0, "Feels 1" DEG DOT "wind 5 m/s W"));
+  g_focus = WEATHERAPP_ITEM_TOMORROW;       /* By S: the app is not told */
+  fake_server_open(g_server);
+  AWAIT(g_glass.tag.has_at);
+  settle();
+  assert_string_equal(g_glass.tag.text, "as of");
+  assert_int_equal(g_glass.tag.at, FIX_NOW);
+  assert_int_equal(g_shows, 1);
+  assert_int_equal(g_updates, 2);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_TOMORROW);
+}
+
 static void test_headline(void **state)
 {
   static struct weather_s w;
@@ -3806,6 +3833,20 @@ static void test_headline(void **state)
   gated_forecast(1);
   serving();
   run(headline_tag);
+
+  /* ... and within its hour, by Update */
+
+  teardown(state);
+  setup(state);
+  g_ui_level = 6;
+  allowed();
+  keep_places(false, 1);
+  fix_weather(&w);
+  w.fetched -= 3000;
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  gated_forecast(1);
+  serving();
+  run(headline_update);
 }
 
 /****************************************************************************
@@ -3890,7 +3931,7 @@ static void chart_shown(void)
   option('h');
   AWAIT(detail(HOURS));
   settle_held();
-  assert_string_equal(g_glass.title, "Next 24 hours");
+  assert_string_equal(g_glass.title, "Next 24 h");
   assert_string_equal(g_glass.middle, "Days");
   assert_true(has_option('y') && has_option('p') && has_option('u'));
   assert_false(g_glass.has_tag);
@@ -3968,6 +4009,28 @@ static void chart_shown(void)
   AWAIT(on(DAYS));
 }
 
+/* An update that fails: the header says so at once, in its place */
+
+static void chart_update(void)
+{
+  AWAIT(detail(NOW));
+  option('h');
+  AWAIT(detail(HOURS));
+  settle();
+  move_window(2);
+  settle();
+  assert_string_equal(g_glass.tag.text, "");
+  g_shows = 0;
+  option('u');
+  AWAIT(strcmp(g_glass.tag.text, "not updated") == 0);
+  settle();
+  assert_int_equal(g_updating, 2);          /* There, and under the chart */
+  assert_true(label(WEATHERAPP_ITEM_SOURCE, "Couldn't update at 14:05"));
+  assert_int_equal(g_shows, 0);
+  assert_int_equal(g_window, 2);
+  assert_int_equal(g_focus, WEATHERAPP_ITEM_CHART);
+}
+
 static void test_chart(void **state)
 {
   static struct weather_s w;
@@ -3983,6 +4046,18 @@ static void test_chart(void **state)
   gated_forecast(1);
   serving();
   run(chart_shown);
+
+  teardown(state);
+  setup(state);
+  g_ui_level = 6;
+  allowed();
+  keep_places(false, 1);
+  fix_weather(&w);
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  serve(1);
+  fake_server_reply(g_server, 0, "HTTP/1.1 503 Down\r\n\r\nx");
+  serving();
+  run(chart_update);
 }
 
 /****************************************************************************
@@ -4177,6 +4252,106 @@ static void test_chart_units(void **state)
   assert_int_equal(c->bars.decimals, 2);
   assert_string_equal(c->bars.unit, " in");
   assert_int_equal(c->line.values[0], 50);
+  free(g_app);
+}
+
+/****************************************************************************
+ * Name: test_chart_tag
+ *
+ * Description:
+ *   How the forecast stands, in a word in the header over the chart, which
+ *   has the whole of it only below the screen's end: updating, not updated,
+ *   of the last area known; an old one whose update is on its way says no
+ *   more than the chart does.  Over the headline, which says it, the tag is
+ *   the forecast's time.
+ ****************************************************************************/
+
+static bool tagged(FAR const char *text)
+{
+  FAR const pnut_ui_tag_t *tag = &g_app->show.tag;
+
+  weatherapp_build(g_app);
+  assert_true(g_app->show.content.detail.has_chart);
+  assert_int_equal(g_app->show.has_tag, text[0] != '\0');
+  return strcmp(tag->text, text) == 0 && !tag->has_at;
+}
+
+static bool under(FAR const char *text)
+{
+  return strcmp(g_app->show.content.detail.items[0].label, text) == 0;
+}
+
+static void test_chart_tag(void **state)
+{
+  FAR struct weatherapp_s *d;
+
+  d = g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  hours_from(FIX_START, 3600, false);
+  assert_true(tagged("") && under("As of 14:05"));
+  d->force = true;
+  assert_true(tagged(UPDATING) && under("Updating\xe2\x80\xa6"));
+  d->force = false;
+  d->spots[1].fail   = WEATHER_FAIL_SERVICE;
+  d->spots[1].failed = g_now;
+  assert_true(tagged("not updated") && under("Couldn't update at 14:05"));
+  d->tomorrow = true;
+  assert_true(tagged("not updated"));
+  d->tomorrow = false;
+  d->screen = NOW;
+  weatherapp_build(d);
+  assert_string_equal(d->show.tag.text, "as of");
+  assert_int_equal(d->show.tag.at, FIX_NOW);
+  d->screen = HOURS;
+  d->spots[1].fail = WEATHER_OK;
+  d->perms[APPPERM_INTERNET - 1] = WEATHERAPP_PERM_DENIED;
+  assert_true(tagged("not updated") && under("Internet not allowed"));
+  d->perms[APPPERM_INTERNET - 1] = WEATHERAPP_PERM_ALLOWED;
+
+  /* Old */
+
+  g_now += 20 * 3600;
+  assert_true(tagged("") && under("Old forecast"));
+  d->online = false;
+  assert_true(tagged("not updated") && under("Old forecast" DOT "offline"));
+  d->online = true;
+  d->spots[1].fail = WEATHER_FAIL_SERVICE;
+  assert_true(tagged("not updated") &&
+              under("Old forecast" DOT "no answer"));
+  g_now -= 20 * 3600;
+
+  /* Here's, of where the phone was */
+
+  d->place = WEATHER_HERE;
+  d->prefs.here = true;
+  d->spots[WEATHER_HERE].w = d->spots[1].w;
+  d->here_known = true;
+  d->here.lat = d->spots[1].w.lat;
+  d->here.lon = d->spots[1].w.lon;
+  assert_true(tagged(""));
+  d->here.lat += 100;
+  assert_true(tagged("last area") && under("For where you last were"));
+
+  /* ... which counts for more than an update that failed, for less than
+   * that it is old
+   */
+
+  d->spots[WEATHER_HERE].fail   = WEATHER_FAIL_SERVICE;
+  d->spots[WEATHER_HERE].failed = g_now;
+  assert_true(tagged("last area") && under("For where you last were"));
+  g_now += 20 * 3600;
+  assert_true(tagged("not updated") &&
+              under("Old forecast" DOT "no answer"));
+  g_now -= 20 * 3600;
+  d->spots[WEATHER_HERE].fail = WEATHER_OK;
+  d->here.lat -= 100;
+  d->loc = WEATHERAPP_LOC_NO_SIGNAL;
+  assert_true(tagged("last area") &&
+              under("No position" DOT "no signal"));
+  d->loc = WEATHERAPP_LOC_FOUND;
+  d->perms[APPPERM_LOCATION - 1] = WEATHERAPP_PERM_DENIED;
+  assert_true(tagged("last area") &&
+              under("No position" DOT "not allowed"));
   free(g_app);
 }
 
@@ -4426,6 +4601,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chart_time, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chart_clock, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chart_units, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chart_tag, setup, teardown),
     cmocka_unit_test_setup_teardown(test_headline_air, setup, teardown),
     cmocka_unit_test_setup_teardown(test_decimal_sign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_log, setup, teardown),

@@ -197,6 +197,19 @@ enum weatherapp_note_e
   WEATHERAPP_NOTE_FAIL
 };
 
+/* How the forecast of the place shown stands: the first of these that is so
+ */
+
+enum weatherapp_stands_e
+{
+  WEATHERAPP_STANDS_WELL = 0,
+  WEATHERAPP_STANDS_OLD,
+  WEATHERAPP_STANDS_ELSEWHERE,    /* Of another area than the phone's */
+  WEATHERAPP_STANDS_UNPLACED,     /* No position: of the last area known */
+  WEATHERAPP_STANDS_REFUSED,      /* No internet for Weather */
+  WEATHERAPP_STANDS_FAILED        /* Not updated, the last time */
+};
+
 /* What the middle softkey does where a screen has an Empty in its place */
 
 enum weatherapp_middle_e
@@ -456,15 +469,17 @@ FAR const char *weatherapp_icon(FAR struct weatherapp_s *d, uint8_t code,
 void weatherapp_units(FAR struct weatherapp_s *d,
                       FAR struct pnut_units_s *units);
 
-/* The line that says how the forecast stands, "" for as it should be:
+/* How the forecast stands, enum weatherapp_stands_e; the line that says it,
+ * "" for as it should be, or with busy, that it is being updated, if so:
  * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40";
  * whose the times are, "Times in UTC+4", in brief "UTC+4", "" for a place
  * whose clocks are the phone's; the service's name for its credit, with
  * that
  */
 
-FAR char *weatherapp_state(FAR struct weatherapp_s *d, FAR char *buf,
-                           size_t size);
+uint8_t weatherapp_stands(FAR struct weatherapp_s *d);
+FAR char *weatherapp_state(FAR struct weatherapp_s *d, bool busy,
+                           FAR char *buf, size_t size);
 FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
 FAR char *weatherapp_zone(FAR struct weatherapp_s *d, bool brief,

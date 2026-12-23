@@ -433,8 +433,23 @@ msgstr "Demain, %s"
 
 #: src/apps/weather/weatherapp_now.c
 msgctxt "tag"
+msgid "updating…"
+msgstr "en cours…"
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "tag"
 msgid "as of"
 msgstr "reçue :"
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "tag"
+msgid "last area"
+msgstr "ancien lieu"
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "tag"
+msgid "not updated"
+msgstr "pas à jour"
 
 #: src/apps/weather/weatherapp_now.c
 msgid "Now"
@@ -487,6 +502,11 @@ msgstr "Source de la prévision"
 #: src/apps/weather/weatherapp_show.c
 msgid "Next 24 hours"
 msgstr "Prochaines 24 heures"
+
+#: src/apps/weather/weatherapp_now.c
+msgctxt "title"
+msgid "Next 24 h"
+msgstr "Prochaines 24 h"
 
 #: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c

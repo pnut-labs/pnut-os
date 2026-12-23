@@ -77,12 +77,51 @@ static void now_air(FAR const struct weather_now_s *cond,
     }
 }
 
+/* The header's tag.  Over the headline: the forecast's time, the system
+ * UI's to write.  Over the chart: how the forecast stands, in a word or two,
+ * as the whole of it is under the chart, below the screen's end.  Over both,
+ * instead, that it is being updated: a tag changes in its place, a headline
+ * only with a new screen, which closes the owner's menu.
+ */
+
+static void now_tag(FAR struct weatherapp_s *d, bool chart)
+{
+  FAR const struct weatherapp_spot_s *spot = weatherapp_spot(d);
+  FAR pnut_ui_tag_t *tag = &d->show.tag;
+  uint8_t stands = weatherapp_stands(d);
+  FAR const char *text = "";
+
+  if (d->force)
+    {
+      text = C_("tag", "updating\xe2\x80\xa6");
+    }
+  else if (!chart)
+    {
+      text = C_("tag", "as of");
+      tag->has_at = true;
+      tag->at     = spot->w.fetched;
+    }
+  else if (stands == WEATHERAPP_STANDS_ELSEWHERE ||
+           stands == WEATHERAPP_STANDS_UNPLACED)
+    {
+      text = C_("tag", "last area");
+    }
+  else if (stands == WEATHERAPP_STANDS_REFUSED ||
+           spot->fail != WEATHER_OK ||
+           (stands == WEATHERAPP_STANDS_OLD && !d->online))
+    {
+      text = C_("tag", "not updated");
+    }
+
+  strlcpy(tag->text, text, sizeof(tag->text));
+  d->show.has_tag = text[0] != '\0';
+}
+
 /* The headline: the icon for now, the temperature, the next change, then
  * how the forecast stands when there is that to say, the air when the bold
  * line has not said it, the credit, and whose the times are for a place
  * with clocks of its own.  All four are more lines than it has: the
- * credit's then has the zone, in short.  The forecast's time is the
- * header's tag, the system UI's to write.
+ * credit's then has the zone, in short.
  */
 
 static void now_headline(FAR struct weatherapp_s *d,
@@ -104,7 +143,8 @@ static void now_headline(FAR struct weatherapp_s *d,
           sizeof(h->value.number.unit));
   weather_change_text(w, weatherapp_clock(d), h->bold, sizeof(h->bold));
 
-  if (weatherapp_state(d, h->lines[n], sizeof(h->lines[n]))[0] != '\0')
+  if (weatherapp_state(d, false, h->lines[n],
+                       sizeof(h->lines[n]))[0] != '\0')
     {
       n++;
     }
@@ -133,11 +173,7 @@ static void now_headline(FAR struct weatherapp_s *d,
     }
 
   h->lines_count = n + 1;
-
-  d->show.has_tag = true;
-  strlcpy(d->show.tag.text, C_("tag", "as of"), sizeof(d->show.tag.text));
-  d->show.tag.has_at = true;
-  d->show.tag.at     = w->fetched;
+  now_tag(d, false);
 }
 
 /* The same in two items: how the forecast stands, or Now, over the
@@ -173,7 +209,7 @@ static void now_items(FAR struct weatherapp_s *d,
       icon = weatherapp_icon(d, w->days[today].code, true);
     }
 
-  weatherapp_state(d, label, sizeof(label));
+  weatherapp_state(d, true, label, sizeof(label));
   weatherapp_item(d, WEATHERAPP_ITEM_NOW,
                   label[0] != '\0' ? label : _("Now"), text,
                   icon[0] != '\0' ? icon : NOW_OPENS);
@@ -442,7 +478,18 @@ void weatherapp_build_hours(FAR struct weatherapp_s *d)
   weather_window(w, from, d->tomorrow ? NOW_WINDOW : WEATHER_HOURS, &win);
   if (d->level >= WEATHERAPP_LEVEL_BLOCKS && now_same_clock(d, &win))
     {
+      if (!d->tomorrow)
+        {
+          /* Shorter than over the text: beside it are the tag and the
+           * window's number
+           */
+
+          strlcpy(d->show.title, C_("title", "Next 24 h"),
+                  sizeof(d->show.title));
+        }
+
       now_chart(d, &win, &units);
+      now_tag(d, true);
       weatherapp_data(d, WEATHERAPP_ITEM_SOURCE);
     }
   else

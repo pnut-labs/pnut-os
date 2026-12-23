@@ -569,6 +569,18 @@ static void st_hours_failed(void)
   g_d->screen = WEATHERAPP_HOURS;
 }
 
+static void st_hours_updating(void)
+{
+  st_now_updating();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_hours_elsewhere(void)
+{
+  st_now_elsewhere();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
 static void st_hours_ridge(void)
 {
   st_now_ridge();
@@ -887,8 +899,11 @@ static void look_at(FAR lv_obj_t *obj, FAR const char *name)
 }
 
 /* Two labels in a row apart: the header's title, the views' mark after it
- * and the page; the softkeys
+ * and the page, before which the app's tag is whole.  44 is where the title
+ * starts, 22 what the battery's meter takes.
  */
+
+#define HEAD_ROOM    (FAKE_WIDTH - 44 - 22)
 
 static void look_apart(FAR const char *name)
 {
@@ -902,12 +917,14 @@ static void look_apart(FAR const char *name)
                  (block_header_text(header, BLOCK_HEADER_VIEWS)[0] != '\0' ?
                   16 : 0);
 
-  /* 44 is where the title starts, 22 what the battery's meter takes */
-
-  if (used > FAKE_WIDTH - 44 - 22)
+  if (used > HEAD_ROOM)
     {
-      bad("the title has no room by %d: %s",
-          (int)(used - (FAKE_WIDTH - 44 - 22)), title);
+      bad("the title has no room by %d: %s", (int)(used - HEAD_ROOM), title);
+    }
+
+  if (strncmp(page, g_d->show.tag.text, strlen(g_d->show.tag.text)) != 0)
+    {
+      bad("the tag is cut: %s", page);
     }
 }
 
@@ -973,6 +990,24 @@ static void look_source(FAR const char *name, FAR const char *days,
   look_line(name, source, &g_ui_small, FAKE_WIDTH - 2 * 8 - 12 -
             lv_text_get_width(caps, strlen(caps), &g_ui_small,
                               THEME_CAPS_SPACE));
+}
+
+/* The same of a chart's header as it was sent: its title, the tag and the
+ * window's number, all three whole
+ */
+
+static void look_head(FAR const char *name)
+{
+  FAR const pnut_ui_show_request_t *in = &g_d->show;
+  FAR const pnut_ui_chart_t *c = &in->content.detail.chart;
+  bool pages = c->line.values_count > c->window;
+  char right[40];
+
+  snprintf(right, sizeof(right), "%s%s%s", in->tag.text,
+           pages && in->tag.text[0] != '\0' ? UI_DOT : "",
+           pages ? "1/2" : "");
+  look_line(name, right, &g_ui_small,
+            HEAD_ROOM - 6 - wide(in->title, &g_ui_text_bold));
 }
 
 static void look_chart(FAR const char *name)
@@ -1282,7 +1317,7 @@ static void test_weather_now(void **state)
     { "now-old", st_now_old, NULL, EACH },
     { "now-days-left", st_now_days, NULL, KEPT },
     { "now-failed", st_now_failed, NULL, KEPT },
-    { "now-updating", st_now_updating, NULL, LOOKED },
+    { "now-updating", st_now_updating, NULL, KEPT },
     { "now-elsewhere", st_now_elsewhere, NULL, LOOKED },
     { "now-no-position", st_now_no_position, NULL, LOOKED },
     { "now-not-allowed", st_now_not_allowed, NULL, KEPT },
@@ -1304,9 +1339,10 @@ static void test_weather_now(void **state)
  *
  * Description:
  *   Next 24 hours: its chart, both windows, the second with a part of its
- *   hours too; what is under it; from an old forecast, one window; not
- *   updated; snow, far below zero; no rain; other units; as text for a
- *   place in another zone; all of tomorrow; no hour left.
+ *   hours too; what is under it; from an old forecast, one window; being
+ *   updated, not updated, and for another area, which the header says;
+ *   snow, far below zero; no rain; other units; as text for a place in
+ *   another zone; all of tomorrow; no hour left.
  ****************************************************************************/
 
 static void test_weather_hours(void **state)
@@ -1319,7 +1355,10 @@ static void test_weather_hours(void **state)
     { "hours-part", st_hours_part, k_window, KEPT },
     { "hours-old", st_hours_old, NULL, EACH },
     { "hours-old-end", st_hours_old, k_end, LOOKED },
+    { "hours-updating", st_hours_updating, NULL, KEPT },
+    { "hours-failed", st_hours_failed, NULL, EACH },
     { "hours-failed-end", st_hours_failed, k_end, KEPT },
+    { "hours-elsewhere", st_hours_elsewhere, NULL, KEPT },
     { "hours-snow", st_hours_ridge, NULL, KEPT },
     { "hours-dry", st_hours_dry, NULL, KEPT },
     { "hours-units", st_hours_units, NULL, KEPT },
@@ -1690,8 +1729,9 @@ static void widest_weeks(void)
 }
 
 /* All there is to say of how the forecast stands, in the headline: with a
- * place's zone too, the longest a zone is; and that it is old, on the chart
- * beside its days, in every week
+ * place's zone too, the longest a zone is; in the header over the chart, on
+ * each day tomorrow may be; and that it is old, on the chart beside its
+ * days, in every week
  */
 
 static void widest_states(void)
@@ -1747,6 +1787,21 @@ static void widest_states(void)
               widest_look("states");
               assert_true(g_d->show.content.detail.has_headline);
             }
+        }
+    }
+
+  for (i = 0; i < sizeof(states) / sizeof(states[0]); i++)
+    {
+      for (z = 0; z < 14; z++)
+        {
+          states[i]();
+          g_now += z / 2 * 86400;
+          aged(-(int32_t)(z / 2 * 86400));
+          g_d->screen   = WEATHERAPP_HOURS;
+          g_d->tomorrow = z % 2 == 1;
+          widest_look("chart");
+          assert_true(g_d->show.content.detail.has_chart);
+          look_head("chart");
         }
     }
 
