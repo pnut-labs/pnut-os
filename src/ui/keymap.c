@@ -13,13 +13,16 @@
  *   Backspace    back; while typing, deletes (never back)
  *   Alt Bksp     held, Home (RFC 0037); let go sooner, back; while
  *                typing, deletes as Backspace alone does; in a Readout's
- *                line, tapped clears it, held goes Home
+ *                line and in a Board's, tapped clears it, held goes Home
  *   Enter        the primary action; while typing, confirms the field;
  *                apart from E on a List's row of its own action; in a
  *                Readout's line, held submits it held, let go sooner as
  *                ever (choice 2B, phone.md: an emergency number)
  *   Alt Enter    the options, while typing too
- *   Space        the next page; with Shift, the previous one
+ *   Space        the next page; with Shift, the previous one; in a Board's
+ *                line, a character that shows its cursor, never repeated
+ *   Alt N        the notification centre, in a Board's line too; the
+ *                driver, its Alt layer applied, gives what N has printed
  *   Find held    W S A D steer, Q back, E the primary action, while typing
  *                too (Q leaves the field, its text kept; W S A D move an
  *                Editor's cursor)
@@ -151,11 +154,11 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
 
       case KEYMAP_BACKSPACE:
 
-        /* In a Readout's line, with Alt: tapped, the line cleared; held,
-         * Home, as outside a text field
+        /* In a Readout's line or a Board's, with Alt: tapped, the line
+         * cleared; held, Home, as outside a text field
          */
 
-        if (s->typing && s->line && s->alt)
+        if (s->typing && (s->line || s->board) && s->alt)
           {
             keymap_set(out, UI_ACT_CLEAR, false);
             out->hold = UI_ACT_HOME;
@@ -175,6 +178,17 @@ static void keymap_special(FAR struct keymap_state_s *s, uint32_t code,
 
         break;
     }
+}
+
+/* Whether a character is the notification centre's chord, Alt and N: the
+ * driver gives what N has printed on it, its Alt layer applied; the
+ * developer's shell may give the letter
+ */
+
+static bool keymap_chord(FAR const struct keymap_state_s *s, uint32_t code)
+{
+  return s->alt && (code == 'n' || code == 'N' ||
+                    (code != 0 && code == keymap_centre(s->layout)));
 }
 
 /* A steering letter, as a lowercase one, outside a text field or with Find
@@ -250,17 +264,21 @@ void keymap_key(FAR struct keymap_state_s *s, uint32_t code, bool special,
           out->action = UI_ACT_LEAVE_FIELD;
         }
     }
+  else if (s->typing && s->board && keymap_chord(s, code))
+    {
+      keymap_set(out, UI_ACT_NOTIFS, false);
+    }
   else if (s->typing)
     {
       out->action  = UI_ACT_CHAR;
       out->ch      = code;
-      out->repeats = code == ' ';
+      out->repeats = code == ' ' && !s->board;
     }
   else if (code == ' ')
     {
       keymap_set(out, s->shift ? UI_ACT_PAGE_PREV : UI_ACT_PAGE_NEXT, true);
     }
-  else if (s->alt && lower == 'n')
+  else if (keymap_chord(s, code))
     {
       keymap_set(out, UI_ACT_NOTIFS, false);  /* The centre (Cat-Notify) */
     }
@@ -316,6 +334,11 @@ uint32_t keymap_printed(FAR const char *layout, uint32_t ch)
     }
 
   return (uint8_t)g_keymap_q20_printed[ch - 'a'];
+}
+
+uint32_t keymap_centre(FAR const char *layout)
+{
+  return keymap_printed(layout, 'n');
 }
 
 void keyrepeat_press(FAR struct keyrepeat_s *k, uint64_t now,
