@@ -4143,6 +4143,97 @@ static void test_chart_clock(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chart_units
+ *
+ * Description:
+ *   The chart in the units the owner chose, its bars and its line: 25.4 mm
+ *   is an inch, 10 degrees are 50 in Fahrenheit; the least rain is not none.
+ ****************************************************************************/
+
+static void test_chart_units(void **state)
+{
+  FAR const pnut_ui_chart_t *c;
+
+  g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  c = &hours_from(FIX_START, 3600, false)->chart;
+  g_app->spots[1].w.hours[0].rain = 254;
+  g_app->spots[1].w.hours[1].rain = 1;
+  g_app->spots[1].w.hours[2].rain = 0;
+  g_app->spots[1].w.hours[0].temp = 100;
+  weatherapp_build(g_app);
+  assert_int_equal(c->bars.values[0], 254);
+  assert_int_equal(c->bars.decimals, 1);
+  assert_int_equal(c->line.values[0], 10);
+
+  weather_prefs_unit(&g_app->prefs, WEATHER_LENGTH,
+                     WEATHER_UNIT(PNUT_UNIT_IN));
+  weather_prefs_unit(&g_app->prefs, WEATHER_TEMPERATURE,
+                     WEATHER_UNIT(PNUT_UNIT_F));
+  weatherapp_build(g_app);
+  assert_int_equal(c->bars.values[0], 100);
+  assert_int_equal(c->bars.values[1], 1);
+  assert_int_equal(c->bars.values[2], 0);
+  assert_int_equal(c->bars.decimals, 2);
+  assert_string_equal(c->bars.unit, " in");
+  assert_int_equal(c->line.values[0], 50);
+  free(g_app);
+}
+
+/****************************************************************************
+ * Name: test_headline_air
+ *
+ * Description:
+ *   A forecast without feels-like and wind: the weather's word is in their
+ *   place, but not under itself where the bold line is that word already.
+ ****************************************************************************/
+
+static void test_headline_air(void **state)
+{
+  FAR const pnut_ui_headline_t *h;
+  FAR struct weatherapp_s *d;
+  FAR struct weather_s *w;
+  int i;
+
+  d = g_app = calloc(1, sizeof(*g_app));
+  assert_non_null(g_app);
+  h = &hours_from(FIX_START, 3600, false)->headline;
+  w = &d->spots[1].w;
+  w->now.feels = WEATHER_NO_TEMP;
+  w->now.wind  = WEATHER_NO_WIND;
+  d->screen = NOW;
+  weatherapp_build(d);
+  assert_string_equal(h->bold, "Rain from 16:00");
+  assert_int_equal(h->lines_count, 2);
+  assert_string_equal(h->lines[0], "Cloudy");
+  assert_string_equal(h->lines[1], "Open-Meteo.com");
+
+  w->now.code = 0;
+  for (i = 0; i < WEATHER_HOURS; i++)
+    {
+      w->hours[i].code = 0;
+      w->hours[i].rain = 0;
+    }
+
+  weatherapp_build(d);
+  assert_string_equal(h->bold, "Sunny");
+  assert_int_equal(h->lines_count, 1);
+  assert_string_equal(h->lines[0], "Open-Meteo.com");
+
+  /* The state and the zone each have a line then */
+
+  w->offset = 4 * 3600;
+  d->spots[1].fail   = WEATHER_FAIL_SERVICE;
+  d->spots[1].failed = g_now;
+  weatherapp_build(d);
+  assert_int_equal(h->lines_count, 3);
+  assert_string_equal(h->lines[0], "Couldn't update at 14:05");
+  assert_string_equal(h->lines[1], "Open-Meteo.com");
+  assert_string_equal(h->lines[2], "Times in UTC+4");
+  free(g_app);
+}
+
+/****************************************************************************
  * Name: test_decimal_sign
  *
  * Description:
@@ -4334,6 +4425,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chart, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chart_time, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chart_clock, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chart_units, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_headline_air, setup, teardown),
     cmocka_unit_test_setup_teardown(test_decimal_sign, setup, teardown),
     cmocka_unit_test_setup_teardown(test_log, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest, setup, teardown)

@@ -78,10 +78,11 @@ static void now_air(FAR const struct weather_now_s *cond,
 }
 
 /* The headline: the icon for now, the temperature, the next change, then
- * how the forecast stands when there is that to say, the air, the credit,
- * and whose the times are for a place with clocks of its own.  All four are
- * more lines than it has: the credit's then has the zone, in short.  The
- * forecast's time is the header's tag, the system UI's to write.
+ * how the forecast stands when there is that to say, the air when the bold
+ * line has not said it, the credit, and whose the times are for a place
+ * with clocks of its own.  All four are more lines than it has: the
+ * credit's then has the zone, in short.  The forecast's time is the
+ * header's tag, the system UI's to write.
  */
 
 static void now_headline(FAR struct weatherapp_s *d,
@@ -90,7 +91,7 @@ static void now_headline(FAR struct weatherapp_s *d,
 {
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
   FAR pnut_ui_headline_t *h = &d->show.content.detail.headline;
-  char zone[WEATHER_TEXT_MAX];
+  char text[WEATHER_TEXT_MAX];
   int n = 0;
 
   d->show.which_content = PNUT_UI_SHOW_REQUEST_DETAIL_TAG;
@@ -108,11 +109,16 @@ static void now_headline(FAR struct weatherapp_s *d,
       n++;
     }
 
-  now_air(cond, units, h->lines[n], sizeof(h->lines[n]));
-  n++;
+  now_air(cond, units, text, sizeof(text));
+  if (strcmp(text, h->bold) != 0)
+    {
+      strlcpy(h->lines[n], text, sizeof(h->lines[n]));
+      n++;
+    }
+
   strlcpy(h->lines[n], weather_source_find(w->source)->credit,
           sizeof(h->lines[n]));
-  if (weatherapp_zone(d, n > 1, zone, sizeof(zone))[0] != '\0')
+  if (weatherapp_zone(d, n > 1, text, sizeof(text))[0] != '\0')
     {
       if (n > 1)
         {
@@ -123,7 +129,7 @@ static void now_headline(FAR struct weatherapp_s *d,
           n++;
         }
 
-      strlcat(h->lines[n], zone, sizeof(h->lines[n]));
+      strlcat(h->lines[n], text, sizeof(h->lines[n]));
     }
 
   h->lines_count = n + 1;

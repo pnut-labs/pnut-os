@@ -439,6 +439,15 @@ static void st_now_units(void)
   other_units();
 }
 
+/* The haven with neither feels-like nor wind given */
+
+static void st_now_calm(void)
+{
+  st_now_dry();
+  g_d->spots[3].w.now.feels = WEATHER_NO_TEMP;
+  g_d->spots[3].w.now.wind  = WEATHER_NO_WIND;
+}
+
 static void st_now_old(void)
 {
   begin();
@@ -1260,7 +1269,7 @@ static int teardown(void **state)
  *   Now: as it is most days, its Options, its places; old and offline; its
  *   days alone left, as text; each line that says how it stands; a place
  *   whose clocks are its own, with that to say too; snow, far below zero;
- *   no rain; other units.
+ *   no rain, and less to say of the air; other units.
  ****************************************************************************/
 
 static void test_weather_now(void **state)
@@ -1283,6 +1292,7 @@ static void test_weather_now(void **state)
     { "now-zone-old", st_now_zone_old, NULL, KEPT },
     { "now-snow", st_now_ridge, NULL, KEPT },
     { "now-dry", st_now_dry, NULL, LOOKED },
+    { "now-calm", st_now_calm, NULL, KEPT },
     { "now-units", st_now_units, NULL, LOOKED }
   };
 
