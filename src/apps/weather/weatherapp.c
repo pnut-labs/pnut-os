@@ -391,7 +391,9 @@ static void app_cancel_timer(FAR struct weatherapp_s *d,
     }
 }
 
-/* The forecast's next hour came: what is said of now has changed */
+/* The forecast's next hour came, or the place's next day: what is said of
+ * now, or of tomorrow, has changed
+ */
 
 static void app_tick(FAR struct weatherapp_s *d);
 
@@ -409,6 +411,7 @@ static void app_tick(FAR struct weatherapp_s *d)
 {
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
   int64_t now = weatherapp_clock(d);
+  int64_t day;
   int64_t in;
 
   app_cancel_timer(d, &d->tick);
@@ -422,6 +425,13 @@ static void app_tick(FAR struct weatherapp_s *d)
 
   in = WEATHER_HOUR - ((now - w->start) % WEATHER_HOUR + WEATHER_HOUR) %
                       WEATHER_HOUR + 1;
+
+  /* A day there may start within an hour of the forecast's: by a quarter,
+   * at UTC+5:45
+   */
+
+  day = weather_tomorrow(w, now) - now + 1;
+  in  = day > 0 && day < in ? day : in;
   if (pnut_timer_start(d->module.loop, (uint32_t)in * 1000, 0, app_ticked,
                        d, &d->tick) < 0)
     {

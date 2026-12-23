@@ -122,7 +122,7 @@ void weatherapp_build_now(FAR struct weatherapp_s *d)
                   now_or_none(weather_days_text(w, today + 2, text,
                                                 sizeof(text))), NOW_OPENS);
   weatherapp_item(d, WEATHERAPP_ITEM_DATA, _("Forecast by"),
-                  weatherapp_credit(d, false, text, sizeof(text)),
+                  weatherapp_credit(d, text, sizeof(text)),
                   NOW_OPENS);
 
   weatherapp_option(d, WEATHERAPP_OPT_HOURS);
@@ -157,14 +157,7 @@ void weatherapp_build_hours(FAR struct weatherapp_s *d)
       strlcpy(d->show.title, _("Next 24 hours"), sizeof(d->show.title));
     }
 
-  weatherapp_state(d, label, sizeof(label));
-  weatherapp_credit(d, label[0] != '\0', text, sizeof(text));
-  if (label[0] == '\0')
-    {
-      weatherapp_as_of(d, label, sizeof(label));
-    }
-
-  weatherapp_item(d, WEATHERAPP_ITEM_SOURCE, label, text, "");
+  weatherapp_data(d, WEATHERAPP_ITEM_SOURCE);
   weatherapp_item(d, WEATHERAPP_ITEM_RAIN,
                   win.kind == WEATHER_SNOW ? C_("note", "Snow") :
                                              C_("note", "Rain"),

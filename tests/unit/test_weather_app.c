@@ -1881,39 +1881,6 @@ static void test_moved_offline(void **state)
 }
 
 /****************************************************************************
- * Name: test_offline
- *
- * Description:
- *   No link and nothing kept: it comes when the phone is online, and the
- *   internet's permission is not asked before there is one; a link up, it
- *   goes on by itself.  Mobile data is a link too.
- ****************************************************************************/
-
-static void offline(void)
-{
-  AWAIT(empty("No forecast yet"));
-  settle();
-  assert_true(empty_says("when the phone is online"));
-  assert_true(has_option('u'));
-  assert_true(g_glass.middle_off);
-  assert_int_equal(g_asks[APPPERM_INTERNET] + connects(), 0);
-  link_is(PNUT_NETWORK_INFO_LINK_MOBILE);
-  AWAIT(g_asking == APPPERM_INTERNET);
-  permit(APPPERM_INTERNET, ALLOWED);
-  AWAIT(detail(NOW));
-}
-
-static void test_offline(void **state)
-{
-  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
-  keep_places(false, 1);
-  serve(1);
-  serve_forecast(0);
-  serving();
-  run(offline);
-}
-
-/****************************************************************************
  * Name: test_behind
  *
  * Description:
@@ -1956,6 +1923,39 @@ static void test_behind(void **state)
   serve_forecast(0);
   serving();
   run(behind);
+}
+
+/****************************************************************************
+ * Name: test_offline
+ *
+ * Description:
+ *   No link and nothing kept: it comes when the phone is online, and the
+ *   internet's permission is not asked before there is one; a link up, it
+ *   goes on by itself.  Mobile data is a link too.
+ ****************************************************************************/
+
+static void offline(void)
+{
+  AWAIT(empty("No forecast yet"));
+  settle();
+  assert_true(empty_says("when the phone is online"));
+  assert_true(has_option('u'));
+  assert_true(g_glass.middle_off);
+  assert_int_equal(g_asks[APPPERM_INTERNET] + connects(), 0);
+  link_is(PNUT_NETWORK_INFO_LINK_MOBILE);
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(detail(NOW));
+}
+
+static void test_offline(void **state)
+{
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(offline);
 }
 
 /****************************************************************************
@@ -2166,6 +2166,35 @@ static void test_next_hour(void **state)
   fix_weather(&w);
   assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
   run(next_hour);
+}
+
+/* A place an uneven part of an hour from the forecast's hours: its day
+ * begins at a quarter past one of them
+ */
+
+static void next_day(void)
+{
+  AWAIT(label(WEATHERAPP_ITEM_TOMORROW, "Tomorrow, Sat 19"));
+  settle();
+  g_shows = 0;
+  g_now += 2;
+  AWAIT(label(WEATHERAPP_ITEM_TOMORROW, "Tomorrow, Sun 20"));
+  assert_int_equal(g_shows, 0);
+}
+
+static void test_next_day(void **state)
+{
+  static struct weather_s w;
+
+  g_link = PNUT_NETWORK_INFO_LINK_NO_LINK;
+  keep_places(false, 1);
+  fix_weather(&w);
+  w.offset  = 5 * 3600 + 45 * 60;
+  w.zone[0] = '\0';
+  assert_int_equal(weather_store_write(g_dir, 1, &w), 0);
+  g_now = weather_tomorrow(&w, FIX_NOW) - 1;
+  assert_int_not_equal((g_now + 1 - w.start) % 3600, 0);
+  run(next_day);
 }
 
 /****************************************************************************
@@ -2931,8 +2960,31 @@ static void test_old_icons(void **state)
  *
  * Description:
  *   A place whose clocks are not the phone's: the credit's line says whose
- *   the times are; the forecast's own time is the phone's.
+ *   the times are; the forecast's own time is the phone's.  On the screens
+ *   with hours, that time is there however the forecast stands: with
+ *   nothing to say, old, or not updated, which Now says.
  ****************************************************************************/
+
+static void zone_says(FAR const char *what)
+{
+  FAR const pnut_ui_detail_t *dt = &g_glass.content.detail;
+
+  option('h');
+  AWAIT(detail(HOURS) && label(WEATHERAPP_ITEM_SOURCE, what));
+  assert_true(value(WEATHERAPP_ITEM_SOURCE,
+                    "Open-Meteo.com" DOT "Times in UTC+4"));
+  option('y');
+  AWAIT(on(DAYS));
+  open_row(4);
+  AWAIT(detail(DAY));
+  assert_string_equal(dt->items[dt->items_count - 1].label, what);
+  assert_string_equal(dt->items[dt->items_count - 1].value.text,
+                      "Open-Meteo.com" DOT "Times in UTC+4");
+  back();
+  AWAIT(on(DAYS));
+  back();
+  AWAIT(on(NOW));
+}
 
 static void other_zone(void)
 {
@@ -2941,13 +2993,26 @@ static void other_zone(void)
                     "Open-Meteo.com" DOT "Times in UTC+4"));
   assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 19:00"));
   assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  zone_says("As of 14:05");
+  option('u');
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:05"));
+  zone_says("As of 14:05");
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  g_now += 86400;
+  time_is(PNUT_TIME_INFO_SOURCE_NTP);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Old forecast" DOT "offline"));
+  zone_says("Old" DOT "18 Dec 14:05");
 }
 
 static void test_other_zone(void **state)
 {
   static struct weather_s w;
 
+  allowed();
   keep_places(false, 1);
+  serve(1);
+  fake_server_reply(g_server, 0, "HTTP/1.1 503 Down\r\n\r\nx");
+  serving();
   fix_weather(&w);
   w.offset = 4 * 3600;
   w.zone[0] = '\0';
@@ -3089,6 +3154,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_old, setup, teardown),
     cmocka_unit_test_setup_teardown(test_hours_passed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_next_hour, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_next_day, setup, teardown),
     cmocka_unit_test_setup_teardown(test_screens, setup, teardown),
     cmocka_unit_test_setup_teardown(test_search, setup, teardown),
     cmocka_unit_test_setup_teardown(test_search_fails, setup, teardown),

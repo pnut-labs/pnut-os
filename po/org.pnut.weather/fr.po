@@ -809,6 +809,10 @@ msgid "As of %s"
 msgstr "Reçue : %s"
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Old · %s"
+msgstr "Datée · %s"
+
+#: src/apps/weather/weatherapp_show.c
 msgid "Looking up…"
 msgstr "Recherche…"
 

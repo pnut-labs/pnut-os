@@ -321,9 +321,10 @@ struct weatherapp_s
   bool sending;
   uint8_t sheet_up;
 
-  FAR struct pnut_timer_s *tick;  /* The forecast's next hour */
+  FAR struct pnut_timer_s *tick;  /* The next hour, or the next day */
   FAR struct pnut_timer_s *wait;  /* Location not reached yet */
-  FAR struct pnut_timer_s *again; /* The loop's jobs were all taken */
+  FAR struct pnut_timer_s *again; /* The loop's jobs were all taken, or
+                                   * the settings not written */
 
   /* Where its files are, and the clock, UTC: the device's, or a test's */
 
@@ -436,16 +437,23 @@ void weatherapp_units(FAR struct weatherapp_s *d,
 
 /* The line that says how the forecast stands, "" for as it should be:
  * "Old forecast · offline", "Couldn't update at 14:07"; "As of 13:40"; the
- * service's name for its credit, with the time (when), and the place's
- * own zone if its clocks differ
+ * service's name for its credit, with the place's own zone if its clocks
+ * differ
  */
 
 FAR char *weatherapp_state(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
 FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
                            size_t size);
-FAR char *weatherapp_credit(FAR struct weatherapp_s *d, bool when,
-                            FAR char *buf, size_t size);
+FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
+                            size_t size);
+
+/* Item id of a screen with the forecast's hours: how it stands, or its
+ * time, over the credit.  Its time is there always: by the credit, or in
+ * the line over it where a place's zone has that room.
+ */
+
+void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id);
 
 /* Now and Next 24 hours, into d->show; the forecast's hours, or for Now
  * at least its days, are there

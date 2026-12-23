@@ -437,6 +437,26 @@ static void st_now_zone(void)
   g_d->spots[1].w.zone[0] = '\0';
 }
 
+/* A place at UTC+5:45, its forecast two days old */
+
+static void st_hours_zone(void)
+{
+  st_now_zone();
+  g_d->place = WEATHER_HERE;
+  aged(40 * 3600);
+  g_d->spots[WEATHER_HERE].w.offset  = 5 * 3600 + 45 * 60;
+  g_d->spots[WEATHER_HERE].w.zone[0] = '\0';
+  g_d->online = false;
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
+static void st_day_zone(void)
+{
+  st_hours_zone();
+  g_d->screen = WEATHERAPP_DAY;
+  g_d->date   = 20261221;
+}
+
 static void st_hours(void)
 {
   begin();
@@ -1044,8 +1064,8 @@ static void test_weather_now(void **state)
  * Name: test_weather_hours
  *
  * Description:
- *   Next 24 hours, its first rows and its last; from an old forecast; all
- *   of tomorrow; no hour left.
+ *   Next 24 hours, its first rows and its last; from an old forecast, and
+ *   from one of a place in another zone; all of tomorrow; no hour left.
  ****************************************************************************/
 
 static void test_weather_hours(void **state)
@@ -1055,6 +1075,7 @@ static void test_weather_hours(void **state)
     { "hours", st_hours, NULL, EACH },
     { "hours-end", st_hours, k_end, KEPT },
     { "hours-old", st_hours_old, NULL, LOOKED },
+    { "hours-zone", st_hours_zone, NULL, KEPT },
     { "tomorrow", st_tomorrow, NULL, KEPT },
     { "tomorrow-end", st_tomorrow, k_end, LOOKED },
     { "hours-passed", st_hours_passed, NULL, KEPT }
@@ -1080,6 +1101,7 @@ static void test_weather_days(void **state)
     { "days-left", st_days_old, NULL, KEPT },
     { "day", st_day, NULL, EACH },
     { "day-less-sure", st_day_less_sure, NULL, KEPT },
+    { "day-zone", st_day_zone, NULL, LOOKED },
     { "day-gone", st_day_gone, NULL, LOOKED }
   };
 

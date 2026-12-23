@@ -811,6 +811,10 @@ msgid "As of %s"
 msgstr "Stan z %s"
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Old · %s"
+msgstr "Stara · %s"
+
+#: src/apps/weather/weatherapp_show.c
 msgid "Looking up…"
 msgstr "Szukam…"
 

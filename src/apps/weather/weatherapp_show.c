@@ -200,6 +200,19 @@ static FAR char *show_stamp(FAR struct weatherapp_s *d, int64_t at,
   return buf;
 }
 
+/* "Times in UTC+4", "" for a place whose clocks are the phone's */
+
+static FAR char *show_zone(FAR struct weatherapp_s *d, FAR char *buf,
+                           size_t size)
+{
+  int64_t now = weatherapp_clock(d);
+  int32_t offset;
+  struct tm tm;
+
+  pnut_tz_local(&d->tz, (time_t)now, &tm, &offset);
+  return weather_zone_text(&weatherapp_spot(d)->w, now, offset, buf, size);
+}
+
 /* Why there is no position, in a word or two for a line, and in full */
 
 static FAR const char *show_loc_word(uint8_t loc)
@@ -481,7 +494,6 @@ static void show_day(FAR struct weatherapp_s *d, int i)
   struct pnut_units_s units;
   char high[PNUT_UNIT_TEXT_MAX];
   char low[PNUT_UNIT_TEXT_MAX];
-  char label[WEATHER_TEXT_MAX];
   char text[WEATHER_TEXT_MAX];
   char date[32];
 
@@ -521,14 +533,7 @@ static void show_day(FAR struct weatherapp_s *d, int i)
       weatherapp_item(d, 0, C_("note", "Sun"), text, "");
     }
 
-  weatherapp_state(d, label, sizeof(label));
-  weatherapp_credit(d, label[0] != '\0', text, sizeof(text));
-  if (label[0] == '\0')
-    {
-      weatherapp_as_of(d, label, sizeof(label));
-    }
-
-  weatherapp_item(d, 0, label, text, "");
+  weatherapp_data(d, 0);
   d->show.middle_off = true;
 }
 
@@ -1096,30 +1101,58 @@ FAR char *weatherapp_as_of(FAR struct weatherapp_s *d, FAR char *buf,
   return buf;
 }
 
-FAR char *weatherapp_credit(FAR struct weatherapp_s *d, bool when,
-                            FAR char *buf, size_t size)
+FAR char *weatherapp_credit(FAR struct weatherapp_s *d, FAR char *buf,
+                            size_t size)
 {
-  FAR const struct weather_s *w = &weatherapp_spot(d)->w;
-  int64_t now = weatherapp_clock(d);
-  char text[32];
-  struct tm tm;
-  int32_t offset;
+  char zone[32];
 
-  strlcpy(buf, weather_source_find(w->source)->credit, size);
-  pnut_tz_local(&d->tz, (time_t)now, &tm, &offset);
-  weather_zone_text(w, now, offset, text, sizeof(text));
-  if (text[0] == '\0' && when)
-    {
-      show_stamp(d, w->fetched, text, sizeof(text));
-    }
-
-  if (text[0] != '\0')
+  strlcpy(buf, weather_source_find(weatherapp_spot(d)->w.source)->credit,
+          size);
+  if (show_zone(d, zone, sizeof(zone))[0] != '\0')
     {
       strlcat(buf, SHOW_DOT, size);
-      strlcat(buf, text, size);
+      strlcat(buf, zone, size);
     }
 
   return buf;
+}
+
+void weatherapp_data(FAR struct weatherapp_s *d, uint32_t id)
+{
+  char label[WEATHER_TEXT_MAX];
+  char text[WEATHER_TEXT_MAX];
+  char stamp[32];
+  char zone[32];
+
+  weatherapp_state(d, label, sizeof(label));
+  weatherapp_credit(d, text, sizeof(text));
+  show_stamp(d, weatherapp_spot(d)->w.fetched, stamp, sizeof(stamp));
+  if (label[0] == '\0')
+    {
+      weatherapp_as_of(d, label, sizeof(label));
+    }
+  else if (show_zone(d, zone, sizeof(zone))[0] == '\0')
+    {
+      strlcat(text, SHOW_DOT, sizeof(text));
+      strlcat(text, stamp, sizeof(text));
+    }
+  else if (!d->force)
+    {
+      /* The zone fills the credit's line: the time goes in this one, with
+       * that the forecast is old; whatever else there is to say, Now does
+       */
+
+      if (weatherapp_age(d) == WEATHER_AGE_NEW)
+        {
+          weatherapp_as_of(d, label, sizeof(label));
+        }
+      else
+        {
+          snprintf(label, sizeof(label), _("Old \xc2\xb7 %s"), stamp);
+        }
+    }
+
+  weatherapp_item(d, id, label, text, "");
 }
 
 void weatherapp_build(FAR struct weatherapp_s *d)
