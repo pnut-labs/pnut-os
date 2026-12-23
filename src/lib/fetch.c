@@ -47,7 +47,8 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define FETCH_CHUNK  512          /* Bytes read at a time into a file */
+#define FETCH_CHUNK  512          /* Bytes read at a time, into a file or
+                                   * in pieces */
 
 /****************************************************************************
  * Private Types
@@ -78,8 +79,8 @@ struct pnut_fetch_s
                                    * Content-Length, or else the cap */
   FAR uint8_t *body;              /* Into memory: limit + 1 bytes, taken
                                    * once the headers have come */
-  FAR uint8_t *chunk;             /* Into a file: FETCH_CHUNK bytes, the
-                                   * same */
+  FAR uint8_t *chunk;             /* Into a file, or in pieces:
+                                   * FETCH_CHUNK bytes, the same */
   int fd;                         /* The file beside the old one */
   struct pnut_http_s http;
 
