@@ -138,6 +138,12 @@ static void loop_finish(FAR struct pnut_loop_s *loop)
       return;
     }
 
+  /* Asked to finish, the modules have told their background jobs to stop,
+   * and what they save may wait behind one
+   */
+
+  pnut_job_hurry(loop);
+
   loop->stopping  = false;
   loop->finishing = true;
 }

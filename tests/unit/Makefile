@@ -65,6 +65,20 @@ CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
 
 LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
 
+# The tests' clock (fake_clock.c): the computer's monotonic clock, less
+# the time a busy computer did not let the test run, so that a test's
+# steps and the timers of the code it drives keep the order they have on
+# an idle computer.  Every test but test_uc8253 links it, compiled once,
+# with the linker's --wrap of the calls it takes over; a test that must
+# see the computer's clock as it is sets CLOCK_LIBS empty for itself
+# ($(BUILD)/test_<name>: CLOCK_LIBS :=).
+
+CLOCK_OBJ  := $(BUILD)/obj/fake_clock.o
+CLOCK_WRAP := clock_gettime epoll_wait timerfd_settime poll ppoll select \
+              pselect nanosleep clock_nanosleep usleep sleep \
+              pthread_cond_init pthread_cond_destroy pthread_cond_timedwait
+CLOCK_LIBS := $(CLOCK_OBJ) $(foreach f,$(CLOCK_WRAP),-Wl,--wrap=$(f))
+
 # libpnut, the programs' modules, the interfaces' generated code
 # (make gen) and nanopb
 
@@ -135,6 +149,7 @@ UIGEN   := $(ROOT)/build/ui
 UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
 UI_SRCS += $(wildcard $(UIGEN)/*.c)
 UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
+UI_HDRS += fake_charts.h
 
 LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
 LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
@@ -174,6 +189,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_perm
+SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -215,12 +231,17 @@ $(UI_OBJS): $(BUILD)/obj/ui/%.o: /%.c $(LVGL_LIB) | $(BUILD)/inc/lvgl
 
 $(filter $(BUILD)/test_ui_%,$(TESTS)): $(UI_OBJS)
 $(filter-out $(BUILD)/test_ui_% $(BUILD)/test_uc8253,$(TESTS)): $(OBJS)
+$(filter-out $(BUILD)/test_uc8253,$(TESTS)): $(CLOCK_OBJ)
+
+$(CLOCK_OBJ): fake_clock.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
                     $(LVGL_LIB) | $(BUILD)/inc/lvgl
 	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
 	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
-	  $(LVGL_LIB) $(LDLIBS)
+	  $(LVGL_LIB) $(CLOCK_LIBS) $(LDLIBS)
 
 # The system UI in the packs' languages (#88): gettext on, as on the
 # device, its slot a folder of the build holding links to the packs that
@@ -287,12 +308,20 @@ $(BUILD)/test_http: TEST_CFLAGS := \
 # The fetch helper's: the same server, on a loop with a worker; its
 # connect() and getaddrinfo() the test's, for made-up names and a lookup
 # held as a cancel does not end one; its fsync() too, for a flush that
-# ends past the deadline
+# ends past the deadline, and its recv(), for a fetch stopped with bytes
+# received and not yet handed over
 
 $(BUILD)/test_fetch: fake_server.c fake_server.h
 $(BUILD)/test_fetch: TEST_SRCS := fake_server.c
 $(BUILD)/test_fetch: TEST_CFLAGS := \
-  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=fsync,--wrap=recv
+
+# It times how long the loop's thread is held (a cancel, the loop
+# destroyed with a fetch under way): on the computer's clock as it is, not
+# the tests' own, which leaves out such a wait as a runner's pause
+
+$(BUILD)/test_fetch: CLOCK_LIBS :=
 
 # Safe file writes': their fsync() the test's, to fail as a disk does
 
@@ -307,6 +336,12 @@ $(BUILD)/test_netradio_app: fake_server.c fake_server.h $(UI)/applist.c \
 $(BUILD)/test_netradio_app: TEST_SRCS := fake_server.c $(UI)/applist.c
 $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 
+# Background jobs': the computer gives a test's threads no priorities, so
+# the test keeps them itself
+
+$(BUILD)/test_background: TEST_CFLAGS := \
+  -Wl,--wrap=pthread_setschedprio,--wrap=pthread_getschedparam
+
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
 # pnut_http_init(), the linker's --wrap); the stream's test counts the
@@ -318,10 +353,16 @@ $(BUILD)/test_stream: TEST_CFLAGS := \
   -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
 $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
+# Chess's rules: a second move generator, the tests' own and made
+# another way, to count moves against
+
+$(BUILD)/test_chess: chess_ref.c chess_ref.h
+$(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(TEST_SRCS) \
-	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(LDLIBS)
+	  $(if $(TEST_CFLAGS),$(SRCS),$(OBJS)) $(CLOCK_LIBS) $(LDLIBS)
 
 # Named for LVGL's version, so that another version is built afresh.  The
 # link makes it <lvgl/lvgl.h>, as nuttx-apps gives it on the device.
@@ -343,4 +384,4 @@ $(BUILD)/$(LVGL_NAME)/%.o: $(LVGL)/%.c lv_conf.h
 # The headers each object reads (-MMD -MP): after run, which stays the
 # first rule, the one `make test` makes
 
--include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d))
+-include $(wildcard $(OBJS:.o=.d) $(UI_OBJS:.o=.d) $(CLOCK_OBJ:.o=.d))

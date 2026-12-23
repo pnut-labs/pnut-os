@@ -65,19 +65,20 @@ void list_init(FAR struct list_s *l, FAR lv_obj_t *scr)
   lv_obj_set_scrollbar_mode(l->box, LV_SCROLLBAR_MODE_OFF);
 }
 
-bool list_move(FAR struct list_s *l, int dir)
+FAR lv_obj_t *list_beside(FAR struct list_s *l, int dir)
 {
-  FAR lv_obj_t *row;
-
   if (l->focus == NULL)
     {
-      row = list_next(l, dir > 0 ? 0 :
-                      (int32_t)lv_obj_get_child_count(l->box) - 1, dir);
+      return list_next(l, dir > 0 ? 0 :
+                       (int32_t)lv_obj_get_child_count(l->box) - 1, dir);
     }
-  else
-    {
-      row = list_next(l, lv_obj_get_index(l->focus) + dir, dir);
-    }
+
+  return list_next(l, lv_obj_get_index(l->focus) + dir, dir);
+}
+
+bool list_move(FAR struct list_s *l, int dir)
+{
+  FAR lv_obj_t *row = list_beside(l, dir);
 
   if (row == NULL)
     {

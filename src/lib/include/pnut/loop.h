@@ -117,6 +117,9 @@ int pnut_loop_create(FAR const struct pnut_loop_config_s *config,
  *   (pnut_job_submit_drop()).  SIGTERM and SIGINT are unblocked again,
  *   unless they were blocked before pnut_loop_create().
  *
+ *   Before it waits, it hurries the background jobs (pnut_job_hurry()):
+ *   the modules' stop handlers have told them to stop by then (worker.h).
+ *
  ****************************************************************************/
 
 void pnut_loop_destroy(FAR struct pnut_loop_s *loop);

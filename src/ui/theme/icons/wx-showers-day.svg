@@ -1,0 +1,5 @@
+<!-- pnut-os weather icon wx-showers-day (WMO 80-82, day): original art in the set's style.
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M5.66 9.14A2.6 2.6 0 1 1 8.9 5.27M3.62 9.98L2.7 10.9M2.3 6.8L1 6.8M3.62 3.62L2.7 2.7M6.8 2.3L6.8 1M9.98 3.62L10.9 2.7M9.6 14.5H18.6A3.2 3.2 0 1 0 18.31 8.11A4.4 4.4 0 0 0 9.6 8.9A2.8 2.8 0 1 0 9.6 14.5zM11.5 17l-2 5M16.5 17l-2 5"/>
+</svg>

@@ -196,7 +196,7 @@ static void month_title(FAR struct screen_s *s, FAR struct tpl_month_s *m)
   block_header_title(s->header,
                      describe_month_name(m->date.month - 1, true));
   snprintf(year, sizeof(year), "%u", (unsigned int)m->date.year);
-  block_header_tag(s->header, year);
+  block_header_page_text(s->header, year);
 }
 
 /* The month's weeks, made again (another month, other marks) */

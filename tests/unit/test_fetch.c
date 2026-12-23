@@ -12,6 +12,12 @@
  * (__wrap_getaddrinfo()): each is PUBLIC_HOST, a documentation address
  * that connect() takes to the server (__wrap_connect()); HANG_HOST's
  * lookup is held until the test lets it go, as a lookup no cancel ends.
+ * So is the fetch's next recv() when a test asks (__wrap_recv()), to stop
+ * a fetch that has read bytes and not yet handed them over.
+ *
+ * The app's handler runs on the worker, where a failed cmocka assert ends
+ * the whole program: what it finds wrong it leaves in g_wrong, for the
+ * teardown.
  */
 
 /****************************************************************************
@@ -56,6 +62,15 @@
 #define PUBLIC_ADDR  0xcb007107   /* 203.0.113.7, TEST-NET-3 */
 #define HANG_HOST    "hang.example.com"
 #define ANSWERS_MAX  8
+#define WAIT_MS      3000         /* For the worker, at most */
+
+/* The fetch's next recv(): held once it has received, until the test
+ * sets RECV_FREE again
+ */
+
+#define RECV_FREE    0
+#define RECV_ARMED   1
+#define RECV_HELD    2
 
 /****************************************************************************
  * Private Types
@@ -93,16 +108,33 @@ static int g_lookups;
 static int g_connects;
 static int g_hold[2];
 static int g_held;
+static int g_client = -1;         /* The fetch's socket */
+static int g_recv;                /* RECV_* */
 static struct addrinfo g_ai;
 static struct sockaddr_in g_sa;
 
-/* The pieces the worker handed over, and when to fail one */
+/* The pieces the worker handed over, and when to fail one; the call after
+ * the last
+ */
 
 static char g_pieces_got[4096];
 static size_t g_pieces_len;
 static int g_pieces;
 static int g_piece_fails;         /* This piece fails; 0: none */
+static int g_ends;
+static int g_piece_ms;            /* Each piece held this long */
+static int g_end_ms;              /* The last call held this long */
+static int g_in_piece;            /* A call under way */
 static pthread_t g_piece_thread;
+static FAR const char *g_wrong;   /* What a call found wrong, the first */
+
+/* What the app's check looks at besides: the file a fetch replaces, as
+ * it was during the last call, and the one beside it
+ */
+
+static FAR const char *g_check_path;
+static char g_check_old[64];
+static char g_check_new[4096];
 
 /* fsync() held this long, from the worker: a flush past the deadline */
 
@@ -133,6 +165,8 @@ void __real_freeaddrinfo(FAR struct addrinfo *res);
 void __wrap_freeaddrinfo(FAR struct addrinfo *res);
 int __real_fsync(int fd);
 int __wrap_fsync(int fd);
+ssize_t __real_recv(int fd, FAR void *buf, size_t len, int flags);
+ssize_t __wrap_recv(int fd, FAR void *buf, size_t len, int flags);
 
 /****************************************************************************
  * Private Functions
@@ -144,6 +178,28 @@ static int64_t now_ms(void)
 
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void sleep_ms(int ms)
+{
+  struct timespec ts;
+
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (ms % 1000) * 1000000L;
+  nanosleep(&ts, NULL);
+}
+
+/* Wait until a count of the worker's is at least so much */
+
+static void wait_for(FAR int *count, int least)
+{
+  int64_t end = now_ms() + WAIT_MS;
+
+  while (__atomic_load_n(count, __ATOMIC_SEQ_CST) < least)
+    {
+      assert_true(now_ms() < end);
+      sleep_ms(1);
+    }
 }
 
 static bool made_up(FAR const char *host)
@@ -208,6 +264,7 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
       memcpy(&in, addr, sizeof(in));
       if (ntohl(in.sin_addr.s_addr) == PUBLIC_ADDR)
         {
+          __atomic_store_n(&g_client, fd, __ATOMIC_SEQ_CST);
           __atomic_add_fetch(&g_connects, 1, __ATOMIC_SEQ_CST);
           in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
           return __real_connect(fd, (FAR struct sockaddr *)&in,
@@ -221,17 +278,30 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
 int __wrap_fsync(int fd)
 {
-  struct timespec ts;
-  int ms = __atomic_load_n(&g_fsync_ms, __ATOMIC_SEQ_CST);
+  sleep_ms(__atomic_load_n(&g_fsync_ms, __ATOMIC_SEQ_CST));
+  return __real_fsync(fd);
+}
 
-  if (ms > 0)
+/* The fetch's, not the server's, which is in this program too */
+
+ssize_t __wrap_recv(int fd, FAR void *buf, size_t len, int flags)
+{
+  ssize_t n = __real_recv(fd, buf, len, flags);
+  int64_t end;
+
+  if (n >= 0 && fd == __atomic_load_n(&g_client, __ATOMIC_SEQ_CST) &&
+      __atomic_load_n(&g_recv, __ATOMIC_SEQ_CST) == RECV_ARMED)
     {
-      ts.tv_sec = ms / 1000;
-      ts.tv_nsec = (ms % 1000) * 1000000L;
-      nanosleep(&ts, NULL);
+      end = now_ms() + WAIT_MS;
+      __atomic_store_n(&g_recv, RECV_HELD, __ATOMIC_SEQ_CST);
+      while (__atomic_load_n(&g_recv, __ATOMIC_SEQ_CST) == RECV_HELD &&
+             now_ms() < end)
+        {
+          sleep_ms(1);
+        }
     }
 
-  return __real_fsync(fd);
+  return n;
 }
 
 static void on_done(FAR struct pnut_loop_s *loop,
@@ -268,23 +338,63 @@ static void on_done(FAR struct pnut_loop_s *loop,
     }
 }
 
-/* A piece, on the worker */
+/* On the worker: what is not as it should be, kept for the teardown */
 
-static int on_piece(FAR const uint8_t *data, size_t len, FAR void *arg)
+static bool check(bool ok, FAR const char *wrong)
 {
-  int n = __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
+  if (!ok && g_wrong == NULL)
+    {
+      g_wrong = wrong;
+    }
 
-  g_piece_thread = pthread_self();
+  return ok;
+}
+
+/* What a call does, for on_piece() */
+
+static int take_piece(FAR const uint8_t *data, size_t len)
+{
+  int n;
+
+  check(g_ends == 0, "a call after the last");
+  if (len == 0)
+    {
+      check(data == NULL, "the last call has data");
+      __atomic_add_fetch(&g_ends, 1, __ATOMIC_SEQ_CST);
+      sleep_ms(g_end_ms);
+      return OK;
+    }
+
+  n = __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
+  sleep_ms(g_piece_ms);
   if (n == g_piece_fails)
     {
       return -EILSEQ;
     }
 
-  assert_true(len <= 512);
-  assert_true(g_pieces_len + len <= sizeof(g_pieces_got));
+  if (!check(len <= 512, "a piece of more than 512 bytes") ||
+      !check(g_pieces_len + len <= sizeof(g_pieces_got),
+             "more bytes than any body of the test's"))
+    {
+      return -ENOBUFS;
+    }
+
   memcpy(g_pieces_got + g_pieces_len, data, len);
   g_pieces_len += len;
   return OK;
+}
+
+/* A piece, on the worker */
+
+static int on_piece(FAR const uint8_t *data, size_t len, FAR void *arg)
+{
+  int ret;
+
+  g_piece_thread = pthread_self();
+  __atomic_store_n(&g_in_piece, 1, __ATOMIC_SEQ_CST);
+  ret = take_piece(data, len);
+  __atomic_store_n(&g_in_piece, 0, __ATOMIC_SEQ_CST);
+  return ret;
 }
 
 static void on_stop(FAR struct pnut_loop_s *loop,
@@ -331,17 +441,26 @@ static int start(FAR const struct pnut_fetch_request_s *req)
   return pnut_fetch_start(g_loop, req, on_done, NULL, &g_fetch);
 }
 
-static void read_file(FAR const char *path, FAR char *buf, size_t size)
+static bool load_file(FAR const char *path, FAR char *buf, size_t size)
 {
   ssize_t n;
   int fd;
 
   fd = open(path, O_RDONLY);
-  assert_true(fd >= 0);
+  if (fd < 0)
+    {
+      return false;
+    }
+
   n = read(fd, buf, size - 1);
-  assert_true(n >= 0);
-  buf[n] = '\0';
+  buf[n < 0 ? 0 : n] = '\0';
   close(fd);
+  return n >= 0;
+}
+
+static void read_file(FAR const char *path, FAR char *buf, size_t size)
+{
+  assert_true(load_file(path, buf, size));
 }
 
 static void write_file(FAR const char *path, FAR const char *text)
@@ -359,6 +478,48 @@ static bool exists(FAR const char *path)
   struct stat st;
 
   return stat(path, &st) == 0;
+}
+
+/* The pieces forgotten, for the next fetch of a test */
+
+static void forget_pieces(void)
+{
+  g_pieces = 0;
+  g_pieces_len = 0;
+  g_ends = 0;
+}
+
+/* An app's check of a reply that must be a whole JSON object, as a
+ * reader fed the pieces does it: a page refused at its first byte, half
+ * a reply once there is no more.  It keeps what the two files held at
+ * either.
+ */
+
+static int on_check(FAR const uint8_t *data, size_t len, FAR void *arg)
+{
+  char temp[104];
+  int ret;
+
+  snprintf(temp, sizeof(temp), "%s.new", g_check_path);
+  if (len > 0 && g_pieces_len == 0 && data[0] != '{')
+    {
+      __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
+      check(load_file(temp, g_check_new, sizeof(g_check_new)),
+            "no new file at the first piece");
+      return -EILSEQ;
+    }
+
+  ret = on_piece(data, len, arg);
+  if (ret == OK && len == 0)
+    {
+      check(load_file(g_check_path, g_check_old, sizeof(g_check_old)),
+            "no old file at the last call");
+      check(load_file(temp, g_check_new, sizeof(g_check_new)),
+            "no new file at the last call");
+      ret = g_pieces_got[g_pieces_len - 1] == '}' ? OK : -ENOMSG;
+    }
+
+  return ret;
 }
 
 /* Descriptors open: a fetch never freed keeps its client's eventfd */
@@ -401,10 +562,19 @@ static int setup(void **state)
   g_lookups = 0;
   g_connects = 0;
   g_held = 0;
+  g_client = -1;
+  g_recv = RECV_FREE;
   g_fsync_ms = 0;
   g_pieces_len = 0;
   g_pieces = 0;
   g_piece_fails = 0;
+  g_ends = 0;
+  g_piece_ms = 0;
+  g_end_ms = 0;
+  g_wrong = NULL;
+  g_check_path = NULL;
+  strcpy(g_check_old, "none");
+  strcpy(g_check_new, "none");
   assert_int_equal(pipe(g_hold), 0);
   strcpy(g_dir, "/tmp/pnut-fetch-XXXXXX");
   assert_non_null(mkdtemp(g_dir));
@@ -416,14 +586,23 @@ static int teardown(void **state)
   char cmd[64];
   char c = 0;
 
-  /* A lookup still held lets the worker go first */
+  /* A lookup or a recv() still held lets the worker go first */
 
+  __atomic_store_n(&g_recv, RECV_FREE, __ATOMIC_SEQ_CST);
   assert_int_equal(write(g_hold[1], &c, 1), 1);
   pnut_loop_destroy(g_loop);
   close(g_hold[0]);
   close(g_hold[1]);
   snprintf(cmd, sizeof(cmd), "rm -rf %s", g_dir);
   assert_int_equal(system(cmd), 0);
+
+  /* The worker is gone: what its calls found */
+
+  if (g_wrong != NULL)
+    {
+      fail_msg("On the worker: %s", g_wrong);
+    }
+
   return 0;
 }
 
@@ -825,10 +1004,7 @@ static void destroy_timed(int64_t most)
 
   /* The worker has the fetch: it has connected (from 0) */
 
-  while (__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST) < 1)
-    {
-      usleep(1000);
-    }
+  wait_for(&g_connects, 1);
 
   t = now_ms();
 
@@ -1214,10 +1390,7 @@ static void test_fetch_dropped(void **state)
 
   /* The worker has the first: it has connected */
 
-  while (__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST) < 1)
-    {
-      usleep(1000);
-    }
+  wait_for(&g_connects, 1);
 
   assert_int_equal(__atomic_load_n(&g_connects, __ATOMIC_SEQ_CST), 1);
 
@@ -1240,7 +1413,7 @@ static void test_fetch_dropped(void **state)
  *   The request's own headers, sent after the User-Agent; those refused:
  *   one the client sets, one that changes how the body comes, a name
  *   that is not a token, a line in a value, too many bytes; a User-Agent
- *   with a line in it; a path and a piece handler both.
+ *   with a line in it.
  ****************************************************************************/
 
 static void test_fetch_headers(void **state)
@@ -1311,11 +1484,6 @@ static void test_fetch_headers(void **state)
   req.agent = "pnut-test\r\nX-Extra: 1";
   assert_int_equal(start(&req), -EINVAL);
 
-  request(&req, url, sizeof(url), "api.example.com", "/h");
-  req.path = "/tmp/pnut-never";
-  req.piece = on_piece;
-  assert_int_equal(start(&req), -EINVAL);
-
   run(2, 300);
   assert_int_equal(g_nanswers, 1);
 }
@@ -1324,9 +1492,10 @@ static void test_fetch_headers(void **state)
  * Name: test_fetch_pieces
  *
  * Description:
- *   The body in pieces, on the worker, in order, none kept: whole; ended
- *   by a piece that fails; the cap over them all, with and without a
- *   length; and none after a cancel.
+ *   The body in pieces, on the worker, in order, none kept: whole, a call
+ *   with none after the last; ended by a piece that fails; the cap over
+ *   them all, with and without a length; and none after a cancel.  Only
+ *   the whole body has the last call.
  ****************************************************************************/
 
 static void test_fetch_pieces(void **state)
@@ -1371,12 +1540,12 @@ static void test_fetch_pieces(void **state)
   assert_int_equal(g_pieces_len, 2000);
   assert_memory_equal(g_pieces_got, body, 2000);
   assert_true(g_pieces >= 4);
+  assert_int_equal(g_ends, 1);
   assert_false(pthread_equal(g_piece_thread, pthread_self()));
 
   /* The second piece fails: its error, nothing more */
 
-  g_pieces = 0;
-  g_pieces_len = 0;
+  forget_pieces();
   g_piece_fails = 2;
   assert_int_equal(start(&req), 0);
   run(2, 3000);
@@ -1386,8 +1555,7 @@ static void test_fetch_pieces(void **state)
 
   /* The cap: a length over it, no piece; no length, pieces up to it */
 
-  g_pieces = 0;
-  g_pieces_len = 0;
+  forget_pieces();
   req.max_size = 1000;
   assert_int_equal(start(&req), 0);
   run(3, 3000);
@@ -1400,8 +1568,7 @@ static void test_fetch_pieces(void **state)
 
   /* Cancelled with pieces coming: none after the cancel returns */
 
-  g_pieces = 0;
-  g_pieces_len = 0;
+  forget_pieces();
   req.max_size = 4096;
   assert_int_equal(start(&req), 0);
   assert_int_equal(pnut_timer_start(g_loop, 150, 0, on_stop, NULL,
@@ -1414,7 +1581,415 @@ static void test_fetch_pieces(void **state)
   run(5, 300);
   fake_server_end(s);
   assert_int_equal(__atomic_load_n(&g_pieces, __ATOMIC_SEQ_CST), pieces);
+  assert_int_equal(g_ends, 0);
   assert_int_equal(g_nanswers, 4);
+}
+
+/****************************************************************************
+ * Name: test_fetch_pieces_stopped
+ *
+ * Description:
+ *   A fetch stopped while its worker has read a piece, or the body's end,
+ *   and not yet handed it over: it never does.  Whether the app cancelled
+ *   it, and may have freed what the handler writes to, or its deadline
+ *   passed with no loop to stop it.  A cancel during a piece's call comes
+ *   back once the call has, and no call follows.
+ ****************************************************************************/
+
+static void test_fetch_pieces_stopped(void **state)
+{
+  static const uint8_t block[] = "{}";
+  FAR struct fake_server_s *s = fake_server_new(5);
+  struct pnut_fetch_request_s req;
+  char url[128];
+  bool cancel;
+  int calls;
+  int i;
+
+  /* A piece, then at the gate: another, or the server closing, the end of
+   * a body of no length.  The last has no gate.
+   */
+
+  for (i = 0; i < 2; i++)
+    {
+      fake_server_reply(s, i,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n");
+      fake_server_body(s, i, block, 2, 2, 1);
+      fake_server_reply(s, 2 + i, "HTTP/1.0 200 OK\r\n\r\n{}");
+      fake_server_body(s, 2 + i, block, 0, 2, 1);
+    }
+
+  fake_server_reply(s, 4,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+  fake_server_go(s);
+
+  request(&req, url, sizeof(url), "api.example.com", "/h");
+  req.piece = on_piece;
+
+  for (i = 0; i < 4; i++)
+    {
+      cancel = i % 2 == 0;
+      forget_pieces();
+      req.deadline_ms = cancel ? 3000 : 800;
+      assert_int_equal(start(&req), 0);
+      wait_for(&g_pieces, 1);
+      __atomic_store_n(&g_recv, RECV_ARMED, __ATOMIC_SEQ_CST);
+      fake_server_open(s);
+      wait_for(&g_recv, RECV_HELD);
+      if (cancel)
+        {
+          pnut_fetch_cancel(g_fetch);
+        }
+      else
+        {
+          while (now_ms() - g_start < 850)
+            {
+              sleep_ms(10);
+            }
+        }
+
+      /* The worker goes on, and has ended once the loop is destroyed */
+
+      __atomic_store_n(&g_recv, RECV_FREE, __ATOMIC_SEQ_CST);
+      pnut_loop_destroy(g_loop);
+      g_loop = NULL;
+      make_loop();
+      assert_int_equal(g_pieces, 1);
+      assert_int_equal(g_ends, 0);
+    }
+
+  /* Cancelled in a piece's call.  Another may begin before the cancel has
+   * the lock (the computer's mutex, unlike NuttX's, is not handed to the
+   * one waiting), but none is under way once it returns, nor after
+   */
+
+  forget_pieces();
+  g_piece_ms = 300;
+  req.deadline_ms = 3000;
+  assert_int_equal(start(&req), 0);
+  wait_for(&g_pieces, 1);
+  pnut_fetch_cancel(g_fetch);
+  assert_int_equal(__atomic_load_n(&g_in_piece, __ATOMIC_SEQ_CST), 0);
+  calls = g_pieces + g_ends;
+  run(1, 300);
+  fake_server_end(s);
+  assert_int_equal(g_pieces + g_ends, calls);
+  assert_int_equal(g_nanswers, 0);
+}
+
+/****************************************************************************
+ * Name: test_fetch_empty
+ *
+ * Description:
+ *   A 2xx answer with no body is never an answer: -ENODATA, its status
+ *   given, into memory, into a file (the last good one kept, nothing
+ *   beside it) and in pieces (none, and no last call); whether its length
+ *   is 0, its only chunk the last, the server closes at once, or it is a
+ *   204.  An empty error page is still its status's -EBADMSG.
+ ****************************************************************************/
+
+static void test_fetch_empty(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+  int way;
+  int i;
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  for (way = 0; way < 3; way++)
+    {
+      s = fake_server_new(5);
+      fake_server_reply(s, 0,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      fake_server_reply(s, 1,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n0\r\n\r\n");
+      fake_server_reply(s, 2, "HTTP/1.0 200 OK\r\n\r\n");
+      fake_server_reply(s, 3, "HTTP/1.1 204 No Content\r\n\r\n");
+      fake_server_reply(s, 4,
+                        "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+      fake_server_go(s);
+
+      request(&req, url, sizeof(url), "api.example.com", "/empty");
+      req.path = way == 1 ? path : NULL;
+      req.piece = way == 2 ? on_piece : NULL;
+      g_nanswers = 0;
+      for (i = 0; i < 5; i++)
+        {
+          assert_int_equal(start(&req), 0);
+          run(i + 1, 3000);
+          assert_int_equal(g_answers[i].ret, i < 4 ? -ENODATA : -EBADMSG);
+          assert_int_equal(g_answers[i].len, 0);
+          assert_false(g_answers[i].had_body);
+          assert_false(exists(temp));
+        }
+
+      fake_server_end(s);
+      assert_int_equal(g_answers[2].status, 200);
+      assert_int_equal(g_answers[3].status, 204);
+      assert_int_equal(g_answers[4].status, 503);
+    }
+
+  assert_int_equal(g_pieces, 0);
+  assert_int_equal(g_ends, 0);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+}
+
+/****************************************************************************
+ * Name: test_fetch_cut
+ *
+ * Description:
+ *   A body that can be told was cut short fails with -EIO, into memory,
+ *   into a file (the last good one kept, nothing beside it) and in pieces
+ *   (no last call): fewer bytes than its length, none of them (not an
+ *   empty body, which was said to be so), and chunks without the last,
+ *   cut in one or after it.  One with neither, ended by the server's
+ *   close, cannot be told: answered as whole.
+ ****************************************************************************/
+
+static void test_fetch_cut(void **state)
+{
+  FAR struct fake_server_s *s;
+  struct pnut_fetch_request_s req;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+  int way;
+  int i;
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+
+  for (way = 0; way < 3; way++)
+    {
+      s = fake_server_new(5);
+      fake_server_reply(s, 0,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n"
+                        "{\"half\":");
+      fake_server_reply(s, 1,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n");
+      fake_server_reply(s, 2,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n14\r\n{\"half\":");
+      fake_server_reply(s, 3,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                        "\r\n8\r\n{\"half\":\r\n");
+      fake_server_reply(s, 4, "HTTP/1.0 200 OK\r\n\r\n{\"half\":");
+      fake_server_go(s);
+
+      request(&req, url, sizeof(url), "api.example.com", "/cut");
+      req.path = way == 1 ? path : NULL;
+      req.piece = way == 2 ? on_piece : NULL;
+      g_nanswers = 0;
+      for (i = 0; i < 4; i++)
+        {
+          assert_int_equal(start(&req), 0);
+          run(i + 1, 3000);
+          assert_int_equal(g_answers[i].ret, -EIO);
+          assert_int_equal(g_answers[i].status, 200);
+          assert_false(g_answers[i].had_body);
+          assert_false(exists(temp));
+          assert_int_equal(g_ends, 0);
+        }
+
+      read_file(path, got, sizeof(got));
+      assert_string_equal(got, "last good");
+
+      assert_int_equal(start(&req), 0);
+      run(5, 3000);
+      fake_server_end(s);
+      assert_int_equal(g_answers[4].ret, 0);
+      assert_int_equal(g_answers[4].len, 8);
+      assert_int_equal(g_ends, way == 2 ? 1 : 0);
+      read_file(path, got, sizeof(got));
+      assert_string_equal(got, way == 1 ? "{\"half\":" : "last good");
+      write_file(path, "last good");
+    }
+}
+
+/****************************************************************************
+ * Name: test_fetch_file_checked
+ *
+ * Description:
+ *   A body into a file, each piece given to the app's check too.  A whole
+ *   reply replaces the old file, which is still there, the new one whole
+ *   beside it, at the check's last call.  A login page answered with 200
+ *   is refused at its first piece, before that is written, and half a
+ *   reply with no length at the last call: the check's own errno values,
+ *   the last good file as it was, nothing beside it.
+ ****************************************************************************/
+
+static void test_fetch_file_checked(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(3);
+  struct pnut_fetch_request_s req;
+  char body[2001];
+  char page[2001];
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[2100];
+
+  memset(body, 'x', 2000);
+  body[0] = '{';
+  body[1999] = '}';
+  body[2000] = '\0';
+  memset(page, 'p', 2000);
+  memcpy(page, "<html>", 6);
+  page[2000] = '\0';
+
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                    "Content-Length: 2000\r\n\r\n%s", page);
+  fake_server_reply(s, 1, "HTTP/1.0 200 OK\r\n\r\n%.1500s", body);
+  fake_server_reply(s, 2, "HTTP/1.0 200 OK\r\n\r\n%s", body);
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+  g_check_path = path;
+
+  request(&req, url, sizeof(url), "api.example.com", "/c");
+  req.max_size = 4096;
+  req.path = path;
+  req.piece = on_check;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -EILSEQ);
+  assert_int_equal(g_answers[0].status, 200);
+  assert_string_equal(g_answers[0].type, "text/html");
+  assert_int_equal(g_pieces, 1);
+  assert_int_equal(g_ends, 0);
+  assert_string_equal(g_check_new, "");
+  assert_false(exists(temp));
+
+  forget_pieces();
+  assert_int_equal(start(&req), 0);
+  run(2, 3000);
+  assert_int_equal(g_answers[1].ret, -ENOMSG);
+  assert_int_equal(g_pieces_len, 1500);
+  assert_int_equal(g_ends, 1);
+  assert_false(exists(temp));
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+
+  forget_pieces();
+  assert_int_equal(start(&req), 0);
+  run(3, 3000);
+  fake_server_end(s);
+  assert_int_equal(g_answers[2].ret, 0);
+  assert_int_equal(g_answers[2].len, 2000);
+  assert_false(g_answers[2].had_body);
+  assert_int_equal(g_pieces_len, 2000);
+  assert_memory_equal(g_pieces_got, body, 2000);
+  assert_int_equal(g_ends, 1);
+  assert_false(pthread_equal(g_piece_thread, pthread_self()));
+  assert_string_equal(g_check_old, "last good");
+  assert_string_equal(g_check_new, body);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, body);
+  assert_false(exists(temp));
+}
+
+/****************************************************************************
+ * Name: test_fetch_file_check_stopped
+ *
+ * Description:
+ *   A fetch stopped at its check renames nothing, whatever the check says:
+ *   the deadline passing in the last call answers -ETIMEDOUT; a cancel in
+ *   it returns once the call does, and nothing is answered; a cancel
+ *   before the body's end has no last call after it.
+ ****************************************************************************/
+
+static void test_fetch_file_check_stopped(void **state)
+{
+  static const uint8_t block[] = "{}";
+  FAR struct fake_server_s *s = fake_server_new(3);
+  struct pnut_fetch_request_s req;
+  FAR struct pnut_timer_s *timer;
+  char path[96];
+  char temp[104];
+  char url[128];
+  char got[64];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n");
+  fake_server_body(s, 2, block, 2, 2, 1);
+  fake_server_go(s);
+
+  snprintf(path, sizeof(path), "%s/place-1", g_dir);
+  snprintf(temp, sizeof(temp), "%s.new", path);
+  write_file(path, "last good");
+  g_check_path = path;
+
+  /* The last call begins in time, and ends past the deadline */
+
+  request(&req, url, sizeof(url), "api.example.com", "/s");
+  req.path = path;
+  req.piece = on_check;
+  req.deadline_ms = 800;
+  g_end_ms = 900;
+  assert_int_equal(start(&req), 0);
+  run(1, 3000);
+  assert_int_equal(g_answers[0].ret, -ETIMEDOUT);
+  assert_int_equal(g_ends, 1);
+  run(2, 200);
+  assert_int_equal(g_nanswers, 1);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+  assert_false(exists(temp));
+
+  /* Cancelled in the last call: the cancel waits for it, and finds the
+   * worker in the flush after it, not yet renaming
+   */
+
+  forget_pieces();
+  __atomic_store_n(&g_fsync_ms, 200, __ATOMIC_SEQ_CST);
+  req.deadline_ms = 3000;
+  assert_int_equal(start(&req), 0);
+  wait_for(&g_ends, 1);
+
+  pnut_fetch_cancel(g_fetch);
+  assert_int_equal(__atomic_load_n(&g_in_piece, __ATOMIC_SEQ_CST), 0);
+  assert_string_equal(g_check_new, "{}");
+  run(2, 600);
+  assert_int_equal(g_nanswers, 1);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+  assert_false(exists(temp));
+
+  /* Cancelled with a piece given and the end to come: no last call */
+
+  forget_pieces();
+  g_end_ms = 0;
+  assert_int_equal(start(&req), 0);
+  assert_int_equal(pnut_timer_start(g_loop, 150, 0, on_stop, NULL,
+                                    &timer), 0);
+  assert_int_equal(pnut_loop_run(g_loop), 0);
+  assert_int_equal(__atomic_load_n(&g_pieces, __ATOMIC_SEQ_CST), 1);
+  pnut_fetch_cancel(g_fetch);
+  fake_server_open(s);
+  run(2, 300);
+  fake_server_end(s);
+  assert_int_equal(g_ends, 0);
+  assert_int_equal(g_nanswers, 1);
+  read_file(path, got, sizeof(got));
+  assert_string_equal(got, "last good");
+  assert_false(exists(temp));
 }
 
 /****************************************************************************
@@ -1568,6 +2143,14 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_fetch_dropped, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_headers, setup, teardown),
     cmocka_unit_test_setup_teardown(test_fetch_pieces, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_pieces_stopped, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_empty, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_cut, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_file_checked, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_fetch_file_check_stopped, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_fetch_bad, setup, teardown),
   };
 

@@ -776,12 +776,11 @@ static void readout_draw(FAR struct screen_s *s,
       lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
     }
 
-  /* The header's right: a few words of the app's */
+  /* The header's right: a few words of the app's, while the screen has no
+   * tag
+   */
 
-  if (s->header != NULL)
-    {
-      block_header_tag(s->header, app_text(r->tag, text, UI_TEXT_MAX));
-    }
+  app_own_tag(s, r->tag);
 
   /* The focus: on the row of that id, else the first */
 
@@ -835,6 +834,7 @@ static void readout_edited(FAR struct screen_s *s)
 {
   FAR struct tpl_readout_s *t = readout_of(s);
 
+  t->edited = true;
   memset(t->holds, 0, sizeof(t->holds));
   readout_show_typed(s);
   if (!lv_obj_has_flag(t->note, LV_OBJ_FLAG_HIDDEN))
@@ -965,6 +965,7 @@ static void readout_submit(FAR struct screen_s *s, bool held)
       return;
     }
 
+  t->edited = false;
   t->typing = false;              /* Submitted: no echo owed */
   app_text_row(s, row, t->typed, held, true);
 }
@@ -1173,6 +1174,13 @@ uint32_t tpl_readout_focused(FAR struct screen_s *s)
   FAR struct tpl_readout_s *t = readout_of(s);
 
   return t->focus >= 0 ? t->ids[t->focus] : 0;
+}
+
+bool tpl_readout_filled(FAR struct screen_s *s)
+{
+  FAR struct tpl_readout_s *t = readout_of(s);
+
+  return t->edited && t->len > 0;
 }
 
 void tpl_readout_typing(FAR struct screen_s *s, bool typing)

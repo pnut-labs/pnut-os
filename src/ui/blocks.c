@@ -21,6 +21,7 @@
 
 #include "blocks.h"
 #include "describe.h"
+#include "full.h"
 #include "icons.h"
 #include "notif.h"
 #include "keymap.h"
@@ -72,6 +73,7 @@
 #define BLOCK_FIELD_FLAG LV_OBJ_FLAG_USER_2
 #define BLOCK_ITEM_FLAG  LV_OBJ_FLAG_USER_3
 #define BLOCK_TEXTROW_FLAG LV_OBJ_FLAG_USER_4   /* A Form's text row */
+#define BLOCK_MARKED_FLAG LV_OBJ_FLAG_WIDGET_1  /* Shows its own focus */
 #define BLOCK_BOX_PAD    6
 
 /* A row with a sample under its detail: 54 px high, or as its lines need
@@ -87,6 +89,30 @@
 
 #define BLOCK_LEVEL_STEP_H  10
 #define BLOCK_LEVEL_GAP     2
+
+/* A headline (block_headline()): the icon 8 px in and down, the texts
+ * beside it, 62 px in, or 8 without it; the value's line 32 px, the bold
+ * line under it, then the lines, each as high as the text's; a 1 px rule
+ * at its foot
+ */
+
+#define BLOCK_HEADLINE_X     62
+#define BLOCK_HEADLINE_BOLD  34
+#define BLOCK_HEADLINE_FOOT  4        /* Under the value's baseline: a
+                                       * comma's tail */
+
+/* The header's title and tag: what the title keeps at least, beside a tag
+ * and a page as wide as they may be; its text whole, every byte perhaps
+ * \xNN (app.c)
+ */
+
+#define BLOCK_TITLE_MIN  48
+#define BLOCK_TITLE_MAX  (64 * 4 + 1)
+#define BLOCK_TAG_MAX    (16 * 4 + 1)
+
+/* A label in capitals: an app's 32 bytes, each perhaps \xNN */
+
+#define BLOCK_CAPS_MAX   (32 * 4 + 1)
 
 /* The field's dot: U+2022 */
 
@@ -120,6 +146,15 @@ struct block_header_s
   FAR lv_obj_t *b_lock;
   FAR lv_obj_t *b_text;
   char banner_text[300];          /* As block_header_text() gives it */
+
+  /* The title whole, its label cut to its room; the page's text, the
+   * tag's words and its time, which the page's label shows together
+   */
+
+  char title_text[BLOCK_TITLE_MAX];
+  char page_text[16];
+  char tag_text[BLOCK_TAG_MAX];
+  char tag_time[24];
 };
 
 /****************************************************************************
@@ -213,25 +248,41 @@ static void block_light(FAR struct block_header_s *h, int which, uint8_t n)
     }
 }
 
-/* Place the title row: the icon, then the title, its views' mark 4 px
- * after it, and the area tapped for them over both, the row's height
+/* A text's width in a font */
+
+static int32_t block_width(FAR const char *text, FAR const lv_font_t *font)
+{
+  return lv_text_get_width(text, strlen(text), font, 0);
+}
+
+/* Place the title row: the icon, then the title, cut to the room the page
+ * and the views' mark leave it, the mark 4 px after it, and the area
+ * tapped for them over both, the row's height
  */
 
 static void block_header_place(FAR struct block_header_s *h)
 {
+  char title[BLOCK_TITLE_MAX];
   int32_t y = BLOCK_TOP + BLOCK_ROW1_H;
+  int32_t room;
   int32_t x;
+  bool views = !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN);
 
   lv_obj_align(h->icon, LV_ALIGN_TOP_LEFT, BLOCK_MID_X,
                y + (BLOCK_ROW2_H - 16) / 2);
   lv_obj_update_layout(h->icon);
   x = BLOCK_MID_X + (lv_label_get_text(h->icon)[0] != '\0' ?
                      16 + BLOCK_GAP : 0);
+  room = block_width(lv_label_get_text(h->page), &g_ui_small);
+  room = BLOCK_W - BLOCK_MID_X - x - (room > 0 ? room + BLOCK_GAP : 0) -
+         (views ? 4 + 12 : 0);
+  block_set_text(h->title, block_cut(h->title_text, &g_ui_text_bold, 0,
+                                     room, title, sizeof(title)));
   lv_obj_align(h->title, LV_ALIGN_TOP_LEFT, x,
                y + (BLOCK_ROW2_H - lv_font_get_line_height(
                                       &g_ui_text_bold)) / 2);
 
-  if (h->views != NULL && !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+  if (views)
     {
       lv_obj_update_layout(h->title);
       lv_obj_align(h->views, LV_ALIGN_TOP_LEFT,
@@ -240,6 +291,34 @@ static void block_header_place(FAR struct block_header_s *h)
       lv_obj_set_pos(h->hit, x, y);
       lv_obj_set_size(h->hit, lv_obj_get_width(h->title) + 4 + 12,
                       BLOCK_ROW2_H);
+    }
+}
+
+/* The page's label: the tag, its words and its time, then the page, a dot
+ * between; the words cut where the whole would leave the title less than
+ * BLOCK_TITLE_MIN
+ */
+
+static void block_header_right(FAR struct block_header_s *h)
+{
+  char right[BLOCK_TAG_MAX + sizeof(h->tag_time) + sizeof(h->page_text) +
+             8];
+  char words[BLOCK_TAG_MAX];
+  char rest[sizeof(h->tag_time) + sizeof(h->page_text) + 8];
+  int32_t room = BLOCK_MID_W - 16 - 2 * BLOCK_GAP - BLOCK_TITLE_MIN;
+
+  snprintf(rest, sizeof(rest), "%s%s%s%s",
+           h->tag_text[0] != '\0' && h->tag_time[0] != '\0' ? " " : "",
+           h->tag_time,
+           (h->tag_text[0] != '\0' || h->tag_time[0] != '\0') &&
+           h->page_text[0] != '\0' ? UI_DOT : "", h->page_text);
+  snprintf(right, sizeof(right), "%s%s",
+           block_cut(h->tag_text, &g_ui_small, 0,
+                     room - block_width(rest, &g_ui_small), words,
+                     sizeof(words)), rest);
+  if (block_set_text(h->page, right))
+    {
+      block_header_place(h);      /* The title's room */
     }
 }
 
@@ -287,20 +366,10 @@ static void block_key_tapped(FAR lv_event_t *e)
 static void block_rule_draw(FAR lv_event_t *e)
 {
   FAR lv_obj_t *obj = lv_event_get_current_target(e);
-  lv_draw_line_dsc_t dsc;
   lv_area_t area;
 
   lv_obj_get_coords(obj, &area);
-  lv_draw_line_dsc_init(&dsc);
-  dsc.color      = lv_color_black();
-  dsc.width      = 1;
-  dsc.dash_width = 1;
-  dsc.dash_gap   = 1;
-  dsc.p1.x       = area.x1;
-  dsc.p1.y       = area.y1;
-  dsc.p2.x       = area.x2;
-  dsc.p2.y       = area.y1;
-  lv_draw_line(lv_event_get_layer(e), &dsc);
+  block_dotted(lv_event_get_layer(e), &area, area.y1, lv_color_black());
 }
 
 /* A row's frame: a flex row 40 px high, 8 px in, a dotted rule at its
@@ -376,22 +445,13 @@ static void block_row_tapped(FAR lv_obj_t *row, uint16_t id)
                       (FAR void *)(uintptr_t)id);
 }
 
-/* Text in capitals, as the canvas's small labels (ASCII; other letters as
- * they are)
- */
+/* Text in capitals, as the canvas's small labels */
 
 static void block_caps(FAR lv_obj_t *label, FAR const char *text)
 {
-  char caps[64];
-  size_t i;
+  char caps[BLOCK_CAPS_MAX];
 
-  for (i = 0; text[i] != '\0' && i < sizeof(caps) - 1; i++)
-    {
-      caps[i] = text[i] >= 'a' && text[i] <= 'z' ? text[i] - 'a' + 'A' :
-                text[i];
-    }
-
-  caps[i] = '\0';
+  full_caps(caps, sizeof(caps), text);
   block_set_text(label, caps);
 }
 
@@ -453,7 +513,8 @@ FAR lv_obj_t *block_header(FAR lv_obj_t *scr, FAR const char *icon,
   /* The title row: an icon and the title; the page at the right */
 
   h->icon  = block_label(header, &g_ui_icons_16, icon != NULL ? icon : "");
-  h->title = block_label(header, &g_ui_text_bold, title);
+  strlcpy(h->title_text, title, sizeof(h->title_text));
+  h->title = block_label(header, &g_ui_text_bold, "");
   h->page  = block_label(header, &g_ui_small, "");
   lv_obj_align(h->page, LV_ALIGN_TOP_RIGHT, -BLOCK_MID_X,
                BLOCK_TOP + BLOCK_ROW1_H +
@@ -653,10 +714,10 @@ void block_header_title(FAR lv_obj_t *header, FAR const char *title)
 {
   FAR struct block_header_s *h = block_header_of(header);
 
-  if (block_set_text(h->title, title) &&
-      !lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN))
+  if (strcmp(h->title_text, title) != 0)
     {
-      block_header_place(h);      /* The mark after it */
+      strlcpy(h->title_text, title, sizeof(h->title_text));
+      block_header_place(h);      /* Its room, the mark after it */
     }
 }
 
@@ -674,6 +735,7 @@ void block_header_views(FAR lv_obj_t *header, bool on)
     {
       lv_obj_add_flag(h->views, LV_OBJ_FLAG_HIDDEN);
       lv_obj_add_flag(h->hit, LV_OBJ_FLAG_HIDDEN);
+      block_header_place(h);      /* The title has the mark's room */
     }
 }
 
@@ -696,12 +758,30 @@ void block_header_page(FAR lv_obj_t *header, uint16_t page,
       snprintf(text, sizeof(text), "%u/%u", page + 1, npages);
     }
 
-  block_set_text(block_header_of(header)->page, text);
+  block_header_page_text(header, text);
+}
+
+void block_header_page_text(FAR lv_obj_t *header, FAR const char *text)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  strlcpy(h->page_text, text, sizeof(h->page_text));
+  block_header_right(h);
 }
 
 void block_header_tag(FAR lv_obj_t *header, FAR const char *text)
 {
-  block_set_text(block_header_of(header)->page, text);
+  block_header_tag_at(header, text, "");
+}
+
+void block_header_tag_at(FAR lv_obj_t *header, FAR const char *text,
+                         FAR const char *time)
+{
+  FAR struct block_header_s *h = block_header_of(header);
+
+  strlcpy(h->tag_text, text, sizeof(h->tag_text));
+  strlcpy(h->tag_time, time, sizeof(h->tag_time));
+  block_header_right(h);
 }
 
 FAR const char *block_header_text(FAR lv_obj_t *header, int part)
@@ -713,6 +793,11 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
       return h->banner_text;
     }
 
+  if (part == BLOCK_HEADER_TITLE)
+    {
+      return h->title_text;
+    }
+
   if (part == BLOCK_HEADER_VIEWS)
     {
       return lv_obj_has_flag(h->views, LV_OBJ_FLAG_HIDDEN) ? "" :
@@ -722,7 +807,7 @@ FAR const char *block_header_text(FAR lv_obj_t *header, int part)
   return lv_label_get_text(part == BLOCK_HEADER_NOTES ? h->notes :
                            part == BLOCK_HEADER_TIME ? h->time :
                            part == BLOCK_HEADER_BATTERY ? h->level :
-                           part == BLOCK_HEADER_TITLE ? h->title :
+                           part == BLOCK_HEADER_TITLE_CUT ? h->title :
                            part == BLOCK_HEADER_ICON ? h->icon : h->page);
 }
 
@@ -1253,6 +1338,104 @@ FAR lv_obj_t *block_item(FAR lv_obj_t *parent, uint16_t id,
   return row;
 }
 
+/* A headline's value: the largest font that draws all of it whole, else
+ * the last, cut
+ */
+
+static FAR const lv_font_t *block_headline_font(FAR const char *text,
+                                                int32_t room)
+{
+  FAR const lv_font_t * const fonts[] =
+  {
+    &g_ui_num_m, &g_ui_big, &g_ui_large_bold
+  };
+
+  size_t i;
+
+  for (i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++)
+    {
+      if (describe_text_draws(fonts[i], text) &&
+          block_width(text, fonts[i]) <= room)
+        {
+          return fonts[i];
+        }
+    }
+
+  return &g_ui_text_bold;
+}
+
+/* A headline's bold line, or a line of its text, cut to its width */
+
+static void block_headline_line(FAR lv_obj_t *head,
+                                FAR const lv_font_t *font,
+                                FAR const char *text, int32_t x, int32_t y)
+{
+  char cut[BLOCK_TITLE_MAX];
+  int32_t w = BLOCK_W - BLOCK_PAD - x;
+  FAR lv_obj_t *label = block_line(head, font,
+                                   block_cut(text, font, 0, w, cut,
+                                             sizeof(cut)));
+
+  lv_obj_set_width(label, w);
+  lv_obj_set_pos(label, x, y);
+}
+
+FAR lv_obj_t *block_headline(FAR lv_obj_t *parent, FAR const char *icon,
+                             FAR const char *value, FAR const char *bold,
+                             FAR const char * const *lines)
+{
+  FAR lv_obj_t *head = block_box(parent, 0, 0, BLOCK_W, BLOCK_HEADLINE_H);
+  FAR lv_obj_t *label;
+  int32_t line = lv_font_get_line_height(&g_ui_text);
+  int32_t x = icon != NULL ? BLOCK_HEADLINE_X : BLOCK_PAD;
+  int i;
+
+  /* The value first (block_headline_set()) */
+
+  label = block_line(head, &g_ui_text_bold, "");
+  lv_obj_set_width(label, BLOCK_W - BLOCK_PAD - x);
+  lv_obj_set_x(label, x);
+  block_headline_set(head, value);
+
+  if (icon != NULL)
+    {
+      lv_obj_set_pos(block_label(head, &g_ui_icons_44, icon), BLOCK_PAD,
+                     BLOCK_PAD);
+    }
+
+  block_headline_line(head, &g_ui_text_bold, bold, x, BLOCK_HEADLINE_BOLD);
+  for (i = 0; i < BLOCK_HEADLINE_LINES; i++)
+    {
+      block_headline_line(head, &g_ui_text, lines[i], x,
+                          BLOCK_HEADLINE_BOLD + (i + 1) * line);
+    }
+
+  lv_obj_set_height(block_rule(head, 0, BLOCK_HEADLINE_H - 1, BLOCK_W,
+                               false), 1);
+  return head;
+}
+
+void block_headline_set(FAR lv_obj_t *head, FAR const char *value)
+{
+  FAR lv_obj_t *label = lv_obj_get_child(head, 0);
+  int32_t w = lv_obj_get_style_width(label, LV_PART_MAIN);
+  FAR const lv_font_t *font = block_headline_font(value, w);
+  char cut[BLOCK_TITLE_MAX];
+
+  if (!block_set_text(label, block_cut(value, font, 0, w, cut,
+                                       sizeof(cut))))
+    {
+      return;
+    }
+
+  /* Above the bold line, on one baseline in every font */
+
+  lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
+  lv_obj_set_height(label, lv_font_get_line_height(font));
+  lv_obj_set_y(label, BLOCK_HEADLINE_BOLD - BLOCK_HEADLINE_FOOT -
+                      (lv_font_get_line_height(font) - font->base_line));
+}
+
 /* A level's bar: its steps across its width, those up to the value
  * filled, in its ink (the row's text colour, white while focused).  Its
  * value and max are its user data, the max shifted by 8.
@@ -1293,11 +1476,11 @@ static void block_level_draw(FAR lv_event_t *e)
     }
 }
 
-/* A tap on a level's bar: on its left half, or its right, to its screen */
+/* A tap told by its half: on the left one, or the right, to its screen */
 
-static void block_level_tapped(FAR lv_event_t *e)
+static void block_half_tapped(FAR lv_event_t *e)
 {
-  FAR lv_obj_t *bar = lv_event_get_current_target(e);
+  FAR lv_obj_t *obj = lv_event_get_current_target(e);
   FAR lv_indev_t *indev = lv_indev_active();
   uintptr_t id = (uintptr_t)lv_event_get_user_data(e);
   lv_area_t area;
@@ -1309,10 +1492,10 @@ static void block_level_tapped(FAR lv_event_t *e)
     }
 
   lv_indev_get_point(indev, &p);
-  lv_obj_get_coords(bar, &area);
+  lv_obj_get_coords(obj, &area);
   id |= p.x < area.x1 + lv_area_get_width(&area) / 2 ? BLOCK_ID_LESS :
                                                       BLOCK_ID_MORE;
-  lv_obj_send_event(lv_obj_get_screen(bar), g_ui_event_block,
+  lv_obj_send_event(lv_obj_get_screen(obj), g_ui_event_block,
                     (FAR void *)id);
 }
 
@@ -1355,9 +1538,7 @@ FAR lv_obj_t *block_level(FAR lv_obj_t *parent, uint16_t id,
   if (id != 0)
     {
       block_row_tapped(row, id);
-      lv_obj_add_flag(bar, LV_OBJ_FLAG_CLICKABLE);
-      lv_obj_add_event_cb(bar, block_level_tapped, LV_EVENT_CLICKED,
-                          (FAR void *)(uintptr_t)id);
+      block_halves(bar, id);
     }
 
   block_level_set(row, label, value, max);
@@ -1386,6 +1567,11 @@ void block_level_set(FAR lv_obj_t *row, FAR const char *label,
 
   snprintf(number, sizeof(number), "%u", (unsigned int)value);
   block_set_text(lv_obj_get_child(line, 1), number);
+}
+
+void block_info_label(FAR lv_obj_t *info, FAR const char *label)
+{
+  block_caps(lv_obj_get_child(lv_obj_get_child(info, 0), 0), label);
 }
 
 void block_info_set(FAR lv_obj_t *info, FAR const char *value)
@@ -1455,6 +1641,13 @@ void block_tappable(FAR lv_obj_t *obj, uint16_t id)
 {
   lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(obj, block_tapped, LV_EVENT_CLICKED,
+                      (FAR void *)(uintptr_t)id);
+}
+
+void block_halves(FAR lv_obj_t *obj, uint16_t id)
+{
+  lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(obj, block_half_tapped, LV_EVENT_CLICKED,
                       (FAR void *)(uintptr_t)id);
 }
 
@@ -1778,14 +1971,100 @@ FAR lv_obj_t *block_rule(FAR lv_obj_t *parent, int32_t x, int32_t y,
   return rule;
 }
 
+FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
+                          int32_t space, int32_t room, FAR char *out,
+                          size_t size)
+{
+  static const char dots[] = "\xe2\x80\xa6";
+  int32_t w;
+  size_t len = 0;
+  size_t n;
+
+  if (lv_text_get_width(text, strlen(text), font, space) <= room &&
+      strlen(text) < size)
+    {
+      strlcpy(out, text, size);
+      return out;
+    }
+
+  /* The characters that leave the ellipsis its room, less the spaces
+   * before it
+   */
+
+  room -= lv_text_get_width(dots, sizeof(dots) - 1, font, space);
+  while (text[len] != '\0')
+    {
+      n = block_utf8_len((uint8_t)text[len]);
+      if (len + n + sizeof(dots) > size || strnlen(text + len, n) < n)
+        {
+          break;
+        }
+
+      w = lv_text_get_width(text + len, n, font, space) + space;
+      if (w > room)
+        {
+          break;
+        }
+
+      room -= w;
+      len  += n;
+    }
+
+  while (len > 0 && text[len - 1] == ' ')
+    {
+      len--;
+    }
+
+  memcpy(out, text, len);
+  strlcpy(out + len, len > 0 ? dots : "", size - len);
+  return out;
+}
+
+void block_dotted(FAR lv_layer_t *layer, FAR const lv_area_t *area,
+                  int32_t y, lv_color_t ink)
+{
+  lv_draw_line_dsc_t dsc;
+
+  lv_draw_line_dsc_init(&dsc);
+  dsc.color      = ink;
+  dsc.width      = 1;
+  dsc.dash_width = 1;
+  dsc.dash_gap   = 1;
+  dsc.p1.x       = area->x1;
+  dsc.p1.y       = y;
+  dsc.p2.x       = area->x2;
+  dsc.p2.y       = y;
+  lv_draw_line(layer, &dsc);
+}
+
 uint16_t block_id(FAR lv_obj_t *item)
 {
   return (uint16_t)(uintptr_t)lv_obj_get_user_data(item);
 }
 
+void block_marked(FAR lv_obj_t *item)
+{
+  lv_obj_add_flag(item, BLOCK_MARKED_FLAG);
+}
+
 void block_focus(FAR lv_obj_t *item, bool focused)
 {
   FAR lv_obj_t *name;
+
+  if (lv_obj_has_flag(item, BLOCK_MARKED_FLAG))
+    {
+      if (focused)
+        {
+          lv_obj_add_state(item, BLOCK_STATE_FOCUSED);
+        }
+      else
+        {
+          lv_obj_remove_state(item, BLOCK_STATE_FOCUSED);
+        }
+
+      lv_obj_invalidate(item);
+      return;
+    }
 
   /* A field shows its focus by its cursor (the screen's) */
 

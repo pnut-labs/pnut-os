@@ -199,7 +199,8 @@ static void test_open_named(void **state)
   assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
   w = &g_app.events[0].kind.welcome;
   assert_int_equal(w->level, HOST_LEVEL);
-  assert_int_equal(HOST_LEVEL, 5);        /* Editor, Readout, Month; Grid */
+  assert_int_equal(HOST_LEVEL, 6);        /* ... Grid; a Detail's headline
+                                           * and chart, the header's tag */
   assert_int_equal(w->display, PNUT_UI_WELCOME_DISPLAY_EPAPER);
   assert_int_equal(w->rows_per_page, 20);
   assert_int_equal(w->rows_kept, 200);
@@ -207,6 +208,15 @@ static void test_open_named(void **state)
   assert_int_equal(w->languages_count, 1);
   assert_string_equal(w->languages[0], "en");
   assert_true(w->clock24);
+
+  /* How the owner writes numbers: metric, and English's sign */
+
+  assert_true(w->has_units);
+  assert_int_equal(w->units.temperature, PNUT_UI_UNITS_TEMPERATURE_CELSIUS);
+  assert_int_equal(w->units.speed, PNUT_UI_UNITS_SPEED_METRES_PER_SECOND);
+  assert_int_equal(w->units.length, PNUT_UI_UNITS_LENGTH_METRIC);
+  assert_int_equal(w->units.pressure, PNUT_UI_UNITS_PRESSURE_HECTOPASCALS);
+  assert_string_equal(w->decimal_sign, ".");
 }
 
 /****************************************************************************

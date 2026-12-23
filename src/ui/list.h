@@ -47,6 +47,10 @@ void list_init(FAR struct list_s *l, FAR lv_obj_t *scr);
 
 bool list_move(FAR struct list_s *l, int dir);
 
+/* The row it would move to, or NULL */
+
+FAR lv_obj_t *list_beside(FAR struct list_s *l, int dir);
+
 /* Focus a row (NULL: none); the row of an id, or NULL */
 
 void list_focus(FAR struct list_s *l, FAR lv_obj_t *row);

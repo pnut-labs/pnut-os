@@ -63,6 +63,14 @@ MAINSRC  += radiobench.c
 CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/external/apps/netradio
 endif
 
+# Chess's engine measured, with its library
+
+ifneq ($(CONFIG_PNUT_APP_CHESS),)
+PROGNAME += chessbench
+MAINSRC  += chessbench.c
+CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/external/apps/chess
+endif
+
 # Keys pressed and the screen read back, with the system UI (RFC 0027)
 
 ifneq ($(CONFIG_PNUT_UI),)

@@ -47,7 +47,8 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define FETCH_CHUNK  512          /* Bytes read at a time into a file */
+#define FETCH_CHUNK  512          /* Bytes read at a time, into a file or
+                                   * in pieces */
 
 /****************************************************************************
  * Private Types
@@ -78,8 +79,8 @@ struct pnut_fetch_s
                                    * Content-Length, or else the cap */
   FAR uint8_t *body;              /* Into memory: limit + 1 bytes, taken
                                    * once the headers have come */
-  FAR uint8_t *chunk;             /* Into a file: FETCH_CHUNK bytes, the
-                                   * same */
+  FAR uint8_t *chunk;             /* Into a file, or in pieces:
+                                   * FETCH_CHUNK bytes, the same */
   int fd;                         /* The file beside the old one */
   struct pnut_http_s http;
 
@@ -87,7 +88,7 @@ struct pnut_fetch_s
 
   size_t max;
   bool file;                      /* Into path, not into memory */
-  pnut_fetch_piece_t piece;       /* Or in pieces, to this */
+  pnut_fetch_piece_t piece;       /* In pieces to this too, or alone */
   char headers[PNUT_FETCH_HEADERS_MAX];
   FAR const char *hostp[PNUT_FETCH_HOSTS];
   char hosts[PNUT_FETCH_HOSTS][PNUT_FETCH_HOST_MAX];
@@ -163,9 +164,10 @@ static bool fetch_stop(FAR struct pnut_fetch_s *f)
   return stopped;
 }
 
-/* A piece to the app's handler, unless the loop has stopped the fetch
- * or its deadline has passed: under the lock, so that once a cancel or
- * the deadline's answer returns on the loop, no piece follows
+/* A piece to the app's handler, or the body's end (none, 0 bytes), unless
+ * the loop has stopped the fetch or its deadline has passed: under the
+ * lock, so that once a cancel or the deadline's answer returns on the
+ * loop, no piece follows
  */
 
 static int fetch_piece(FAR struct pnut_fetch_s *f, FAR const uint8_t *data,
@@ -186,7 +188,10 @@ static int fetch_piece(FAR struct pnut_fetch_s *f, FAR const uint8_t *data,
 }
 
 /* The body, as it comes: into memory, or into the file beside the old
- * one; -EFBIG at the cap's first byte more
+ * one, each piece first to the app's handler, if any, so that one it
+ * refuses is not written; -EFBIG at the cap's first byte more, -ENODATA
+ * for a body of none.  At its end the handler has its say on the whole,
+ * before the file is flushed and renamed.
  */
 
 static int fetch_body(FAR struct pnut_fetch_s *f)
@@ -222,9 +227,19 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
         }
 
       n = pnut_http_read(&f->http, to, room);
-      if (n <= 0)
+      if (n < 0)
         {
           return n;
+        }
+
+      if (n == 0)
+        {
+          if (f->len == 0)
+            {
+              return -ENODATA;
+            }
+
+          return f->piece != NULL ? fetch_piece(f, NULL, 0) : OK;
         }
 
       if (to == &probe)
@@ -232,13 +247,14 @@ static int fetch_body(FAR struct pnut_fetch_s *f)
           return -EFBIG;
         }
 
-      if (f->file)
-        {
-          ret = pnut_file_write(f->fd, to, n);
-        }
-      else if (f->piece != NULL)
+      if (f->piece != NULL)
         {
           ret = fetch_piece(f, to, n);
+        }
+
+      if (ret == OK && f->file)
+        {
+          ret = pnut_file_write(f->fd, to, n);
         }
 
       if (ret < 0)
@@ -558,8 +574,7 @@ static int fetch_copy(FAR struct pnut_fetch_s *f,
   if (req->url == NULL || req->method != PNUT_FETCH_GET ||
       req->deadline_ms == 0 || req->max_size == 0 ||
       req->max_size >= SIZE_MAX || req->nhosts > PNUT_FETCH_HOSTS ||
-      (req->nhosts > 0 && req->hosts == NULL) ||
-      (req->path != NULL && req->piece != NULL))
+      (req->nhosts > 0 && req->hosts == NULL))
     {
       return -EINVAL;
     }
