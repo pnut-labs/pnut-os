@@ -40,9 +40,11 @@ service Radio {
   // A packet, on the open radio: answered once it has gone out, or
   // refused.  While somebody else is sending on the channel, Radio waits,
   // up to 4 s, then refuses it (CHANNEL_BUSY).  A packet refused is never
-  // sent later: the caller sends it again, or not.  Give the call a
-  // timeout longer than the wait and the packet's own time on the air,
-  // which the longest take 9 s for: 15 s is enough for most.
+  // sent later: the caller sends it again, or not.  A packet the radio
+  // begins to hear after the wait may still end first, up to 5 s.  Give
+  // the call a timeout longer than both and the packet's own time on the
+  // air (9 s for 255 bytes at 125 kHz, SF12 and 4/5): 20 s is enough for
+  // most.  A send that timed out may still go out.
   rpc Send (RadioSendRequest) returns (RadioSendReply) {
     option (pnut.method) = 2;
   }

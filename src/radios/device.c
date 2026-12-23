@@ -167,6 +167,7 @@ static int sx126x_clear(FAR void *arg)
   ret = sx126x_ioctl(SX126XIOC_CHANNELBUSY, &busy);
   return ret < 0 ? ret : !busy;
 #else
+#warning "No SX126XIOC_CHANNELBUSY: packets go out with no channel check"
   return -ENOSYS;
 #endif
 }
