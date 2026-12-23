@@ -843,14 +843,16 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
         }
     }
 
-  if (owed && allowed)
+  /* Over Wi-Fi only: it may have gone while the sheet was up */
+
+  if (owed && allowed && d->wifi)
     {
       app_play_stream(d);
     }
   else if (owed)
     {
       d->waiting = false;
-      d->why     = NETRADIO_WHY_DENIED;
+      d->why     = allowed ? 0 : NETRADIO_WHY_DENIED;
     }
   else if (!allowed && netradio_app_active(d))
     {

@@ -3190,7 +3190,8 @@ static void test_app_internet_back(void **state)
  *   which needs nothing: asked then, Playing under the sheet, nothing
  *   asked of Audio before Allow, and once after it.  Refused: Playing says
  *   why, and Play again asks again, for nothing.  Allowed in Settings
- *   while it plays nothing, Play plays.
+ *   while it plays nothing, Play plays.  Wi-Fi gone while the sheet was
+ *   up: allowed, nothing is played, never over mobile data.
  ****************************************************************************/
 
 static void one_favourite(void)
@@ -3251,6 +3252,12 @@ static void settings_allow(void)
   allow();
 }
 
+static void wifi_goes(void)
+{
+  play_waits();
+  publish_link(PNUT_NETWORK_INFO_LINK_MOBILE);
+}
+
 static void settings_allowed(void)
 {
   assert_int_equal(g_nstreams, 0);
@@ -3264,6 +3271,14 @@ static void test_app_internet_play(void **state)
     { 400, play_favourite },
     { 600, play_allow },
     { 900, topic_playing },
+    { 1100, NULL },
+  };
+
+  static const struct step_s mobile[] =
+  {
+    { 400, play_favourite },
+    { 600, wifi_goes },
+    { 800, allow },
     { 1100, NULL },
   };
 
@@ -3296,6 +3311,16 @@ static void test_app_internet_play(void **state)
   assert_int_equal(g_asks, 2);
   assert_int_equal(g_nstreams, 1);
   assert_string_equal(item(&g_show, "Now"), "Playing");
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  ask_sheet();
+  one_favourite();
+  run(mobile, sizeof(mobile) / sizeof(mobile[0]));
+  assert_int_equal(g_nstreams, 0);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+  assert_string_equal(item(&g_show, "Wi-Fi"),
+                      "Connect to Wi-Fi to play radio");
 }
 
 /****************************************************************************
