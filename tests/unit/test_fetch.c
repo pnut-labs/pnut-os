@@ -1879,7 +1879,6 @@ static void test_fetch_file_check_stopped(void **state)
   char temp[104];
   char url[128];
   char got[64];
-  int64_t t;
 
   fake_server_reply(s, 0,
                     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
@@ -1922,9 +1921,8 @@ static void test_fetch_file_check_stopped(void **state)
   assert_int_equal(start(&req), 0);
   wait_for(&g_ends, 1);
 
-  t = now_ms();
   pnut_fetch_cancel(g_fetch);
-  assert_true(now_ms() - t >= 200);
+  assert_int_equal(__atomic_load_n(&g_in_piece, __ATOMIC_SEQ_CST), 0);
   assert_string_equal(g_check_new, "{}");
   run(2, 600);
   assert_int_equal(g_nanswers, 1);
