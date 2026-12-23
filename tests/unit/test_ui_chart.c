@@ -591,6 +591,54 @@ static void test_headline_cut(void **state)
 }
 
 /****************************************************************************
+ * Name: test_headline_escaped
+ *
+ * Description:
+ *   Three lines of 64 bytes that are each drawn as four characters
+ *   ("\x01"), the longest an app can send: written in the texts' own room,
+ *   nothing of the system UI's after it touched.
+ ****************************************************************************/
+
+#define TEXTS_END  (offsetof(struct ui_s, text_long) + UI_TEXT_LONG)
+
+static uint8_t g_past[4];        /* What follows the texts */
+
+static void escaped_show(void)
+{
+  memcpy(g_past, (FAR uint8_t *)&g_ui + TEXTS_END, sizeof(g_past));
+  show();
+}
+
+static void escaped_look(void)
+{
+  g_seen[0] = g_app.status == PNUT_STATUS_OK && shows("Escaped") &&
+              memcmp(g_past, (FAR uint8_t *)&g_ui + TEXTS_END,
+                     sizeof(g_past)) == 0;
+}
+
+static void test_headline_escaped(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, escaped_show },
+    { 300, escaped_look },
+    { 400, NULL },
+  };
+
+  FAR pnut_ui_detail_t *d = fresh("weather", "Sample Ridge");
+  char line[65];
+
+  memset(line, '\x01', sizeof(line) - 1);
+  line[sizeof(line) - 1] = '\0';
+  d->has_headline = true;
+  charts_headline(&d->headline, "wx-rain", "Escaped", line, line, line);
+  run_steps(steps, 5);
+  assert_true(g_seen[0]);
+}
+
+/****************************************************************************
  * Name: test_headline_scrolls
  *
  * Description:
@@ -1575,6 +1623,11 @@ static void spoil(FAR pnut_ui_chart_t *c)
         c->line.values[0] = INT32_MIN;
         break;
 
+      case 13:
+        c->step = 86400;                  /* The last named the next day */
+        c->start = CHARTS_LAST - 47 * 86400 - 3599;
+        break;
+
       default:
         c->line.values_count = 30;        /* Its last window's rest */
         c->bars.values_count = 30;
@@ -1583,7 +1636,7 @@ static void spoil(FAR pnut_ui_chart_t *c)
     }
 }
 
-#define BAD_CHARTS  14
+#define BAD_CHARTS  15
 
 static void refused_show(void)
 {
@@ -2215,6 +2268,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_headline_time, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_headline_cut, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_headline_escaped, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_headline_scrolls, setup,
                                     fake_teardown),
