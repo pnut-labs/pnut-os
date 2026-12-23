@@ -1103,11 +1103,12 @@ message UiGridCell {
 // The cursor is the system UI's.  W, A, S and D move it a square, a held
 // key on and on, never past the edge, and the app is told where it is
 // (CURSOR_MOVED, only its newest place: one not sent yet gives way to the
-// next), which it may answer with an Update (the line's words).  A tap
-// hides it; the next of those keys shows it again, on the square tapped.
-// Enter and E choose its square, as a tap does.  The Show's focus is the
-// square it is on at first (0: the first); a Show of the same screen again
-// keeps it where it is, unless it gives another.
+// next), which it may answer with an Update (the line's words).  Space
+// hides it, told as no square, and shows it again; a tap hides it too, and
+// Space or the next of those keys shows it on the square tapped.  Enter and
+// E choose its square, as a tap does.  The Show's focus is the square it is
+// on at first (0: the first); a Show of the same screen again keeps it
+// where it is, unless it gives another, and hidden if it was.
 //
 // Squares chosen, and drags, reach the app one at a time, each with a
 // serial.  While the board marks a square PICKED_UP, any other chosen, by
@@ -1133,19 +1134,20 @@ message UiGridCell {
 //
 // The primary action's label is the app's own action (MIDDLE); without
 // one it is Select, which chooses the cursor's square as Enter does.
-// With the cursor hidden, Enter is the app's action.  An option's letter
-// typed on the board chooses it, as in Options.  Not on a sheet.
+// With the cursor hidden, Enter is the app's action: Space, then Enter,
+// where no key is the middle softkey's.  An option's letter typed on the
+// board chooses it, as in Options.  Not on a sheet.
 //
 // A Board with a typed line, for a game with a notation ("Nf3", "f5"),
 // names the characters the line takes (accept).  It opens with the cursor
 // hidden and the line taking the keys, W, A, S, D, Q and E too: a letter
 // key types its Latin letter in any language of the keyboard's, never the
 // digit printed on it; a digit and "-" are typed as in any text field.
-// Space shows the cursor, which then takes the keys as above, and hides it
-// again, as a tap does; Find held with W, A, S or D shows and moves it too.
-// Letters choose no option on such a Board: Options opens with its softkey
-// or Alt and Enter, and they work inside it.  Alt+N opens the notification
-// centre, as on any screen.
+// Shown (Space), the cursor takes the keys as above; hidden again (Space, a
+// tap), it gives them back; Find held with W, A, S or D shows and moves it
+// too.  Letters choose no option on such a Board: Options opens with its
+// softkey or Alt and Enter, and they work inside it.  Alt+N opens the
+// notification centre, as on any screen.
 //
 // What is typed is drawn before the words at the left, and told at each
 // key, all of it (UiText, live), in turn with the squares chosen: a key

@@ -1088,6 +1088,66 @@ static void test_line_cursor(void **state)
 }
 
 /****************************************************************************
+ * Name: test_line_space
+ *
+ * Description:
+ *   Space held hides the cursor once: its repeats do not bring it back, nor
+ *   the keys from the line.  Pressed twice at once, before the keys have
+ *   changed hands, it shows the cursor and hides it.
+ ****************************************************************************/
+
+static void space_show(void)
+{
+  key(' ', false);
+}
+
+static void space_hold(void)
+{
+  g_seen[0] = board()->shown;
+  mark();
+  input_key(&g_input, ' ', false, true);
+}
+
+static void space_held(void)
+{
+  g_seen[1] = !board()->shown && cursor_last()->square == 0 &&
+              g_app.nevents == g_from + 1 && ui_top(&g_ui)->typing;
+  input_key(&g_input, ' ', false, false);
+  mark();
+  key(' ', false);
+  key(' ', false);
+}
+
+static void space_twice(void)
+{
+  g_seen[2] = !board()->shown && cursor_last()->square == 0 &&
+              ui_top(&g_ui)->typing;
+}
+
+static void test_line_space(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 300, space_show },
+    { 340, space_hold },
+    { 1200, space_held },
+    { 1240, space_twice },
+    { 1300, NULL },
+  };
+
+  int i;
+
+  run(steps, 8);
+  for (i = 0; i < 3; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_line_waiting
  *
  * Description:
@@ -1489,8 +1549,8 @@ static void test_line_home(void **state)
  *
  * Description:
  *   A board that takes no typed moves any more (the game is over): what was
- *   typed goes, waiting or not, the letters choose options again and Space
- *   does nothing.  With the line, the options' letters work in their menu
+ *   typed goes, waiting or not, the letters choose options again, and Space
+ *   still shows the cursor.  With the line, the options' letters work in their menu
  *   alone.  With no action of the app's, the middle softkey reads nothing,
  *   OK while something is typed, and Select with the cursor shown.
  ****************************************************************************/
@@ -1548,7 +1608,7 @@ static void none_look(void)
 
 static void none_chosen(void)
 {
-  g_seen[6] = chosen() == 2 && !board()->shown;
+  g_seen[6] = chosen() == 2 && board()->shown;
 }
 
 static void test_line_none(void **state)
@@ -1836,6 +1896,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_line_order, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_clear, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_cursor, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_line_space, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_waiting, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_sheet, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_views, setup, fake_teardown),

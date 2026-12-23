@@ -867,6 +867,20 @@ static void board_steer(FAR struct screen_s *s, FAR struct tpl_board_s *b,
     }
 }
 
+/* Space: the cursor shown where it is, or hidden, once however long the key
+ * is held
+ */
+
+static void board_space(FAR struct screen_s *s, FAR struct tpl_board_s *b)
+{
+  FAR struct input_s *in = s->ui->config.input;
+
+  if (in == NULL || !input_repeated(in))
+    {
+      board_cursor(s, b, b->cursor, !b->shown);
+    }
+}
+
 /* The app's own action, told with the cursor's square */
 
 static void board_middle(FAR struct screen_s *s, FAR struct tpl_board_s *b)
@@ -1043,11 +1057,12 @@ static void board_leave(FAR struct screen_s *s)
 
 /* The steering keys move the cursor; Enter and E choose its square, and so
  * does the middle softkey when the app has no action of its own; hidden,
- * Enter is the app's action.  An option's letter the option.
+ * Enter is the app's action.  Space hides it and shows it, so that the
+ * app's action has a key where the middle softkey has none.  An option's
+ * letter the option.
  *
- * On a board that takes typed moves, Space shows the cursor and hides it;
- * hidden, the keys type; the middle softkey, and Enter then, submit what is
- * typed, if anything is.
+ * On a board that takes typed moves, the cursor hidden, the keys type; the
+ * middle softkey, and Enter then, submit what is typed, if anything is.
  */
 
 static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
@@ -1096,11 +1111,7 @@ static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
 
       case UI_ACT_PAGE_NEXT:
       case UI_ACT_PAGE_PREV:
-        if (board_takes(b))
-          {
-            board_cursor(s, b, b->cursor, false);
-          }
-
+        board_space(s, b);
         return true;
 
       case UI_ACT_DELETE:
@@ -1126,16 +1137,11 @@ static bool board_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       case UI_ACT_CHAR:
         if (board_takes(b))
           {
-            if (!s->typing)
-              {
-                return true;      /* The cursor has the keys */
-              }
-
             if (ch == ' ')
               {
-                board_cursor(s, b, b->cursor, true);
+                board_space(s, b);
               }
-            else
+            else if (s->typing)   /* Else the cursor has the keys */
               {
                 board_type(s, b, ch);
               }

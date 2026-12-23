@@ -641,7 +641,6 @@ static void cursor_edge(void)
   mark();
   key('w', false);
   key('a', false);
-  key(' ', false);
 }
 
 /****************************************************************************
@@ -651,8 +650,8 @@ static void cursor_edge(void)
  *   W, A, S and D move the cursor a square, told each time, never past the
  *   edge, a held key on and on; Enter and E choose its square, paired as
  *   taps are.  A tap hides it, told as no square; the next steering key
- *   shows it on the square tapped.  Space does nothing, and with the cursor
- *   hidden Enter is the app's own action.
+ *   shows it on the square tapped.  With the cursor hidden Enter is the
+ *   app's own action.
  ****************************************************************************/
 
 static void cursor_right(void)
@@ -766,6 +765,120 @@ static void test_board_cursor(void **state)
   int i;
 
   run(steps, 18);
+  for (i = 0; i < 8; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_board_space
+ *
+ * Description:
+ *   Space hides the cursor on a board without a typed line too, told as no
+ *   square, so that with no touch and no key of the middle softkey's Enter
+ *   is the app's own action; Space again shows it where it was, told, and
+ *   Enter chooses its square.  Held, it does so once; with Shift the same.
+ *   A tap having hidden it, Space shows it on the square tapped.
+ ****************************************************************************/
+
+static void space_step(void)
+{
+  key('d', false);
+}
+
+static void space_key(void)
+{
+  mark();
+  key(' ', false);
+}
+
+static void space_hidden(void)
+{
+  g_seen[0] = !board()->shown && cursor_last()->square == 0 &&
+              g_app.nevents == g_from + 1;
+  mark();
+  key(KEYMAP_ENTER, true);
+}
+
+static void space_action(void)
+{
+  g_seen[1] = told(0) != NULL && told(1) == NULL &&
+              told(0)->action == PNUT_UI_INPUT_ACTION_MIDDLE &&
+              told(0)->square == 0;
+  mark();
+  key(' ', false);
+}
+
+static void space_shown(void)
+{
+  g_seen[2] = board()->shown && cursor_last()->square == 2 &&
+              g_app.nevents == g_from + 1;
+  key(KEYMAP_ENTER, true);
+}
+
+static void space_chosen(void)
+{
+  g_seen[3] = is_told(0, CHOSEN, GAME_NONE, 1);
+  answer(board()->asked);
+  mark();
+  input_key(&g_input, ' ', false, true);
+}
+
+static void space_held(void)
+{
+  input_key(&g_input, ' ', false, false);
+  g_seen[4] = !board()->shown && cursor_last()->square == 0 &&
+              g_app.nevents == g_from + 1;
+  mark();
+  input_key(&g_input, KEYMAP_SHIFT, true, true);
+  key(' ', false);
+  input_key(&g_input, KEYMAP_SHIFT, true, false);
+}
+
+static void space_shift(void)
+{
+  g_seen[5] = board()->shown && cursor_last()->square == 2;
+  tap_square(SQ("c3"));
+}
+
+static void space_tapped(void)
+{
+  g_seen[6] = !board()->shown;
+  answer(board()->asked);
+  mark();
+  key(' ', false);
+}
+
+static void space_there(void)
+{
+  g_seen[7] = board()->shown && cursor_last()->square == SQ("c3") + 1 &&
+              g_app.nevents == g_from + 1;
+}
+
+static void test_board_space(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_game },
+    { 250, space_step },
+    { 300, space_key },
+    { 350, space_hidden },
+    { 400, space_action },
+    { 450, space_shown },
+    { 500, space_chosen },
+    { 1300, space_held },
+    { 1350, space_shift },
+    { 1400, space_tapped },
+    { 1450, space_there },
+    { 1500, NULL },
+  };
+
+  int i;
+
+  run(steps, 14);
   for (i = 0; i < 8; i++)
     {
       assert_true(g_seen[i]);
@@ -2460,6 +2573,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_board_taps, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_run, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_cursor, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_board_space, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_select, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_touch, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_board_order, setup, fake_teardown),

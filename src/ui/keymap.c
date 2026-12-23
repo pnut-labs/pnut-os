@@ -19,8 +19,9 @@
  *                Readout's line, held submits it held, let go sooner as
  *                ever (choice 2B, phone.md: an emergency number)
  *   Alt Enter    the options, while typing too
- *   Space        the next page; with Shift, the previous one; in a Board's
- *                line, a character that shows its cursor, never repeated
+ *   Space        the next page; with Shift, the previous one; on a Board,
+ *                either shows its cursor or hides it, once however long it
+ *                is held; in its line, a character that does the same
  *   Alt N        the notification centre, in a Board's line too; the
  *                driver, its Alt layer applied, gives what N has printed
  *   Find held    W S A D steer, Q back, E the primary action, while typing
