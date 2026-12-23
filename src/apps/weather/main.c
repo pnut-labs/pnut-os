@@ -37,6 +37,7 @@ int main(int argc, FAR char *argv[])
   struct pnut_loop_config_s config;
   FAR struct pnut_loop_s *loop;
   FAR struct weatherapp_s *d;
+  int saved;
   int ret;
 
   d = calloc(1, sizeof(*d));
@@ -72,7 +73,12 @@ int main(int argc, FAR char *argv[])
     }
 
   pnut_loop_destroy(loop);
-  weatherapp_finish(d);
+  saved = weatherapp_finish(d);
+  if (saved < 0)
+    {
+      fprintf(stderr, "pnut_weather: last change not saved: %d\n", saved);
+    }
+
   free(d);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }

@@ -205,9 +205,17 @@ int weather_fetch_search(FAR struct weather_fetch_s *f,
 
 bool weather_fetch_busy(FAR const struct weather_fetch_s *f);
 
+/* The forecast under way once it is whole, while only its file is waited
+ * for, or NULL: to be taken before it is cancelled, as its file has it.
+ * The fetch's own, as an answer's.
+ */
+
+FAR const struct weather_s *
+weather_fetch_whole(FAR const struct weather_fetch_s *f);
+
 /* Cancel the one under way, if any: its answer is not given.  A forecast
- * already whole may still be written, which harms nothing: a place's file
- * is removed by a job, behind it (weather_store_remove()).
+ * already whole is still written, which harms nothing: a place's file is
+ * removed by a job, behind it (weather_store_remove()).
  */
 
 void weather_fetch_cancel(FAR struct weather_fetch_s *f);

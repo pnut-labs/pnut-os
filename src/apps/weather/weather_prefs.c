@@ -139,6 +139,12 @@ weather_prefs_find(FAR const struct weather_prefs_s *prefs, uint8_t id)
   return NULL;
 }
 
+bool weather_prefs_has(FAR const struct weather_prefs_s *prefs, uint8_t id)
+{
+  return id == WEATHER_HERE ? prefs->here :
+                              weather_prefs_find(prefs, id) != NULL;
+}
+
 int weather_prefs_unit(FAR struct weather_prefs_s *prefs, int measure,
                        uint8_t unit)
 {

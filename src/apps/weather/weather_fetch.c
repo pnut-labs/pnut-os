@@ -339,6 +339,12 @@ bool weather_fetch_busy(FAR const struct weather_fetch_s *f)
   return f->fetch != NULL || f->save != NULL;
 }
 
+FAR const struct weather_s *
+weather_fetch_whole(FAR const struct weather_fetch_s *f)
+{
+  return f->save != NULL ? &f->w : NULL;
+}
+
 void weather_fetch_cancel(FAR struct weather_fetch_s *f)
 {
   if (f->fetch != NULL)

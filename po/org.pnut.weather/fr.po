@@ -752,6 +752,14 @@ msgid "To turn it off: Settings, Here uses my location."
 msgstr "Pour le désactiver : Réglages, Ici utilise ma position."
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Not saved"
+msgstr "Non enregistré"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The phone's storage didn't take the change, so it's undone. Try again."
+msgstr "La mémoire du téléphone n’a pas accepté la modification : elle est annulée. Réessayez."
+
+#: src/apps/weather/weatherapp_show.c
 msgid "The search failed"
 msgstr "La recherche a échoué"
 

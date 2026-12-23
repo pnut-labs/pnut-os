@@ -86,6 +86,10 @@ int weather_prefs_remove(FAR struct weather_prefs_s *prefs, int i);
 FAR const struct weather_place_s *
 weather_prefs_find(FAR const struct weather_prefs_s *prefs, uint8_t id);
 
+/* Whether a place is one of the owner's: saved, or Here while it is on */
+
+bool weather_prefs_has(FAR const struct weather_prefs_s *prefs, uint8_t id);
+
 /* The unit of a measure set for Weather: WEATHER_UNIT_PHONE, or
  * WEATHER_UNIT() of one of that measure; anything else is left out,
  * -EINVAL

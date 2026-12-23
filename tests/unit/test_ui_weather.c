@@ -626,6 +626,13 @@ static void st_settings(void)
   g_d->prefs.units[WEATHER_SPEED] = WEATHER_UNIT(PNUT_UNIT_KMH);
 }
 
+static void st_not_saved(void)
+{
+  st_settings();
+  g_d->sheet = WEATHERAPP_NOTE;
+  g_d->about = WEATHERAPP_NOTE_SAVE;
+}
+
 static void st_unit(void)
 {
   st_settings();
@@ -1186,7 +1193,7 @@ static void test_weather_none(void **state)
  * Name: test_weather_settings
  *
  * Description:
- *   Settings, a measure's units over it; About.
+ *   Settings, a measure's units over it; a change not saved; About.
  ****************************************************************************/
 
 static void test_weather_settings(void **state)
@@ -1195,6 +1202,7 @@ static void test_weather_settings(void **state)
   {
     { "settings", st_settings, NULL, EACH },
     { "unit", st_unit, NULL, KEPT },
+    { "not-saved", st_not_saved, NULL, KEPT },
     { "about", st_about, NULL, KEPT }
   };
 

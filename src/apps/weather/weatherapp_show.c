@@ -771,6 +771,12 @@ static void show_note(FAR struct weatherapp_s *d)
         detail   = _("To turn it off: Settings, Here uses my location.");
         break;
 
+      case WEATHERAPP_NOTE_SAVE:
+        question = _("Not saved");
+        detail   = _("The phone's storage didn't take the change, so it's "
+                     "undone. Try again.");
+        break;
+
       default:
         question = _("The search failed");
         detail   = weather_fail_text(d->about - WEATHERAPP_NOTE_FAIL);

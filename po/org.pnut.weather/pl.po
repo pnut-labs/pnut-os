@@ -754,6 +754,14 @@ msgid "To turn it off: Settings, Here uses my location."
 msgstr "Aby wyłączyć: Ustawienia, Tutaj: moja lokalizacja."
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Not saved"
+msgstr "Nie zapisano"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "The phone's storage didn't take the change, so it's undone. Try again."
+msgstr "Pamięć telefonu nie przyjęła zmiany, więc jest cofnięta. Spróbuj ponownie."
+
+#: src/apps/weather/weatherapp_show.c
 msgid "The search failed"
 msgstr "Szukanie się nie udało"
 

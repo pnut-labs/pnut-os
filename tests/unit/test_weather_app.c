@@ -210,6 +210,8 @@ static int g_held;
 static struct addrinfo g_ai;
 static struct sockaddr_in g_sa;
 static int g_submit_fails;        /* So many next jobs refused */
+static bool g_block;              /* The worker held before the next job */
+static bool g_unkept;             /* The run's last write is to fail */
 
 /****************************************************************************
  * Public Function Prototypes
@@ -300,10 +302,31 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
   return -1;
 }
 
+/* The worker's until the test writes to the pipe */
+
+static void hold_worker(FAR void *arg)
+{
+  struct pollfd pfd;
+  char c;
+
+  pfd.fd = g_hold[0];
+  pfd.events = POLLIN;
+  if (poll(&pfd, 1, 8000) > 0)
+    {
+      assert_int_equal(read(g_hold[0], &c, 1), 1);
+    }
+}
+
 int __wrap_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
                                 pnut_job_run_t run, pnut_job_done_t done,
                                 pnut_job_drop_t drop, FAR void *arg)
 {
+  if (g_block)
+    {
+      g_block = false;
+      assert_int_equal(pnut_job_submit(loop, hold_worker, NULL, NULL), 0);
+    }
+
   if (g_submit_fails > 0)
     {
       g_submit_fails--;
@@ -1005,6 +1028,18 @@ static bool exists(FAR const char *what)
   return stat(path, &st) == 0;
 }
 
+/* The places and settings cannot be written, as on a full disk, or can
+ * again: a folder stands where their file is written first
+ */
+
+static void disk_full(bool full)
+{
+  char path[128];
+
+  snprintf(path, sizeof(path), "%s/places.new", g_dir);
+  assert_int_equal(full ? mkdir(path, 0700) : rmdir(path), 0);
+}
+
 static void saved_place(FAR struct weather_place_s *place, uint8_t id,
                         FAR const char *name, int lat)
 {
@@ -1154,7 +1189,7 @@ static void run_end(void)
 
   pnut_loop_destroy(g_loop);
   g_loop = NULL;
-  assert_int_equal(weatherapp_finish(g_app), 0);
+  assert_int_equal(weatherapp_finish(g_app) < 0, g_unkept);
   free(g_app);
   free(g_stack);
 }
@@ -1243,6 +1278,8 @@ static int setup(void **state)
   g_held = 0;
   g_holding = false;
   g_submit_fails = 0;
+  g_block = false;
+  g_unkept = false;
   assert_int_equal(pipe(g_hold), 0);
   return 0;
 }
@@ -1447,16 +1484,17 @@ static void focus_hours(void)
 
 /* A forecast whose last byte waits until the test opens the gate */
 
-static void gated_forecast(void)
+/* The first connection's answer a forecast, held at its end */
+
+static void gated_forecast(int conns)
 {
   static char json[FIX_JSON_MAX];
   size_t len = fix_json(json, NULL, 0);
 
-  serve(1);
+  serve(conns);
   fake_server_reply(g_server, 0, "HTTP/1.1 200 OK\r\n"
                     "Content-Length: %zu\r\n\r\n%s", len + 2, json);
   fake_server_body(g_server, 0, " ", 1, 2, 1);
-  serving();
 }
 
 static void test_focus_kept(void **state)
@@ -1464,7 +1502,8 @@ static void test_focus_kept(void **state)
   allowed();
   keep_places(true, 0);
   keep_forecast(WEATHER_HERE, -1205, 86400);
-  gated_forecast();
+  gated_forecast(1);
+  serving();
   run(focus_days);
 }
 
@@ -1473,7 +1512,8 @@ static void test_focus_hours(void **state)
   allowed();
   keep_places(true, 0);
   keep_forecast(WEATHER_HERE, -1205, 86400);
-  gated_forecast();
+  gated_forecast(1);
+  serving();
   run(focus_hours);
 }
 
@@ -1640,7 +1680,8 @@ static void test_internet_withdrawn(void **state)
   allowed();
   keep_places(false, 1);
   keep_forecast(1, FIX_LAT, 7200);
-  gated_forecast();
+  gated_forecast(1);
+  serving();
   run(internet_withdrawn);
 }
 
@@ -2581,6 +2622,84 @@ static void test_search_first(void **state)
 }
 
 /****************************************************************************
+ * Name: test_let_go
+ *
+ * Description:
+ *   A forecast all there, its file not written yet, as the owner goes to
+ *   another place or searches for one, asked for by hand too: it is the
+ *   place's all the same, and is not fetched a second time.
+ ****************************************************************************/
+
+static void let_go_first(void)
+{
+  AWAIT(connects() == 1);
+  settle_held();
+  g_block = true;
+  fake_server_open(g_server);
+  AWAIT(g_app->fetch.save != NULL);
+}
+
+static void let_go_place(void)
+{
+  let_go_first();
+  view(3);
+  AWAIT(strcmp(g_glass.title, "Exampleton 2") == 0);
+  AWAIT(g_app->fetching == 2);
+  assert_int_equal(write(g_hold[1], "x", 1), 1);
+  AWAIT(connects() == 2);
+  settle();
+  view(2);
+  AWAIT(strcmp(g_glass.title, "Exampleton 1") == 0);
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_int_equal(connects(), 2);
+}
+
+static void let_go_search(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  option('u');
+  let_go_first();
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  type("Zzyzx", true);
+  AWAIT(sheet(WEATHERAPP_BUSY));
+  assert_int_equal(write(g_hold[1], "x", 1), 1);
+  AWAIT(note("No place found"));
+  assert_int_equal(connects(), 2);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  back();
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(on(NOW));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_int_equal(connects(), 2);
+}
+
+static void test_let_go(void **state)
+{
+  allowed();
+  keep_places(false, 2);
+  keep_forecast(1, FIX_LAT, 7200);
+  keep_forecast(2, FIX_LAT + 100, 7200);
+  gated_forecast(2);
+  serve_forecast(1);
+  serving();
+  run(let_go_place);
+
+  g_connects = 0;
+  keep_forecast(1, FIX_LAT, 0);
+  gated_forecast(2);
+  serve_places(1, 0);
+  serving();
+  run(let_go_search);
+}
+
+/****************************************************************************
  * Name: test_places
  *
  * Description:
@@ -2714,6 +2833,32 @@ static void test_places_kept(void **state)
 }
 
 /****************************************************************************
+ * Name: test_view_off
+ *
+ * Description:
+ *   A view that is no longer one, Here turned off since the header gave
+ *   it: the place shown stays.
+ ****************************************************************************/
+
+static void view_off(void)
+{
+  AWAIT(detail(NOW));
+  assert_int_equal(g_glass.views.views_count, 2);
+  view(WEATHER_HERE + 1);
+  view(5);
+  settle();
+  assert_string_equal(g_glass.title, "Exampleton 1");
+  assert_true(detail(NOW));
+}
+
+static void test_view_off(void **state)
+{
+  keep_places(false, 2);
+  keep_forecast(1, FIX_LAT, 0);
+  run(view_off);
+}
+
+/****************************************************************************
  * Name: test_settings
  *
  * Description:
@@ -2805,6 +2950,307 @@ static void test_here_off_alone(void **state)
   keep_places(true, 0);
   keep_forecast(WEATHER_HERE, -1205, 0);
   run(here_off_alone);
+}
+
+/****************************************************************************
+ * Name: test_not_saved
+ *
+ * Description:
+ *   A change the phone's storage does not take: tried again by itself for
+ *   a moment, then all is as the file has it, and a sheet says so.  Here
+ *   turned off is on again, with its forecast and its file; it asks for
+ *   nothing the owner thinks they turned off without telling them.  Once
+ *   it is taken, it is off for good, in the next run too.
+ ****************************************************************************/
+
+static void not_saved(void)
+{
+  AWAIT(detail(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  AWAIT(note("Not saved"));
+  assert_true(g_glass.content.form.rows[0].value.on);
+  assert_true(exists("forecast-0"));
+  assert_int_equal(g_sheets, 1);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  assert_true(sheet(0));
+  back();
+  AWAIT(detail(NOW));
+  assert_string_equal(g_glass.title, "Here");
+  assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(false);
+  switched(WEATHERAPP_ROW_HERE, false);
+  settle();
+  assert_false(g_glass.content.form.rows[0].value.on);
+  assert_false(exists("forecast-0"));
+  back();
+  AWAIT(empty("No place yet"));
+  assert_int_equal(g_sheets, 1);
+}
+
+/* ... and what it had asked for goes at once, not with the file */
+
+static void not_saved_fetch(void)
+{
+  AWAIT(connects() == 1);
+  settle_held();
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  AWAIT(!weather_fetch_busy(&g_app->fetch));
+  assert_int_equal(g_sheets, 0);
+  assert_true(g_app->tries < 2);
+  disk_full(false);
+  AWAIT(!exists("forecast-0"));
+}
+
+static void still_off(void)
+{
+  AWAIT(empty("No place yet"));
+  settle();
+}
+
+static void test_not_saved(void **state)
+{
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  run(not_saved);
+  run(still_off);
+  assert_int_equal(g_asks[APPPERM_LOCATION] + g_locates, 0);
+
+  allowed();
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  gated_forecast(1);
+  serving();
+  g_sheets = 0;
+  run(not_saved_fetch);
+}
+
+/* It is taken at the second try: nothing is said */
+
+static void saved_late(void)
+{
+  uint64_t start;
+
+  AWAIT(detail(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  start = ms_now();
+  AWAIT(ms_now() - start > 300);
+  assert_true(exists("forecast-0"));
+  disk_full(false);
+  AWAIT(!exists("forecast-0"));
+  settle();
+  assert_int_equal(g_sheets, 0);
+  assert_false(g_glass.content.form.rows[0].value.on);
+}
+
+static void test_saved_late(void **state)
+{
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  run(saved_late);
+  run(still_off);
+}
+
+/* A place found, shown and fetched, is no place of the owner's after all;
+ * one removed is there again with its forecast; a unit is the old one
+ */
+
+static void places_not_saved(void)
+{
+  AWAIT(detail(NOW));
+  option('p');
+  AWAIT(on(PLACES));
+  option('n');
+  AWAIT(on(ADD));
+  type("Mockhaven", true);
+  AWAIT(on(FOUND));
+  disk_full(true);
+  act(FOUND, PNUT_UI_INPUT_ACTION_CHOICE_MADE, 1, 0);
+  AWAIT(detail(NOW) && strcmp(g_glass.title, "Mockhaven") == 0);
+  option('y');
+  AWAIT(on(DAYS));
+  AWAIT(note("Not saved"));
+  assert_true(detail(NOW));
+  assert_string_equal(g_glass.title, "Exampleton 1");
+  assert_int_equal(g_glass.views.views_count, 0);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+
+  option('p');
+  AWAIT(on(PLACES));
+  assert_int_equal(g_glass.content.list.rows_count, 3);
+  g_focus = WEATHERAPP_ROW_PLACE(1);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  AWAIT(g_glass.content.list.rows_count == 2);
+  AWAIT(note("Not saved"));
+  assert_int_equal(g_glass.content.list.rows_count, 3);
+  assert_string_equal(row(WEATHERAPP_ROW_PLACE(1))->value.text, "12" DEG);
+  assert_true(exists("forecast-1"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+
+  /* What the place that was not kept left goes with the next change */
+
+  back();
+  AWAIT(detail(NOW));
+  assert_string_equal(g_glass.title, "Exampleton 1");
+  assert_true(exists("forecast-2"));
+  disk_full(false);
+  option('g');
+  AWAIT(on(SETTINGS));
+  open_row(WEATHERAPP_ROW_UNIT(WEATHER_TEMPERATURE));
+  AWAIT(sheet(WEATHERAPP_UNIT));
+  answer(PNUT_UI_INPUT_ACTION_CHOICE_MADE,
+         g_sheet.content.choice.items[2].id);
+  AWAIT(!exists("forecast-2"));
+  settle();
+  assert_true(exists("forecast-1"));
+  assert_string_equal(g_glass.content.form.rows[1].value.text, DEG "F");
+}
+
+static void test_places_not_saved(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  serve(2);
+  serve_places(0, 1);
+  serve_forecast(1);
+  serving();
+  run(places_not_saved);
+}
+
+/* A place removed and another added in its stead, by its id: the first is
+ * there again, and shows nothing of the other's
+ */
+
+static void id_not_saved(void)
+{
+  AWAIT(detail(NOW));
+  assert_true(value(WEATHERAPP_ITEM_NOW, "12" DEG DOT "Rain from 16:00"));
+  option('p');
+  AWAIT(on(PLACES));
+  disk_full(true);
+  g_focus = WEATHERAPP_ROW_PLACE(1);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  AWAIT(g_glass.content.list.rows_count == 2);
+  option('n');
+  AWAIT(on(ADD));
+  type("Mockhaven", true);
+  AWAIT(on(FOUND));
+  act(FOUND, PNUT_UI_INPUT_ACTION_CHOICE_MADE, 1, 0);
+  AWAIT(detail(NOW) && strcmp(g_glass.title, "Mockhaven") == 0);
+  assert_int_equal(g_app->place, 1);
+  AWAIT(note("Not saved"));
+  AWAIT(strcmp(g_glass.title, "Exampleton 1") == 0);
+  AWAIT(connects() == 3);
+  AWAIT(detail(NOW));
+  assert_non_null(strstr(g_server->request[2], "latitude=-12.34&"));
+}
+
+static void test_id_not_saved(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 0);
+  serve(3);
+  serve_places(0, 1);
+  serve_forecast(1);
+  serve_forecast(2);
+  serving();
+  run(id_not_saved);
+}
+
+/* Chosen, and not taken while the owner is asked for the location: told
+ * after their answer, and the location is not used.  Behind when it is
+ * not taken: told once the app is back.
+ */
+
+static void not_saved_asking(void)
+{
+  uint64_t start;
+
+  AWAIT(empty("No place yet"));
+  settle();
+  disk_full(true);
+  middle(0);
+  AWAIT(g_asking == APPPERM_LOCATION);
+  start = ms_now();
+  AWAIT(ms_now() - start > 2500);
+  assert_int_equal(g_sheets, 0);
+  permit(APPPERM_LOCATION, ALLOWED);
+  AWAIT(note("Not saved"));
+  assert_true(empty("No place yet"));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  assert_int_equal(g_locates, 0);
+
+  option('g');
+  AWAIT(on(SETTINGS));
+  switched(WEATHERAPP_ROW_HERE, true);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  start = ms_now();
+  AWAIT(ms_now() - start > 2500);
+  assert_int_equal(g_sheets, 1);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+  AWAIT(note("Not saved"));
+  assert_false(g_glass.content.form.rows[0].value.on);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+
+  /* Looked for meanwhile: no longer once it is undone */
+
+  back();
+  AWAIT(empty("No place yet"));
+  g_where = WHERE_SILENT;
+  middle(0);
+  AWAIT(g_locates == 1);
+  assert_true(pnut_endpoint_open(&g_location_req.from));
+  AWAIT(note("Not saved"));
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+}
+
+static void test_not_saved_asking(void **state)
+{
+  keep_places(false, 0);
+  run(not_saved_asking);
+}
+
+/* Left at once: tried a last time as it ends, which says that it failed */
+
+static void not_saved_left(void)
+{
+  AWAIT(detail(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  switched(WEATHERAPP_ROW_HERE, false);
+  back();
+  AWAIT(on(NOW));
+  back();
+  AWAIT(g_leaves == 1);
+}
+
+static void test_not_saved_left(void **state)
+{
+  g_unkept = true;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 0);
+  run(not_saved_left);
+  assert_true(exists("forecast-0"));
 }
 
 /****************************************************************************
@@ -3160,10 +3606,18 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_search_fails, setup, teardown),
     cmocka_unit_test_setup_teardown(test_search_cancelled, setup, teardown),
     cmocka_unit_test_setup_teardown(test_search_first, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_let_go, setup, teardown),
     cmocka_unit_test_setup_teardown(test_places, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_view_off, setup, teardown),
     cmocka_unit_test_setup_teardown(test_places_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_settings, setup, teardown),
     cmocka_unit_test_setup_teardown(test_here_off_alone, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_saved_late, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_places_not_saved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_id_not_saved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved_asking, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved_left, setup, teardown),
     cmocka_unit_test_setup_teardown(test_resumed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_refused_show, setup, teardown),
     cmocka_unit_test_setup_teardown(test_old_icons, setup, teardown),

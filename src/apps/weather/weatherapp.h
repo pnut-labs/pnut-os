@@ -185,6 +185,7 @@ enum weatherapp_note_e
   WEATHERAPP_NOTE_WAIT,           /* The last search not over yet */
   WEATHERAPP_NOTE_FULL,           /* WEATHER_PLACES saved */
   WEATHERAPP_NOTE_HERE,           /* Here is not removed */
+  WEATHERAPP_NOTE_SAVE,           /* A change not saved, undone */
   WEATHERAPP_NOTE_FAIL
 };
 
@@ -244,16 +245,19 @@ struct weatherapp_s
   struct pnut_tz_s tz;
   bool icons;
 
-  /* The saved places and the settings, written by a job of its own:
-   * unsaved, a change not in the file yet; removed, the places whose
-   * forecasts go, a bit for each id
+  /* The saved places and the settings, a change among them at once; kept,
+   * as their file has them.  A job of its own writes it: unsaved, a change
+   * no job has taken yet; saving, the job is queued or under way; tries,
+   * how often in a row the file could not be written; untold, that the
+   * changes were undone for it, which the owner is to be told
    */
 
   struct weather_prefs_s prefs;
+  struct weather_prefs_s kept;
   bool unsaved;
-  uint8_t removed;
-  bool saving;                    /* The job is queued or under way, */
-  uint8_t removing;               /* these forecasts with it */
+  bool saving;
+  uint8_t tries;
+  bool untold;
 
   /* Each place's forecast, by its id */
 
@@ -365,11 +369,12 @@ void weatherapp_init(FAR struct weatherapp_s *d);
  * Name: weatherapp_finish
  *
  * Description:
- *   What the loop's worker had no time to write before the loop ended,
- *   written now: call it after pnut_loop_destroy().
+ *   The places and settings the loop's worker had no time to write before
+ *   the loop ended, or could not, written now: call it after
+ *   pnut_loop_destroy().
  *
  * Returned Value:
- *   Zero (OK), or a negated errno value.
+ *   Zero (OK), or a negated errno value: the last change is lost.
  *
  ****************************************************************************/
 

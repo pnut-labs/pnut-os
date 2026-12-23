@@ -59,7 +59,10 @@
 #define APP_POSITION_CALL  ((APP_POSITION_WAIT + 5) * 1000)
 #define APP_LOCATION_WAIT  5000
 
-#define APP_AGAIN_MS    1000      /* The loop's jobs all taken: again */
+#define APP_AGAIN_MS    1000      /* The loop's jobs all taken, or the
+                                   * settings not written: again */
+#define APP_TRIES       3         /* The settings', then the change is
+                                   * undone */
 
 /* The resume token: its form's version, the place, the screen, whether
  * Next 24 hours is tomorrow's, the later day (4 bytes, little-endian), the
@@ -80,8 +83,6 @@ struct weatherapp_save_s
   FAR struct weatherapp_s *d;
   FAR const char *dir;
   struct weather_prefs_s prefs;
-  uint8_t removed;
-  bool unsaved;
   int ret;
 };
 
@@ -90,8 +91,12 @@ struct weatherapp_save_s
  ****************************************************************************/
 
 static void app_sync(FAR struct weatherapp_s *d);
+static void app_go_on(FAR struct weatherapp_s *d);
+static void app_need(FAR struct weatherapp_s *d, bool force, bool by_hand);
 static void app_refresh(FAR struct weatherapp_s *d);
 static void app_search(FAR struct weatherapp_s *d);
+static void app_save_start(FAR struct weatherapp_s *d);
+static void app_locate_stop(FAR struct weatherapp_s *d);
 
 /****************************************************************************
  * Private Functions
@@ -291,6 +296,25 @@ static int app_differs(FAR struct weatherapp_s *d)
   return -1;
 }
 
+/* A change was undone, and there is room to say so: no other sheet, the
+ * app's or a permission's
+ */
+
+static bool app_tells(FAR const struct weatherapp_s *d)
+{
+  int i;
+
+  for (i = 0; i < APPPERM_KINDS; i++)
+    {
+      if (d->perms[i] == WEATHERAPP_PERM_ASKED)
+        {
+          return false;
+        }
+    }
+
+  return d->untold && d->sheet == 0;
+}
+
 /* The glass brought to what the state says, a request at a time: the
  * screen's changes in place, or all of it; then the sheet over it.  A
  * sheet the app takes back goes with a Show of the screen, which has no
@@ -305,6 +329,13 @@ static void app_sync(FAR struct weatherapp_s *d)
   if (!d->welcomed || d->hidden || d->leaving || d->sending)
     {
       return;
+    }
+
+  if (app_tells(d))
+    {
+      d->untold = false;
+      d->sheet  = WEATHERAPP_NOTE;
+      d->about  = WEATHERAPP_NOTE_SAVE;
     }
 
   weatherapp_build(d);
@@ -440,9 +471,7 @@ static void app_tick(FAR struct weatherapp_s *d)
     }
 }
 
-/* The jobs were all taken: what waits for one tried again */
-
-static void app_save_start(FAR struct weatherapp_s *d);
+/* The jobs were all taken, or the settings not written: tried again */
 
 static void app_again_due(FAR struct pnut_loop_s *loop,
                           FAR struct pnut_timer_s *timer, FAR void *arg)
@@ -468,65 +497,204 @@ static void app_again(FAR struct weatherapp_s *d)
  * The places and settings, written by a job
  ****************************************************************************/
 
-/* The files brought to a save's state, on the worker or after the loop: a
- * removed place's forecast goes, then the places without it are written
+/* The fetch under way let go of, for another or for none.  A forecast that
+ * is all there, only its file not written yet, is the place's all the same:
+ * the file will have it.
+ */
+
+static void app_unfetch(FAR struct weatherapp_s *d)
+{
+  FAR const struct weather_s *w = weather_fetch_whole(&d->fetch);
+
+  if (w != NULL && d->fetching != WEATHERAPP_NO_FETCH)
+    {
+      d->spots[d->fetching].w    = *w;
+      d->spots[d->fetching].fail = WEATHER_OK;
+      if (d->fetching == d->place)
+        {
+          d->tried = true;
+          d->force = false;
+        }
+    }
+
+  weather_fetch_cancel(&d->fetch);
+  d->fetching = WEATHERAPP_NO_FETCH;
+}
+
+/* What the app has of a place forgotten */
+
+static void app_forget(FAR struct weatherapp_s *d, uint8_t id)
+{
+  if (d->fetching == id)
+    {
+      app_unfetch(d);
+    }
+
+  memset(&d->spots[id], 0, sizeof(d->spots[id]));
+  weather_clear(&d->spots[id].w);
+  if (id == WEATHER_HERE)
+    {
+      app_locate_stop(d);
+      d->here_known = false;
+      d->locate     = false;
+      d->unplaced   = false;
+      d->loc        = WEATHERAPP_LOC_NONE;
+    }
+}
+
+/* The place shown is none of the owner's any more: another is, from its Now
+ * where the screen is one of a forecast's.  Whether it is so.
+ */
+
+static bool app_replace(FAR struct weatherapp_s *d)
+{
+  if (weather_prefs_has(&d->prefs, d->place) ||
+      (d->place == WEATHER_HERE && d->prefs.count == 0))
+    {
+      return false;
+    }
+
+  d->place = d->prefs.here || d->prefs.count == 0 ?
+             WEATHER_HERE : d->prefs.places[0].id;
+  if (d->screen <= WEATHERAPP_DAY)
+    {
+      d->screen = WEATHERAPP_NOW;
+      d->drawn  = false;
+      d->focus[WEATHERAPP_NOW] = 0;
+    }
+
+  app_need(d, false, false);
+  return true;
+}
+
+/* The file written, on the worker or after the loop; then the forecasts of
+ * no place in it removed, whichever they are: a place's goes only once the
+ * place is gone for good, and one left by a change undone, or by the power
+ * lost here, goes with the next
  */
 
 static int app_write(FAR const char *dir,
-                     FAR const struct weather_prefs_s *prefs, bool unsaved,
-                     uint8_t removed)
+                     FAR const struct weather_prefs_s *prefs)
 {
+  int ret = weather_store_write_prefs(dir, prefs);
   int id;
 
-  for (id = 0; id <= WEATHER_PLACES; id++)
+  for (id = 0; ret == OK && id <= WEATHER_PLACES; id++)
     {
-      if ((removed & (1 << id)) != 0)
+      if (!weather_prefs_has(prefs, id))
         {
           weather_store_remove(dir, id);
         }
     }
 
-  return unsaved ? weather_store_write_prefs(dir, prefs) : OK;
+  return ret;
 }
 
 static void app_save_run(FAR void *arg)
 {
   FAR struct weatherapp_save_s *save = arg;
 
-  save->ret = app_write(save->dir, &save->prefs, save->unsaved,
-                        save->removed);
+  save->ret = app_write(save->dir, &save->prefs);
+}
+
+/* The file could not be written, time after time: everything is as the file
+ * has it, so that the owner sees what the next start would show, and they
+ * are told
+ */
+
+static void app_undo(FAR struct weatherapp_s *d)
+{
+  bool here = d->prefs.here;
+  bool other = d->place == WEATHER_HERE && !here;
+  FAR const struct weather_place_s *now;
+  FAR const struct weather_place_s *was;
+  int id;
+
+  /* A place that is not saved after all, or had another's id: the one shown
+   * is then that other one, which has no forecast here
+   */
+
+  for (id = 1; id <= WEATHER_PLACES; id++)
+    {
+      now = weather_prefs_find(&d->prefs, id);
+      was = weather_prefs_find(&d->kept, id);
+      if (now != NULL &&
+          (was == NULL || now->lat != was->lat || now->lon != was->lon))
+        {
+          app_forget(d, id);
+          other = other || id == d->place;
+        }
+    }
+
+  if (here && !d->kept.here)
+    {
+      app_forget(d, WEATHER_HERE);
+    }
+
+  d->prefs   = d->kept;
+  d->unsaved = false;
+  d->tries   = 0;
+  d->untold  = true;
+  if (!app_replace(d) && other)
+    {
+      app_need(d, false, false);  /* Another place, or Here on again */
+    }
+
+  app_go_on(d);
 }
 
 static void app_save_done(FAR struct pnut_loop_s *loop, FAR void *arg)
 {
   FAR struct weatherapp_save_s *save = arg;
   FAR struct weatherapp_s *d = save->d;
+  int ret = save->ret;
+  int id;
 
-  d->saving   = false;
-  d->removing = 0;
-  if (save->ret < 0)
+  d->saving = false;
+  if (ret == OK)
     {
-      /* Written with the next change, or as the app ends */
-
-      pnut_log(&d->module, PNUT_LOG_WARNING, "settings not kept: %d",
-               save->ret);
-      if (!d->unsaved)
-        {
-          d->unsaved = true;
-          free(save);
-          return;
-        }
+      d->kept  = save->prefs;
+      d->tries = 0;
     }
 
   free(save);
-  app_save_start(d);
+  if (ret == OK)
+    {
+      for (id = 0; id <= WEATHER_PLACES; id++)
+        {
+          if (!weather_prefs_has(&d->kept, id) &&
+              !weather_prefs_has(&d->prefs, id))
+            {
+              app_forget(d, id);
+            }
+        }
+
+      app_save_start(d);
+      return;
+    }
+
+  pnut_log(&d->module, PNUT_LOG_WARNING, "settings not saved: %d", ret);
+  d->unsaved = true;
+  if (d->leaving)
+    {
+      return;                     /* weatherapp_finish() tries once more */
+    }
+
+  if (++d->tries < APP_TRIES)
+    {
+      app_again(d);
+    }
+  else
+    {
+      app_undo(d);
+    }
 }
 
 static void app_save_start(FAR struct weatherapp_s *d)
 {
   FAR struct weatherapp_save_s *save;
 
-  if (d->saving || (!d->unsaved && d->removed == 0))
+  if (d->saving || !d->unsaved)
     {
       return;
     }
@@ -534,18 +702,14 @@ static void app_save_start(FAR struct weatherapp_s *d)
   save = calloc(1, sizeof(*save));
   if (save != NULL)
     {
-      save->d       = d;
-      save->dir     = d->dir;
-      save->prefs   = d->prefs;
-      save->unsaved = d->unsaved;
-      save->removed = d->removed;
+      save->d     = d;
+      save->dir   = d->dir;
+      save->prefs = d->prefs;
       if (pnut_job_submit_drop(d->module.loop, app_save_run, app_save_done,
                                free, save) >= 0)
         {
-          d->saving   = true;
-          d->removing = d->removed;
-          d->unsaved  = false;
-          d->removed  = 0;
+          d->saving  = true;
+          d->unsaved = false;
           return;
         }
 
@@ -559,21 +723,6 @@ static void app_save(FAR struct weatherapp_s *d)
 {
   d->unsaved = true;
   app_save_start(d);
-}
-
-/* What the app has of a place forgotten: its file too, if there is one */
-
-static void app_forget(FAR struct weatherapp_s *d, uint8_t id)
-{
-  if (d->fetching == id)
-    {
-      weather_fetch_cancel(&d->fetch);
-      d->fetching = WEATHERAPP_NO_FETCH;
-    }
-
-  memset(&d->spots[id], 0, sizeof(d->spots[id]));
-  weather_clear(&d->spots[id].w);
-  d->removed |= 1 << id;
 }
 
 /****************************************************************************
@@ -620,8 +769,6 @@ static void app_ask(FAR struct weatherapp_s *d, int kind)
     }
 }
 
-static void app_locate_stop(FAR struct weatherapp_s *d);
-
 /* The owner's answer, on the sheet or in Settings: what waited for it goes
  * on, or says why it does not
  */
@@ -659,8 +806,7 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
   if (d->fetching != WEATHERAPP_NO_FETCH &&
       (kind == APPPERM_INTERNET || d->fetching == WEATHER_HERE))
     {
-      weather_fetch_cancel(&d->fetch);
-      d->fetching = WEATHERAPP_NO_FETCH;
+      app_unfetch(d);
     }
 
   if (kind == APPPERM_INTERNET && d->find != WEATHERAPP_FIND_NONE)
@@ -885,8 +1031,8 @@ static void app_refresh(FAR struct weatherapp_s *d)
       return;
     }
 
-  weather_fetch_cancel(&d->fetch);
-  d->fetching = WEATHERAPP_NO_FETCH;
+  app_unfetch(d);
+  d->tried = false;
   ret = weather_fetch_forecast(&d->fetch, place, now);
   if (ret == OK)
     {
@@ -986,8 +1132,7 @@ static void app_search(FAR struct weatherapp_s *d)
 
   if (d->fetching != WEATHERAPP_NO_FETCH)
     {
-      weather_fetch_cancel(&d->fetch);
-      d->fetching = WEATHERAPP_NO_FETCH;
+      app_unfetch(d);
     }
 
   ret = weather_fetch_search(&d->fetch, d->draft);
@@ -1075,8 +1220,7 @@ static void app_add(FAR struct weatherapp_s *d,
 
   if (id >= 0)
     {
-      app_forget(d, id);
-      d->removed &= ~(1 << id);   /* Its file is the new one's to replace */
+      app_forget(d, id);          /* A removed place's, whose id it was */
       app_save(d);
     }
   else
@@ -1293,12 +1437,11 @@ static void app_welcome(FAR struct weatherapp_s *d,
       d->place  = WEATHER_HERE;
     }
 
-  if (!weatherapp_placed(d) && d->prefs.count > 0)
+  if (!app_replace(d))
     {
-      d->place = d->prefs.places[0].id;
+      app_need(d, false, false);
     }
 
-  app_need(d, false, false);
   app_go(d, d->screen);
   app_go_on(d);
 }
@@ -1316,22 +1459,22 @@ static void app_use_here(FAR struct weatherapp_s *d)
   app_show_place(d, WEATHER_HERE);
 }
 
-/* Here turned off: its area and its forecast go too */
+/* Here turned off: its position is not asked for nor its forecast from now
+ * on, and what there is of them goes once this is saved
+ */
 
 static void app_drop_here(FAR struct weatherapp_s *d)
 {
   d->prefs.here = false;
-  d->here_known = false;
-  d->locate   = false;
-  d->unplaced = false;
   app_locate_stop(d);
-  d->loc = WEATHERAPP_LOC_NONE;
-  app_forget(d, WEATHER_HERE);
-  app_save(d);
-  if (d->place == WEATHER_HERE && d->prefs.count > 0)
+  if (d->fetching == WEATHER_HERE)
     {
-      d->place = d->prefs.places[0].id;
-      app_need(d, false, false);
+      app_unfetch(d);
+    }
+
+  app_save(d);
+  if (app_replace(d))
+    {
       app_go_on(d);
     }
 }
@@ -1499,7 +1642,9 @@ static void app_option(FAR struct weatherapp_s *d, uint32_t option,
     }
 }
 
-/* The place the sheet asked about, removed with its forecast */
+/* The place the sheet asked about, removed; its forecast too, once this is
+ * saved
+ */
 
 static void app_remove(FAR struct weatherapp_s *d, uint8_t id)
 {
@@ -1510,19 +1655,17 @@ static void app_remove(FAR struct weatherapp_s *d, uint8_t id)
       if (d->prefs.places[i].id == id)
         {
           weather_prefs_remove(&d->prefs, i);
-          app_forget(d, id);
+          if (d->fetching == id)
+            {
+              app_unfetch(d);
+            }
+
           app_save(d);
           break;
         }
     }
 
-  if (d->place == id)
-    {
-      d->place = d->prefs.here || d->prefs.count == 0 ? WEATHER_HERE :
-                 d->prefs.places[0].id;
-      app_need(d, false, false);
-    }
-
+  app_replace(d);
   d->focus[WEATHERAPP_PLACES] =
     i < d->prefs.count ? WEATHERAPP_ROW_PLACE(d->prefs.places[i].id) :
                          WEATHERAPP_ROW_ADD;
@@ -1730,8 +1873,8 @@ static void app_input(FAR struct weatherapp_s *d,
         break;
 
       case PNUT_UI_INPUT_ACTION_VIEW_CHOSEN:
-        if (in->view == WEATHER_HERE + 1 ||
-            weather_prefs_find(&d->prefs, in->view - 1) != NULL)
+        if (in->view > 0 && in->view <= WEATHER_PLACES + 1 &&
+            weather_prefs_has(&d->prefs, in->view - 1))
           {
             app_show_place(d, in->view - 1);
           }
@@ -2025,6 +2168,8 @@ static void app_read(FAR struct weatherapp_s *d)
       weather_store_read(d->dir, &d->prefs.places[i],
                          &d->spots[d->prefs.places[i].id].w);
     }
+
+  d->kept = d->prefs;
 }
 
 static int app_start(FAR struct pnut_module_s *module,
@@ -2107,16 +2252,14 @@ int weatherapp_finish(FAR struct weatherapp_s *d)
    * ran, and is done again
    */
 
-  if (!d->saving && !d->unsaved && d->removed == 0)
+  if (!d->saving && !d->unsaved)
     {
       return OK;
     }
 
-  ret = app_write(d->dir, &d->prefs, true, d->removed | d->removing);
-  d->saving   = false;
-  d->unsaved  = false;
-  d->removed  = 0;
-  d->removing = 0;
+  ret = app_write(d->dir, &d->prefs);
+  d->saving  = false;
+  d->unsaved = false;
   return ret;
 }
 
