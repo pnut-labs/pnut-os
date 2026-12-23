@@ -460,15 +460,15 @@ static void radio_readable(FAR struct pnut_loop_s *loop, int fd,
  * Name: radio_job_send
  *
  * Description:
- *   Send the packet, on the worker, if the channel is clear and the loop
- *   has not stopped it meanwhile.  A driver that cannot look at the channel
+ *   Send the packet, on the worker, if the channel is clear, the loop has
+ *   not stopped it meanwhile and it has not waited too long.  A driver that cannot look at the channel
  *   sends as it did before there was a call for it: it lets a packet it
  *   hears end first.
  *
  * Returned Value:
  *   Zero (OK) once it is on the air, or while it is not (job_sent false):
- *   the channel busy, or the send stopped; a negated errno value when the
- *   radio failed.
+ *   the channel busy, the send stopped, or its time over; a negated errno
+ *   value when the radio failed.
  *
  ****************************************************************************/
 
@@ -489,7 +489,11 @@ static int radio_job_send(FAR struct radio_s *radio)
       return ret;
     }
 
-  if (atomic_load(&radio->job_stop))
+  /* Stopped, or too late: a look may take long, and what it found then is
+   * no reason to send a packet whose time to wait is over
+   */
+
+  if (atomic_load(&radio->job_stop) || radio_now(radio) >= radio->send_until)
     {
       return OK;
     }

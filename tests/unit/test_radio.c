@@ -2307,6 +2307,65 @@ static bool rad_clear_region(FAR struct rad_s *t)
 }
 
 /****************************************************************************
+ * Name: rad_clear_late
+ *
+ * Description:
+ *   A look that ends once the 4 s are over: the packet is refused as on a
+ *   busy channel, clear as it was found, and takes no air time.
+ *
+ ****************************************************************************/
+
+static bool rad_clear_late(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        rad_lora(&lora, 869525000, 250000, 11, 22);
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        t->block_clear = true;
+        rad_send_bg(t, &t->client, 10);
+        break;
+
+      case 2:
+        if (!t->in_clear)
+          {
+            return false;
+          }
+
+        g_now += 4000;
+        t->block_clear = false;
+        sem_post(&t->gate);
+        break;
+
+      case 3:
+        if (t->bg_waiting)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->sends, 0);
+        assert_int_equal(t->looks, 1);
+        assert_int_equal(t->bg_status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->bg_code, PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY);
+        assert_int_equal(t->state.radios[0].air_ms, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: rad_clear_driver
  *
  * Description:
@@ -2790,6 +2849,11 @@ static void test_radio_clear_region(void **state)
   rad_run(rad_clear_region, 4);
 }
 
+static void test_radio_clear_late(void **state)
+{
+  rad_run(rad_clear_late, 3);
+}
+
 static void test_radio_clear_driver(void **state)
 {
   rad_run(rad_clear_driver, 3);
@@ -2826,6 +2890,7 @@ int main(void)
     cmocka_unit_test(test_radio_clear),
     cmocka_unit_test(test_radio_clear_stops),
     cmocka_unit_test(test_radio_clear_region),
+    cmocka_unit_test(test_radio_clear_late),
     cmocka_unit_test(test_radio_clear_driver),
     cmocka_unit_test(test_radio_duty),
   };
