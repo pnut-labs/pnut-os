@@ -278,12 +278,14 @@ $(BUILD)/test_http: TEST_CFLAGS := \
 # The fetch helper's: the same server, on a loop with a worker; its
 # connect() and getaddrinfo() the test's, for made-up names and a lookup
 # held as a cancel does not end one; its fsync() too, for a flush that
-# ends past the deadline
+# ends past the deadline, and its recv(), for a fetch stopped with bytes
+# received and not yet handed over
 
 $(BUILD)/test_fetch: fake_server.c fake_server.h
 $(BUILD)/test_fetch: TEST_SRCS := fake_server.c
 $(BUILD)/test_fetch: TEST_CFLAGS := \
-  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=fsync,--wrap=recv
 
 # Safe file writes': their fsync() the test's, to fail as a disk does
 
