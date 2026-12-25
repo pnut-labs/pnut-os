@@ -44,6 +44,7 @@ struct job_s
   sem_t release;
   int runs;
   int dones;
+  int drops;
   int expect;
 };
 
@@ -176,6 +177,64 @@ static void test_worker_none(void **state)
   pnut_loop_destroy(loop);
 }
 
+static void job_drop(FAR void *arg)
+{
+  FAR struct job_s *job = arg;
+
+  job->drops++;
+}
+
+/* The loop destroyed with jobs never handed back: one run with its done
+ * handler not called, one running, one queued, each dropped once, never
+ * done; a job without a drop handler is dropped as before
+ */
+
+static void test_worker_dropped(void **state)
+{
+  struct pnut_loop_config_s config;
+  FAR struct pnut_loop_s *loop;
+  struct job_s ran;
+  struct job_s job;
+  struct job_s plain;
+
+  memset(&ran, 0, sizeof(ran));
+  memset(&job, 0, sizeof(job));
+  memset(&plain, 0, sizeof(plain));
+  sem_init(&job.release, 0, 0);
+
+  pnut_loop_defaults(&config);
+  config.jobs = 4;
+  config.workers = 1;
+  assert_int_equal(pnut_loop_create(&config, &loop), 0);
+
+  assert_int_equal(pnut_job_submit_drop(loop, job_run, job_done, job_drop,
+                                        &ran), 0);
+  assert_int_equal(pnut_job_submit_drop(loop, job_blocked, job_done,
+                                        job_drop, &job), 0);
+  assert_int_equal(pnut_job_submit_drop(loop, job_blocked, job_done,
+                                        job_drop, &job), 0);
+  assert_int_equal(pnut_job_submit(loop, job_run, job_done, &plain), 0);
+
+  /* The first ran; the second runs, let go as the loop goes */
+
+  while (__atomic_load_n(&ran.runs, __ATOMIC_SEQ_CST) == 0)
+    {
+      usleep(1000);
+    }
+
+  sem_post(&job.release);
+  sem_post(&job.release);
+  pnut_loop_destroy(loop);
+
+  assert_int_equal(ran.runs, 1);
+  assert_int_equal(ran.drops, 1);
+  assert_int_equal(ran.dones, 0);
+  assert_int_equal(job.drops, 2);
+  assert_int_equal(job.dones, 0);
+  assert_int_equal(plain.dones, 0);
+  sem_destroy(&job.release);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -188,6 +247,7 @@ int main(void)
     cmocka_unit_test(test_worker_queue_full),
     cmocka_unit_test(test_worker_done_queues_next),
     cmocka_unit_test(test_worker_none),
+    cmocka_unit_test(test_worker_dropped),
   };
 
   return cmocka_run_group_tests_name("worker", tests, NULL, NULL);
