@@ -36,16 +36,6 @@
 
 #define CONTACTS_SERVICE   "contacts"
 
-/* Who may (RFC 0038): a program that has the permission its request needs,
- * by the programs' table (RFC 0007), which Service states knows; no program
- * is named here.  Whose a number or a node is, and the contacts themselves;
- * the call history; every change.
- */
-
-#define CONTACTS_READ      "contacts.read"
-#define CONTACTS_HISTORY   "contacts.calls"
-#define CONTACTS_WRITE     "contacts.write"
-
 #define CONTACTS_MAX       1000   /* Contacts kept at most (RFC 0038) */
 #define CONTACTS_QUEUE     8      /* Jobs waiting for the store */
 #define CONTACTS_OWN       2      /* Of them, kept for Contacts' own */
@@ -270,7 +260,9 @@ int contacts_call(FAR struct contacts_s *contacts,
  *
  * Description:
  *   The permission a caller's request of a kind (enum contacts_kind_e)
- *   needs.
+ *   needs: the one its method names in contacts.proto.  Who has it is in the
+ *   programs' table (RFC 0007), which Service states knows; no program is
+ *   named here (RFC 0038's who may).
  *
  ****************************************************************************/
 

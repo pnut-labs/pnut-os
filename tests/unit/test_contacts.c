@@ -45,6 +45,12 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
+/* The permissions, as the programs' table writes them */
+
+#define READ     "contacts.read"
+#define HISTORY  "contacts.calls"
+#define WRITE    "contacts.write"
+
 /* Made-up keys: Ilse's node, and another that says it is Ilse's */
 
 #define KEY_ILSE \
@@ -67,6 +73,17 @@ struct ctt_may_s
   bool read;
   bool calls;
   bool write;
+};
+
+/* A method, as the kind of job its request is; the permission it names in
+ * the interface; and the one RFC 0038 gives it
+ */
+
+struct ctt_needs_s
+{
+  uint8_t kind;
+  FAR const char *named;
+  FAR const char *permission;
 };
 
 struct ctt_s
@@ -1429,9 +1446,18 @@ static void test_contacts_may(void **state)
     { "mesh",              true,  false, false },
   };
 
-  static const uint8_t reads[] =
+  /* Each method's permission: the one it names, and RFC 0038's */
+
+  static const struct ctt_needs_s needs[] =
   {
-    CONTACTS_LIST, CONTACTS_GET, CONTACTS_MATCH, CONTACTS_MATCH_PART
+    { CONTACTS_LIST, PNUT_CONTACTS_LIST_PERMISSION, READ },
+    { CONTACTS_GET, PNUT_CONTACTS_GET_PERMISSION, READ },
+    { CONTACTS_PUT, PNUT_CONTACTS_PUT_PERMISSION, WRITE },
+    { CONTACTS_DELETE, PNUT_CONTACTS_DELETE_PERMISSION, WRITE },
+    { CONTACTS_MATCH, PNUT_CONTACTS_MATCH_PERMISSION, READ },
+    { CONTACTS_CALLS, PNUT_CONTACTS_CALLS_PERMISSION, HISTORY },
+    { CONTACTS_FORGET, PNUT_CONTACTS_FORGET_CALL_PERMISSION, WRITE },
+    { CONTACTS_MATCH_PART, PNUT_CONTACTS_MATCH_PART_PERMISSION, READ },
   };
 
   static struct programs_s p;
@@ -1439,18 +1465,17 @@ static void test_contacts_may(void **state)
   int i;
   int k;
 
-  for (k = 0; k < (int)sizeof(reads); k++)
-    {
-      assert_string_equal(contacts_permission(reads[k]), CONTACTS_READ);
-    }
+  /* Every method of the interface: its handlers are nothing else */
 
-  assert_string_equal(contacts_permission(CONTACTS_CALLS),
-                      CONTACTS_HISTORY);
-  assert_string_equal(contacts_permission(CONTACTS_PUT), CONTACTS_WRITE);
-  assert_string_equal(contacts_permission(CONTACTS_DELETE),
-                      CONTACTS_WRITE);
-  assert_string_equal(contacts_permission(CONTACTS_FORGET),
-                      CONTACTS_WRITE);
+  assert_int_equal(sizeof(needs) / sizeof(needs[0]) *
+                   sizeof(CODE void (*)(void)),
+                   sizeof(struct pnut_contacts_handlers_s));
+  for (k = 0; k < (int)(sizeof(needs) / sizeof(needs[0])); k++)
+    {
+      assert_string_equal(needs[k].named, needs[k].permission);
+      assert_string_equal(contacts_permission(needs[k].kind),
+                          needs[k].permission);
+    }
 
   assert_int_equal(programs_load(&p, ETC_DIR "/pnut/programs", NULL), 0);
   assert_true(p.nprograms > 10);
@@ -1461,17 +1486,17 @@ static void test_contacts_may(void **state)
         {
         }
 
-      assert_int_equal(programs_permits(&p, name, CONTACTS_READ),
+      assert_int_equal(programs_permits(&p, name, READ),
                        k < 4 && may[k].read);
-      assert_int_equal(programs_permits(&p, name, CONTACTS_HISTORY),
+      assert_int_equal(programs_permits(&p, name, HISTORY),
                        k < 4 && may[k].calls);
-      assert_int_equal(programs_permits(&p, name, CONTACTS_WRITE),
+      assert_int_equal(programs_permits(&p, name, WRITE),
                        k < 4 && may[k].write);
     }
 
   for (k = 0; k < 4; k++)
     {
-      assert_true(programs_permits(&p, may[k].program, CONTACTS_READ));
+      assert_true(programs_permits(&p, may[k].program, READ));
     }
 }
 

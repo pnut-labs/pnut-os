@@ -1268,15 +1268,28 @@ FAR const char *contacts_permission(uint8_t kind)
   switch (kind)
     {
       case CONTACTS_LIST:
+        return PNUT_CONTACTS_LIST_PERMISSION;
+
       case CONTACTS_GET:
+        return PNUT_CONTACTS_GET_PERMISSION;
+
       case CONTACTS_MATCH:
+        return PNUT_CONTACTS_MATCH_PERMISSION;
+
       case CONTACTS_MATCH_PART:
-        return CONTACTS_READ;
+        return PNUT_CONTACTS_MATCH_PART_PERMISSION;
 
       case CONTACTS_CALLS:
-        return CONTACTS_HISTORY;
+        return PNUT_CONTACTS_CALLS_PERMISSION;
 
-      default:
-        return CONTACTS_WRITE;
+      case CONTACTS_DELETE:
+        return PNUT_CONTACTS_DELETE_PERMISSION;
+
+      case CONTACTS_FORGET:
+        return PNUT_CONTACTS_FORGET_CALL_PERMISSION;
+
+      case CONTACTS_PUT:
+      default:                    /* Contacts' own, never a caller's */
+        return PNUT_CONTACTS_PUT_PERMISSION;
     }
 }
