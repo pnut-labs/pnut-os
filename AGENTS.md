@@ -65,7 +65,7 @@ under it. The whole site, listed for language models:
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
 | `src/data/` | `pnut_data`: Messages, Contacts and the call history, Storage |
 | `src/media/` | `pnut_media`: Haptics; Audio, the speaker: the built-in sounds, a stream of MP3, the volumes |
-| `src/radios/`, `src/sensors/` | `pnut_radios`: Radio (LoRa); `pnut_sensors`: Location and Motion |
+| `src/radios/`, `src/sensors/` | `pnut_radios`: Radio (LoRa), and the simulator's stand-in for the LoRa radio (`sim_*.c`); `pnut_sensors`: Location and Motion |
 | `src/ui/` | `pnut_ui`: the system UI and Input; screens `scr_*.c`, templates `tpl_*.c`, app hosting `host.c`, fonts and icons in `theme/` |
 | `src/apps/<name>/` | a native app: its program and `manifest.toml`; `common/` is shared; `netradio/` is the Radio app, internet radio (LoRa is `src/radios/`) |
 | `src/boot/` | `pnut_boot`, the boot screen |
@@ -79,7 +79,7 @@ under it. The whole site, listed for language models:
 | `tests/unit/` | the unit tests (cmocka) and the shared fakes |
 | `tests/screens/` | the system UI's screens as images |
 | `tests/tools/` | the tests of the Python tools |
-| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
+| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others; `lora-air.py`, the simulated LoRa radio's packets seen and sent |
 | `tools/device/` | `nsh.py`, `uiscreen.py`: the phone's serial console |
 | `nuttx/`, `apps/` | submodules: the forks of NuttX and nuttx-apps |
 | `build/` | everything the build makes; never committed |
@@ -283,8 +283,8 @@ docs site's Fonts page, `system-ui/fonts/`.
 ## Finishing a change
 
 1. Run `make style` and `make test`. After a UI change, `make screens`,
-   and look at the images. After a change to libpnut or the system
-   program, `make sim test`. `make test` compiles the system UI and the
+   and look at the images. After a change to libpnut, the system program
+   or Radio, `make sim test`. `make test` compiles the system UI and the
    apps on the computer, but not a program's `main.c`, a `Kconfig` or
    `Makefile`, `pnut.rc` or a target's `fragment.config`: only a build of
    the target does. CI builds every target on each pull request, and its

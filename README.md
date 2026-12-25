@@ -44,7 +44,8 @@ Clock, Files, Calculator, Radio (internet radio) and Twofold, in
 The system UI and the apps are built for the T-Deck Max. The `sim` and
 `qemu` targets build the system and data programs and the shell's
 commands, without a screen; the system UI's tests draw it on the
-computer.
+computer. `sim` builds the radios program too, with a simulated LoRa
+radio: copies of the simulator started in one folder hear each other.
 
 **Planned:** WebAssembly apps. RFC 0008 (the runtime), RFC 0009
 (packages) and RFC 0021 (the SDK) are accepted; none of it is built yet.
@@ -105,7 +106,7 @@ NuttX's Kconfig. When it comes first on the `PATH`, name another Python:
 | `make <target> run` | builds it, then runs it: `sim` on the computer (`poweroff` leaves), `qemu` in QEMU (Ctrl-A X leaves) |
 | `make <target> flash` | builds it, then writes it to the device |
 | `make test` | the unit tests on the computer, the system UI's screens compared with `tests/screens`, the tools' tests, the translations checked |
-| `make <target> test` | builds it, then runs the tests inside it: `sim` runs libpnut's and the system program's tests in the simulator |
+| `make <target> test` | builds it, then runs the tests inside it: `sim` runs libpnut's and the system program's tests in the simulator, then has two copies of it hear each other over the simulated LoRa radio |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens`; look at them before committing |
 | `make gen` | generates the interfaces' code from `proto/` into `build/gen` (every build does it when they change) |
 | `make style` | checks the C code with NuttX's `nxstyle` |
@@ -144,7 +145,7 @@ More on the docs site: [Building](https://pnut-labs.github.io/docs/getting-start
 | `configs/<target>/` | a target: the board's configuration, pnut-os's options, the device's description, and its settings' defaults where it has them (`sim`) |
 | `po/` | the translations |
 | `tests/` | the unit tests, the screens' images, the tools' tests |
-| `tools/` | the build's tools: the interfaces' generator, `/etc` and `/usr` staged, the fonts and icons made; `tools/device/` talks to the phone's serial console |
+| `tools/` | the build's tools: the interfaces' generator, `/etc` and `/usr` staged, the fonts and icons made; `tools/lora-air.py` shows and sends packets on the simulated LoRa radio's air; `tools/device/` talks to the phone's serial console |
 | `nuttx/`, `apps/` | the submodules |
 
 ## License
