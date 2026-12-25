@@ -10,7 +10,8 @@
 each module of a program that gives its modules log levels of their own
 is one of its services (Settings refuses a setting's owner that the
 caller's program does not run), each service of NxInit's is a program of
-the table, and Service states has room for them all.  That the table
+the table, and Service states has room for them all; each permission a
+program has is one a method of an interface asks for.  That the table
 loads within its limits is test_states' (programs_load)."""
 
 import glob
@@ -29,13 +30,23 @@ def read(*path):
 
 
 def table():
-    """The table: {program: [its services]}"""
+    """The table: {program: [its services, and +its permissions]}"""
     programs = {}
     for line in read("etc", "pnut", "programs").splitlines():
         words = line.split("#", 1)[0].split()
         if words:
             programs[words[0]] = words[1:]
     return programs
+
+
+def permissions():
+    """The permissions the interfaces' methods name (proto/pnut)"""
+    found = set()
+    for path in glob.glob(os.path.join(ROOT, "proto", "pnut", "*.proto")):
+        with open(path, encoding="utf-8") as f:
+            found.update(re.findall(r'\(pnut\.permission\)\s*=\s*"([^"]+)"',
+                                    f.read()))
+    return found
 
 
 def leveled():
@@ -84,6 +95,15 @@ class TestProgramsTable(unittest.TestCase):
         room = re.search(r"config PNUT_STATES_SERVICES\n(?:\t.*\n)*?"
                          r"\tdefault (\d+)", read("src", "system", "Kconfig"))
         self.assertLessEqual(len(services), int(room.group(1)))
+
+    def test_permissions_are_the_interfaces(self):
+        known = permissions()
+        self.assertIn("radio.lora", known)
+        for program, words in table().items():
+            for word in words:
+                if word.startswith("+"):
+                    with self.subTest(program=program, permission=word):
+                        self.assertIn(word[1:], known)
 
 
 if __name__ == "__main__":
