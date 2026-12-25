@@ -175,7 +175,7 @@ static void sim_read(FAR struct sim_radio_s *sim)
         {
           *end = '\0';
           at   = sim->pos + (end + 1 - sim->buf);
-          ret  = sim_air_line(&sim->air, line);
+          ret  = sim_air_line(&sim->air, &sim->ear, line);
           if (ret == SIM_AIR_ON && at == sim->joined)
             {
               sim->ear.number = sim->air.radios;
@@ -207,9 +207,10 @@ static void sim_read(FAR struct sim_radio_s *sim)
  *
  * Description:
  *   Open the air's file, and join it: the radio's number is how many
- *   joined, with it.  The file it already joined stays open, so that
- *   opened again it is known, by its place on the computer's disk, from a
- *   new one of the same name.
+ *   joined, with it.  It then reads the file anew, for the rules of the
+ *   way to that number; what has ended by now is not for it.  The file it
+ *   already joined stays open, so that opened again it is known, by its
+ *   place on the computer's disk, from a new one of the same name.
  *
  ****************************************************************************/
 
@@ -249,9 +250,17 @@ static int sim_join(FAR struct sim_radio_s *sim, FAR const char *path)
   ret = sim_write(sim, "on\n", 3);
   if (ret >= 0)
     {
-      sim->joined = lseek(fd, 0, SEEK_CUR);
+      sim->joined       = lseek(fd, 0, SEEK_CUR);
+      sim->ear.since_ms = sim_now(sim);
       sim_read(sim);
       ret = sim->ear.number > 0 ? OK : -EIO;
+    }
+
+  if (ret >= 0)
+    {
+      sim->pos = 0;
+      sim_air_init(&sim->air);
+      sim_read(sim);
     }
 
   if (ret < 0)
@@ -352,8 +361,8 @@ static void sim_tell(FAR struct sim_radio_s *sim)
   if (sim->module != NULL && sim->odd > 0)
     {
       pnut_log(sim->module, PNUT_LOG_WARNING,
-               "Not understood, or a rule too many: the line of the air's "
-               "file that ends at byte %ld", (long)sim->odd);
+               "Not understood, or a packet or a rule too many: the line "
+               "of the air's file that ends at byte %ld", (long)sim->odd);
     }
 
   sim->told = true;

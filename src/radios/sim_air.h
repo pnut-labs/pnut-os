@@ -26,7 +26,7 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define SIM_AIR_PACKETS  32       /* The latest packets, kept */
+#define SIM_AIR_PACKETS  32       /* On the air or to come, at most */
 #define SIM_AIR_RULES    64
 #define SIM_AIR_LINE     768      /* A line, at most, its NUL included */
 
@@ -75,7 +75,9 @@ enum sim_air_fate_e
   SIM_FATE_COUNT
 };
 
-/* A packet on the air, its times in ms on the air's clock */
+/* A packet on the air, its times in ms on the air's clock, and what the
+ * rules before it in the file set for its way to the radio that reads it
+ */
 
 struct sim_air_packet_s
 {
@@ -84,8 +86,10 @@ struct sim_air_packet_s
   uint32_t from;                  /* A radio's number, 0 for the tool */
   uint32_t count;                 /* Its sender's packets so far */
   struct radio_lora_s lora;
+  int32_t ruled[SIM_RULE_COUNT];
+  uint64_t seed;
   bool done;                      /* Its fate at this radio is known */
-  uint8_t len;
+  uint8_t len;                    /* 0 for none, a place not used yet */
   uint8_t data[RADIO_PAYLOAD];
 };
 
@@ -97,14 +101,13 @@ struct sim_air_rule_s
   int32_t value;
 };
 
-/* The air, as its file tells it: the latest packets, in a ring, and the
- * rules, a later one before an earlier
+/* The air, as its file tells it to one radio: the packets that matter to
+ * it still, in no order, and the rules, a later one before an earlier
  */
 
 struct sim_air_s
 {
   struct sim_air_packet_s packets[SIM_AIR_PACKETS];
-  unsigned int npackets;          /* Read so far */
   struct sim_air_rule_s rules[SIM_AIR_RULES];
   unsigned int nrules;
   uint32_t radios;                /* That joined */
@@ -140,15 +143,17 @@ void sim_air_init(FAR struct sim_air_s *air);
  * Name: sim_air_line
  *
  * Description:
- *   Take in a line of the air's file, its newline cut off.  It is changed.
+ *   Take in a line of the air's file, its newline cut off, for a radio.
+ *   It is changed.
  *
  * Returned Value:
  *   What it says (enum sim_air_line_e); -EINVAL for a line that is not
- *   understood; -ENOSPC for one rule too many.
+ *   understood; -ENOSPC for one rule or packet too many.
  *
  ****************************************************************************/
 
-int sim_air_line(FAR struct sim_air_s *air, FAR char *line);
+int sim_air_line(FAR struct sim_air_s *air,
+                 FAR const struct sim_air_ear_s *ear, FAR char *line);
 
 /****************************************************************************
  * Name: sim_air_format
@@ -168,7 +173,7 @@ int sim_air_format(FAR const struct sim_air_packet_s *packet,
  * Name: sim_air_ended
  *
  * Description:
- *   The oldest packet that has ended and is not done, or NULL.
+ *   The packet that ended first of those not done, or NULL.
  *
  ****************************************************************************/
 

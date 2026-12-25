@@ -24,7 +24,9 @@
  *   rule [from=<radio>] [to=<radio>] [path=<dB>] [noise=<dB>]
  *        [lose=<percent>] [damage=<percent>] [seed=<number>]
  *     What the way from a radio to another is like, both any when not
- *     named, until a later rule says otherwise.
+ *     named, for the packets after it in the file, until a later rule says
+ *     otherwise.  A packet before it is not touched, however late a radio
+ *     reads them.
  *
  * Nothing here draws a random number: which packets are lost or damaged
  * follows from the seed, the packet's sender and count, and the receiver,
@@ -185,6 +187,13 @@ static const struct air_noise_s g_noise[] =
   { 500000, -11101 }
 };
 
+/* What the way is like where no rule says it */
+
+static const int32_t g_unruled[SIM_RULE_COUNT] =
+{
+  AIR_PATH_DB, 0, 0, 0
+};
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -253,6 +262,191 @@ static int air_digit(char c)
          c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
+/* What the rules so far set for the way from a radio to another */
+
+static int32_t air_ruled(FAR const struct sim_air_s *air, int what,
+                         uint32_t from, uint32_t to)
+{
+  FAR const struct sim_air_rule_s *rule;
+  unsigned int i;
+
+  for (i = air->nrules; i > 0; i--)
+    {
+      rule = &air->rules[i - 1];
+      if (rule->what == what &&
+          (rule->from == SIM_AIR_ANY || rule->from == from) &&
+          (rule->to == SIM_AIR_ANY || rule->to == to))
+        {
+          return rule->value;
+        }
+    }
+
+  return g_unruled[what];
+}
+
+/****************************************************************************
+ * Name: air_throw
+ *
+ * Description:
+ *   A throw of the dice for a packet at a radio, the same each time: the
+ *   seed and the rest mixed as splitmix64 mixes its state.
+ *
+ ****************************************************************************/
+
+static uint32_t air_throw(FAR const struct sim_air_packet_s *p, uint32_t to,
+                          int what)
+{
+  const uint64_t words[] =
+  {
+    p->from, p->count, to, (uint64_t)what
+  };
+
+  uint64_t h = p->seed;
+  size_t i;
+
+  for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+    {
+      h  = (h ^ words[i]) + UINT64_C(0x9e3779b97f4a7c15);
+      h  = (h ^ (h >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+      h  = (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
+      h ^= h >> 31;
+    }
+
+  return (uint32_t)(h >> 32);
+}
+
+/****************************************************************************
+ * Name: air_signal
+ *
+ * Description:
+ *   A packet's signal at a radio, in hundredths: what arrives of its
+ *   power, and how far that is over the noise.
+ *
+ * Returned Value:
+ *   Whether the radio can make it out: down to 7.5 dB below the noise at
+ *   SF7, and 2.5 dB further for each spreading factor above (the SX1261/2
+ *   datasheet's table 6-1).
+ *
+ ****************************************************************************/
+
+static bool air_signal(FAR const struct sim_air_packet_s *p,
+                       FAR int32_t *rssi_cdbm, FAR int32_t *snr_cdb)
+{
+  int32_t noise = 0;
+  size_t i;
+
+  for (i = 0; i < sizeof(g_noise) / sizeof(g_noise[0]); i++)
+    {
+      if (g_noise[i].bw_hz == p->lora.bw_hz)
+        {
+          noise = g_noise[i].cdbm;
+        }
+    }
+
+  noise     += 100 * p->ruled[SIM_RULE_NOISE];
+  *rssi_cdbm = 100 * (p->lora.power_dbm - p->ruled[SIM_RULE_PATH]);
+  *snr_cdb   = *rssi_cdbm - noise;
+  return *snr_cdb >= 1000 - 250 * p->lora.sf;
+}
+
+/****************************************************************************
+ * Name: air_reaches
+ *
+ * Description:
+ *   Whether a packet is one a radio's receiver takes for LoRa on its
+ *   channel: the spreading factor and the bandwidth its own, the channels
+ *   overlapping, the signal strong enough.  Another spreading factor on
+ *   the same channel disturbs it little, and here not at all.
+ *
+ ****************************************************************************/
+
+static bool air_reaches(FAR const struct sim_air_packet_s *p,
+                        FAR const struct sim_air_ear_s *ear)
+{
+  int64_t apart = (int64_t)p->lora.freq_hz - ear->lora.freq_hz;
+  int32_t rssi;
+  int32_t snr;
+
+  return p->lora.sf == ear->lora.sf && p->lora.bw_hz == ear->lora.bw_hz &&
+         llabs(apart) < ear->lora.bw_hz && air_signal(p, &rssi, &snr);
+}
+
+/* Whether a packet is of a radio's own configuration: the chip follows a
+ * sender up to a quarter of the bandwidth off
+ */
+
+static bool air_fits(FAR const struct radio_lora_s *a,
+                     FAR const struct radio_lora_s *b)
+{
+  int64_t apart = (int64_t)a->freq_hz - b->freq_hz;
+
+  return a->sf == b->sf && a->bw_hz == b->bw_hz && a->cr == b->cr &&
+         a->sync == b->sync && a->invert_iq == b->invert_iq &&
+         4 * llabs(apart) <= b->bw_hz;
+}
+
+/* Whether two packets are on the air at the same time */
+
+static bool air_meet(FAR const struct sim_air_packet_s *a,
+                     FAR const struct sim_air_packet_s *b)
+{
+  return a->start_ms < b->end_ms && b->start_ms < a->end_ms;
+}
+
+/* Whether a packet's fate at a radio is still to come */
+
+static bool air_waits(FAR const struct sim_air_packet_s *p,
+                      FAR const struct sim_air_ear_s *ear)
+{
+  return !p->done && p->end_ms > ear->since_ms;
+}
+
+/****************************************************************************
+ * Name: air_place
+ *
+ * Description:
+ *   Where to keep one more packet at a radio: in the place of the one that
+ *   ended first, among those whose fate is known.  One that was on the air
+ *   with a packet the radio may still hear, and is in its way, stays.
+ *
+ * Returned Value:
+ *   The place, or NULL when none is free.
+ *
+ ****************************************************************************/
+
+static FAR struct sim_air_packet_s *
+air_place(FAR struct sim_air_s *air, FAR const struct sim_air_ear_s *ear)
+{
+  FAR struct sim_air_packet_s *place = NULL;
+  FAR struct sim_air_packet_s *p;
+  FAR struct sim_air_packet_s *other;
+  bool stays;
+  int i;
+  int j;
+
+  for (i = 0; i < SIM_AIR_PACKETS; i++)
+    {
+      p     = &air->packets[i];
+      stays = air_waits(p, ear);
+      if (!stays && (p->from == ear->number || air_reaches(p, ear)))
+        {
+          for (j = 0; j < SIM_AIR_PACKETS && !stays; j++)
+            {
+              other = &air->packets[j];
+              stays = air_waits(other, ear) && air_meet(p, other) &&
+                      air_fits(&other->lora, &ear->lora);
+            }
+        }
+
+      if (!stays && (place == NULL || p->end_ms < place->end_ms))
+        {
+          place = p;
+        }
+    }
+
+  return place;
+}
+
 /****************************************************************************
  * Name: air_packet, air_rule
  *
@@ -261,13 +455,16 @@ static int air_digit(char c)
  *
  ****************************************************************************/
 
-static int air_packet(FAR struct sim_air_s *air, FAR char *words)
+static int air_packet(FAR struct sim_air_s *air,
+                      FAR const struct sim_air_ear_s *ear, FAR char *words)
 {
+  FAR struct sim_air_packet_s *place;
   struct sim_air_packet_s p;
   int64_t v[PACKET_KEYS];
   FAR char *data = NULL;
   size_t len;
   size_t i;
+  int what;
   int high;
   int low;
 
@@ -320,8 +517,19 @@ static int air_packet(FAR struct sim_air_s *air, FAR char *words)
   p.end_ms         = p.start_ms +
                      radio_air_ms(radio_airtime_us(&p.lora, p.len));
 
-  air->packets[air->npackets % SIM_AIR_PACKETS] = p;
-  air->npackets++;
+  p.seed           = air->seed;
+  for (what = 0; what < SIM_RULE_COUNT; what++)
+    {
+      p.ruled[what] = air_ruled(air, what, p.from, ear->number);
+    }
+
+  place = air_place(air, ear);
+  if (place == NULL)
+    {
+      return -ENOSPC;
+    }
+
+  *place = p;
   return SIM_AIR_PACKET;
 }
 
@@ -379,144 +587,6 @@ static int air_rule(FAR struct sim_air_s *air, FAR char *words)
   return SIM_AIR_RULE;
 }
 
-/* What the rules set for a packet's way to a radio */
-
-static int32_t air_ruled(FAR const struct sim_air_s *air, int what,
-                         uint32_t from, uint32_t to, int32_t value)
-{
-  FAR const struct sim_air_rule_s *rule;
-  unsigned int i;
-
-  for (i = air->nrules; i > 0; i--)
-    {
-      rule = &air->rules[i - 1];
-      if (rule->what == what &&
-          (rule->from == SIM_AIR_ANY || rule->from == from) &&
-          (rule->to == SIM_AIR_ANY || rule->to == to))
-        {
-          return rule->value;
-        }
-    }
-
-  return value;
-}
-
-/****************************************************************************
- * Name: air_throw
- *
- * Description:
- *   A throw of the dice for a packet at a radio, the same each time: the
- *   seed and the rest mixed as splitmix64 mixes its state.
- *
- ****************************************************************************/
-
-static uint32_t air_throw(FAR const struct sim_air_s *air,
-                          FAR const struct sim_air_packet_s *p,
-                          uint32_t to, int what)
-{
-  const uint64_t words[] =
-  {
-    p->from, p->count, to, (uint64_t)what
-  };
-
-  uint64_t h = air->seed;
-  size_t i;
-
-  for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
-    {
-      h  = (h ^ words[i]) + UINT64_C(0x9e3779b97f4a7c15);
-      h  = (h ^ (h >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
-      h  = (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
-      h ^= h >> 31;
-    }
-
-  return (uint32_t)(h >> 32);
-}
-
-/****************************************************************************
- * Name: air_signal
- *
- * Description:
- *   A packet's signal at a radio, in hundredths: what arrives of its
- *   power, and how far that is over the noise.
- *
- * Returned Value:
- *   Whether the radio can make it out: down to 7.5 dB below the noise at
- *   SF7, and 2.5 dB further for each spreading factor above (the SX1261/2
- *   datasheet's table 6-1).
- *
- ****************************************************************************/
-
-static bool air_signal(FAR const struct sim_air_s *air,
-                       FAR const struct sim_air_packet_s *p,
-                       FAR const struct sim_air_ear_s *ear,
-                       FAR int32_t *rssi_cdbm, FAR int32_t *snr_cdb)
-{
-  int32_t noise = 0;
-  size_t i;
-
-  for (i = 0; i < sizeof(g_noise) / sizeof(g_noise[0]); i++)
-    {
-      if (g_noise[i].bw_hz == p->lora.bw_hz)
-        {
-          noise = g_noise[i].cdbm;
-        }
-    }
-
-  noise += 100 * air_ruled(air, SIM_RULE_NOISE, p->from, ear->number, 0);
-  *rssi_cdbm = 100 * (p->lora.power_dbm -
-                      air_ruled(air, SIM_RULE_PATH, p->from, ear->number,
-                                AIR_PATH_DB));
-  *snr_cdb   = *rssi_cdbm - noise;
-  return *snr_cdb >= 1000 - 250 * p->lora.sf;
-}
-
-/****************************************************************************
- * Name: air_reaches
- *
- * Description:
- *   Whether a packet is one a radio's receiver takes for LoRa on its
- *   channel: the spreading factor and the bandwidth its own, the channels
- *   overlapping, the signal strong enough.  Another spreading factor on
- *   the same channel disturbs it little, and here not at all.
- *
- ****************************************************************************/
-
-static bool air_reaches(FAR const struct sim_air_s *air,
-                        FAR const struct sim_air_packet_s *p,
-                        FAR const struct sim_air_ear_s *ear)
-{
-  int64_t apart = (int64_t)p->lora.freq_hz - ear->lora.freq_hz;
-  int32_t rssi;
-  int32_t snr;
-
-  return p->lora.sf == ear->lora.sf && p->lora.bw_hz == ear->lora.bw_hz &&
-         llabs(apart) < ear->lora.bw_hz &&
-         air_signal(air, p, ear, &rssi, &snr);
-}
-
-/* Whether a packet is of a radio's own configuration: the chip follows a
- * sender up to a quarter of the bandwidth off
- */
-
-static bool air_fits(FAR const struct radio_lora_s *a,
-                     FAR const struct radio_lora_s *b)
-{
-  int64_t apart = (int64_t)a->freq_hz - b->freq_hz;
-
-  return a->sf == b->sf && a->bw_hz == b->bw_hz && a->cr == b->cr &&
-         a->sync == b->sync && a->invert_iq == b->invert_iq &&
-         4 * llabs(apart) <= b->bw_hz;
-}
-
-/* The packets kept: from the oldest to the latest */
-
-static unsigned int air_oldest(FAR const struct sim_air_s *air)
-{
-  return air->npackets > SIM_AIR_PACKETS ?
-         air->npackets - SIM_AIR_PACKETS : 0;
-}
-
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -526,7 +596,8 @@ void sim_air_init(FAR struct sim_air_s *air)
   memset(air, 0, sizeof(*air));
 }
 
-int sim_air_line(FAR struct sim_air_s *air, FAR char *line)
+int sim_air_line(FAR struct sim_air_s *air,
+                 FAR const struct sim_air_ear_s *ear, FAR char *line)
 {
   FAR char *words = line + strcspn(line, " ");
 
@@ -546,7 +617,7 @@ int sim_air_line(FAR struct sim_air_s *air, FAR char *line)
       return SIM_AIR_ON;
     }
 
-  return strcmp(line, "packet") == 0 ? air_packet(air, words) :
+  return strcmp(line, "packet") == 0 ? air_packet(air, ear, words) :
          strcmp(line, "rule") == 0 ? air_rule(air, words) : -EINVAL;
 }
 
@@ -583,19 +654,21 @@ int sim_air_format(FAR const struct sim_air_packet_s *packet,
 FAR struct sim_air_packet_s *sim_air_ended(FAR struct sim_air_s *air,
                                            uint64_t now_ms)
 {
+  FAR struct sim_air_packet_s *first = NULL;
   FAR struct sim_air_packet_s *p;
-  unsigned int i;
+  int i;
 
-  for (i = air_oldest(air); i < air->npackets; i++)
+  for (i = 0; i < SIM_AIR_PACKETS; i++)
     {
-      p = &air->packets[i % SIM_AIR_PACKETS];
-      if (!p->done && p->end_ms <= now_ms)
+      p = &air->packets[i];
+      if (p->len > 0 && !p->done && p->end_ms <= now_ms &&
+          (first == NULL || p->end_ms < first->end_ms))
         {
-          return p;
+          first = p;
         }
     }
 
-  return NULL;
+  return first;
 }
 
 int sim_air_fate(FAR const struct sim_air_s *air,
@@ -609,7 +682,7 @@ int sim_air_fate(FAR const struct sim_air_s *air,
   int32_t rssi;
   int32_t snr;
   bool collided = false;
-  unsigned int i;
+  int i;
 
   if (!air_fits(&packet->lora, &ear->lora))
     {
@@ -629,11 +702,10 @@ int sim_air_fate(FAR const struct sim_air_s *air,
       return SIM_FATE_ASLEEP;
     }
 
-  for (i = air_oldest(air); i < air->npackets; i++)
+  for (i = 0; i < SIM_AIR_PACKETS; i++)
     {
-      other = &air->packets[i % SIM_AIR_PACKETS];
-      if (other == packet || other->start_ms >= packet->end_ms ||
-          other->end_ms <= packet->start_ms)
+      other = &air->packets[i];
+      if (other == packet || !air_meet(other, packet))
         {
           continue;
         }
@@ -643,10 +715,10 @@ int sim_air_fate(FAR const struct sim_air_s *air,
           return SIM_FATE_SENDING;
         }
 
-      collided = collided || air_reaches(air, other, ear);
+      collided = collided || air_reaches(other, ear);
     }
 
-  if (!air_signal(air, packet, ear, &rssi, &snr))
+  if (!air_signal(packet, &rssi, &snr))
     {
       return SIM_FATE_WEAK;
     }
@@ -656,8 +728,8 @@ int sim_air_fate(FAR const struct sim_air_s *air,
       return SIM_FATE_COLLIDED;
     }
 
-  if (air_throw(air, packet, ear->number, AIR_THROW_LOSE) % 100 <
-      (uint32_t)air_ruled(air, SIM_RULE_LOSE, packet->from, ear->number, 0))
+  if (air_throw(packet, ear->number, AIR_THROW_LOSE) % 100 <
+      (uint32_t)packet->ruled[SIM_RULE_LOSE])
     {
       return SIM_FATE_LOST;
     }
@@ -671,11 +743,10 @@ int sim_air_fate(FAR const struct sim_air_s *air,
 
   /* One bit wrong: its CRC tells, if it has one */
 
-  if (air_throw(air, packet, ear->number, AIR_THROW_DAMAGE) % 100 <
-      (uint32_t)air_ruled(air, SIM_RULE_DAMAGE, packet->from, ear->number,
-                          0))
+  if (air_throw(packet, ear->number, AIR_THROW_DAMAGE) % 100 <
+      (uint32_t)packet->ruled[SIM_RULE_DAMAGE])
     {
-      bit = air_throw(air, packet, ear->number, AIR_THROW_BIT) %
+      bit = air_throw(packet, ear->number, AIR_THROW_BIT) %
             (8 * (uint32_t)packet->len);
       heard->data[bit / 8] ^= (uint8_t)(1 << (bit % 8));
       heard->crc_error      = packet->lora.crc;
@@ -688,13 +759,13 @@ bool sim_air_busy(FAR const struct sim_air_s *air,
                   FAR const struct sim_air_ear_s *ear, uint64_t now_ms)
 {
   FAR const struct sim_air_packet_s *p;
-  unsigned int i;
+  int i;
 
-  for (i = air_oldest(air); i < air->npackets; i++)
+  for (i = 0; i < SIM_AIR_PACKETS; i++)
     {
-      p = &air->packets[i % SIM_AIR_PACKETS];
+      p = &air->packets[i];
       if (p->from != ear->number && p->start_ms <= now_ms + AIR_SOON &&
-          now_ms < p->end_ms && air_reaches(air, p, ear))
+          now_ms < p->end_ms && air_reaches(p, ear))
         {
           return true;
         }

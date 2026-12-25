@@ -308,6 +308,13 @@ static void test_sim_collides(void **state)
   add_packet(START + 4000, 10, "");
   add_packet(START + 4000, 11, "from=8");
   assert_int_equal(hears(&sim, START + 4900, &h), 1);
+
+  /* The second's line comes late, the first heard already */
+
+  add_packet(START + 5000, 12, "");
+  assert_int_equal(hears(&sim, START + 5157, &h), 1);
+  add_packet(START + 5100, 13, "");
+  assert_int_equal(hears(&sim, START + 5900, &h), 0);
   leaves(&sim);
 }
 
@@ -363,8 +370,9 @@ static void test_sim_duty_cycle(void **state)
   leaves(&sim);
 }
 
-/* The channel is busy while somebody else sends on it: not before, not
- * the radio itself, nor on another channel
+/* The channel is busy while somebody else sends on it, and from 20 ms
+ * before, for the copies' clocks: not with the radio itself, nor on another
+ * channel
  */
 
 static void test_sim_clear(void **state)
@@ -384,7 +392,9 @@ static void test_sim_clear(void **state)
   add_packet(g_now, 3, "hz=869680500");
   add_packet(START + 500, 4, "");
   assert_int_equal(g_radio_sim.clear(&sim), 1);
-  g_now = START + 500;
+  g_now = START + 479;
+  assert_int_equal(g_radio_sim.clear(&sim), 1);
+  g_now = START + 480;
   assert_int_equal(g_radio_sim.clear(&sim), 0);
   g_now = START + 700;
 
@@ -436,27 +446,59 @@ static void test_sim_signal(void **state)
   leaves(&sim);
 }
 
-/* Which of 100 packets a radio hears, by a rule, as bits */
+/****************************************************************************
+ * Name: lost
+ *
+ * Description:
+ *   How many of 100 packets the radio of a number loses by a rule, and
+ *   which, as bits.  A late one reads 25 at a time, once a rule for the
+ *   packets after them is in the file too.
+ *
+ ****************************************************************************/
 
-static int lost(FAR const char *rule, uint32_t bits[4])
+static int lost(FAR const char *rule, uint32_t number, bool late,
+                uint32_t bits[4])
 {
   static struct sim_radio_s sim;
   struct radio_heard_s h;
-  int n = 0;
+  char data[16];
+  int n = 100;
   int i;
 
   unlink(g_air);
   g_now = START;
-  memset(bits, 0, 4 * sizeof(bits[0]));
-  add("%s\n", rule);
+  memset(bits, 0xff, 4 * sizeof(bits[0]));
+  for (i = 1; i < (int)number; i++)
+    {
+      add("on\n");
+    }
+
   joins(&sim);
+  assert_int_equal(sim.ear.number, number);
   for (i = 0; i < 100; i++)
     {
-      add_packet(START + 200 * i, i + 1, "");
-      if (hears(&sim, START + 200 * i + 199, &h) == 0)
+      if (i % 25 == 0)
         {
-          bits[i / 32] |= 1u << (i % 32);
-          n++;
+          add("%s\n", rule);
+        }
+
+      snprintf(data, sizeof(data), "data=%02x", i);
+      add_packet(START + 200 * i, i + 1, data);
+      if (late && i % 25 < 24)
+        {
+          continue;
+        }
+
+      if (late)
+        {
+          add("rule path=300 lose=50 seed=99\nrule path=110\n");
+        }
+
+      g_now = START + 200 * i + 199;
+      while (g_radio_sim.receive(&sim, &h) == 1)
+        {
+          bits[h.data[0] / 32] &= ~(1u << (h.data[0] % 32));
+          n--;
         }
     }
 
@@ -465,7 +507,7 @@ static int lost(FAR const char *rule, uint32_t bits[4])
 }
 
 /* Packets lost: about as many as the rule says, the same ones for the same
- * seed, others for another
+ * seed, however late they are read, others for another seed or receiver
  */
 
 static void test_sim_loses(void **state)
@@ -475,14 +517,187 @@ static void test_sim_loses(void **state)
   uint32_t other[4];
   int n;
 
-  n = lost("rule lose=30 seed=5", first);
+  n = lost("rule lose=30 seed=5", 1, false, first);
   assert_in_range(n, 15, 45);
-  assert_int_equal(lost("rule lose=30 seed=5", again), n);
+  assert_int_equal(lost("rule lose=30 seed=5", 1, false, again), n);
   assert_memory_equal(first, again, sizeof(first));
-  lost("rule lose=30 seed=6", other);
+  assert_int_equal(lost("rule lose=30 seed=5", 1, true, again), n);
+  assert_memory_equal(first, again, sizeof(first));
+  lost("rule lose=30 seed=6", 1, false, other);
   assert_memory_not_equal(first, other, sizeof(first));
-  assert_int_equal(lost("rule lose=100", other), 100);
-  assert_int_equal(lost("rule lose=100 from=8", other), 0);
+  lost("rule lose=30 seed=5", 2, false, other);
+  assert_memory_not_equal(first, other, sizeof(first));
+  assert_int_equal(lost("rule lose=100", 1, false, other), 100);
+  assert_int_equal(lost("rule lose=0\nrule lose=100 from=8", 1, false,
+                        other), 0);
+}
+
+/* A rule is for the packets after it in the file, and for them alone,
+ * whenever the radio reads them: also when it joins after them
+ */
+
+static void test_sim_rules(void **state)
+{
+  static struct sim_radio_s sim;
+  struct radio_heard_s h;
+
+  add("on\nrule to=2 path=200\n");
+  add_packet(START, 1, "");
+  add("rule to=2 path=100\n");
+  add_packet(START + 1000, 2, "");
+  joins(&sim);
+  assert_int_equal(sim.ear.number, 2);
+  assert_int_equal(hears(&sim, START + 1900, &h), 1);
+  assert_int_equal(h.rssi_dbm, -86);
+
+  add_packet(START + 2000, 3, "");
+  add("rule path=200\n");
+  add_packet(START + 3000, 4, "");
+  add("rule path=110\n");
+  assert_int_equal(hears(&sim, START + 3900, &h), 1);
+  assert_int_equal(h.rssi_dbm, -86);
+
+  /* What collides, and what makes the channel busy, goes by them too */
+
+  add("rule from=8 path=200\n");
+  add_packet(START + 4000, 5, "");
+  add_packet(START + 4000, 6, "from=8");
+  add("rule from=8 path=100\n");
+  assert_int_equal(hears(&sim, START + 4900, &h), 1);
+  assert_int_equal(h.rssi_dbm, -96);
+
+  add("rule path=200\n");
+  add_packet(START + 5000, 7, "");
+  add("rule path=110\n");
+  g_now = START + 5000;
+  assert_int_equal(g_radio_sim.clear(&sim), 1);
+  leaves(&sim);
+}
+
+/* 40 packets of 85 ms on another channel, from a moment on, the radio
+ * looking at each; whether its own channel is clear meanwhile
+ */
+
+static void others_send(FAR struct sim_radio_s *sim, uint64_t at, int clear)
+{
+  struct radio_heard_s h;
+  int i;
+
+  for (i = 0; i < 40; i++)
+    {
+      add_packet(at + 30 * i, i, "from=8 sf=7 hz=869400000");
+      g_now = at + 30 * i;
+      assert_int_equal(g_radio_sim.clear(sim), clear);
+      assert_int_equal(sim->odd, 0);
+      assert_int_equal(g_radio_sim.receive(sim, &h), 0);
+    }
+}
+
+/* However many packets come meanwhile on other channels, one still on the
+ * air is not forgotten, nor what was on the air with it; and a long one on
+ * another channel keeps no room from those heard meanwhile
+ */
+
+static void test_sim_long(void **state)
+{
+  static struct sim_radio_s sim;
+  struct radio_heard_s h;
+  int i;
+
+  joins(&sim);
+  listens(&sim, 12);
+  add_packet(START, 1, "sf=12");
+  others_send(&sim, START + 10, 0);
+  assert_int_equal(hears(&sim, START + 9000, &h), 1);
+
+  /* 14 s, and another of 2 s near its beginning: they collide */
+
+  add_packet(START + 10000, 2, "sf=12 pre=200");
+  add_packet(START + 10100, 3, "sf=12");
+  assert_int_equal(hears(&sim, START + 13000, &h), 0);
+  others_send(&sim, START + 13000, 0);
+  assert_int_equal(hears(&sim, START + 29000, &h), 0);
+
+  /* The radio itself, number 1, sent near its beginning */
+
+  add_packet(START + 30000, 4, "sf=12 pre=200");
+  add_packet(START + 30100, 1, "from=1 sf=7 hz=869400000");
+  assert_int_equal(hears(&sim, START + 33000, &h), 0);
+  others_send(&sim, START + 33000, 0);
+  assert_int_equal(hears(&sim, START + 49000, &h), 0);
+
+  listens(&sim, 8);
+  add_packet(START + 50000, 5, "sf=12 pre=200 hz=869400000");
+  for (i = 0; i < 40; i++)
+    {
+      add_packet(START + 50000 + 200 * i, i, "");
+      assert_int_equal(hears(&sim, START + 50000 + 200 * i + 199, &h), 1);
+    }
+
+  leaves(&sim);
+}
+
+/* Packets written down beforehand: 32 of them, whoever they are for, and a
+ * line for which there is no room is told.  What was sent before the radio
+ * joined takes none.
+ */
+
+static void test_sim_script(void **state)
+{
+  static struct sim_radio_s sim;
+  static struct sim_air_s air;
+  struct radio_heard_s h;
+  char data[16];
+  int i;
+
+  sim_air_init(&air);
+  assert_null(sim_air_ended(&air, START));
+
+  for (i = 0; i < 40; i++)
+    {
+      add_packet(START - 10000 + 200 * i, i, "");
+    }
+
+  joins(&sim);
+  for (i = 0; i < 32; i++)
+    {
+      snprintf(data, sizeof(data), "data=%02x", i);
+      add_packet(START + 200 * i, i, data);
+    }
+
+  assert_int_equal(g_radio_sim.clear(&sim), 0);
+  assert_int_equal(sim.odd, 0);
+  add_packet(START + 200 * i, i, "data=ff");
+  assert_int_equal(g_radio_sim.clear(&sim), 0);
+  assert_int_equal(sim.odd, sim.pos);
+
+  /* Once some have ended there is room, and each comes in its turn */
+
+  assert_int_equal(hears(&sim, START + 999, &h), 5);
+  assert_int_equal(h.data[0], 4);
+  for (; i < 37; i++)
+    {
+      snprintf(data, sizeof(data), "data=%02x", i);
+      add_packet(START + 200 * i, i, data);
+    }
+
+  g_now = START + 20000;
+  for (i = 5; i < 37; i++)
+    {
+      assert_int_equal(g_radio_sim.receive(&sim, &h), 1);
+      assert_int_equal(h.data[0], i);
+    }
+
+  assert_int_equal(g_radio_sim.receive(&sim, &h), 0);
+  for (i = 0; i < 33; i++)
+    {
+      assert_int_equal(sim.odd, 0);
+      add_packet(START + 30000 + 200 * i, i, "sync=0x34");
+      assert_int_equal(g_radio_sim.clear(&sim), 1);
+    }
+
+  assert_int_equal(sim.odd, sim.pos);
+  leaves(&sim);
 }
 
 /* A packet damaged: one bit wrong, told by its CRC, if it has one */
@@ -961,6 +1176,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_sim_clear, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_signal, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_loses, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_sim_rules, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_sim_long, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_sim_script, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_damages, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_lines, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_numbers, setup, teardown),

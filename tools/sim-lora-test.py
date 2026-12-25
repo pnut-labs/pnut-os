@@ -20,6 +20,7 @@ The exit status is 0 when each packet was heard, or not, as it should be.
 import importlib.util
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -114,11 +115,15 @@ def talk(first, second, air, path):
     second.type("radio send 869.618 62.5 9 other-sf")
     second.type(f"radio send {CHANNEL} other-sync sync=0x34")
 
-    # The second radio joined first: it is number 1
+    # The second radio joined first: it is number 1. The first simulator is
+    # stopped until the next rule is there, as on a busy computer: a packet
+    # goes by the rules before it all the same
 
     air("rule", "from=1", "to=2", "path=160")
+    first.proc.send_signal(signal.SIGSTOP)
     second.type(f"radio send {CHANNEL} far")
     air("rule", "from=1", "to=2", "path=120")
+    first.proc.send_signal(signal.SIGCONT)
     second.type(f"radio send {CHANNEL} near")
 
     # Two of the tool's on the air at once, for more than a second
