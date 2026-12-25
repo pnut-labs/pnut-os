@@ -187,8 +187,8 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
 - **The modem's stored settings** are never changed by hand, by tests or
   by tools: no `AT+ICF` (it cut the link until a power cycle), no
   `AT+CNMP` or `AT+CNBP` experiments. Telephony sets what it needs itself.
-- **Some shell commands act for real:** `messages send` sends,
-  `radio send` transmits, `telephony at` reaches the modem; `contacts`,
+- **Some shell commands act for real:** `messages send` and `messages
+  again` send, `radio send` transmits, `telephony at` reaches the modem; `contacts`,
   `messages` and `location` print the owner's data. On a phone in use,
   keep to made-up data and to commands that only read.
 - **Design first.** A new service, interface or setting the owner sees
