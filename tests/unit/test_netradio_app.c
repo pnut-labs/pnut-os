@@ -12,7 +12,8 @@
  * test's own on 127.0.0.1: its views and rows, playing and stopping as
  * Audio's remote, the stream that plays when it starts, Wi-Fi only, the
  * directory unreached, the search, the favourites, its place; the
- * internet asked for once, before the first request, and gone without.
+ * internet asked for once, before the first request or for a stream that
+ * plays already, and gone without.
  * Every station is made up; nothing reaches the internet.
  */
 
@@ -3337,9 +3338,18 @@ static void test_app_internet_play(void **state)
  * Description:
  *   Don't allow chosen in Settings while a station plays: its stream is
  *   stopped, and none is asked for again.  Started while a stream plays,
- *   and its ask not answered by the system UI: the stream plays on, until
+ *   and its asks not answered by the system UI: the stream plays on, until
  *   the owner says otherwise.
  ****************************************************************************/
+
+static void stream_plays(uint32_t handle)
+{
+  g_has_info0 = true;
+  memset(&g_info0, 0, sizeof(g_info0));
+  g_info0.stream = handle;
+  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
+  g_info0.stream_kbps = 128;
+}
 
 static void revoke_now(void)
 {
@@ -3360,7 +3370,7 @@ static void see_revoked(void)
 static void see_unanswered(void)
 {
   see_denied();
-  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_asks, 2);            /* The stream's, the list's */
   assert_int_equal(g_nstops, 0);
   permission(PNUT_UI_ANSWER_UI_ANSWER_ASK);
 }
@@ -3392,14 +3402,277 @@ static void test_app_internet_revoked(void **state)
   assert_int_equal(teardown(state), 0);
   assert_int_equal(setup(state), 0);
   g_ask_status = PNUT_STATUS_UNAVAILABLE;
-  g_has_info0 = true;
-  memset(&g_info0, 0, sizeof(g_info0));
-  g_info0.stream = 9;
-  g_info0.stream_state = PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING;
-  g_info0.stream_kbps = 128;
+  stream_plays(9);
   run(unanswered, sizeof(unanswered) / sizeof(unanswered[0]));
   assert_int_equal(g_nstops, 1);
   assert_int_equal(g_stops[0], 9);
+}
+
+/****************************************************************************
+ * Name: test_app_internet_taken
+ *
+ * Description:
+ *   A stream that plays already, its station the last one asked for: the
+ *   internet asked for as the app takes it over.  Don't allow said while
+ *   the app was closed: stopped at once.  Not asked yet: it plays on under
+ *   the sheet, and Back stops it.  The same when Audio's topic tells of it
+ *   only after Welcome, and when Audio itself is reached only after the
+ *   answer.  Behind another app nothing is asked, and it plays on until
+ *   the app is on top again.
+ ****************************************************************************/
+
+static void one_last(void)
+{
+  write_text(g_last, "pnut-radio last 1\n9\t999000\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n");
+}
+
+static void ask_denied(void)
+{
+  g_ask_answer = PNUT_UI_ANSWER_UI_ANSWER_DENIED;
+  g_ask_coming = false;
+}
+
+static void taken_waits(void)
+{
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(g_show.title, "Kiwi Jazz Lounge");
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  back_on_sheet();
+}
+
+static void taken_heard(void)
+{
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  audio_publish(9, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 128);
+}
+
+static void taken_no_audio(void)
+{
+  assert_int_equal(g_asks, 1);
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_int_equal(pnut_audio_serve(g_loop, NETRADIO_APP_AUDIO, 0,
+                                    &g_audio_handlers, NULL, &g_audio), 0);
+  g_no_audio = false;
+}
+
+static void taken_behind(void)
+{
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_nstops, 0);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void test_app_internet_taken(void **state)
+{
+  static const struct step_s denied[] =
+  {
+    { 400, NULL },
+  };
+
+  static const struct step_s sheet[] =
+  {
+    { 400, taken_waits },
+    { 700, NULL },
+  };
+
+  static const struct step_s heard[] =
+  {
+    { 400, taken_heard },
+    { 700, NULL },
+  };
+
+  static const struct step_s reached[] =
+  {
+    { 400, taken_no_audio },
+    { 3000, NULL },
+  };
+
+  static const struct step_s behind[] =
+  {
+    { 300, hide },
+    { 400, taken_heard },
+    { 700, taken_behind },
+    { 1000, NULL },
+  };
+
+  one_last();
+  ask_denied();
+  stream_plays(9);
+  run(denied, sizeof(denied) / sizeof(denied[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+  assert_int_equal(g_leaves, 0);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_last();
+  ask_sheet();
+  stream_plays(9);
+  run(sheet, sizeof(sheet) / sizeof(sheet[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  one_last();
+  ask_denied();
+  run(heard, sizeof(heard) / sizeof(heard[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_last();
+  ask_denied();
+  stream_plays(9);
+  g_no_audio = true;
+  run(reached, sizeof(reached) / sizeof(reached[0]));
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  one_last();
+  ask_denied();
+  run(behind, sizeof(behind) / sizeof(behind[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+}
+
+/****************************************************************************
+ * Name: test_app_internet_now
+ *
+ * Description:
+ *   Now playing takes over a stream another program asked Audio for, with
+ *   Don't allow said before: asked then, and the stream stopped.
+ ****************************************************************************/
+
+static void now_unasked(void)
+{
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_nstops, 0);
+  now_resumed();
+}
+
+static void test_app_internet_now(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 400, now_unasked },
+    { 700, NULL },
+  };
+
+  static const uint8_t token[] =
+  {
+    1, NETRADIO_VIEW_FAVOURITES, NETRADIO_SCR_FAVOURITES, 0, 0, 0, 0, 0
+  };
+
+  one_favourite();
+  one_last();
+  ask_denied();
+  stream_plays(12);
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  memcpy(g_token.bytes, token, sizeof(token));
+  g_token.size = sizeof(token);
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+}
+
+/****************************************************************************
+ * Name: test_app_internet_over
+ *
+ * Description:
+ *   A station picked while another plays (taken over, its ask not answered
+ *   by the system UI), then refused on the sheet: the one that played is
+ *   stopped, by the handle Audio's topic names, and Playing says why the
+ *   station picked does not play.  No answer this time either: it plays
+ *   on.
+ ****************************************************************************/
+
+static void over_pick(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 0);
+  back_to_list();
+}
+
+static void over_play(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void over_sheet(void)
+{
+  g_ask_status = PNUT_STATUS_OK;
+  ask_sheet();
+  over_play();
+}
+
+static void over_refused(void)
+{
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_nstops, 0);
+  assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+  permission(PNUT_UI_ANSWER_UI_ANSWER_DENIED);
+}
+
+static void test_app_internet_over(void **state)
+{
+  static const struct step_s refused[] =
+  {
+    { 400, over_pick },
+    { 600, over_sheet },
+    { 800, over_refused },
+    { 1100, NULL },
+  };
+
+  static const struct step_s unanswered[] =
+  {
+    { 400, over_pick },
+    { 600, over_play },
+    { 900, NULL },
+  };
+
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(12);
+  run(refused, sizeof(refused) / sizeof(refused[0]));
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  assert_string_equal(g_show.title, "Kiwi Jazz Lounge");
+  see_not_allowed();
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(12);
+  run(unanswered, sizeof(unanswered) / sizeof(unanswered[0]));
+  assert_int_equal(g_asks, 2);
+  assert_int_equal(g_nstops, 0);
+  see_not_allowed();
 }
 
 /****************************************************************************
@@ -3455,6 +3728,12 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_internet_play, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_internet_revoked, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_taken, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_now, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_over, setup,
                                     teardown),
   };
 
