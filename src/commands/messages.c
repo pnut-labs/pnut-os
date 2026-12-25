@@ -13,7 +13,14 @@
  *   messages show <conversation> [<n>]    its newest n messages (20)
  *   messages send <transport> <peer> <text>...
  *                                         a message queued to send, and
- *                                         how long the store took
+ *                                         how long the store took; a new
+ *                                         conversation is with a peer, not
+ *                                         a group
+ *   messages again <conversation> <message>
+ *                                         one that failed, or is not known
+ *                                         to be sent, sent again
+ *   messages transports                   how messages can travel, and how
+ *                                         each is now
  *   messages read <conversation>          mark it read
  *   messages delete <conversation> [<message>]
  *                                         a message, or all of it
@@ -59,7 +66,9 @@ enum messages_op_e
   MESSAGES_SHOW,
   MESSAGES_SEND,
   MESSAGES_READ,
-  MESSAGES_DELETE
+  MESSAGES_DELETE,
+  MESSAGES_AGAIN,
+  MESSAGES_TRANSPORTS
 };
 
 struct messages_cmd_s
@@ -98,6 +107,16 @@ static FAR const char *const g_messages_state[] =
  * Private Functions
  ****************************************************************************/
 
+static FAR const char *const g_messages_transport[] =
+{
+  "ready", "waiting", "quiet"
+};
+
+static FAR const char *const g_messages_receipt[] =
+{
+  "", " (acknowledged)", " (repeated, no proof it was read)"
+};
+
 #define MESSAGES_NAME(table, i) \
   ((i) < sizeof(table) / sizeof(table[0]) ? table[i] : "?")
 
@@ -127,6 +146,8 @@ static void messages_usage(void)
           "usage: messages                             the conversations\n"
           "       messages show <conversation> [<n>]   its newest n\n"
           "       messages send <transport> <peer> <text>...\n"
+          "       messages again <conversation> <message>\n"
+          "       messages transports\n"
           "       messages read <conversation>         mark it read\n"
           "       messages delete <conversation> [<message>]\n");
 }
@@ -184,9 +205,12 @@ static void messages_list_done(FAR struct pnut_messages_client_s *client,
   for (i = 0; i < out->conversations_count; i++)
     {
       c = &out->conversations[i];
-      printf("%-4" PRIu64 " %s %s  %" PRIu32 " messages, %" PRIu32
-             " unread  %s\n", c->id, c->transport, c->peer, c->count,
-             c->unread, c->latest);
+      printf("%-4" PRIu64 " %s %s%s%s%s%s%s  %" PRIu32 " messages, %" PRIu32
+             " unread  %s\n", c->id, c->transport, c->peer,
+             c->title[0] != '\0' ? " " : "", c->title,
+             c->group ? ", a group" : "", c->public ? ", public" : "",
+             c->read_only ? ", read-only" : "", c->count, c->unread,
+             c->latest);
       cmd->shown++;
     }
 
@@ -245,11 +269,30 @@ static void messages_show_done(FAR struct pnut_messages_client_s *client,
   for (i = 0; i < out->messages_count && cmd->shown < cmd->show; i++)
     {
       m = &out->messages[i];
-      printf("%-4" PRIu64 " %s %s%s%s%s%s\n  %s\n", m->id,
+      printf("%-4" PRIu64 " %s %s%s%s%s%s%s", m->id,
              m->out ? "out" : "in ",
              MESSAGES_NAME(g_messages_state, (unsigned)m->status),
+             MESSAGES_NAME(g_messages_receipt, (unsigned)m->receipt),
              m->reason[0] != '\0' ? ": " : "", m->reason,
-             m->sender[0] != '\0' ? ", from " : "", m->sender, m->text);
+             m->sender[0] != '\0' ? ", from " : "", m->sender);
+      if (m->has_hops)
+        {
+          printf(", %" PRIu32 " hops", m->hops);
+        }
+
+      if (m->has_rssi_dbm)
+        {
+          printf(", %" PRId32 " dBm", m->rssi_dbm);
+        }
+
+      if (m->has_snr_cdb)
+        {
+          printf(", SNR %s%" PRId32 ".%02" PRId32 " dB",
+                 m->snr_cdb < 0 ? "-" : "", abs(m->snr_cdb) / 100,
+                 abs(m->snr_cdb) % 100);
+        }
+
+      printf("\n  %s\n", m->text);
       cmd->shown++;
     }
 
@@ -295,9 +338,73 @@ static void messages_sent(FAR struct pnut_messages_client_s *client,
       return;
     }
 
-  printf("Queued: message %" PRIu64 " in conversation %" PRIu64
-         ", stored in %" PRIu64 " ms\n", out->message, out->conversation,
-         messages_now() - cmd->asked_at);
+  printf("Now %s%s%s: message %" PRIu64 " in conversation %" PRIu64
+         ", stored in %" PRIu64 " ms\n",
+         MESSAGES_NAME(g_messages_state, (unsigned)out->status),
+         out->reason[0] != '\0' ? ", " : "", out->reason, out->message,
+         out->conversation, messages_now() - cmd->asked_at);
+  messages_end(cmd, OK);
+}
+
+/****************************************************************************
+ * Name: messages_transports_done
+ ****************************************************************************/
+
+static void messages_texts(FAR const char *kind, bool has,
+                           FAR const pnut_messages_texts_t *texts)
+{
+  if (!has)
+    {
+      return;
+    }
+
+  if (texts->max == 0)
+    {
+      printf("  %s: any text Messages keeps", kind);
+    }
+  else
+    {
+      printf("  %s: up to %" PRIu32 " %s", kind, texts->max,
+             texts->unit == PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS ?
+             "SMS parts" : "bytes");
+    }
+
+  printf("%s\n", texts->receipt == PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT ?
+         ", no receipts" : "");
+}
+
+static void
+messages_transports_done(FAR struct pnut_messages_client_s *client,
+                         int status,
+                         FAR const pnut_messages_transports_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct messages_cmd_s *cmd = arg;
+  FAR const pnut_messages_transport_t *t;
+  pb_size_t i;
+
+  if (status != PNUT_STATUS_OK || out == NULL)
+    {
+      messages_failed(cmd, status, err);
+      return;
+    }
+
+  for (i = 0; i < out->transports_count; i++)
+    {
+      t = &out->transports[i];
+      printf("%s  %s%s%s: %s%s%s\n", t->name, t->label,
+             t->tag[0] != '\0' ? ", " : "", t->tag,
+             MESSAGES_NAME(g_messages_transport, (unsigned)t->state),
+             t->reason[0] != '\0' ? ", " : "", t->reason);
+      messages_texts("to a peer", t->has_direct, &t->direct);
+      messages_texts("to a group", t->has_group, &t->group);
+    }
+
+  if (out->transports_count == 0)
+    {
+      printf("No transports\n");
+    }
+
   messages_end(cmd, OK);
 }
 
@@ -323,8 +430,10 @@ static void messages_done(FAR struct pnut_messages_client_s *client,
 
 static void messages_ask(FAR struct messages_cmd_s *cmd)
 {
+  pnut_messages_transports_request_t transports;
   pnut_messages_mark_read_request_t conv;
   pnut_messages_delete_request_t del;
+  pnut_messages_again_request_t again;
   int ret = OK;
 
   switch (cmd->op)
@@ -352,6 +461,21 @@ static void messages_ask(FAR struct messages_cmd_s *cmd)
         del.message      = cmd->message;
         ret = pnut_messages_delete(&cmd->client, &del, 0, messages_done,
                                    cmd);
+        break;
+
+      case MESSAGES_AGAIN:
+        memset(&again, 0, sizeof(again));
+        again.conversation = cmd->conversation;
+        again.message      = cmd->message;
+        cmd->asked_at      = messages_now();
+        ret = pnut_messages_send_again(&cmd->client, &again, 0,
+                                       messages_sent, cmd);
+        break;
+
+      case MESSAGES_TRANSPORTS:
+        memset(&transports, 0, sizeof(transports));
+        ret = pnut_messages_transports(&cmd->client, &transports, 0,
+                                       messages_transports_done, cmd);
         break;
 
       default:
@@ -533,6 +657,19 @@ static int messages_args(FAR struct messages_cmd_s *cmd, int argc,
         }
 
       return OK;
+    }
+
+  if (strcmp(argv[1], "transports") == 0 && argc == 2)
+    {
+      cmd->op = MESSAGES_TRANSPORTS;
+      return OK;
+    }
+
+  if (strcmp(argv[1], "again") == 0 && argc == 4)
+    {
+      cmd->op = MESSAGES_AGAIN;
+      return messages_number(argv[2], &cmd->conversation) < 0 ||
+             messages_number(argv[3], &cmd->message) < 0 ? -EINVAL : OK;
     }
 
   if (strcmp(argv[1], "read") == 0 && argc == 3)
