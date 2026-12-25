@@ -10,10 +10,11 @@
  * columns of square cells, up to 8 by 8, each up to 4 characters in a
  * style, under a status line.  The cells are the app's: a steering key or
  * a swipe is a move, sent to the app (MOVE, one unanswered at most), and
- * the app answers with the grid, of which only the cells that changed are
- * drawn again, so that a move costs e-paper one partial refresh.  A
- * steering key held is one move: its repeats are not moves.  A tap on a
- * cell sends it; an option's letter typed on the board chooses it.
+ * the app owes the grid in answer (host.c), of which only the cells that
+ * changed are drawn again, so that a move costs e-paper one partial
+ * refresh.  A steering key held is one move: its repeats are not moves.  A
+ * tap on a cell sends it, and is owed nothing; an option's letter typed on
+ * the board chooses it.
  */
 
 /****************************************************************************
@@ -573,7 +574,6 @@ static int grid_update(FAR struct screen_s *s,
       return -EINVAL;
     }
 
-  g->asked = false;
   if (grid_valid(grid) == 0)
     {
       if (grid->rows != g->rows || grid->columns != g->columns)
@@ -591,6 +591,12 @@ static int grid_update(FAR struct screen_s *s,
 
       grid_status(s, g, grid->status);
       ret = 0;
+    }
+
+  if (g->asked)
+    {
+      g->asked = false;
+      host_answered(&s->ui->host, false);
     }
 
   if (g->pending != 0)
@@ -618,3 +624,18 @@ const struct app_tpl_s g_tpl_grid =
   NULL,
   N_("Select")                    /* Translated where drawn */
 };
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+void tpl_grid_drop(FAR struct screen_s *s, bool ended)
+{
+  FAR struct tpl_grid_s *g = grid_state(s);
+
+  g->pending = 0;
+  if (ended)
+    {
+      g->asked = false;
+    }
+}

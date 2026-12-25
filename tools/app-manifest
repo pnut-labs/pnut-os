@@ -33,11 +33,21 @@ fields by name, an enum's value by its name in lowercase:
     needs_link = true
     reason = "Keeps the forecast fresh"
 
+The sets of pictures of an app's Boards are tables, one each, whose files
+tools/mkpictures.py makes and prints most of the entry of:
+
+    [[pictures]]
+    name = "men"
+    file = "men.pic"
+    size = 22
+    letters = "wWbB"
+
 Every field is checked against the message and nanopb's sizes, as
 tools/board-description checks a target's description.  The Internet's
 hosts are domains, each covering the names under it, or "any" alone
 (RFC 0015); each permission and scheduled run has its reason; a
-scheduled run comes every 15 minutes at most (RFC 0008).
+scheduled run comes every 15 minutes at most (RFC 0008).  The pictures
+are checked against what the system UI takes (src/ui/pictures.c).
 """
 
 import importlib.machinery
@@ -63,6 +73,43 @@ PROTO = "pnut/manifest.proto"
 
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 ID_MAX = 63
+
+# A set of pictures: its name, its file, a plain name in the app's folder,
+# its cells' side (pictures.h's PICTURES_SIZE_MAX), a letter for each
+
+PICTURES_NAME = re.compile(r"[a-z0-9-]+")
+PICTURES_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+PICTURES_LETTERS = re.compile(r"[A-Za-z]+")
+PICTURES_SIDE = range(2, 65)
+
+
+def check_pictures(sets, templates):
+    """The sets of pictures, each of whose fields the message has."""
+    names = set()
+    for i, entry in enumerate(sets):
+        where = f"pictures[{i}]"
+        name = entry.get("name", "")
+        letters = entry.get("letters", "")
+        if not PICTURES_NAME.fullmatch(name):
+            raise board.DescriptionError(f"{where}.name: a to z, 0 to 9 and "
+                                         "hyphens")
+        if name in names:
+            raise board.DescriptionError(f"{where}.name: another set is "
+                                         f"named {name!r}")
+        names.add(name)
+        if not PICTURES_FILE.fullmatch(entry.get("file", "")):
+            raise board.DescriptionError(f"{where}.file: a file's name in "
+                                         "the app's folder, no path")
+        if entry.get("size", 0) not in PICTURES_SIDE:
+            raise board.DescriptionError(f"{where}.size: 2 to 64 pixels")
+        if not PICTURES_LETTERS.fullmatch(letters) or \
+                len(set(letters)) != len(letters):
+            raise board.DescriptionError(f"{where}.letters: A to Z and a to "
+                                         "z, a picture's letter each, once")
+    if names and "ui_template_board" not in templates:
+        raise board.DescriptionError("pictures: only a Board draws them, and "
+                                     "ui_template_board is not listed")
+
 
 # A host: a domain's name in lowercase, two labels at least (not a
 # top-level domain, nor "localhost"), of letters, digits and hyphens,
@@ -140,6 +187,7 @@ def main(argv):
         text = "\n".join(board.message("", messages["." + MESSAGE], toml,
                                        messages, enums)) + "\n"
         check(toml)
+        check_pictures(toml.get("pictures", []), toml.get("templates", []))
         encoded = subprocess.run(
             ["protoc", f"--descriptor_set_in={descriptors}",
              f"--encode={MESSAGE}", PROTO],

@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pnut/log.h>
@@ -30,6 +31,8 @@
 #include "apptpl.h"
 #include "blocks.h"
 #include "describe.h"
+#include "full.h"
+#include "glue.h"
 #include "host.h"
 #include "icons.h"
 #include "keymap.h"
@@ -135,6 +138,8 @@ app_template(FAR const pnut_ui_show_request_t *in)
         return &g_tpl_month;
       case PNUT_UI_SHOW_REQUEST_GRID_TAG:
         return &g_tpl_grid;
+      case PNUT_UI_SHOW_REQUEST_BOARD_TAG:
+        return &g_tpl_board;
 
       default:
         return NULL;
@@ -158,27 +163,23 @@ static FAR struct screen_s *app_screen(FAR struct ui_s *ui)
   return NULL;
 }
 
-/* The options and their letters: a letter that steers, one that is no
- * letter, or one used already in the menu is left off, and logged
+/* The letters of count options, or of a Confirm's answers: one that
+ * steers, one that is no letter, or one used already among them is left off
+ * ('\0'), and logged
  */
 
-static void app_options(FAR struct screen_s *s,
-                        FAR const pnut_ui_show_request_t *in)
+static void app_letters(FAR struct screen_s *s,
+                        FAR const pnut_ui_option_t *in, int count,
+                        FAR char *letters)
 {
-  FAR struct app_scr_s *st = app_state(s);
   FAR struct host_app_s *app = host_app(&s->ui->host);
   char c;
   int i;
   int j;
 
-  st->noptions = in->options_count;
-  for (i = 0; i < st->noptions; i++)
+  for (i = 0; i < count; i++)
     {
-      st->option_ids[i] = in->options[i].id;
-      strlcpy(st->options[i], in->options[i].label,
-              sizeof(st->options[i]));
-
-      c = in->options[i].letter[0];
+      c = in[i].letter[0];
       if (c >= 'A' && c <= 'Z')
         {
           c = c - 'A' + 'a';
@@ -192,21 +193,38 @@ static void app_options(FAR struct screen_s *s,
 
       for (j = 0; c != '\0' && j < i; j++)
         {
-          if (st->letters[j] == c)
+          if (letters[j] == c)
             {
               c = '\0';
             }
         }
 
-      if (c == '\0' && in->options[i].letter[0] != '\0')
+      if (c == '\0' && in[i].letter[0] != '\0')
         {
           pnut_log(&s->ui->module, PNUT_LOG_WARNING,
                    "app %s: option %d drawn without its letter",
                    app != NULL ? app->id : "?", i);
         }
 
-      st->letters[i] = c;
+      letters[i] = c;
     }
+}
+
+static void app_options(FAR struct screen_s *s,
+                        FAR const pnut_ui_show_request_t *in)
+{
+  FAR struct app_scr_s *st = app_state(s);
+  int i;
+
+  st->noptions = in->options_count;
+  for (i = 0; i < st->noptions; i++)
+    {
+      st->option_ids[i] = in->options[i].id;
+      strlcpy(st->options[i], in->options[i].label,
+              sizeof(st->options[i]));
+    }
+
+  app_letters(s, in->options, st->noptions, st->letters);
 }
 
 /* Whether a sheet over the whole screen, a picker, has the header */
@@ -344,6 +362,14 @@ static void app_softkeys(FAR struct screen_s *s)
       middle = _(g_tpl_list.middle);
     }
 
+  /* A Board's own: what the softkey does as the board stands */
+
+  if (st->tpl == &g_tpl_board && st->middle[0] == '\0' &&
+      st->middle_icon == NULL)
+    {
+      middle = tpl_board_middle(s);
+    }
+
   if (st->keys != NULL)
     {
       lv_obj_delete(st->keys);
@@ -364,7 +390,9 @@ static void app_softkeys(FAR struct screen_s *s)
                                 UI_T_OPTIONS : "",
                                 st->middle_off ? "" : middle,
                                 st->tpl == &g_tpl_editor ?
-                                tpl_editor_right(s) : UI_T_BACK);
+                                tpl_editor_right(s) :
+                                st->tpl == &g_tpl_board ?
+                                tpl_board_right(s) : UI_T_BACK);
     }
 
   /* Under an open sheet, or the views' menu, whose own softkeys show */
@@ -413,13 +441,17 @@ static void app_menu_close(FAR struct screen_s *s, bool now)
 
   if (typing && st->sheet.screen == 0)
     {
-      /* The field's keys again; a Readout's line, as its own (Alt and
-       * Backspace clear it)
+      /* The field's keys again; a Readout's line and a Board's, as their
+       * own (Alt and Backspace clear them)
        */
 
       if (st->tpl == &g_tpl_readout)
         {
           tpl_readout_typing(s, true);
+        }
+      else if (st->tpl == &g_tpl_board)
+        {
+          tpl_board_typing(s);
         }
       else
         {
@@ -707,6 +739,10 @@ static void app_sheet_keys(FAR struct screen_s *s)
         sh->keys = block_softkeys(s->root, "", UI_T_SELECT, UI_T_CANCEL);
         break;
 
+      case APP_SHEET_ANSWERS:
+        sh->keys = block_softkeys(s->root, UI_T_SELECT, "", UI_T_BACK);
+        break;
+
       case APP_SHEET_NUMBER:
         sh->keys = block_softkeys(s->root, "",
                                   tpl_number_value(&sh->number, &value) ?
@@ -778,6 +814,7 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
     }
 
   explicit_bzero(sh->number.field.text, sizeof(sh->number.field.text));
+  free(sh->asked);
   memset(sh, 0, sizeof(*sh));
   if (picker)
     {
@@ -792,6 +829,16 @@ static void app_sheet_close(FAR struct screen_s *s, bool now)
   if (st->tpl == &g_tpl_editor)
     {
       tpl_editor_typing(s);       /* Typing goes to it again */
+    }
+
+  if (st->tpl == &g_tpl_board)
+    {
+      tpl_board_typing(s);
+    }
+
+  if (st->tpl == &g_tpl_conversation)
+    {
+      tpl_conv_typing(s);
     }
 }
 
@@ -814,9 +861,205 @@ static void app_sheet_shadow(FAR struct app_sheet_s *sh)
                   lv_obj_get_height(sh->box));
 }
 
+static void app_answers_focus(FAR struct app_sheet_s *sh, uint8_t focus)
+{
+  int i;
+
+  sh->answer = focus;
+  for (i = 0; i < sh->nanswers; i++)
+    {
+      ui_option_focus(sh->answer_rows[i], i == focus);
+    }
+}
+
+/* Whether a Confirm's answers hold together (UiConfirm): ids not 0 and
+ * apart, labels, the focus on one of them, or on none
+ */
+
+static int app_answers_check(FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  bool focus = in->focus == 0 || c->answers_count == 0;
+  int i;
+  int j;
+
+  for (i = 0; i < c->answers_count; i++)
+    {
+      if (c->answers[i].id == 0 || c->answers[i].label[0] == '\0')
+        {
+          return -EINVAL;
+        }
+
+      for (j = 0; j < i; j++)
+        {
+          if (c->answers[j].id == c->answers[i].id)
+            {
+              return -EINVAL;
+            }
+        }
+
+      focus = focus || c->answers[i].id == in->focus;
+    }
+
+  return focus ? 0 : -EINVAL;
+}
+
+/* Whether a Show of a sheet is a Confirm with answers that is open already
+ * and asks the same: every text, answer and the focus.  A new sheet takes
+ * no answer for a while (app_answers_key()), and an app that shows the same
+ * one again and again would never let the owner give one.  With no memory
+ * for what the open one asks (app_answers_open()) it is taken for another,
+ * and waits again.
+ */
+
+static bool app_answers_same(FAR const struct app_sheet_s *sh,
+                             FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  FAR const struct app_asked_s *a = sh->asked;
+  int i;
+
+  if (a == NULL || sh->screen != in->screen ||
+      in->which_content != PNUT_UI_SHOW_REQUEST_CONFIRM_TAG ||
+      a->focus != in->focus ||
+      a->confirm.answers_count != c->answers_count ||
+      strcmp(a->confirm.heading, c->heading) != 0 ||
+      strcmp(a->confirm.question, c->question) != 0 ||
+      strcmp(a->confirm.detail, c->detail) != 0)
+    {
+      return false;
+    }
+
+  for (i = 0; i < c->answers_count; i++)
+    {
+      if (a->confirm.answers[i].id != c->answers[i].id ||
+          strcmp(a->confirm.answers[i].label, c->answers[i].label) != 0 ||
+          strcmp(a->confirm.answers[i].letter, c->answers[i].letter) != 0)
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/* The heading of a Confirm with answers, in capitals, into out: the app's
+ * name first, the system UI's to write, so that no app's sheet passes for
+ * the system's own; then the app's words, in what room it leaves
+ */
+
+static void app_answers_heading(FAR struct screen_s *s,
+                                FAR const char *words, FAR char *out,
+                                size_t size)
+{
+  FAR struct host_app_s *app = host_app(&s->ui->host);
+  FAR char *text = s->ui->texts[2];
+  FAR char *caps = s->ui->texts[3];
+  int32_t room = UI_QUESTION_W;
+  size_t len;
+
+  out[0] = '\0';
+  if (app != NULL)
+    {
+      app_name(app->manifest.name[0] != '\0' ? app->manifest.name : app->id,
+               text, UI_TEXT_MAX);
+      full_caps(caps, UI_TEXT_MAX, text);
+      block_cut(caps, &g_ui_small, THEME_CAPS_SPACE, room, out, size);
+      strlcpy(caps, UI_DOT, UI_TEXT_MAX);
+    }
+  else
+    {
+      caps[0] = '\0';
+    }
+
+  if (words[0] == '\0')
+    {
+      return;
+    }
+
+  /* The dot and some of the words, or neither */
+
+  len = strlen(caps);
+  full_caps(caps + len, UI_TEXT_MAX - len,
+            app_text(words, text, UI_TEXT_MAX));
+  room -= lv_text_get_width(out, strlen(out), &g_ui_small,
+                            THEME_CAPS_SPACE);
+  block_cut(caps, &g_ui_small, THEME_CAPS_SPACE, room, text, UI_TEXT_MAX);
+  if (strcmp(text, caps) == 0 ||
+      strlen(text) > len + strlen("\xe2\x80\xa6"))
+    {
+      strlcat(out, text, size);
+    }
+}
+
+/* A Confirm with answers, in its box, as the system's permission sheets
+ * are laid out: what is too long for the screen is cut, the question to 3
+ * lines and the detail to what they leave, so that the header is seen, and
+ * whose screen it is.  What it asks is kept while it is open, to know it
+ * should the app show it again.
+ */
+
+static void app_answers_open(FAR struct screen_s *s,
+                             FAR const pnut_ui_show_request_t *in)
+{
+  FAR const pnut_ui_confirm_t *c = &in->content.confirm;
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  FAR char *heading = s->ui->texts[0];
+  FAR char *question = s->ui->texts[1];
+  FAR char *detail = s->ui->text_long;
+  int32_t room;
+  int32_t rest;
+  int32_t top;
+  int i;
+
+  app_answers_heading(s, c->heading, heading, UI_TEXT_MAX);
+  app_text(c->question, question, UI_TEXT_MAX);
+  app_text(c->detail, detail, UI_TEXT_LONG);
+  room = 320 - BLOCK_HEADER_H - UI_OPTIONS_FOOT - 4 -
+         c->answers_count * UI_OPTIONS_ROW - 2 * UI_QUESTION_PAD -
+         2 * UI_QUESTION_GAP - lv_font_get_line_height(&g_ui_small);
+  rest = room - block_cut_lines(detail, UI_TEXT_LONG, &g_ui_text,
+                                UI_QUESTION_W, LV_COORD_MAX);
+  room -= block_cut_lines(question, UI_TEXT_MAX, &g_ui_text_bold,
+                          UI_QUESTION_W,
+                          LV_MAX(rest, 3 * lv_font_get_line_height(
+                                             &g_ui_text_bold)));
+  block_cut_lines(detail, UI_TEXT_LONG, &g_ui_text, UI_QUESTION_W, room);
+
+  lv_obj_set_layout(sh->box, LV_LAYOUT_NONE);
+  lv_obj_set_style_pad_all(sh->box, 0, 0);
+  top = ui_question(sh->box, heading, question, detail);
+  lv_obj_set_size(sh->box, UI_OPTIONS_W,
+                  2 + top + c->answers_count * UI_OPTIONS_ROW + 2);
+
+  sh->asked = malloc(sizeof(*sh->asked));
+  if (sh->asked != NULL)
+    {
+      sh->asked->focus   = in->focus;
+      sh->asked->confirm = *c;
+    }
+
+  sh->nanswers = c->answers_count;
+  sh->answer   = 0;
+  sh->armed    = UI_ARMED_UNDRAWN;
+  app_letters(s, c->answers, sh->nanswers, sh->answer_letters);
+  for (i = 0; i < sh->nanswers; i++)
+    {
+      sh->answer_ids[i]  = c->answers[i].id;
+      sh->answer_rows[i] = ui_option(sh->box, top + i * UI_OPTIONS_ROW,
+                                     app_text(c->answers[i].label, question,
+                                              UI_TEXT_MAX),
+                                     sh->answer_letters[i]);
+      block_tappable(sh->answer_rows[i], APP_ANSWER_ID + i);
+      sh->answer = sh->answer_ids[i] == in->focus ? i : sh->answer;
+    }
+
+  app_answers_focus(sh, sh->answer);
+}
+
 /* A sheet over the screen (Cat-Confirm's frame): a Confirm's heading,
  * question and what it means; a Busy's parts.  One at a time: a new one
- * replaces the one open.
+ * replaces the one open, but for the same answers asked again.
  */
 
 static void app_sheet_open(FAR struct screen_s *s,
@@ -827,6 +1070,11 @@ static void app_sheet_open(FAR struct screen_s *s,
   FAR struct app_sheet_s *sh = &st->sheet;
   FAR const pnut_ui_confirm_t *c = &in->content.confirm;
   FAR lv_obj_t *label;
+
+  if (app_answers_same(sh, in))
+    {
+      return;
+    }
 
   app_sheet_close(s, true);      /* A request: one sheet replaces another */
   app_menu_close(s, true);
@@ -839,6 +1087,16 @@ static void app_sheet_open(FAR struct screen_s *s,
   if (st->tpl == &g_tpl_readout)
     {
       tpl_readout_typing(s, false);   /* The sheet's keys steer */
+    }
+
+  if (st->tpl == &g_tpl_board)
+    {
+      tpl_board_drop(s, true);    /* Its squares were for the board */
+    }
+
+  if (st->tpl == &g_tpl_grid)
+    {
+      tpl_grid_drop(s, true);
     }
 
   sh->screen = in->screen;
@@ -865,7 +1123,8 @@ static void app_sheet_open(FAR struct screen_s *s,
         break;
 
       default:
-        sh->kind = APP_SHEET_CONFIRM;
+        sh->kind = c->answers_count > 0 ? APP_SHEET_ANSWERS :
+                                          APP_SHEET_CONFIRM;
         break;
     }
 
@@ -967,6 +1226,10 @@ static void app_sheet_open(FAR struct screen_s *s,
     {
       tpl_date_parts(s, &sh->date, sh->box, in);
     }
+  else if (sh->kind == APP_SHEET_ANSWERS)
+    {
+      app_answers_open(s, in);
+    }
   else
     {
       label = lv_label_create(sh->box);
@@ -993,9 +1256,11 @@ static void app_sheet_open(FAR struct screen_s *s,
       lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
     }
 
-  /* An Editor's typing waits under it: the sheet's keys are its own */
+  /* An Editor's typing, a Board's and a composer's wait under it: the
+   * sheet's keys are its own
+   */
 
-  if (st->tpl == &g_tpl_editor && sh->kind != APP_SHEET_NUMBER)
+  if (s->typing && sh->kind != APP_SHEET_NUMBER)
     {
       ui_typing(s, false);
     }
@@ -1060,6 +1325,75 @@ static void app_sheet_set(FAR struct screen_s *s)
   app_send_input(s, &in);
 }
 
+/* An answer of a Confirm's chosen: the sheet closes as the app is told */
+
+static void app_answer_told(FAR struct screen_s *s, int i)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  uint32_t id = sh->answer_ids[i];
+
+  app_sheet_close(s, false);
+  app_input_on(s, screen, PNUT_UI_INPUT_ACTION_ANSWER_CHOSEN, 0, id);
+}
+
+/* A key on a Confirm with answers: W and S move, Select, Enter and E
+ * choose, an answer's letter its answer, Back cancels; none while the sheet
+ * is new, meant for the screen beneath
+ */
+
+static void app_answers_key(FAR struct screen_s *s, uint8_t action,
+                            uint32_t ch)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+  uint32_t screen = sh->screen;
+  int i;
+
+  if (glue_now() < sh->armed)
+    {
+      return;
+    }
+
+  switch (action)
+    {
+      case UI_ACT_UP:
+        app_answers_focus(sh, sh->answer > 0 ? sh->answer - 1 : 0);
+        break;
+
+      case UI_ACT_DOWN:
+        app_answers_focus(sh, sh->answer + 1 < sh->nanswers ?
+                              sh->answer + 1 : sh->answer);
+        break;
+
+      case UI_ACT_OPEN:
+      case UI_ACT_SOFT_LEFT:
+        app_answer_told(s, sh->answer);
+        break;
+
+      case UI_ACT_BACK:
+      case UI_ACT_SOFT_RIGHT:
+        app_sheet_close(s, false);
+        app_input_on(s, screen, PNUT_UI_INPUT_ACTION_CANCELLED, 0, 0);
+        break;
+
+      case UI_ACT_CHAR:
+        for (i = 0; i < sh->nanswers; i++)
+          {
+            if (sh->answer_letters[i] != '\0' &&
+                (uint32_t)sh->answer_letters[i] == ch)
+              {
+                app_answer_told(s, i);
+                break;
+              }
+          }
+
+        break;
+
+      default:
+        break;
+    }
+}
+
 /* A key while the sheet is open: its own.  A Confirm is answered by its
  * left softkey, Enter or E; a Choice's item is chosen by Select, Enter or
  * E; both are cancelled by Cancel or Back; a Busy is cancelled, when the
@@ -1074,6 +1408,12 @@ static void app_sheet_key(FAR struct screen_s *s, uint8_t action,
   bool cancel = action == UI_ACT_BACK || action == UI_ACT_SOFT_RIGHT;
   bool confirm = sh->kind == APP_SHEET_CONFIRM &&
                  (action == UI_ACT_OPEN || action == UI_ACT_SOFT_LEFT);
+
+  if (sh->kind == APP_SHEET_ANSWERS)
+    {
+      app_answers_key(s, action, ch);
+      return;
+    }
 
   if (sh->kind == APP_SHEET_DATE)
     {
@@ -1177,6 +1517,7 @@ static void app_build_from(FAR struct screen_s *s,
   if (st->tpl->build(s, in) < 0)
     {
       st->tpl = NULL;             /* No memory: nothing to keep */
+      s->failed = true;
     }
 
   app_tag_draw(s);
@@ -1303,6 +1644,14 @@ static bool app_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
             return true;
           }
 
+        /* While a Board's line holds text, the softkey reads Clear */
+
+        if (st->tpl == &g_tpl_board && action == UI_ACT_SOFT_RIGHT &&
+            tpl_board_clear(s))
+          {
+            return true;
+          }
+
         app_input(s, PNUT_UI_INPUT_ACTION_BACK, 0, 0);
         return true;
 
@@ -1401,6 +1750,19 @@ static void app_event(FAR struct screen_s *s, uint16_t id)
       return;
     }
 
+  /* A Confirm's answer tapped, once the sheet is no longer new */
+
+  if (st->sheet.screen != 0 && st->sheet.kind == APP_SHEET_ANSWERS)
+    {
+      if (id >= APP_ANSWER_ID && id < APP_ANSWER_ID + st->sheet.nanswers &&
+          glue_now() >= st->sheet.armed)
+        {
+          app_answer_told(s, id - APP_ANSWER_ID);
+        }
+
+      return;
+    }
+
   if (st->sheet.screen != 0)
     {
       row = st->sheet.kind == APP_SHEET_CHOICE ?
@@ -1444,6 +1806,9 @@ static void app_leave(FAR struct screen_s *s)
     {
       st->tpl->leave(s);
     }
+
+  free(st->sheet.asked);          /* A sheet open as the screen goes */
+  st->sheet.asked = NULL;
 }
 
 /****************************************************************************
@@ -1531,6 +1896,21 @@ void app_text_row(FAR struct screen_s *s, uint32_t row,
   host_event(&s->ui->host, &ev);
 }
 
+void app_text_board(FAR struct screen_s *s, FAR const char *text,
+                    size_t len, bool submitted, uint32_t serial)
+{
+  pnut_ui_event_t ev;
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_TEXT_TAG;
+  ev.kind.text.screen    = app_state(s)->screen;
+  ev.kind.text.live      = !submitted;
+  ev.kind.text.submitted = submitted;
+  ev.kind.text.serial    = serial;
+  memcpy(ev.kind.text.text, text, len);
+  host_event(&s->ui->host, &ev);
+}
+
 void app_send_input(FAR struct screen_s *s, FAR pnut_ui_input_t *in)
 {
   pnut_ui_event_t ev;
@@ -1551,13 +1931,23 @@ void app_middle_changed(FAR struct screen_s *s)
   FAR struct app_scr_s *st = app_state(s);
 
   /* Not yet made, as the screen is built: made after its content.  From a
-   * key's or a tap's handler: the old ones go once LVGL is done with it.
+   * key's or a tap's handler: the old ones go once LVGL is done with it, and
+   * are not seen meanwhile, should a draw be due before.
    */
 
   if (st->keys != NULL)
     {
+      lv_obj_add_flag(st->keys, LV_OBJ_FLAG_HIDDEN);
       lv_obj_delete_async(st->keys);
       st->keys = NULL;
+      app_softkeys(s);
+    }
+}
+
+void app_right_changed(FAR struct screen_s *s)
+{
+  if (app_state(s)->keys != NULL)     /* Not yet, as the screen is built */
+    {
       app_softkeys(s);
     }
 }
@@ -1609,7 +1999,9 @@ FAR const char *app_icon(FAR const char *name)
 int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
 {
   FAR const struct app_tpl_s *tpl = app_template(in);
+  struct tpl_board_keep_s keep;
   FAR struct screen_s *s;
+  bool kept = false;
   int ret;
 
   /* A sheet: a Confirm or a Busy over the app's screen, with an id of its
@@ -1638,6 +2030,11 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
       switch (in->which_content)
         {
           case PNUT_UI_SHOW_REQUEST_CONFIRM_TAG:
+            if (app_answers_check(in) < 0)
+              {
+                return -EINVAL;
+              }
+
             break;
 
           case PNUT_UI_SHOW_REQUEST_BUSY_TAG:
@@ -1707,7 +2104,11 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
    */
 
   s = app_screen(ui);
-  if (s == NULL)
+  if (s != NULL)
+    {
+      kept = tpl_board_keep(s, in, &keep);
+    }
+  else
     {
       s = app_opening_screen(ui, host_app(&ui->host));
     }
@@ -1715,6 +2116,10 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
   if (s != NULL)
     {
       ret = ui_replace(ui, s, &g_scr_app, in);
+      if (ret < 0)
+        {
+          tpl_board_back(s);      /* It stays, its pixels its own again */
+        }
     }
   else if (ui_over(ui))
     {
@@ -1725,13 +2130,19 @@ int app_show(FAR struct ui_s *ui, FAR const pnut_ui_show_request_t *in)
       ret = ui_push(ui, &g_scr_app, in);
     }
 
-  /* No room for the template's content: no screen, and the app told */
+  /* No room for the template's content: no screen of its own, or the one
+   * before (ui_replace()), and the app told
+   */
 
   s = app_screen(ui);
   if (ret == 0 && s != NULL && app_state(s)->tpl == NULL)
     {
       ui_remove(ui, s);
       ret = -ENOMEM;
+    }
+  else if (ret == 0 && s != NULL && kept)
+    {
+      tpl_board_carry(s, in, &keep);
     }
 
   return ret;
@@ -1893,12 +2304,23 @@ bool app_again(FAR struct screen_s *old, FAR struct screen_s *s)
 
 /* A Readout's line and a Conversation's composer have the keys though
  * nothing is typed in them; a sheet's field, a Form's row and an Editor's
- * text have them to be typed in
+ * text have them to be typed in.  A Board's line holds what is typed while
+ * its cursor has the keys too.
  */
 
 bool app_filled(FAR struct screen_s *s)
 {
   FAR struct app_scr_s *st = app_state(s);
+
+  if (st->sheet.screen == 0 && st->tpl == &g_tpl_board)
+    {
+      return tpl_board_filled(s);
+    }
+
+  if (!s->typing)
+    {
+      return false;
+    }
 
   if (st->sheet.screen == 0 && st->tpl == &g_tpl_readout)
     {
@@ -1910,7 +2332,32 @@ bool app_filled(FAR struct screen_s *s)
       return tpl_conv_filled(s);
     }
 
-  return s->typing;
+  return true;
+}
+
+void app_drawn(FAR struct screen_s *s, uint64_t armed)
+{
+  FAR struct app_sheet_s *sh = &app_state(s)->sheet;
+
+  if (sh->armed == UI_ARMED_UNDRAWN)
+    {
+      sh->armed = armed;
+    }
+}
+
+void app_unseen(FAR struct ui_s *ui)
+{
+  FAR struct screen_s *s = app_screen(ui);
+
+  if (s != NULL && app_state(s)->tpl == &g_tpl_board)
+    {
+      tpl_board_drop(s, false);
+    }
+
+  if (s != NULL && app_state(s)->tpl == &g_tpl_grid)
+    {
+      tpl_grid_drop(s, false);
+    }
 }
 
 void app_editor_out(FAR struct ui_s *ui, FAR struct host_app_s *app)

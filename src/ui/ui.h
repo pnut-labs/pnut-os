@@ -93,6 +93,25 @@
 #define UI_GLASS_MS       720
 #define UI_GLASS_FULL_MS  1020
 
+/* A question's options, an app's answers, a full screen, or the screen
+ * beneath one gone, take no input before: not yet drawn
+ */
+
+#define UI_ARMED_UNDRAWN  UINT64_MAX
+
+/* The options' frame, over the screen above its softkeys, and an app's
+ * Confirm's with answers: a row's height, what is under the frame; a
+ * question's words, in from its sides, and between them
+ */
+
+#define UI_OPTIONS_X      6
+#define UI_OPTIONS_W      (240 - 6 - 10)
+#define UI_OPTIONS_ROW    30
+#define UI_OPTIONS_FOOT   40
+#define UI_QUESTION_PAD   8
+#define UI_QUESTION_GAP   3
+#define UI_QUESTION_W     (UI_OPTIONS_W - 4 - 2 * UI_QUESTION_PAD)
+
 #define UI_TEXTS       4
 #define UI_TEXT_MAX    (64 * 4 + 1)
 #define UI_TEXT_LONG   (192 * 4 + 1)
@@ -175,6 +194,12 @@ struct ui_config_s
 
   FAR const char *apps;
   FAR const char *services;
+
+  /* The built-in apps' own files (RFC 0010), a folder for each by its id:
+   * the pictures of its Boards; NULL: none
+   */
+
+  FAR const char *files;
 
   /* The apps' timings; who 0: all the defaults */
 
@@ -319,6 +344,12 @@ struct ui_s
   /* A person's own key or tap is being handled (ui_by_hand()) */
 
   bool by_hand;
+
+  /* A Board's pixels on their way from the screen that goes to the one that
+   * takes its place (tpl_board.c); NULL otherwise
+   */
+
+  FAR uint8_t *squares;
 };
 
 /* A kind of screen: what it builds, how it takes keys and taps on its
@@ -358,8 +389,11 @@ struct screen_s
   uint16_t focus;                 /* The item focused (for tests) */
   uint32_t serial;                /* Its own, never reused: an answer that
                                    * comes after it went finds no screen */
+  bool failed;                    /* No memory for what it shows */
   bool typing;                    /* A field of it has the keys */
   bool line;                      /* ... a Readout's line */
+  bool board;                     /* ... a Board's line, */
+  bool idle;                      /* ... with nothing typed in it */
   FAR void *state;                /* The class's, size bytes */
   uint64_t armed;                 /* A full one's: no input before (ms) */
 };
@@ -452,7 +486,8 @@ void ui_arm(FAR struct screen_s *s);
 
 /* A screen of the stack replaced, in its place, by a new one of a class
  * (shown if it is on top); a screen taken off wherever it is (not Home).
- * -ENOENT for a screen not on the stack.
+ * -ENOENT for a screen not on the stack; -ENOMEM with no memory for the new
+ * one, and the old one stays as it was.
  */
 
 int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
@@ -499,6 +534,18 @@ int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),
                      CODE void (*closed)(FAR struct screen_s *s, bool back));
+
+/* The parts of a question's frame (the options' box, an app's Confirm's
+ * with answers, app.c), its border inside: the heading, as given, the title
+ * and the text at its top, wrapped, and their height; an option's row at y,
+ * with its letter (lowercase, 0 for none), and whether it is focused
+ */
+
+int32_t ui_question(FAR lv_obj_t *box, FAR const char *heading,
+                    FAR const char *title, FAR const char *text);
+FAR lv_obj_t *ui_option(FAR lv_obj_t *box, int32_t y, FAR const char *label,
+                        char letter);
+void ui_option_focus(FAR lv_obj_t *row, bool focused);
 
 /* A screen's options closed, nothing chosen (a sheet comes over them):
  * from an app's request, never a key's or tap's handler, since they are
@@ -573,6 +620,14 @@ void ui_typing(FAR struct screen_s *s, bool typing);
  */
 
 void ui_typing_line(FAR struct screen_s *s, bool line);
+
+/* ... a Board's line (RFC 0037): Alt and Backspace the same, Alt+N the
+ * notification centre; filled: it holds text.  Empty, the owner is not
+ * typing, though the keys are its own: a banner shows, and a full refresh
+ * due comes, as with no field.
+ */
+
+void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled);
 
 /* A screen's header, kept as the device's state is */
 

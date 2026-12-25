@@ -444,6 +444,15 @@ FAR const char *block_cut(FAR const char *text, FAR const lv_font_t *font,
                           int32_t space, int32_t room, FAR char *out,
                           size_t size);
 
+/* Text wrapped to width in a font, in place in its buffer of size bytes:
+ * whole if its lines are height at most, or cut, an ellipsis after what is
+ * left.  The height its lines take.
+ */
+
+int32_t block_cut_lines(FAR char *text, size_t size,
+                        FAR const lv_font_t *font, int32_t width,
+                        int32_t height);
+
 /* The current item: inverted, its name bold; one that shows it itself
  * (block_marked(): a chart, by a frame) only has this state, and is drawn
  * again

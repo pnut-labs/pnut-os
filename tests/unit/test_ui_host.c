@@ -199,8 +199,9 @@ static void test_open_named(void **state)
   assert_int_equal(g_app.events[0].which_kind, PNUT_UI_EVENT_WELCOME_TAG);
   w = &g_app.events[0].kind.welcome;
   assert_int_equal(w->level, HOST_LEVEL);
-  assert_int_equal(HOST_LEVEL, 6);        /* ... Grid; a Detail's headline
-                                           * and chart, the header's tag */
+  assert_int_equal(HOST_LEVEL, 7);        /* ... Grid; a Detail's headline
+                                           * and chart, the header's tag;
+                                           * Board */
   assert_int_equal(w->display, PNUT_UI_WELCOME_DISPLAY_EPAPER);
   assert_int_equal(w->rows_per_page, 20);
   assert_int_equal(w->rows_kept, 200);

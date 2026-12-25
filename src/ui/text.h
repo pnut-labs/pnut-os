@@ -122,6 +122,7 @@
 #define UI_T_OPTIONS          _("Options")
 #define UI_T_MENU             _("Menu")
 #define UI_T_CANCEL           _("Cancel")
+#define UI_T_CLEAR            _("Clear")
 #define UI_T_OPENING          _("Opening %s\xe2\x80\xa6")
 #define UI_T_WAITING          _("Waiting for %s\xe2\x80\xa6")
 #define UI_T_HUNG             _("%s isn\xe2\x80\x99t responding")

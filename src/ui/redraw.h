@@ -135,6 +135,13 @@ void redraw_filled(FAR struct redraw_s *r, bool filled);
 
 void redraw_action(FAR struct redraw_s *r, uint64_t now);
 
+/* Until when an answer to an action of now comes in time: for one whose
+ * answer tells whether it counts (a Board's square, tpl_board.c), which
+ * redraw_action() is not told
+ */
+
+uint64_t redraw_answer_by(FAR const struct redraw_s *r, uint64_t now);
+
 /* A request of the app's begins at now: whether it comes in time to answer
  * the owner's action.  Asked as it begins, not once it is handled: that
  * may tell the app the next action (a move that waited for this answer),
