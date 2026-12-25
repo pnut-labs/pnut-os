@@ -77,10 +77,12 @@ static char g_text[EDTEXT_MAX + 1];
 static size_t g_text_len;
 static bool g_read_only;
 static bool g_required;
+static bool g_live;
 static bool g_has_cursor;
 static uint32_t g_cursor;
 static char g_line[65];
 static char g_middle[17];
+static bool g_middle_off;
 static char g_title[49];
 static int g_noptions;
 static int g_written;             /* -1 until told */
@@ -140,6 +142,7 @@ static void show(void)
   in.screen = NOTE;
   strlcpy(in.title, g_title, sizeof(in.title));
   strlcpy(in.middle, g_middle, sizeof(in.middle));
+  in.middle_off = g_middle_off;
   if (g_noptions > 0)
     {
       in.options_count = 1;
@@ -151,6 +154,7 @@ static void show(void)
   in.which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
   e->read_only = g_read_only;
   e->required = g_required;
+  e->live = g_live;
   strlcpy(e->line, g_line, sizeof(e->line));
   e->has_cursor = g_has_cursor;
   e->cursor = g_cursor;
@@ -357,6 +361,8 @@ static int setup(void **state)
   g_text_len = strlen(PACKING);
   g_read_only = false;
   g_required = false;
+  g_live = false;
+  g_middle_off = false;
   g_has_cursor = false;
   g_cursor = 0;
   g_line[0] = '\0';
@@ -732,6 +738,81 @@ static void test_editor_pause(void **state)
   assert_int_equal(edited(&ev), 2);
   assert_int_equal(ev->why, PNUT_UI_EDITED_WHY_PAUSE);
   assert_int_equal(ev->size, strlen(PACKING) + 2);
+}
+
+/****************************************************************************
+ * Name: test_editor_live
+ *
+ * Description:
+ *   A live text goes up as it is typed, not after a pause: twice in the
+ *   0.9 s of keys that never pause, though texts are saved every 10 s; the
+ *   app then changes the line and turns Done on, which typing leaves so.
+ *   Nothing more goes up once the owner stops.
+ ****************************************************************************/
+
+static void live_key(void)
+{
+  type("1");
+}
+
+static void show_live(void)
+{
+  g_live = true;
+  strcpy(g_middle, "Next");
+  g_middle_off = true;
+  mark();
+  show();
+}
+
+static void live_answer(void)
+{
+  static pnut_ui_update_request_t in;
+
+  look();
+  strcpy(g_keys_typed, g_keys[1]);
+  memset(&in, 0, sizeof(in));
+  in.screen = NOTE;
+  in.which_change = PNUT_UI_UPDATE_REQUEST_LINE_TAG;
+  strcpy(in.change.line, "Whole key");
+  app_send_update(&g_app, &in);
+  in.which_change = PNUT_UI_UPDATE_REQUEST_MIDDLE_TAG;
+  memset(&in.change, 0, sizeof(in.change));
+  strcpy(in.change.middle.label, "Next");
+  app_send_update(&g_app, &in);
+}
+
+static void test_editor_live(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_live },
+    { 300, live_key },
+    { 450, live_key },
+    { 600, live_key },
+    { 750, live_key },            /* The first echo, at ~800 */
+    { 900, live_key },
+    { 1050, live_key },
+    { 1200, count_at },
+    { 1210, live_answer },
+    { 1300, live_key },           /* The second, at ~1400 */
+    { 1700, look },
+    { 2600, NULL },
+  };
+
+  FAR const pnut_ui_edited_t *ev;
+
+  g_text_len = 0;
+  g_text[0] = '\0';
+  run(steps, 14);
+  assert_int_equal(g_nevents_at, 1);
+  assert_int_equal(edited(&ev), 2);
+  assert_int_equal(ev->why, PNUT_UI_EDITED_WHY_PAUSE);
+  assert_int_equal(ev->size, 7);
+  assert_string_equal(g_keys_typed, "");
+  assert_string_equal(g_keys[1], "Next");
+  assert_string_equal(g_lineshown, "Whole key");
 }
 
 /****************************************************************************
@@ -1514,6 +1595,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_editor_keys, setup, teardown),
     cmocka_unit_test_setup_teardown(test_editor_long, setup, teardown),
     cmocka_unit_test_setup_teardown(test_editor_pause, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_editor_live, setup, teardown),
     cmocka_unit_test_setup_teardown(test_editor_reread, setup, teardown),
     cmocka_unit_test_setup_teardown(test_editor_back, setup, teardown),
     cmocka_unit_test_setup_teardown(test_editor_back_untouched, setup,

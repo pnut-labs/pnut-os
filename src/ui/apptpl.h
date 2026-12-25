@@ -167,7 +167,8 @@ struct tpl_choice_s
  * through when read; the line under it.  The text comes in chunks (Text)
  * into buf, from the heap, until got reaches size; then it is shown, and
  * buf goes.  Typed into since the Show (edited), since it was last sent up
- * (dirty); when it was (ms); the pause after typing; the app's line, and
+ * (dirty); when it was (ms); the pause after typing, or, live, the time to
+ * the next echo; the app's line, and
  * whether the line says the text is full.  Read-only: the page shown, the
  * pages, a page's height.
  */
@@ -190,6 +191,7 @@ struct tpl_editor_s
   bool loaded;
   bool read_only;
   bool required;
+  bool live;                      /* Sent up as it is typed */
   bool app_off;                   /* The app's primary action off */
   bool edited;
   bool dirty;

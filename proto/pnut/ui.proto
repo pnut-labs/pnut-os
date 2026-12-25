@@ -31,7 +31,7 @@
 // answers invalid (MALFORMED): a Show whose focus names the chart, and an
 // Update of the headline, of the chart or of the tag.  So an app reads the
 // level in Welcome first, and below 6 sends the same content as text, in a
-// Detail's items.
+// Detail's items.  A Form of more than 12 rows, too, is level 6's.
 
 syntax = "proto3";
 
@@ -423,7 +423,8 @@ message UiText {
 // reads it from offset 0 until it has size bytes.
 message UiEdited {
   enum Why {
-    PAUSE = 0;                    // The owner stopped typing for a while
+    PAUSE = 0;                    // The owner stopped typing for a while;
+                                  // a live Editor's, still typing too
     DONE = 1;                     // Done: the app answers with a Show
     LEAVING = 2;                  // Its screen or the app is going
   }
@@ -736,8 +737,10 @@ message UiFormRow {
   }
 }
 
+// Its rows, in order.  More than 12 from catalogue level 6 on: a system UI
+// of an older level cannot take the Show.
 message UiForm {
-  repeated UiFormRow rows = 1 [(nanopb).max_count = 12];
+  repeated UiFormRow rows = 1 [(nanopb).max_count = 16];
 }
 
 // One of several (Cat-Choice): an item's title and what it means
@@ -965,6 +968,12 @@ message UiEditor {
   optional uint32 cursor = 5;     // Where typing starts, a byte offset;
                                   // none: the end
   bool required = 6;              // Done off while the text is empty
+
+  // Sent up as it is typed, at most every 0.5 s (Edited, why PAUSE), and
+  // not after a pause alone: for a short text whose line, or whose Done
+  // (an Update's middle), the app changes by what is typed, such as a key
+  // whose digits it counts.  An older system UI waits for the pause.
+  bool live = 7;
 }
 
 // A month (Cal-Month; RFC 0037's Month): its grid, the weekdays from
