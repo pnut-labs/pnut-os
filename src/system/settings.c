@@ -1481,8 +1481,9 @@ settings_set_secret(FAR struct pnut_settings_server_s *server,
  *
  * Description:
  *   Random bytes, from /dev/urandom.  On the ESP32-S3 that is the chip's
- *   generator, fed by the ADC's noise source, which the start-up code turns
- *   on (bootloader_init()) and leaves on, and by the radio while it runs.
+ *   generator, fed by an oscillator of the chip, and by the radio while
+ *   Wi-Fi or Bluetooth runs.  MCUboot turns the ADC's noise source off
+ *   before it starts the firmware, and nothing turns it on again.
  *
  ****************************************************************************/
 
