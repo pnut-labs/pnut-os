@@ -34,14 +34,17 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* Who may (RFC 0038): the system UI's program and the Phone and Contacts
- * app read and write; Messages reads
+#define CONTACTS_SERVICE   "contacts"
+
+/* Who may (RFC 0038): a program that has the permission its request needs,
+ * by the programs' table (RFC 0007), which Service states knows; no program
+ * is named here.  Whose a number or a node is, and the contacts themselves;
+ * the call history; every change.
  */
 
-#define CONTACTS_SERVICE   "contacts"
-#define CONTACTS_UI        "ui"
-#define CONTACTS_PHONE     "org.pnut.phone"
-#define CONTACTS_MESSAGES  "org.pnut.messages"
+#define CONTACTS_READ      "contacts.read"
+#define CONTACTS_HISTORY   "contacts.calls"
+#define CONTACTS_WRITE     "contacts.write"
 
 #define CONTACTS_MAX       1000   /* Contacts kept at most (RFC 0038) */
 #define CONTACTS_QUEUE     8      /* Jobs waiting for the store */
@@ -62,7 +65,7 @@ enum contacts_kind_e
   CONTACTS_GET,
   CONTACTS_PUT,
   CONTACTS_DELETE,
-  CONTACTS_MATCH,                 /* From memory */
+  CONTACTS_MATCH,                 /* From memory; a node's from files */
   CONTACTS_CALLS,                 /* From memory */
   CONTACTS_FORGET,
   CONTACTS_CALL,                  /* A call ended: Contacts' own */
@@ -81,7 +84,8 @@ enum contacts_work_e
   CONTACTS_WORK_GET,
   CONTACTS_WORK_ADD,              /* A call, or one forgotten */
   CONTACTS_WORK_CLEAR,            /* Calls' months removed */
-  CONTACTS_WORK_PART              /* MatchPart's numbers from files */
+  CONTACTS_WORK_PART,             /* MatchPart's numbers from files */
+  CONTACTS_WORK_NODE              /* Match's: whose a node is */
 };
 
 struct contacts_s;
@@ -183,6 +187,7 @@ struct contacts_s
       struct ccalls_add_s add;
       struct ccalls_clear_s clear;
       struct cstore_part_s part;
+      struct cstore_node_s node;
     } work;
 
   /* Jobs waiting */
@@ -261,14 +266,14 @@ int contacts_call(FAR struct contacts_s *contacts,
                   FAR const pnut_contacts_call_t *call);
 
 /****************************************************************************
- * Name: contacts_may
+ * Name: contacts_permission
  *
  * Description:
- *   Who may (RFC 0038): the system UI, the Phone and Contacts app and the
- *   developer's shell read and write; Messages reads.
+ *   The permission a caller's request of a kind (enum contacts_kind_e)
+ *   needs.
  *
  ****************************************************************************/
 
-bool contacts_may(FAR const char *program, bool shell, bool write);
+FAR const char *contacts_permission(uint8_t kind);
 
 #endif /* __PNUT_OS_DATA_CONTACTS_H */

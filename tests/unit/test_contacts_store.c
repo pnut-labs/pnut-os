@@ -10,8 +10,9 @@
  * contacts put, listed, matched, deleted, the same after a restart; ids
  * never given twice; a stale revision refused; the list's cursor;
  * contacts by the digits typed, for Dial; the limit; an index missing,
- * damaged or of another country made again.  Only made-up names and
- * numbers.
+ * damaged or of another country made again; LoRa nodes matched by their
+ * whole ids, on any mesh; a store an older image wrote.  Only made-up
+ * names, numbers and keys.
  */
 
 /****************************************************************************
@@ -32,13 +33,75 @@
 
 #include <cmocka.h>
 
+#include <pnut/node.h>
+
 #include "contacts_store.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+#define MC      PNUT_NODE_MESHCORE
+#define MT      "org.pnut.mesh.mt"
+#define OTHER   "org.example.mesh"
+
+/* Made-up keys, as they are kept */
+
+#define KEY_ROWAN \
+  "c3d40123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_ILSE \
+  "5c1e0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
 
 /****************************************************************************
  * Private Data
  ****************************************************************************/
 
 static char g_dir[64];
+
+/* A store as an image of 2026-12-24 wrote it, byte for byte: Rowan (1), a
+ * favourite with a number, a node on the first mesh, its key in capitals,
+ * and one on the second; Ridge hut (2), with a part of a key alone; the
+ * index of the folder Rowan is in, of the format before
+ */
+
+static const uint8_t g_old_rowan[] =
+{
+  0x08, 0x01, 0x12, 0x05, 0x52, 0x6f, 0x77, 0x61, 0x6e, 0x22, 0x05, 0x52,
+  0x6f, 0x77, 0x61, 0x6e, 0x2a, 0x11, 0x0a, 0x0f, 0x2b, 0x31, 0x20, 0x30,
+  0x30, 0x30, 0x20, 0x35, 0x35, 0x35, 0x20, 0x30, 0x31, 0x30, 0x37, 0x42,
+  0x42, 0x12, 0x40, 0x43, 0x33, 0x44, 0x34, 0x30, 0x31, 0x32, 0x33, 0x34,
+  0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x30,
+  0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43,
+  0x44, 0x45, 0x46, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
+  0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x30, 0x31, 0x32, 0x33, 0x34,
+  0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x42, 0x0d, 0x08, 0x01, 0x12,
+  0x09, 0x6e, 0x6f, 0x64, 0x65, 0x2d, 0x30, 0x61, 0x31, 0x62, 0x48, 0x01,
+  0x52, 0x2d, 0x75, 0x72, 0x6e, 0x3a, 0x75, 0x75, 0x69, 0x64, 0x3a, 0x34,
+  0x66, 0x34, 0x37, 0x34, 0x62, 0x66, 0x38, 0x2d, 0x63, 0x30, 0x63, 0x32,
+  0x2d, 0x34, 0x30, 0x61, 0x35, 0x2d, 0x62, 0x61, 0x36, 0x30, 0x2d, 0x35,
+  0x31, 0x66, 0x30, 0x61, 0x37, 0x66, 0x30, 0x32, 0x64, 0x62, 0x33, 0x58,
+  0xe8, 0x07
+};
+
+static const uint8_t g_old_ridge[] =
+{
+  0x08, 0x02, 0x22, 0x09, 0x52, 0x69, 0x64, 0x67, 0x65, 0x20, 0x68, 0x75,
+  0x74, 0x42, 0x06, 0x12, 0x04, 0x32, 0x62, 0x39, 0x31, 0x52, 0x2d, 0x75,
+  0x72, 0x6e, 0x3a, 0x75, 0x75, 0x69, 0x64, 0x3a, 0x62, 0x38, 0x35, 0x66,
+  0x32, 0x66, 0x63, 0x31, 0x2d, 0x36, 0x64, 0x62, 0x31, 0x2d, 0x34, 0x39,
+  0x34, 0x33, 0x2d, 0x38, 0x63, 0x33, 0x30, 0x2d, 0x32, 0x31, 0x36, 0x39,
+  0x61, 0x38, 0x30, 0x37, 0x36, 0x63, 0x34, 0x30, 0x58, 0xd0, 0x0f
+};
+
+static const uint8_t g_old_index[] =
+{
+  0x08, 0x00, 0x0a, 0x06, 0x08, 0x01, 0x12, 0x02, 0x34, 0x38, 0xbe, 0xaa,
+  0xc2, 0xb9, 0x2b, 0x00, 0x12, 0x29, 0x08, 0x01, 0x12, 0x05, 0x52, 0x6f,
+  0x77, 0x61, 0x6e, 0x1a, 0x05, 0x52, 0x6f, 0x77, 0x61, 0x6e, 0x2a, 0x0f,
+  0x2b, 0x31, 0x20, 0x30, 0x30, 0x30, 0x20, 0x35, 0x35, 0x35, 0x20, 0x30,
+  0x31, 0x30, 0x37, 0x32, 0x04, 0x1b, 0xb0, 0x54, 0x00, 0x38, 0x01, 0xe5,
+  0x49, 0x47, 0x7d
+};
 
 /****************************************************************************
  * Private Functions
@@ -116,6 +179,58 @@ static int cst_put(FAR struct cstore_s *s, FAR pnut_contacts_contact_t *c,
   c->revision = put.contact.revision;
   strlcpy(c->uid, put.contact.uid, sizeof(c->uid));
   return OK;
+}
+
+/* A node of a contact's; one it is to have more */
+
+static void cst_node(FAR pnut_contacts_contact_t *c, FAR const char *mesh,
+                     FAR const char *id)
+{
+  FAR pnut_contacts_node_t *node = &c->nodes[c->nodes_count++];
+
+  strlcpy(node->mesh, mesh, sizeof(node->mesh));
+  strlcpy(node->id, id, sizeof(node->id));
+}
+
+/* Whose a node is, as the service asks it; how many files it read */
+
+static int cst_whose(FAR struct cstore_s *s, FAR const char *mesh,
+                     FAR const char *id, FAR pnut_contacts_match_t *m)
+{
+  static struct cstore_node_s work;
+  pnut_contacts_node_t node;
+  int files;
+
+  memset(&node, 0, sizeof(node));
+  strlcpy(node.mesh, mesh, sizeof(node.mesh));
+  strlcpy(node.id, id, sizeof(node.id));
+  files = cstore_plan_node(s, &node, &work);
+  if (files > 0)
+    {
+      cstore_node_run(&work);
+      if (work.ret < 0)
+        {
+          return work.ret;
+        }
+    }
+
+  *m = work.match;
+  return files;
+}
+
+/* A file of the store's written, or replaced, as another image did */
+
+static void cst_write(FAR const char *name, FAR const uint8_t *data,
+                      size_t len)
+{
+  char path[128];
+  int fd;
+
+  snprintf(path, sizeof(path), "%s/%s", g_dir, name);
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  assert_true(fd >= 0);
+  assert_int_equal(write(fd, data, len), len);
+  close(fd);
 }
 
 static uint32_t cst_add(FAR struct cstore_s *s, FAR const char *show_as,
@@ -802,6 +917,377 @@ static void test_cstore_bad_key(void **state)
 }
 
 /****************************************************************************
+ * Name: test_cstore_nodes
+ *
+ * Description:
+ *   Nodes on three meshes kept, each by its mesh and its id: MeshCore's in
+ *   small letters however it was given, another mesh's as it is.  Matched
+ *   whole, by a key in any letters; a part of a key, the same id on
+ *   another mesh, and a name, a node's or Show as, are nobody's.  The
+ *   same after a restart, and not once deleted.
+ *
+ ****************************************************************************/
+
+static void test_cstore_nodes(void **state)
+{
+  static pnut_contacts_contact_t c;
+  static pnut_contacts_contact_t got;
+  struct cstore_s s;
+  pnut_contacts_match_t m;
+  char capitals[PNUT_NODE_ID_MAX];
+  char name[CSTORE_NAME_MAX];
+  uint32_t rowan;
+  uint32_t ilse;
+  size_t i;
+  int run;
+
+  strcpy(capitals, KEY_ROWAN);
+  for (i = 0; i < strlen(capitals); i++)
+    {
+      capitals[i] = capitals[i] >= 'a' ? capitals[i] - 'a' + 'A' :
+                                         capitals[i];
+    }
+
+  cst_open(&s, "48", 1000);
+  cst_contact(&c, "Rowan", "+1 000 555 0107", false);
+  cst_node(&c, MC, capitals);
+  cst_node(&c, OTHER, "Node-0A1b");
+  assert_int_equal(cst_put(&s, &c, 1000), 0);
+  rowan = c.id;
+  cst_contact(&c, "Ilse", NULL, true);
+  cst_node(&c, MC, KEY_ILSE);
+  assert_int_equal(cst_put(&s, &c, 1000), 0);
+  ilse = c.id;
+  cst_add(&s, "Ola", "600 000 001", false);
+
+  for (run = 0; run < 2; run++)
+    {
+      assert_int_equal(cst_get(&s, rowan, &got), 0);
+      assert_int_equal(got.nodes_count, 2);
+      assert_string_equal(got.nodes[0].mesh, MC);
+      assert_string_equal(got.nodes[0].id, KEY_ROWAN);
+      assert_string_equal(got.nodes[1].mesh, OTHER);
+      assert_string_equal(got.nodes[1].id, "Node-0A1b");
+
+      assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 1);
+      assert_int_equal(m.id, rowan);
+      assert_string_equal(m.name, "Rowan");
+      assert_false(m.more);
+      assert_int_equal(cst_whose(&s, MC, capitals, &m), 1);
+      assert_int_equal(m.id, rowan);
+      assert_int_equal(cst_whose(&s, OTHER, "Node-0A1b", &m), 1);
+      assert_int_equal(m.id, rowan);
+      assert_int_equal(cst_whose(&s, MC, KEY_ILSE, &m), 1);
+      assert_int_equal(m.id, ilse);
+
+      /* Nobody's, without a file read */
+
+      assert_int_equal(cst_whose(&s, MC, "c3d4", &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, MC, &KEY_ROWAN[1], &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, MT, KEY_ROWAN, &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, OTHER, "node-0a1b", &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, OTHER, "Node", &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, MC, "Ilse", &m), 0);
+      assert_int_equal(m.id, 0);
+      assert_int_equal(cst_whose(&s, OTHER, "Rowan", &m), 0);
+      assert_int_equal(m.id, 0);
+
+      assert_int_equal(cst_whose(&s, "", KEY_ROWAN, &m), -EINVAL);
+      assert_int_equal(cst_whose(&s, MC, "", &m), -EINVAL);
+
+      cstore_free(&s);
+      cst_open(&s, "48", 1000);
+      assert_int_equal(s.rebuilt, 0);
+    }
+
+  assert_int_equal(cst_delete(&s, ilse), 0);
+  assert_int_equal(cst_whose(&s, MC, KEY_ILSE, &m), 0);
+  assert_int_equal(m.id, 0);
+
+  /* A contact's node taken off it is nobody's either */
+
+  got.nodes_count = 1;
+  assert_int_equal(cst_put(&s, &got, 2000), 0);
+  assert_int_equal(cst_whose(&s, OTHER, "Node-0A1b", &m), 0);
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 1);
+  assert_int_equal(m.id, rowan);
+  cstore_free(&s);
+
+  /* A contact that is only a node is listed by its id, short */
+
+  memset(&c, 0, sizeof(c));
+  cst_node(&c, MC, KEY_ROWAN);
+  assert_int_equal(cstore_check(&c), 0);
+  cstore_name(&c, name, sizeof(name));
+  assert_string_equal(name, "C3D4 0123 \xe2\x80\xa6 89AB");
+}
+
+/****************************************************************************
+ * Name: test_cstore_nodes_more
+ *
+ * Description:
+ *   Contacts that share a node: the first by name, favourites no earlier,
+ *   and more.  One whose key in memory is a holder's, but that holds
+ *   another node, is no holder: the files say, not the key.  A holder's
+ *   file that cannot be read fails the match, which then says nobody of no
+ *   one.
+ *
+ ****************************************************************************/
+
+static void test_cstore_nodes_more(void **state)
+{
+  static FAR const char *const names[] =
+  {
+    "Zenon", "Ola", "Ada", "Rowan"
+  };
+
+  static pnut_contacts_contact_t c;
+  struct cstore_s s;
+  pnut_contacts_match_t m;
+  uint32_t ids[4];
+  uint32_t same;
+  char path[128];
+  size_t i;
+
+  cst_open(&s, "48", 1000);
+  for (i = 0; i < 4; i++)
+    {
+      cst_contact(&c, names[i], NULL, i == 0);
+      cst_node(&c, MC, i < 3 ? KEY_ROWAN : KEY_ILSE);
+      assert_int_equal(cst_put(&s, &c, 1000), 0);
+      ids[i] = c.id;
+    }
+
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 3);
+  assert_int_equal(m.id, ids[2]);
+  assert_string_equal(m.name, "Ada");
+  assert_true(m.more);
+
+  /* Rowan's key in memory made Ada's: two keys that are the same */
+
+  same = cstore_find(&s, ids[2])->nodes[0];
+  ((FAR struct cstore_entry_s *)cstore_find(&s, ids[3]))->nodes[0] = same;
+  assert_int_equal(cst_delete(&s, ids[0]), 0);
+  assert_int_equal(cst_delete(&s, ids[1]), 0);
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 2);
+  assert_int_equal(m.id, ids[2]);
+  assert_false(m.more);
+  assert_int_equal(cst_delete(&s, ids[2]), 0);
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 1);
+  assert_int_equal(m.id, 0);
+
+  snprintf(path, sizeof(path), "%02u/%08x", (unsigned)ids[3] % 32,
+           (unsigned)ids[3]);
+  cst_write(path, (FAR const uint8_t *)"\xff\xff", 2);
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), -EIO);
+  cstore_free(&s);
+}
+
+/****************************************************************************
+ * Name: test_cstore_nodes_list
+ *
+ * Description:
+ *   The contacts with a node alone, for who compares names: twenty of
+ *   forty, in pages from the list's cursor, each with how many it has;
+ *   the whole list says so too.
+ *
+ ****************************************************************************/
+
+static void test_cstore_nodes_list(void **state)
+{
+  static pnut_contacts_page_t page;
+  static pnut_contacts_contact_t c;
+  pnut_contacts_list_request_t in;
+  struct cstore_s s;
+  char name[16];
+  uint32_t i;
+
+  cst_open(&s, "", 1000);
+  for (i = 0; i < 40; i++)
+    {
+      snprintf(name, sizeof(name), "Person %02u", (unsigned)i);
+      cst_contact(&c, name, NULL, false);
+      if (i % 2 == 1)
+        {
+          cst_node(&c, OTHER, name);
+          cst_node(&c, MC, KEY_ROWAN);
+        }
+
+      assert_int_equal(cst_put(&s, &c, 1000), 0);
+    }
+
+  memset(&in, 0, sizeof(in));
+  cstore_list(&s, &in, &page);
+  assert_int_equal(page.count, 40);
+  assert_int_equal(page.rows[0].nodes, 0);
+  assert_int_equal(page.rows[1].nodes, 2);
+
+  in.nodes = true;
+  cstore_list(&s, &in, &page);
+  assert_int_equal(page.count, 20);
+  assert_int_equal(page.rows_count, 16);
+  assert_true(page.more);
+  assert_string_equal(page.rows[0].name, "Person 01");
+  assert_string_equal(page.rows[15].name, "Person 31");
+  in.after = page.rows[15].id;
+  strlcpy(in.after_name, page.rows[15].name, sizeof(in.after_name));
+  cstore_list(&s, &in, &page);
+  assert_int_equal(page.count, 20);
+  assert_int_equal(page.rows_count, 4);
+  assert_false(page.more);
+  assert_string_equal(page.rows[0].name, "Person 33");
+  assert_int_equal(page.rows[3].nodes, 2);
+  cstore_free(&s);
+}
+
+/****************************************************************************
+ * Name: test_cstore_nodes_refused
+ *
+ * Description:
+ *   A node with no mesh, with no id, or whose id is not its mesh's, is not
+ *   kept, in a new contact or in one that is there, and nothing changes.
+ *
+ ****************************************************************************/
+
+static void test_cstore_nodes_refused(void **state)
+{
+  static FAR const char *const bad[][2] =
+  {
+    { "", KEY_ROWAN },
+    { MC, "" },
+    { MC, "C3D4" },
+    { MC, "Rowan" },
+    { MC, &KEY_ROWAN[1] },
+  };
+
+  static pnut_contacts_contact_t c;
+  static pnut_contacts_contact_t got;
+  struct cstore_s s;
+  uint32_t id;
+  size_t i;
+
+  cst_open(&s, "48", 1000);
+  id = cst_add(&s, "Ilse", NULL, false);
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      cst_contact(&c, "Rowan", "+1 000 555 0107", false);
+      cst_node(&c, bad[i][0], bad[i][1]);
+      assert_int_equal(cst_put(&s, &c, 1000), -EINVAL);
+
+      assert_int_equal(cst_get(&s, id, &c), 0);
+      cst_node(&c, bad[i][0], bad[i][1]);
+      strlcpy(c.last, "Changed", sizeof(c.last));
+      assert_int_equal(cst_put(&s, &c, 2000), -EINVAL);
+      assert_int_equal(cst_get(&s, id, &got), 0);
+      assert_string_equal(got.last, "");
+      assert_int_equal(got.nodes_count, 0);
+    }
+
+  assert_int_equal(s.count, 1);
+  cstore_free(&s);
+  cst_open(&s, "48", 1000);
+  assert_int_equal(s.count, 1);
+  assert_int_equal(s.rebuilt, 0);
+  cstore_free(&s);
+}
+
+/****************************************************************************
+ * Name: test_cstore_older
+ *
+ * Description:
+ *   A store an older image wrote, whose nodes had one of two meshes by a
+ *   number: read as it is, its files left as they are, the meshes by their
+ *   providers' ids, a key matched though it was kept in capitals; the
+ *   index, of the format before, made again, once.  A part of a key kept
+ *   then is shown and matches nothing, and does not keep its contact from
+ *   being changed; the mesh is written as it is now then.
+ *
+ ****************************************************************************/
+
+static void test_cstore_older(void **state)
+{
+  static pnut_contacts_contact_t c;
+  struct cstore_s s;
+  pnut_contacts_match_t m;
+  FAR uint8_t *data;
+  char path[128];
+  uint32_t ids[4];
+  size_t len;
+
+  cst_open(&s, "48", 1000);
+  cstore_free(&s);
+  cst_write("01/00000001", g_old_rowan, sizeof(g_old_rowan));
+  cst_write("01/index", g_old_index, sizeof(g_old_index));
+  cst_write("02/00000002", g_old_ridge, sizeof(g_old_ridge));
+  snprintf(path, sizeof(path), "%s/02/index", g_dir);
+  assert_int_equal(unlink(path), 0);
+
+  cst_open(&s, "48", 1000);
+  assert_int_equal(s.rebuilt, 2);
+  assert_int_equal(s.bad, 0);
+  assert_int_equal(cst_list(&s, ids, 4), 2);
+  assert_int_equal(ids[0], 1);
+  assert_int_equal(ids[1], 2);
+  assert_int_equal(cst_get(&s, 1, &c), 0);
+  assert_string_equal(c.show_as, "Rowan");
+  assert_string_equal(c.numbers[0].number, "+1 000 555 0107");
+  assert_true(c.favourite);
+  assert_int_equal(c.revision, 1000);
+  assert_int_equal(c.nodes_count, 2);
+  assert_string_equal(c.nodes[0].mesh, MC);
+  assert_string_equal(c.nodes[0].id, KEY_ROWAN);
+  assert_string_equal(c.nodes[1].mesh, MT);
+  assert_string_equal(c.nodes[1].id, "node-0a1b");
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 1);
+  assert_int_equal(m.id, 1);
+  assert_int_equal(cst_whose(&s, MT, "node-0a1b", &m), 1);
+  assert_int_equal(m.id, 1);
+  assert_int_equal(cst_whose(&s, MC, "2b91", &m), 0);
+  assert_int_equal(m.id, 0);
+
+  snprintf(path, sizeof(path), "%s/01/00000001", g_dir);
+  assert_int_equal(cstore_read_file(path, &data, &len), 0);
+  assert_int_equal(len, sizeof(g_old_rowan));
+  assert_memory_equal(data, g_old_rowan, len);
+  free(data);
+  cstore_free(&s);
+
+  /* The index made again is read as it is */
+
+  cst_open(&s, "48", 1000);
+  assert_int_equal(s.rebuilt, 0);
+  assert_int_equal(cst_whose(&s, MT, "node-0a1b", &m), 1);
+  assert_int_equal(m.id, 1);
+
+  /* Both changed: their nodes the same after it */
+
+  strlcpy(c.last, "Example", sizeof(c.last));
+  assert_int_equal(cst_put(&s, &c, 3000), 0);
+  assert_int_equal(cst_get(&s, 1, &c), 0);
+  assert_string_equal(c.nodes[1].mesh, MT);
+  assert_string_equal(c.nodes[1].id, "node-0a1b");
+  assert_int_equal(cst_get(&s, 2, &c), 0);
+  assert_string_equal(c.nodes[0].mesh, MC);
+  assert_string_equal(c.nodes[0].id, "2b91");
+  strlcpy(c.first, "Ridge", sizeof(c.first));
+  assert_int_equal(cst_put(&s, &c, 3000), 0);
+  assert_int_equal(cst_get(&s, 2, &c), 0);
+  assert_string_equal(c.first, "Ridge");
+  assert_string_equal(c.nodes[0].id, "2b91");
+
+  /* ... but another part of a key is not taken in its place */
+
+  strlcpy(c.nodes[0].id, "2b92", sizeof(c.nodes[0].id));
+  assert_int_equal(cst_put(&s, &c, 4000), -EINVAL);
+  cstore_free(&s);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -826,6 +1312,16 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_cstore_bad_key, cst_setup,
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_rebuild, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_nodes, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_nodes_more, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_nodes_list, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_nodes_refused, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_older, cst_setup,
                                     cst_teardown),
   };
 

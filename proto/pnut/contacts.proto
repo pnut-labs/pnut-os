@@ -3,10 +3,17 @@
 
 // Contacts (RFC 0038): the owner's address book and the call history, in
 // the data program.  Each contact is kept in a file of its own, as
-// ContactsContact, and numbers match by their last 9 digits.  The system
-// UI, org.pnut.phone and the developer's shell read and write;
-// org.pnut.messages reads.  The contacts topic counts changes, and says
-// nothing of who changed or what (RFC 0005).
+// ContactsContact; numbers match by their last 9 digits, LoRa nodes by
+// their mesh and their whole id.  The contacts topic counts changes, and
+// says nothing of who changed or what (RFC 0005).
+//
+// Who may is a permission of the caller's program (the programs' table,
+// RFC 0007), which each method names: contacts.read, who the contacts are
+// and whose a number or a node is; contacts.calls, the call history;
+// contacts.write, a change of either.  The system UI, org.pnut.phone and a
+// command typed in the developer's shell have all three, org.pnut.messages
+// the first two, and the mesh layer (RFC 0039) the first.  Any other app
+// is refused.
 
 syntax = "proto3";
 
@@ -18,16 +25,19 @@ import "pnut/options.proto";
 service Contacts {
   option (pnut.iface) = 18;
 
-  // Contacts a page at a time: favourites first, then by name.  The page
-  // after a row is the same whatever changed meanwhile: a row deleted
-  // since is no cursor lost
+  // Contacts a page at a time: favourites first, then by name; all of
+  // them, or those with a LoRa node alone.  The page after a row is the
+  // same whatever changed meanwhile: a row deleted since is no cursor lost
   rpc List (ContactsListRequest) returns (ContactsPage) {
     option (pnut.method) = 1;
+    option (pnut.permission) = "contacts.read";
   }
 
-  // One contact, whole
+  // One contact, whole.  Version 2, as Put's: a node's mesh is a string.
   rpc Get (ContactsGetRequest) returns (ContactsContact) {
     option (pnut.method) = 2;
+    option (pnut.version) = 2;
+    option (pnut.permission) = "contacts.read";
   }
 
   // A contact, whole: a new one when its id is 0, answered with the id
@@ -36,6 +46,8 @@ service Contacts {
   // and revision are Contacts' own.  Answered once it is on flash.
   rpc Put (ContactsContact) returns (ContactsPut) {
     option (pnut.method) = 3;
+    option (pnut.version) = 2;
+    option (pnut.permission) = "contacts.write";
   }
 
   // 4 is kept for Edit, single fields of a contact (RFC 0038)
@@ -43,14 +55,25 @@ service Contacts {
   // A contact deleted; its calls stay in the history
   rpc Delete (ContactsDeleteRequest) returns (ContactsReply) {
     option (pnut.method) = 5;
+    option (pnut.permission) = "contacts.write";
   }
 
   // 6 is kept for Find, contacts by a text in their names (RFC 0038)
 
-  // A number to a contact, by the number's last 9 digits: the first by
-  // name of the contacts that hold it, and whether there are more
+  // Whose a number is, or a LoRa node: the first by name of the contacts
+  // that hold it, and whether there are more.  A number by its last 9
+  // digits; a node by its mesh and its whole id, so a part of an id is
+  // nobody's.
+  //
+  // A name matches nothing: anybody can give their node a contact's name.
+  // Who wants to tell that a node uses one, as the mesh layer does (RFC
+  // 0039), compares its name with those of the contacts with a node (List,
+  // with nodes set) and with the names their own nodes send, which it
+  // knows by their ids (Get); the node is still nobody's until the owner
+  // adds it.
   rpc Match (ContactsMatchRequest) returns (ContactsMatch) {
     option (pnut.method) = 7;
+    option (pnut.permission) = "contacts.read";
   }
 
   // The call history of the last 90 days, newest first, a page at a
@@ -58,11 +81,13 @@ service Contacts {
   // number's screen)
   rpc Calls (ContactsCallsRequest) returns (ContactsCalls) {
     option (pnut.method) = 8;
+    option (pnut.permission) = "contacts.calls";
   }
 
   // One call forgotten (Recent's X), or all of them
   rpc ForgetCall (ContactsForgetRequest) returns (ContactsReply) {
     option (pnut.method) = 9;
+    option (pnut.permission) = "contacts.write";
   }
 
   // Contacts whose numbers hold the digits typed so far, for Dial's
@@ -74,6 +99,7 @@ service Contacts {
   // row's number is the one that holds the digits, the default first.
   rpc MatchPart (ContactsMatchPartRequest) returns (ContactsPage) {
     option (pnut.method) = 10;
+    option (pnut.permission) = "contacts.read";
   }
 }
 
@@ -88,7 +114,10 @@ message ContactsError {
     STORE = 4;                    // The store failed: the flash
     DENIED = 5;                   // Not for this caller
     INVALID = 6;                  // Nothing to keep, a number with no
-                                  // digit, a default number not there;
+                                  // digit, a default number not there, a
+                                  // node without a mesh or an id, an id
+                                  // that is not one of its mesh's;
+                                  // Match: a number with a node;
                                   // Calls: a number with hidden
   }
 }
@@ -123,18 +152,21 @@ message ContactsEmail {
   Kind kind = 2;                  // Its label
 }
 
-// A LoRa node: its mesh, and its id there, in the form the mesh's stack
-// gives (RFC 0038 leaves it open: MeshCore's key or its prefix,
-// Meshtastic's node number)
+// A LoRa node: its mesh, any mesh, and its id there (RFC 0038, RFC 0039).
+// libpnut's pnut/node.h checks an id and writes it for the owner.  Never
+// whole in a log.
 message ContactsNode {
-  // The mesh it is on
-  enum Mesh {
-    MESHCORE = 0;
-    MESHTASTIC = 1;
-  }
+  reserved 1;                     // The mesh as a number, until 2026-12:
+                                  // the store's ContactsOldNode
 
-  Mesh mesh = 1;                  // The mesh it is on
-  string id = 2 [(nanopb).max_size = 65];        // Its id there; not empty
+  // Its id there; not empty.  On MeshCore its public key, 64 hexadecimal
+  // digits, which Put and Match take in any letters and Get gives in small
+  // ones; on any other mesh as its provider gives it, compared as it is.
+  string id = 2 [(nanopb).max_size = 65];
+
+  // Its mesh, by the id of the provider that speaks it, such as
+  // "org.pnut.mesh.mc"; not empty
+  string mesh = 3 [(nanopb).max_size = 64];
 }
 
 // A contact, as Get gives it and Put takes it, and as its file keeps it
@@ -172,6 +204,7 @@ message ContactsListRequest {
   uint32 after = 1;               // Its id; 0 for the first page
   bool after_favourite = 2;       // Its favourite mark
   string after_name = 3 [(nanopb).max_size = 65];  // Its name
+  bool nodes = 4;                 // Only the contacts with a LoRa node
 }
 
 // A row of the list
@@ -180,8 +213,9 @@ message ContactsRow {
   string name = 2 [(nanopb).max_size = 65];      // Show as; else the first
                                                  // and last names; else
                                                  // the default number, or
-                                                 // the first email address
-                                                 // or node
+                                                 // the first email address,
+                                                 // or the first node's id
+                                                 // written short
   string number = 3 [(nanopb).max_size = 33];    // The default number, as
                                                  // typed; empty for none.
                                                  // MatchPart's: the one
@@ -189,14 +223,16 @@ message ContactsRow {
                                                  // empty if its file
                                                  // cannot be read
   bool favourite = 4;             // A favourite: among the first rows
+  uint32 nodes = 5;               // How many LoRa nodes it has
 }
 
 message ContactsPage {
   // In the list's order
   repeated ContactsRow rows = 1 [(nanopb).max_count = 16];
   bool more = 2;                  // Rows after these: ask from the last
-  uint32 count = 3;               // The contacts in all; MatchPart's:
-                                  // those that hold the digits
+  uint32 count = 3;               // The contacts in all, or with a node,
+                                  // as asked; MatchPart's: those that
+                                  // hold the digits
 }
 
 message ContactsGetRequest {
@@ -212,15 +248,17 @@ message ContactsDeleteRequest {
   uint32 id = 1;                  // The contact's
 }
 
+// A number, or a node: not both
 message ContactsMatchRequest {
   string number = 1 [(nanopb).max_size = 33];    // As it came or was typed
+  ContactsNode node = 2;          // A LoRa node, its id whole
 }
 
 message ContactsMatch {
   uint32 id = 1;                  // 0 for no contact
   string name = 2 [(nanopb).max_size = 65];      // As a row's
-  bool more = 3;                  // Other contacts hold the number too:
-                                  // the app offers to merge them
+  bool more = 3;                  // Other contacts hold it too: the app
+                                  // offers to merge them
 }
 
 message ContactsMatchPartRequest {
@@ -303,7 +341,9 @@ message ContactsChange {
 // contacts; a month's file of calls is call records, appended.
 
 message ContactsIndexHead {
-  uint32 version = 1;             // The records' format, 1
+  uint32 version = 1;             // The records' format, 2; another, and
+                                  // the index is made again.  1, until
+                                  // 2026-12, had no nodes.
   string country = 2 [(nanopb).max_size = 5];    // The country code the
                                                  // keys were made for:
                                                  // another, and the index
@@ -322,6 +362,10 @@ message ContactsIndexEntry {
                                                        // the last 9 digits
                                                        // (RFC 0038)
   bool favourite = 7;             // As the contact's
+
+  // Its nodes' keys, a CRC-32 of the mesh and the id: by them Match finds
+  // the files to read, which have the ids whole
+  repeated fixed32 nodes = 8 [(nanopb).max_count = 4];
 }
 
 message ContactsIndexRecord {
@@ -329,6 +373,17 @@ message ContactsIndexRecord {
     ContactsIndexHead head = 1;   // The first record, alone
     ContactsIndexEntry entry = 2; // Each one after
   }
+}
+
+// A node's mesh as a contact's file written until 2026-12 has it, in the
+// place of ContactsNode's: a number.  Read when a node there names none.
+message ContactsOldNode {
+  uint32 mesh = 1;                // 0 org.pnut.mesh.mc, 1 org.pnut.mesh.mt
+}
+
+message ContactsOldNodes {
+  // Numbered and in the order of ContactsContact's
+  repeated ContactsOldNode nodes = 8 [(nanopb).max_count = 4];
 }
 
 message ContactsCallRecord {

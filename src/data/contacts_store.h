@@ -29,13 +29,15 @@
 
 #define CSTORE_FOLDERS     32     /* Folders, by an id's last bits */
 #define CSTORE_KEYS        8      /* A contact's numbers */
+#define CSTORE_NODES       4      /* A contact's LoRa nodes */
 #define CSTORE_DIGITS      9      /* Digits a number matches by */
 #define CSTORE_PATH_MAX    128
 #define CSTORE_DIR_MAX     96     /* The store's directory, at most */
 #define CSTORE_COUNTRY_MAX 5
 #define CSTORE_NAME_MAX    65
 #define CSTORE_NUMBER_MAX  33
-#define CSTORE_VERSION     1      /* The index's format */
+#define CSTORE_VERSION     2      /* The index's format: 1 had no
+                                   * nodes' keys */
 #define CSTORE_INDEX       "index"
 #define CSTORE_NEXT        "next"
 #define CSTORE_TEMP        ".new"
@@ -43,6 +45,12 @@
 /* A frame: its length (2 bytes), the encoded record, its CRC-32 (4) */
 
 #define CSTORE_FRAME_EXTRA 6
+
+/* Files read for a node's Match, at most: each contact whose key for a
+ * node is the one asked, in practice one that holds it
+ */
+
+#define CSTORE_HOLDERS     8
 
 /****************************************************************************
  * Public Types
@@ -57,7 +65,9 @@ struct cstore_entry_s
   uint32_t id;
   bool favourite;
   uint8_t nkeys;
+  uint8_t nnodes;
   uint32_t keys[CSTORE_KEYS];     /* Its numbers', cstore_key() */
+  uint32_t nodes[CSTORE_NODES];   /* Its nodes', cstore_node_key() */
   char name[CSTORE_NAME_MAX];     /* As a row's, cstore_name() */
   char number[CSTORE_NUMBER_MAX]; /* The default, as typed */
 };
@@ -92,7 +102,8 @@ struct cstore_put_s
   uint32_t next;                  /* Its next id, written first */
   int64_t now;                    /* ms since 1970, for its revision */
   int64_t revision;               /* The one it was made from */
-  int ret;                        /* -ENOENT gone; -ESTALE changed */
+  int ret;                        /* -ENOENT gone; -ESTALE changed;
+                                   * -EINVAL a node's id */
   struct cstore_entry_s entry;    /* Out: for memory */
 };
 
@@ -112,6 +123,20 @@ struct cstore_get_s
   uint32_t id;
   pnut_contacts_contact_t contact;
   int ret;
+};
+
+/* Whose a node is: the contacts that may hold it from memory, by its key,
+ * their files read on a worker, since only a whole id is a match
+ */
+
+struct cstore_node_s
+{
+  char dir[CSTORE_DIR_MAX];
+  pnut_contacts_node_t node;      /* As kept: pnut_node_id() */
+  uint32_t ids[CSTORE_HOLDERS];   /* By name */
+  uint8_t count;
+  pnut_contacts_match_t match;    /* Out */
+  int ret;                        /* A file that could not be read */
 };
 
 /* A page of MatchPart: planned from memory on the loop; the rows held by
@@ -155,7 +180,8 @@ int cstore_key(FAR const char *number, FAR const char *country,
  *
  * Description:
  *   The name a list shows: Show as; else the first and last names; else
- *   the default number, the first email address, or the first node.
+ *   the default number, the first email address, or the first node's id,
+ *   written short.
  *
  ****************************************************************************/
 
@@ -167,7 +193,8 @@ void cstore_name(FAR const pnut_contacts_contact_t *contact,
  *
  * Description:
  *   Whether a contact may be kept: something in it, a digit in each
- *   number, its default number among them.
+ *   number, its default number among them, a mesh and an id for each node.
+ *   Whether an id is one of its mesh's, cstore_put_run() says.
  *
  * Returned Value:
  *   Zero (OK); -EINVAL.
@@ -233,6 +260,27 @@ void cstore_match(FAR const struct cstore_s *store, FAR const char *number,
                   FAR pnut_contacts_match_t *out);
 
 /****************************************************************************
+ * Name: cstore_plan_node, cstore_node_run
+ *
+ * Description:
+ *   Whose a LoRa node is (RFC 0038's Match): the contact that holds that
+ *   id on that mesh, whole; the first by name of several.  Planned from
+ *   memory: with no contact that may hold it, or for an id that is not a
+ *   whole one, match is nobody at once.  Else their files are read on a
+ *   worker.
+ *
+ * Returned Value:
+ *   plan: the files cstore_node_run() reads; zero, and match is the
+ *   answer; -EINVAL for a node without a mesh or an id.
+ *
+ ****************************************************************************/
+
+int cstore_plan_node(FAR const struct cstore_s *store,
+                     FAR const pnut_contacts_node_t *node,
+                     FAR struct cstore_node_s *work);
+void cstore_node_run(FAR struct cstore_node_s *work);
+
+/****************************************************************************
  * Name: cstore_plan_part, cstore_part_run
  *
  * Description:
@@ -260,7 +308,10 @@ void cstore_part_run(FAR struct cstore_part_s *part);
  *
  * Description:
  *   A contact put: checked and planned on the loop (a new one given its
- *   id), written on a worker, taken into memory on the loop.
+ *   id), written on a worker, taken into memory on the loop.  Its nodes'
+ *   ids are kept as pnut_node_id() gives them; one that is not its mesh's
+ *   is refused, unless the contact holds it already: an older image kept
+ *   any.
  *
  * Returned Value:
  *   plan: zero (OK); -EINVAL as cstore_check(); -ENOENT for no such

@@ -6,7 +6,10 @@
 # level is a setting it owns (tests/tools checks).
 # A word with "+" before it is a permission the program has: a service
 # that asks for one, as Radio does for radio.lora (RFC 0034), lets no
-# other program in.
+# other program in.  Contacts asks for contacts.read to say who the
+# contacts are, and whose a number or a LoRa node is; for contacts.calls
+# to give the call history; for contacts.write to change either (RFC
+# 0038).
 # A program or a service not running yet is harmless here.
 #
 # program     services, +permissions
@@ -19,14 +22,14 @@ sensors       location motion sensors health
 data          messages contacts packages storage calls-feed phone-notify
 media         audio camera haptics
 security      security
-ui            ui input +radio.lora
+ui            ui input +radio.lora +contacts.read +contacts.calls +contacts.write
 runtime       runtime
 
 # The apps (RFC 0037): a native app's program is its service, named by
 # the app's id; it owns no settings of the system's
 
-org.pnut.messages   org.pnut.messages
-org.pnut.phone      org.pnut.phone
+org.pnut.messages   org.pnut.messages +contacts.read +contacts.calls
+org.pnut.phone      org.pnut.phone +contacts.read +contacts.calls +contacts.write
 org.pnut.calendar   org.pnut.calendar
 org.pnut.clock      org.pnut.clock
 org.pnut.notes      org.pnut.notes
@@ -36,8 +39,10 @@ org.pnut.calculator org.pnut.calculator
 org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
 
-# The mesh providers (RFC 0039), which the LoRa radio goes to: the one the
-# owner chose
+# The mesh layer (RFC 0039), which asks Contacts whose a node is; and its
+# providers, which the LoRa radio goes to: the one the owner chose.  A
+# provider reads no contact.
 
+mesh                mesh +contacts.read
 org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora
 org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora

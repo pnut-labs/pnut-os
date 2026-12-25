@@ -8,8 +8,10 @@
 
 /* Contacts (RFC 0038) through its interface: each call, the topic told,
  * all of it the same after a restart; calls ended kept, named by their
- * contact, a missed one told; Dial's rows and a number's calls; who may.
- * Only made-up names and numbers.
+ * contact, a missed one told; Dial's rows and a number's calls; whose a
+ * LoRa node is, and what the mesh layer asks for its rule about names;
+ * who may, by the programs' table the system ships.  Only made-up names,
+ * numbers and keys.
  */
 
 /****************************************************************************
@@ -31,10 +33,23 @@
 
 #include <pnut/loop.h>
 #include <pnut/module.h>
+#include <pnut/node.h>
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
 #include "contacts.h"
+#include "programs.h"
+
+/****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* Made-up keys: Ilse's node, and another that says it is Ilse's */
+
+#define KEY_ILSE \
+  "5c1e0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_STRANGER \
+  "a7b2fedcba9876543210fedcba9876543210fedcba9876543210fedcba987654"
 
 /****************************************************************************
  * Private Types
@@ -42,6 +57,16 @@
 
 struct ctt_s;
 typedef void (*ctt_step_t)(FAR struct ctt_s *t);
+
+/* What a program may, as RFC 0038 says */
+
+struct ctt_may_s
+{
+  FAR const char *program;
+  bool read;
+  bool calls;
+  bool write;
+};
 
 struct ctt_s
 {
@@ -91,6 +116,7 @@ struct ctt_s
   bool states;
   struct pnut_module_s states_module;
   struct pnut_services_server_s states_server;
+  struct programs_s programs;     /* The table the system ships */
   char who[64];
   bool who_shell;
   int who_status;
@@ -270,6 +296,36 @@ static void ctt_match(FAR struct ctt_s *t, FAR const char *number)
   strlcpy(in.number, number, sizeof(in.number));
   assert_int_equal(pnut_contacts_match(&t->client, &in, 0, ctt_match_done,
                                        t), 0);
+}
+
+static void ctt_whose(FAR struct ctt_s *t, FAR const char *mesh,
+                      FAR const char *id, FAR const char *number)
+{
+  pnut_contacts_match_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.has_node = true;
+  strlcpy(in.node.mesh, mesh, sizeof(in.node.mesh));
+  strlcpy(in.node.id, id, sizeof(in.node.id));
+  strlcpy(in.number, number, sizeof(in.number));
+  assert_int_equal(pnut_contacts_match(&t->client, &in, 0, ctt_match_done,
+                                       t), 0);
+}
+
+/* A contact with a node, put */
+
+static void ctt_put_node(FAR struct ctt_s *t, FAR const char *show_as,
+                         FAR const char *id)
+{
+  static pnut_contacts_contact_t in;
+
+  memset(&in, 0, sizeof(in));
+  strlcpy(in.show_as, show_as, sizeof(in.show_as));
+  in.nodes_count = 1;
+  strlcpy(in.nodes[0].mesh, PNUT_NODE_MESHCORE, sizeof(in.nodes[0].mesh));
+  strlcpy(in.nodes[0].id, id, sizeof(in.nodes[0].id));
+  assert_int_equal(pnut_contacts_put(&t->client, &in, 0, ctt_put_done, t),
+                   0);
 }
 
 static void ctt_part(FAR struct ctt_s *t, FAR const char *digits)
@@ -730,11 +786,7 @@ static const ctt_step_t g_part_again[] =
   part_again_1, part_again_2, part_again_3, NULL
 };
 
-/* Who may, as Service states names the caller: Messages reads and may
- * not write; another app nothing; the system UI writes; Phone reads; the
- * developer's shell deletes; a caller Service states does not know
- * nothing; Dial's rows read by Messages, refused another app
- */
+/* Who calls, for the fake Service states */
 
 static void ctt_as(FAR struct ctt_s *t, FAR const char *who, bool shell)
 {
@@ -742,6 +794,162 @@ static void ctt_as(FAR struct ctt_s *t, FAR const char *who, bool shell)
   t->who_shell  = shell;
   t->who_status = PNUT_STATUS_OK;
 }
+
+/* The mesh layer's questions (RFC 0039), as its program: whose a node is,
+ * and whether a new node uses a contact's name.  Ilse has a node; Rowan
+ * has a number alone.
+ */
+
+static void mesh_1(FAR struct ctt_s *t)
+{
+  ctt_as(t, "ui", false);
+  ctt_put_node(t, "Ilse", KEY_ILSE);
+}
+
+static void mesh_2(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a = t->put.id;
+  ctt_put(t, 0, 0, "Rowan", "+1 000 555 0107", true);
+}
+
+static void mesh_3(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_put_node(t, "", "7f3a");
+}
+
+static void mesh_4(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INVALID);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_INVALID);
+  ctt_as(t, "mesh", false);
+  ctt_whose(t, PNUT_NODE_MESHCORE, KEY_ILSE, "");
+}
+
+static void mesh_5(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->match.id, t->a);
+  assert_string_equal(t->match.name, "Ilse");
+  assert_false(t->match.more);
+
+  /* The stranger's node, which says it is Ilse: nobody's, by its id, and
+   * by the name
+   */
+
+  ctt_whose(t, PNUT_NODE_MESHCORE, KEY_STRANGER, "");
+}
+
+static void mesh_6(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->match.id, 0);
+  assert_string_equal(t->match.name, "");
+  ctt_whose(t, PNUT_NODE_MESHCORE, "Ilse", "");
+}
+
+static void mesh_7(FAR struct ctt_s *t)
+{
+  pnut_contacts_list_request_t in;
+
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->match.id, 0);
+
+  /* ... but the layer can tell that a contact with a node has that name,
+   * and which nodes are theirs, whose sent names it knows
+   */
+
+  memset(&in, 0, sizeof(in));
+  in.nodes = true;
+  assert_int_equal(pnut_contacts_list(&t->client, &in, 0, ctt_page_done,
+                                      t), 0);
+}
+
+static void mesh_8(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->page.count, 1);
+  assert_int_equal(t->page.rows_count, 1);
+  assert_int_equal(t->page.rows[0].id, t->a);
+  assert_string_equal(t->page.rows[0].name, "Ilse");
+  assert_int_equal(t->page.rows[0].nodes, 1);
+  ctt_get(t, t->a);
+}
+
+static void mesh_9(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_int_equal(t->contact.nodes_count, 1);
+  assert_string_equal(t->contact.nodes[0].mesh, PNUT_NODE_MESHCORE);
+  assert_string_equal(t->contact.nodes[0].id, KEY_ILSE);
+
+  /* A node and a number at once, or half a node, is no question */
+
+  ctt_whose(t, PNUT_NODE_MESHCORE, KEY_ILSE, "+1 000 555 0107");
+}
+
+static void mesh_10(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INVALID);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_INVALID);
+  ctt_whose(t, "", KEY_ILSE, "");
+}
+
+static void mesh_11(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INVALID);
+
+  /* A number is still matched as one */
+
+  ctt_match(t, "+1 000 555 0107");
+}
+
+static void mesh_12(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  assert_string_equal(t->match.name, "Rowan");
+
+  /* The layer reads who the contacts are, not whom they called, and
+   * changes nothing; a provider reads nothing
+   */
+
+  ctt_calls(t);
+}
+
+static void mesh_13(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_DENIED);
+  ctt_put_node(t, "Ilse 2", KEY_STRANGER);
+}
+
+static void mesh_14(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  ctt_as(t, "org.pnut.mesh.mc", false);
+  ctt_whose(t, PNUT_NODE_MESHCORE, KEY_ILSE, "");
+}
+
+static void mesh_15(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  assert_int_equal(t->match.id, 0);
+  ctt_next(t);
+}
+
+static const ctt_step_t g_mesh[] =
+{
+  mesh_1, mesh_2, mesh_3, mesh_4, mesh_5, mesh_6, mesh_7, mesh_8, mesh_9,
+  mesh_10, mesh_11, mesh_12, mesh_13, mesh_14, mesh_15, NULL
+};
+
+/* Who may, as Service states says by the shipped table: Messages reads,
+ * the call history too, and may not write; another app nothing; the
+ * system UI writes; Phone reads and forgets a call; the developer's shell
+ * deletes; a caller Service states does not know nothing; Dial's rows
+ * read by Messages, refused another app
+ */
 
 static void who_1(FAR struct ctt_s *t)
 {
@@ -811,16 +1019,45 @@ static void who_9(FAR struct ctt_s *t)
 static void who_10(FAR struct ctt_s *t)
 {
   assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  ctt_as(t, "org.pnut.messages", false);
+  ctt_calls(t);
+}
+
+static void who_11(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_forget(t, 0, true);
+}
+
+static void who_12(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
+  ctt_as(t, "org.pnut.phone", false);
+  ctt_forget(t, 0, true);
+}
+
+static void who_13(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  ctt_as(t, "telephony", false);
+  ctt_match(t, "600 000 001");
+}
+
+static void who_14(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_DENIED);
   ctt_next(t);
 }
 
 static const ctt_step_t g_who[] =
 {
   who_1, who_2, who_3, who_4, who_5, who_6, who_7, who_8, who_9, who_10,
-  NULL
+  who_11, who_12, who_13, who_14, NULL
 };
 
-/* The fake Service states: Who alone */
+/* The fake Service states: Who alone, the permission asked for looked up
+ * in the programs' table the system ships, as the real one does
+ */
 
 static void ctt_who(FAR struct pnut_services_server_s *server,
                     FAR const struct pnut_request_s *req,
@@ -839,6 +1076,9 @@ static void ctt_who(FAR struct pnut_services_server_s *server,
   memset(&out, 0, sizeof(out));
   strlcpy(out.name, t->who, sizeof(out.name));
   out.shell = t->who_shell;
+  out.permitted = t->who_shell ||
+                  programs_permits(&t->programs, t->who, in->permission);
+  assert_true(in->permission[0] != '\0');
   pnut_services_who_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
@@ -948,6 +1188,8 @@ static int ctt_run(FAR struct ctt_s *t, FAR const ctt_step_t *steps)
 
   if (t->states)
     {
+      assert_int_equal(programs_load(&t->programs,
+                                     ETC_DIR "/pnut/programs", NULL), 0);
       memset(&t->states_module, 0, sizeof(t->states_module));
       t->states_module.name  = "states";
       t->states_module.start = ctt_states_start;
@@ -1077,37 +1319,100 @@ static void test_contacts_part(void **state)
  * Name: test_contacts_may
  *
  * Description:
- *   RFC 0038's who may: the system UI, Phone and the developer's shell
- *   read and write; Messages reads only; other apps and unknown callers
- *   nothing.
+ *   RFC 0038's who may, in the programs' table the system ships: the
+ *   system UI and Phone have every permission, Messages reads all, the
+ *   mesh layer who the contacts are alone; no other program has any.
  *
  ****************************************************************************/
 
 static void test_contacts_may(void **state)
 {
-  assert_true(contacts_may("ui", false, false));
-  assert_true(contacts_may("ui", false, true));
-  assert_true(contacts_may("org.pnut.phone", false, false));
-  assert_true(contacts_may("org.pnut.phone", false, true));
-  assert_true(contacts_may("", true, true));
-  assert_true(contacts_may(NULL, true, false));
-  assert_true(contacts_may("org.pnut.messages", false, false));
-  assert_false(contacts_may("org.pnut.messages", false, true));
-  assert_false(contacts_may("org.example.notes", false, false));
-  assert_false(contacts_may("telephony", false, false));
-  assert_false(contacts_may("", false, false));
-  assert_false(contacts_may(NULL, false, false));
+  static const struct ctt_may_s may[] =
+  {
+    { "ui",                true,  true,  true  },
+    { "org.pnut.phone",    true,  true,  true  },
+    { "org.pnut.messages", true,  true,  false },
+    { "mesh",              true,  false, false },
+  };
+
+  static const uint8_t reads[] =
+  {
+    CONTACTS_LIST, CONTACTS_GET, CONTACTS_MATCH, CONTACTS_MATCH_PART
+  };
+
+  static struct programs_s p;
+  FAR const char *name;
+  int i;
+  int k;
+
+  for (k = 0; k < (int)sizeof(reads); k++)
+    {
+      assert_string_equal(contacts_permission(reads[k]), CONTACTS_READ);
+    }
+
+  assert_string_equal(contacts_permission(CONTACTS_CALLS),
+                      CONTACTS_HISTORY);
+  assert_string_equal(contacts_permission(CONTACTS_PUT), CONTACTS_WRITE);
+  assert_string_equal(contacts_permission(CONTACTS_DELETE),
+                      CONTACTS_WRITE);
+  assert_string_equal(contacts_permission(CONTACTS_FORGET),
+                      CONTACTS_WRITE);
+
+  assert_int_equal(programs_load(&p, ETC_DIR "/pnut/programs", NULL), 0);
+  assert_true(p.nprograms > 10);
+  for (i = 0; i < p.nprograms; i++)
+    {
+      name = p.programs[i].name;
+      for (k = 0; k < 4 && strcmp(may[k].program, name) != 0; k++)
+        {
+        }
+
+      assert_int_equal(programs_permits(&p, name, CONTACTS_READ),
+                       k < 4 && may[k].read);
+      assert_int_equal(programs_permits(&p, name, CONTACTS_HISTORY),
+                       k < 4 && may[k].calls);
+      assert_int_equal(programs_permits(&p, name, CONTACTS_WRITE),
+                       k < 4 && may[k].write);
+    }
+
+  for (k = 0; k < 4; k++)
+    {
+      assert_true(programs_permits(&p, may[k].program, CONTACTS_READ));
+    }
+}
+
+/****************************************************************************
+ * Name: test_contacts_mesh
+ *
+ * Description:
+ *   The mesh layer, as its program: a node matched to its contact by its
+ *   whole id; one that uses the contact's name, and the name itself,
+ *   nobody's; the contacts with a node listed with their names, and their
+ *   nodes' ids, to tell that it does.  It reads no call and writes
+ *   nothing; a provider reads nothing.  Half a node, and a node with a
+ *   number, refused.
+ *
+ ****************************************************************************/
+
+static void test_contacts_mesh(void **state)
+{
+  FAR struct ctt_s *t = ctt_new();
+
+  t->states = true;
+  assert_int_equal(ctt_run(t, g_mesh), 0);
+  assert_null(g_mesh[t->step]);
+  ctt_free(t);
 }
 
 /****************************************************************************
  * Name: test_contacts_who
  *
  * Description:
- *   Who may, through the interface, as Service states names each caller:
- *   Messages reads but is refused a write; another app is refused; the
- *   system UI writes, Phone reads, the developer's shell deletes; a
- *   caller Service states does not know is refused; MatchPart is a read
- *   as Match is.
+ *   Who may, through the interface, as Service states says of each caller
+ *   by the shipped table: Messages reads but is refused a write; another
+ *   app is refused; the system UI writes, Phone reads and forgets, the
+ *   developer's shell deletes; a caller Service states does not know is
+ *   refused; MatchPart is a read as Match is.
  *
  ****************************************************************************/
 
@@ -1133,6 +1438,7 @@ int main(void)
     cmocka_unit_test(test_contacts_calls),
     cmocka_unit_test(test_contacts_part),
     cmocka_unit_test(test_contacts_may),
+    cmocka_unit_test(test_contacts_mesh),
     cmocka_unit_test(test_contacts_who),
   };
 

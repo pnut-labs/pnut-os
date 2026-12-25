@@ -7,11 +7,11 @@
  ****************************************************************************/
 
 /* Contacts (RFC 0038): the address book and the call history, served to
- * the system UI, the Phone and Contacts app, Messages (to read) and the
+ * the programs with the permission each request needs, and to the
  * developer's shell.  The store's files are read at start on a worker;
- * List, Match and Calls answer from memory after that, and every other
- * job goes to the workers one at a time, answered once it is on flash.
- * Names and numbers are never logged (RFC 0026).
+ * List, a number's Match and Calls answer from memory after that, and every
+ * other job goes to the workers one at a time, answered once it is on
+ * flash.  Names, numbers and nodes' ids are never logged (RFC 0026).
  */
 
 /****************************************************************************
@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -247,6 +248,11 @@ static void ct_clear_run(FAR void *arg)
   ccalls_clear_run((FAR struct ccalls_clear_s *)arg);
 }
 
+static void ct_node_run(FAR void *arg)
+{
+  cstore_node_run((FAR struct cstore_node_s *)arg);
+}
+
 static void ct_part_run(FAR void *arg)
 {
   cstore_part_run((FAR struct cstore_part_s *)arg);
@@ -407,8 +413,8 @@ static void ct_status(FAR struct contacts_s *c,
     {
       case -EINVAL:
         ct_fail(c, req, PNUT_STATUS_INVALID, CT_CODE(INVALID),
-                "nothing to keep, a number with no digit, or one with "
-                "hidden");
+                "nothing to keep, a number with no digit, a node's id "
+                "not its mesh's, or two things at once");
         break;
 
       case -ENOENT:
@@ -457,6 +463,7 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   pnut_contacts_put_t put;
   pnut_contacts_reply_t reply;
   uint32_t kept;
+  bool callers;
   int ret = OK;
 
   c->working = false;
@@ -512,6 +519,15 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
         pnut_contacts_match_part_reply(&c->server, &job->req,
                                        PNUT_STATUS_OK,
                                        &c->work.part.page);
+        break;
+
+      case CONTACTS_WORK_NODE:
+        ret = c->work.node.ret;
+        if (ret == OK)
+          {
+            pnut_contacts_match_reply(&c->server, &job->req,
+                                      PNUT_STATUS_OK, &c->work.node.match);
+          }
         break;
 
       case CONTACTS_WORK_ADD:
@@ -583,16 +599,15 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   c->work_kind = CONTACTS_WORK_NONE;
   if (ret < 0)
     {
-      pnut_log(&c->module, ret == -ESTALE || ret == -ENOENT ?
-               PNUT_LOG_DEBUG : PNUT_LOG_WARNING,
+      callers = ret == -ESTALE || ret == -ENOENT || ret == -EINVAL;
+      pnut_log(&c->module, callers ? PNUT_LOG_DEBUG : PNUT_LOG_WARNING,
                "A job of kind %d failed: %d", (int)job->kind, ret);
 
       /* The flash's own errors, a full one's too, are the store's */
 
       if (job->answer)
         {
-          ct_status(c, &job->req, ret == -ESTALE || ret == -ENOENT ? ret :
-                    -EIO);
+          ct_status(c, &job->req, callers ? ret : -EIO);
         }
     }
 
@@ -700,6 +715,25 @@ static void ct_start(FAR struct contacts_s *c)
         return;
 
       case CONTACTS_MATCH:
+        if (job->in.match.has_node)
+          {
+            ret = job->in.match.number[0] != '\0' ? -EINVAL :
+                  cstore_plan_node(&c->store, &job->in.match.node,
+                                   &c->work.node);
+            if (ret > 0)
+              {
+                ct_submit(c, CONTACTS_WORK_NODE, ct_node_run,
+                          &c->work.node);
+              }
+            else if (ret == 0)
+              {
+                pnut_contacts_match_reply(&c->server, &job->req,
+                                          PNUT_STATUS_OK,
+                                          &c->work.node.match);
+              }
+            break;
+          }
+
         cstore_match(&c->store, job->in.match.number, &c->answer.match);
         pnut_contacts_match_reply(&c->server, &job->req, PNUT_STATUS_OK,
                                   &c->answer.match);
@@ -867,16 +901,6 @@ static void ct_allowed(FAR struct contacts_s *c,
 }
 
 /****************************************************************************
- * Name: ct_writes
- ****************************************************************************/
-
-static bool ct_writes(uint8_t kind)
-{
-  return kind == CONTACTS_PUT || kind == CONTACTS_DELETE ||
-         kind == CONTACTS_FORGET;
-}
-
-/****************************************************************************
  * Name: ct_who
  ****************************************************************************/
 
@@ -886,6 +910,7 @@ static void ct_who(FAR struct pnut_services_client_s *client, int status,
 {
   FAR struct contacts_ask_s *ask = arg;
   FAR struct contacts_s *c = ask->contacts;
+  char denied[64];
   bool unknown;
 
   ask->used = false;
@@ -894,8 +919,7 @@ static void ct_who(FAR struct pnut_services_client_s *client, int status,
       return;
     }
 
-  if (status == PNUT_STATUS_OK && out != NULL &&
-      contacts_may(out->name, out->shell, ct_writes(ask->job.kind)))
+  if (status == PNUT_STATUS_OK && out != NULL && out->permitted)
     {
       ct_allowed(c, &ask->job.req, ask->job.kind, &ask->job.in,
                  sizeof(ask->job.in));
@@ -904,20 +928,22 @@ static void ct_who(FAR struct pnut_services_client_s *client, int status,
 
   unknown = status == PNUT_STATUS_UNAVAILABLE ||
             status == PNUT_STATUS_TIMEOUT;
+  snprintf(denied, sizeof(denied), "without the permission %s",
+           contacts_permission(ask->job.kind));
   pnut_log(&c->module, PNUT_LOG_DEBUG, "A request of kind %d refused",
            (int)ask->job.kind);
   ct_fail(c, &ask->job.req, unknown ? PNUT_STATUS_UNAVAILABLE :
           PNUT_STATUS_DENIED, CT_CODE(DENIED), unknown ?
-          "who calls cannot be told now" :
-          "for the system UI, Phone, and the developer's shell");
+          "who calls cannot be told now" : denied);
 }
 
 /****************************************************************************
  * Name: ct_ask
  *
  * Description:
- *   Ask Service states who sent a request, keeping it meanwhile.  Without
- *   Service states configured (tests), every caller is let in.
+ *   Ask Service states whether the program that sent a request has the
+ *   permission it needs, keeping it meanwhile.  Without Service states
+ *   configured (tests), every caller is let in.
  *
  ****************************************************************************/
 
@@ -960,6 +986,8 @@ static void ct_ask(FAR struct contacts_s *c,
 
   memset(&who, 0, sizeof(who));
   who.pid = req->pid;
+  strlcpy(who.permission, contacts_permission(kind),
+          sizeof(who.permission));
   ret = c->services_open ?
         pnut_services_who(&c->services, &who, 0, ct_who, ask) : -ENOTCONN;
   if (ret < 0)
@@ -1230,23 +1258,20 @@ int contacts_call(FAR struct contacts_s *c,
   return OK;
 }
 
-bool contacts_may(FAR const char *program, bool shell, bool write)
+FAR const char *contacts_permission(uint8_t kind)
 {
-  if (shell)
+  switch (kind)
     {
-      return true;
-    }
+      case CONTACTS_LIST:
+      case CONTACTS_GET:
+      case CONTACTS_MATCH:
+      case CONTACTS_MATCH_PART:
+        return CONTACTS_READ;
 
-  if (program == NULL)
-    {
-      return false;
-    }
+      case CONTACTS_CALLS:
+        return CONTACTS_HISTORY;
 
-  if (strcmp(program, CONTACTS_UI) == 0 ||
-      strcmp(program, CONTACTS_PHONE) == 0)
-    {
-      return true;
+      default:
+        return CONTACTS_WRITE;
     }
-
-  return !write && strcmp(program, CONTACTS_MESSAGES) == 0;
 }
