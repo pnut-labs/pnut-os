@@ -434,6 +434,8 @@ struct tpl_board_s
   struct squares_s squares;
   lv_image_dsc_t image;
   FAR struct pictures_s *set;
+  bool keep;                      /* It keeps its colours: the squares are
+                                   * ink on paper in any theme */
   uint32_t row_labels[SQUARES_SIDE];
   uint32_t column_labels[SQUARES_SIDE];
   uint8_t cursor;                 /* From 0 */

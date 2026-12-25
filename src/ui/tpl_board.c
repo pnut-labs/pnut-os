@@ -423,6 +423,34 @@ static void board_line(FAR struct screen_s *s, FAR struct tpl_board_s *b)
               false);
 }
 
+/* The squares in the screen's colours, whatever the theme makes them; or,
+ * for a set that keeps its own (the manifest's keep_colours), ink on paper
+ * always.  Drawn again only when that changes: not on e-paper's one theme.
+ */
+
+static void board_colours(FAR struct tpl_board_s *b)
+{
+  bool keep = b->set != NULL && b->set->set.keep_colours;
+
+  if (keep == b->keep)
+    {
+      return;
+    }
+
+  b->keep = keep;
+  if (keep)
+    {
+      lv_obj_set_style_bg_color(b->pic, lv_color_white(), 0);
+      lv_obj_set_style_bg_opa(b->pic, LV_OPA_COVER, 0);
+      lv_obj_set_style_text_color(b->pic, lv_color_black(), 0);
+    }
+  else
+    {
+      lv_obj_set_style_bg_opa(b->pic, LV_OPA_TRANSP, 0);
+      lv_obj_remove_local_style_prop(b->pic, LV_STYLE_TEXT_COLOR, 0);
+    }
+}
+
 /* The pictures the board names.  Its app's manifest lists them (host.c has
  * asked); a file that gives none is logged once, for the app's developer,
  * and the board drawn without.  A set that cannot be read for now (no
@@ -442,6 +470,7 @@ static void board_set(FAR struct screen_s *s, FAR struct tpl_board_s *b)
 
   pictures_put(b->set);
   b->set = set;
+  board_colours(b);
 }
 
 /* The board as the app gives it now (it holds together): drawn where it

@@ -1984,7 +1984,10 @@ static void test_board_changed(void **state)
  *
  * Description:
  *   Paper and ink are the screen's colours, whatever they are: on a screen
- *   of white ink on black, every pixel of the squares is the other way.
+ *   of white ink on black, every pixel of the squares is the other way.  A
+ *   set that keeps its colours (the stones) keeps the whole board: not a
+ *   pixel of the squares changes, while the paper of the line under them
+ *   does.  The app's next board, of the other set, is the screen's again.
  ****************************************************************************/
 
 static uint8_t g_before_frame[sizeof(g_frame)];
@@ -2000,23 +2003,59 @@ static void colours_swap(void)
   lv_obj_invalidate(root);
 }
 
-static void colours_look(void)
+/* Whether rows y to end of the screen are as they were, or every pixel of
+ * them the other way
+ */
+
+static bool colours_rows(int y, int end, bool turned)
 {
-  int x;
-  int y;
+  int i;
 
-  display_draw_now(&g_ui.display);
-  g_seen[0] = true;
-  for (y = AREA_Y; y < AREA_Y + SQUARES_H; y++)
+  for (i = y * FAKE_STRIDE; i < end * FAKE_STRIDE; i++)
     {
-      for (x = 0; x < FAKE_STRIDE; x++)
+      if (g_frame[i] != (uint8_t)(turned ? ~g_before_frame[i] :
+                                           g_before_frame[i]))
         {
-          int i = y * FAKE_STRIDE + x;
-
-          g_seen[0] = g_seen[0] &&
-                      g_frame[i] == (uint8_t)~g_before_frame[i];
+          return false;
         }
     }
+
+  return true;
+}
+
+static void colours_look(void)
+{
+  display_draw_now(&g_ui.display);
+  g_seen[0] = colours_rows(AREA_Y, AREA_Y + SQUARES_H, true);
+}
+
+/* The stones, then the men in their place */
+
+static void colours_stones(void)
+{
+  game_start(&g_game, true);
+  show_game();
+}
+
+static void colours_kept(void)
+{
+  display_draw_now(&g_ui.display);
+  g_seen[0] = colours_rows(AREA_Y, AREA_Y + SQUARES_H, false);
+  g_seen[1] = colours_rows(AREA_Y + SQUARES_H + 2, AREA_Y + SQUARES_H + 3,
+                           true);
+  game_start(&g_game, false);
+  answer(0);
+}
+
+static void colours_men(void)
+{
+  display_draw_now(&g_ui.display);
+  memcpy(g_before_frame, g_frame, sizeof(g_frame));
+  lv_obj_set_style_bg_color(ui_top(&g_ui)->root, lv_color_white(), 0);
+  lv_obj_set_style_text_color(ui_top(&g_ui)->root, lv_color_black(), 0);
+  lv_obj_invalidate(ui_top(&g_ui)->root);
+  display_draw_now(&g_ui.display);
+  g_seen[2] = colours_rows(AREA_Y, AREA_Y + SQUARES_H, true);
 }
 
 static void test_board_colours(void **state)
@@ -2031,8 +2070,24 @@ static void test_board_colours(void **state)
     { 500, NULL },
   };
 
+  static const struct step_s kept[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, colours_stones },
+    { 300, colours_swap },
+    { 400, colours_kept },
+    { 1600, colours_men },
+    { 1700, NULL },
+  };
+
   run(steps, 6);
   assert_true(g_seen[0]);
+  memset(g_seen, 0, sizeof(g_seen));
+  run(kept, 7);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
 }
 
 /****************************************************************************

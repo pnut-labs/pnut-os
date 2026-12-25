@@ -76,8 +76,8 @@ static char g_folder[96];         /* The app's own files' */
  * Inline Functions
  ****************************************************************************/
 
-/* The app's manifest, with its three sets of pictures, and their files,
- * those the build made of pictures/
+/* The app's manifest, with its three sets of pictures, the stones keeping
+ * their colours, and their files, those the build made of pictures/
  */
 
 static void install(void)
@@ -127,6 +127,8 @@ static void install(void)
       strcpy(m.pictures[i].letters, letters[i]);
       m.pictures[i].size = sizes[i];
     }
+
+  m.pictures[1].keep_colours = true;    /* The stones: whose is which */
 
   assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
   snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, FAKE_NOTES);
