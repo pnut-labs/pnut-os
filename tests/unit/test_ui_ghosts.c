@@ -440,6 +440,48 @@ static void answer_level(void)
   app_send_update(&g_app, in);
 }
 
+/* ... under a headline, which the app's answers change */
+
+static void headline(FAR pnut_ui_headline_t *h)
+{
+  strcpy(h->icon, "music");
+  h->which_value = PNUT_UI_HEADLINE_DURATION_TAG;
+  h->value.duration = 222;
+  snprintf(h->bold, sizeof(h->bold), "Song %u", g_n);
+}
+
+static void show_headline(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_DETAIL_TAG);
+
+  in->content.detail.items_count = 2;
+  item(&in->content.detail.items[0], ROW_FIRST);
+  item(&in->content.detail.items[1], ROW_LEVEL);
+  in->content.detail.has_headline = true;
+  headline(&in->content.detail.headline);
+  app_send_show(&g_app, in);
+}
+
+static void answer_headline(void)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG);
+
+  headline(&in->change.headline);
+  app_send_update(&g_app, in);
+}
+
+static void answer_headline_now(void)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_HEADLINE_TAG);
+
+  in->now = true;
+  headline(&in->change.headline);
+  app_send_update(&g_app, in);
+}
+
 /* The Readout: a sum's line, echoed; its answer to Enter the result, then
  * the result carried on into the line, as Calculator's
  */
@@ -1241,6 +1283,32 @@ static void test_ghosts_detail(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_headline
+ *
+ * Description:
+ *   A Detail's headline replaced (UiUpdateRequest's headline) is an answer
+ *   as an item's is: to the primary action or an option, full; to a level
+ *   stepped, or of the app's own, partial.
+ ****************************************************************************/
+
+static void test_ghosts_headline(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "an item's action", key_enter, answer_headline, TOOK_FULL },
+    { "the focus moved", key_s, NULL, TOOK_PARTIAL },
+    { "a level stepped", key_d, answer_headline, TOOK_PARTIAL },
+    { "the app's own", NULL, answer_headline_now, TOOK_PARTIAL },
+    { "the options opened", key_options, NULL, TOOK_PARTIAL },
+    { "an option", key_u, answer_headline, TOOK_FULL },
+    { "the app's own, soon after", NULL, answer_headline_now,
+      TOOK_PARTIAL },
+  };
+
+  cases_run(show_headline, cases, 7);
+}
+
+/****************************************************************************
  * Name: test_ghosts_readout
  *
  * Description:
@@ -1611,6 +1679,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_waiting, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_picked, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_headline, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_detail, fake_setup,
                                     fake_teardown),

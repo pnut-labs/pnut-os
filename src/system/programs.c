@@ -75,6 +75,41 @@ programs_find(FAR const struct programs_s *programs,
 }
 
 /****************************************************************************
+ * Name: programs_word
+ *
+ * Description:
+ *   Whether a program's line has a service, or a permission.
+ *
+ ****************************************************************************/
+
+static bool programs_word(FAR const struct programs_s *programs,
+                          FAR const char *program, FAR const char *name,
+                          bool permission)
+{
+  FAR const struct programs_entry_s *entry;
+  FAR const char *word;
+  uint8_t i;
+
+  entry = programs_find(programs, program);
+  if (entry == NULL)
+    {
+      return false;
+    }
+
+  for (i = 0; i < entry->count; i++)
+    {
+      word = programs->services[entry->first + i];
+      if ((*word == '+') == permission &&
+          strcmp(permission ? word + 1 : word, name) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
  * Name: programs_line
  *
  * Description:
@@ -86,6 +121,7 @@ programs_find(FAR const struct programs_s *programs,
 static int programs_line(FAR struct programs_s *programs, FAR char *line)
 {
   FAR struct programs_entry_s *entry = NULL;
+  bool permission;
   FAR char *word;
   FAR char *save;
   FAR char *hash;
@@ -100,7 +136,8 @@ static int programs_line(FAR struct programs_s *programs, FAR char *line)
   for (word = strtok_r(line, " \t\r", &save); word != NULL;
        word = strtok_r(NULL, " \t\r", &save))
     {
-      if (!programs_name(word))
+      permission = entry != NULL && *word == '+';
+      if (!programs_name(permission ? word + 1 : word))
         {
           return -EINVAL;
         }
@@ -124,9 +161,9 @@ static int programs_line(FAR struct programs_s *programs, FAR char *line)
           continue;
         }
 
-      /* A service is one program's (RFC 0007) */
+      /* A service is one program's (RFC 0007), a permission any's */
 
-      for (i = 0; i < programs->nservices; i++)
+      for (i = permission ? entry->first : 0; i < programs->nservices; i++)
         {
           if (strcmp(programs->services[i], word) == 0)
             {
@@ -262,27 +299,20 @@ int programs_load(FAR struct programs_s *programs, FAR const char *path,
   return programs_text(programs, len, linep);
 }
 
+/****************************************************************************
+ * Name: programs_runs, programs_permits
+ ****************************************************************************/
+
 bool programs_runs(FAR const struct programs_s *programs,
                    FAR const char *program, FAR const char *service)
 {
-  FAR const struct programs_entry_s *entry;
-  uint8_t i;
+  return programs_word(programs, program, service, false);
+}
 
-  entry = programs_find(programs, program);
-  if (entry == NULL)
-    {
-      return false;
-    }
-
-  for (i = 0; i < entry->count; i++)
-    {
-      if (strcmp(programs->services[entry->first + i], service) == 0)
-        {
-          return true;
-        }
-    }
-
-  return false;
+bool programs_permits(FAR const struct programs_s *programs,
+                      FAR const char *program, FAR const char *permission)
+{
+  return programs_word(programs, program, permission, true);
 }
 
 /****************************************************************************

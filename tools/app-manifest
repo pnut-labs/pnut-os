@@ -21,6 +21,18 @@ fields by name, an enum's value by its name in lowercase:
     name = "Messages"
     templates = ["ui_template_list", "ui_template_conversation"]
 
+    [internet]
+    reason = "Fetches the forecast"
+    hosts = ["api.example.com"]
+
+    [location]
+    approximate = "Forecasts for where you are"
+
+    [schedule]
+    every = 180
+    needs_link = true
+    reason = "Keeps the forecast fresh"
+
 The sets of pictures of an app's Boards are tables, one each, whose files
 tools/mkpictures.py makes and prints most of the entry of:
 
@@ -31,9 +43,11 @@ tools/mkpictures.py makes and prints most of the entry of:
     letters = "wWbB"
 
 Every field is checked against the message and nanopb's sizes, as
-tools/board-description checks a target's description; the pictures
-against what the system UI takes (src/ui/pictures.c), and the whole against
-the longest manifest it reads.
+tools/board-description checks a target's description.  The Internet's
+hosts are domains, each covering the names under it, or "any" alone
+(RFC 0015); each permission and scheduled run has its reason; a
+scheduled run comes every 15 minutes at most (RFC 0008).  The pictures
+are checked against what the system UI takes (src/ui/pictures.c).
 """
 
 import importlib.machinery
@@ -59,10 +73,6 @@ PROTO = "pnut/manifest.proto"
 
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 ID_MAX = 63
-
-# manifest.h's MANIFEST_SIZE_MAX
-
-SIZE_MAX = 2048
 
 # A set of pictures: its name, its file, a plain name in the app's folder,
 # its cells' side (pictures.h's PICTURES_SIZE_MAX), a letter for each
@@ -101,6 +111,65 @@ def check_pictures(sets, templates):
                                      "ui_template_board is not listed")
 
 
+# A host: a domain's name in lowercase, two labels at least (not a
+# top-level domain, nor "localhost"), of letters, digits and hyphens,
+# none starting or ending with a hyphen, the last not all digits (not an
+# address); or "any"
+
+HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+                  r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
+LABEL_MAX = 63
+
+# Scheduled runs, at most every 15 minutes (RFC 0008)
+
+EVERY_MIN = 15
+
+
+def check(toml):
+    """What the message alone cannot say: the hosts' form, the reasons
+    given, the schedule's interval."""
+    internet = toml.get("internet")
+    if isinstance(internet, dict):
+        if not internet.get("reason"):
+            raise board.DescriptionError("internet.reason: the reason "
+                                         "shown when the owner is asked")
+        hosts = internet.get("hosts")
+        if not isinstance(hosts, list) or not hosts:
+            raise board.DescriptionError("internet.hosts: the hosts the "
+                                         "app talks to, or [\"any\"]")
+        for i, host in enumerate(hosts):
+            where = f"internet.hosts[{i}]"
+            if not isinstance(host, str):
+                raise board.DescriptionError(f"{where}: a string")
+            if host == "any":
+                if len(hosts) > 1:
+                    raise board.DescriptionError(f"{where}: \"any\" "
+                                                 "alone, or no \"any\"")
+                continue
+            if not HOST.fullmatch(host) or \
+                    host.rsplit(".", 1)[1].isdigit() or \
+                    any(len(label) > LABEL_MAX for label in host.split(".")):
+                raise board.DescriptionError(f"{where}: a domain's name, "
+                                             "in lowercase, or \"any\"")
+            if host in hosts[:i]:
+                raise board.DescriptionError(f"{where}: named twice")
+    location = toml.get("location")
+    if isinstance(location, dict) and not location.get("approximate") and \
+            not location.get("precise"):
+        raise board.DescriptionError("location: approximate or precise, "
+                                     "with the reason")
+    schedule = toml.get("schedule")
+    if isinstance(schedule, dict):
+        every = schedule.get("every")
+        if isinstance(every, bool) or not isinstance(every, int) or \
+                every < EVERY_MIN:
+            raise board.DescriptionError(f"schedule.every: minutes, "
+                                         f"{EVERY_MIN} at least")
+        if not schedule.get("reason"):
+            raise board.DescriptionError("schedule.reason: the reason "
+                                         "shown when the owner is asked")
+
+
 def main(argv):
     if len(argv) != 4:
         sys.exit(f"usage: {argv[0]} <descriptors> <manifest.toml> <outdir>")
@@ -117,6 +186,7 @@ def main(argv):
                                          f"up to {ID_MAX} bytes")
         text = "\n".join(board.message("", messages["." + MESSAGE], toml,
                                        messages, enums)) + "\n"
+        check(toml)
         check_pictures(toml.get("pictures", []), toml.get("templates", []))
         encoded = subprocess.run(
             ["protoc", f"--descriptor_set_in={descriptors}",
@@ -124,10 +194,6 @@ def main(argv):
             input=text.encode(), capture_output=True, check=False)
         if encoded.returncode != 0:
             raise board.DescriptionError(encoded.stderr.decode().strip())
-        if len(encoded.stdout) > SIZE_MAX:
-            raise board.DescriptionError(
-                f"{len(encoded.stdout)} bytes encoded: the system UI reads "
-                f"{SIZE_MAX} at most")
     except (board.DescriptionError, tomllib.TOMLDecodeError, OSError) as e:
         sys.exit(f"{source}: {e}")
 

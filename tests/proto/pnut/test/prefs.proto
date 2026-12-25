@@ -26,7 +26,8 @@ message Prefs {
                                         default: "green" },
                      (nanopb).max_size = 8];
 
-  // A secret: registered, never in the struct, read and set apart
+  // A secret: registered, never in the struct, read and set apart; as long
+  // as a key file's (pnut/keyfile.h)
   string token = 7 [(pnut.setting) = { secret: true },
-                    (nanopb).max_size = 33];
+                    (nanopb).max_size = 65];
 }

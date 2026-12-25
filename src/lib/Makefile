@@ -13,16 +13,25 @@ include $(APPDIR)/Make.defs
 CSRCS  = client.c clock.c conn.c language.c log.c loop.c module.c msg.c
 CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
-CSRCS += daynames.c
+CSRCS += daynames.c file.c
 
 # A reader of JSON, fed as a reply comes (pnut/json.h)
 
 CSRCS += json.c
 
-# A client of plain HTTP, for worker threads (pnut/http.h)
+# A client of plain HTTP, for worker threads (pnut/http.h), and the fetch
+# helper on it, for native apps (pnut/fetch.h)
 
 ifeq ($(CONFIG_NET_TCP)$(CONFIG_LIBC_NETDB),yy)
-CSRCS += http.c
+CSRCS += http.c fetch.c
+endif
+
+# Cryptography (pnut/crypto.h) and sealed key files (pnut/keyfile.h), on
+# nuttx-apps' libsodium and Mbed TLS, whose headers their Make.defs name.
+# The linker drops the functions that no program calls.
+
+ifneq ($(CONFIG_PNUT_LIB_CRYPTO),)
+CSRCS += crypto.c keyfile.c
 endif
 
 # An MP3 decoder (pnut/mp3.h): minimp3, which the top-level Makefile

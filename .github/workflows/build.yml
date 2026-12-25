@@ -111,11 +111,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install cmocka, libsodium and protoc
+      - name: Install cmocka, libsodium, Mbed TLS and protoc
         run: |
           sudo apt-get update
           sudo apt-get install -y libcmocka-dev libsodium-dev \
-            protobuf-compiler python3-protobuf
+            libmbedtls-dev protobuf-compiler python3-protobuf
 
       # The system UI's fonts and icons are made with these (pinned)
 

@@ -722,7 +722,7 @@ static void programs_file(FAR char *text, size_t len,
  *
  * Description:
  *   The programs' table: comments and blank lines, which program runs
- *   which service, and the lines it refuses.
+ *   which service and has which permission, and the lines it refuses.
  ****************************************************************************/
 
 static void test_states_programs(void **state)
@@ -731,7 +731,8 @@ static void test_states_programs(void **state)
     "# program  services\n"
     "\n"
     "system   states settings   # the first\n"
-    "ui\tui\n"
+    "ui\tui +radio.lora\n"
+    "org.example.mesh +radio.lora mesh +wake\n"
     "runtime\n";
   static struct programs_s programs;   /* Off the simulator's stack */
   static char big[PROGRAMS_TEXT_MAX + 1];
@@ -740,13 +741,30 @@ static void test_states_programs(void **state)
   int i;
 
   assert_int_equal(programs_parse(&programs, good, strlen(good), &line), 0);
-  assert_int_equal(programs.nprograms, 3);
+  assert_int_equal(programs.nprograms, 4);
   assert_true(programs_runs(&programs, "system", "settings"));
   assert_true(programs_runs(&programs, "system", "states"));
   assert_true(programs_runs(&programs, "ui", "ui"));
   assert_false(programs_runs(&programs, "ui", "settings"));
   assert_false(programs_runs(&programs, "runtime", "runtime"));
   assert_false(programs_runs(&programs, "telephony", "telephony"));
+
+  /* A permission is the program's whose line has it, and no service; two
+   * programs may have the same one
+   */
+
+  assert_true(programs_permits(&programs, "ui", "radio.lora"));
+  assert_true(programs_permits(&programs, "org.example.mesh",
+                               "radio.lora"));
+  assert_true(programs_permits(&programs, "org.example.mesh", "wake"));
+  assert_true(programs_runs(&programs, "org.example.mesh", "mesh"));
+  assert_false(programs_permits(&programs, "ui", "wake"));
+  assert_false(programs_permits(&programs, "system", "radio.lora"));
+  assert_false(programs_permits(&programs, "nosuch", "radio.lora"));
+  assert_false(programs_permits(&programs, "ui", "ui"));
+  assert_false(programs_permits(&programs, "ui", ""));
+  assert_false(programs_runs(&programs, "ui", "radio.lora"));
+  assert_false(programs_runs(&programs, "ui", "+radio.lora"));
 
   assert_int_equal(programs_parse(&programs, "a b\nA b\n", 8, &line),
                    -EINVAL);
@@ -756,6 +774,14 @@ static void test_states_programs(void **state)
   assert_int_equal(programs_parse(&programs, "a b\nc d\na e\n", 12,
                                   &line), -EINVAL);
   assert_int_equal(line, 3);
+
+  /* A permission twice, one without a name, a program named as one */
+
+  assert_int_equal(programs_parse(&programs, "a b\nc +p +p\n", 13, &line),
+                   -EINVAL);
+  assert_int_equal(line, 2);
+  assert_int_equal(programs_parse(&programs, "a +\n", 4, &line), -EINVAL);
+  assert_int_equal(programs_parse(&programs, "+a b\n", 5, &line), -EINVAL);
 
   memset(big, '\n', sizeof(big));
   assert_int_equal(programs_parse(&programs, big, sizeof(big), &line),
@@ -789,6 +815,10 @@ static void test_states_programs(void **state)
   assert_int_equal(line, 0);
   assert_true(programs_runs(&programs, "system", "settings"));
   assert_true(programs_has(&programs, "org.pnut.messages"));
+  assert_true(programs_permits(&programs, "org.pnut.mesh.mc",
+                               "radio.lora"));
+  assert_false(programs_permits(&programs, "org.pnut.messages",
+                                "radio.lora"));
 #endif
 
   /* A program and its service named by a reverse-DNS id of 63 bytes,
@@ -1385,12 +1415,14 @@ enum call_e
 struct call_s
 {
   enum call_e kind;
-  FAR const char *name;           /* The service, or for Who the program */
+  FAR const char *name;           /* The service, or for Who a permission
+                                   * asked, or NULL */
   pid_t pid;                      /* Who's; 0 for the caller's own */
   int status;
   uint32_t code;
   char answer[64];                /* Who's */
   bool shell;                     /* Who's: a shell's command */
+  bool permitted;                 /* Who's: name is a permission asked */
 };
 
 static bool answered(FAR struct fixture_s *f)
@@ -1425,7 +1457,8 @@ static void call_who_replied(FAR struct pnut_services_client_s *client,
   if (out != NULL)
     {
       strlcpy(f->call->answer, out->name, sizeof(f->call->answer));
-      f->call->shell = out->shell;
+      f->call->shell     = out->shell;
+      f->call->permitted = out->permitted;
     }
 
   call_record(f, status, err);
@@ -1464,6 +1497,11 @@ static void call_state(FAR struct pnut_services_client_s *client,
       default:
         memset(&who, 0, sizeof(who));
         who.pid = f->call->pid != 0 ? f->call->pid : getpid();
+        if (f->call->name != NULL)
+          {
+            strlcpy(who.permission, f->call->name, sizeof(who.permission));
+          }
+
         assert_int_equal(pnut_services_who(client, &who, 2000,
                                            call_who_replied, f), 0);
         break;
@@ -1487,7 +1525,7 @@ static void run_call(FAR const char *me, FAR struct call_s *call,
 {
   struct fixture_s f;
 
-  fixture_setup(&f, "");
+  fixture_setup(&f, "telephony telephony\nui ui +radio.lora\n");
   if (me != NULL)
     {
       fake_set(&f.fake, me, "ready", getpid(), false);
@@ -1548,19 +1586,40 @@ static void test_states_calls(void **state)
   assert_string_equal(last, "");
 
   call.kind = CALL_WHO;
+  call.name = NULL;
   call.pid  = 0;
   run_call("telephony", &call, last, sizeof(last));
   assert_int_equal(call.status, PNUT_STATUS_OK);
   assert_string_equal(call.answer, "telephony");
   assert_false(call.shell);
+  assert_false(call.permitted);
 
-  /* A command typed in the console: no program's, the shell's */
+  /* A permission asked for: the table's line has it, or not */
+
+  call.name = "radio.lora";
+  run_call("ui", &call, last, sizeof(last));
+  assert_int_equal(call.status, PNUT_STATUS_OK);
+  assert_string_equal(call.answer, "ui");
+  assert_true(call.permitted);
+  run_call("telephony", &call, last, sizeof(last));
+  assert_int_equal(call.status, PNUT_STATUS_OK);
+  assert_string_equal(call.answer, "telephony");
+  assert_false(call.permitted);
+
+  /* A command typed in the console: no program's, the shell's, which has
+   * every permission
+   */
 
   call.pid = 30;
   run_call("telephony", &call, last, sizeof(last));
   assert_int_equal(call.status, PNUT_STATUS_OK);
   assert_string_equal(call.answer, "");
   assert_true(call.shell);
+  assert_true(call.permitted);
+  call.name = NULL;
+  run_call("telephony", &call, last, sizeof(last));
+  assert_true(call.shell);
+  assert_false(call.permitted);
 
   /* A task without a parent: no one's */
 

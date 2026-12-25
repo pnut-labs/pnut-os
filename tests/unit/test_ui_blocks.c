@@ -50,6 +50,8 @@
 
 static uint8_t g_buf[PALETTE + WIDTH / 8 * HEIGHT];
 static int g_invalidated;
+static int32_t g_top;             /* The rows of it since drawn_none() */
+static int32_t g_bottom;
 static uint32_t g_keys[8];
 static int g_nkeys;
 static uint16_t g_ids[8];
@@ -66,7 +68,21 @@ static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
 
 static void invalidated(lv_event_t *e)
 {
+  const lv_area_t *area = lv_event_get_param(e);
+
   g_invalidated++;
+  g_top    = LV_MIN(g_top, area->y1);
+  g_bottom = LV_MAX(g_bottom, area->y2);
+}
+
+/* All drawn, and nothing changed since */
+
+static void drawn_none(void)
+{
+  lv_refr_now(NULL);
+  g_invalidated = 0;
+  g_top    = HEIGHT;
+  g_bottom = -1;
 }
 
 static void on_key(lv_event_t *e)
@@ -249,6 +265,80 @@ static void test_blocks_header_tag(void **state)
   assert_string_equal(whole, "ab\xe2\x80\xa6");
   block_cut("ab\xc5\x81" "def", &g_ui_text, 0, 200, whole, 7);
   assert_string_equal(whole, "ab\xe2\x80\xa6");      /* None of its half */
+  lv_deinit();
+}
+
+/* A headline (block_headline()) set again in place: the same one draws
+ * nothing; another line, the bold one or the value, its own rows alone.
+ * Without an icon the texts are 8 px in, with one 62; the same value then
+ * has another room, and so another font.
+ */
+
+static void test_blocks_headline(void **state)
+{
+  static const char * const one[BLOCK_HEADLINE_LINES] =
+  {
+    "Feels colder", "", ""
+  };
+
+  static const char * const three[BLOCK_HEADLINE_LINES] =
+  {
+    "Feels colder", "Example data", "Snow above 1200 m"
+  };
+
+  static const char longer[] = "Nothing until tomorrow, 7";
+  lv_obj_t *head = block_headline(start());
+  lv_obj_t *label;
+  int32_t line = lv_font_get_line_height(&g_ui_text);
+  int32_t over = line / 4;        /* What LVGL draws round a label */
+  int i;
+
+  block_headline_set(head, UI_ICON_WEATHER, "4\xc2\xb0", "Rain", one);
+  drawn_none();
+  block_headline_set(head, UI_ICON_WEATHER, "4\xc2\xb0", "Rain", one);
+  block_headline_value(head, "4\xc2\xb0");
+  assert_int_equal(g_invalidated, 0);
+
+  block_headline_set(head, UI_ICON_WEATHER, "4\xc2\xb0", "Rain", three);
+  assert_true(g_invalidated > 0);
+  assert_int_equal(g_top, 34 + 2 * line - over);
+  assert_true(g_bottom >= 34 + 4 * line - 1);
+
+  drawn_none();
+  block_headline_set(head, UI_ICON_WEATHER, "4\xc2\xb0", "Snow", three);
+  assert_int_equal(g_top, 34 - over);
+  assert_true(g_bottom <= 34 + line + over);
+
+  drawn_none();
+  block_headline_value(head, "5\xc2\xb0");
+  assert_true(g_invalidated > 0 && g_bottom < 34 + line);
+  assert_int_equal(lv_obj_get_height(head), BLOCK_HEADLINE_H);
+
+  /* The icon gone, then back: every text moves, the value's font fits */
+
+  block_headline_set(head, NULL, longer, "Snow", three);
+  drawn_none();
+  assert_string_equal(lv_label_get_text(lv_obj_get_child(head, 1)), "");
+  for (i = 0; i < 6; i++)
+    {
+      assert_true(i == 1 || lv_obj_get_x(lv_obj_get_child(head, i)) == 8);
+    }
+
+  label = lv_obj_get_child(head, 0);
+  assert_string_equal(lv_label_get_text(label), longer);
+  assert_ptr_equal(lv_obj_get_style_text_font(label, 0), &g_ui_large_bold);
+
+  block_headline_set(head, UI_ICON_WEATHER, longer, "Snow", three);
+  drawn_none();
+  for (i = 0; i < 6; i++)
+    {
+      assert_true(i == 1 || lv_obj_get_x(lv_obj_get_child(head, i)) == 62);
+    }
+
+  assert_string_equal(lv_label_get_text(label), longer);
+  assert_ptr_equal(lv_obj_get_style_text_font(label, 0), &g_ui_text_bold);
+  assert_int_equal(lv_obj_get_height(label),
+                   lv_font_get_line_height(&g_ui_text_bold));
   lv_deinit();
 }
 
@@ -833,6 +923,7 @@ int main(void)
   {
     cmocka_unit_test(test_blocks_header),
     cmocka_unit_test(test_blocks_header_tag),
+    cmocka_unit_test(test_blocks_headline),
     cmocka_unit_test(test_blocks_cut_lines),
     cmocka_unit_test(test_blocks_same_text),
     cmocka_unit_test(test_blocks_header_same),
