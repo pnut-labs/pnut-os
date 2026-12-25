@@ -43,7 +43,7 @@
  */
 
 #define HOST_LEVEL      7
-#define HOST_ICON_SET   1
+#define HOST_ICON_SET   2
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
 

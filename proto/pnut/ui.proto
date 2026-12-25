@@ -209,7 +209,8 @@ message UiWelcome {
   // number; 1 adds the weather conditions, wx-clear-day, wx-clear-night,
   // wx-partly-day, wx-partly-night, wx-cloudy, wx-fog, wx-drizzle,
   // wx-rain, wx-showers-day, wx-showers-night, wx-freezing, wx-snow,
-  // wx-thunder and wx-unknown, and a 44 px size of every icon
+  // wx-thunder and wx-unknown, and a 44 px size of every icon; 2 adds
+  // plus, for a row that makes a new one
   uint32 icon_set = 14;
 
   Display display = 2;
