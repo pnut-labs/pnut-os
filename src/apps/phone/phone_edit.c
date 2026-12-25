@@ -6,15 +6,16 @@
  *
  ****************************************************************************/
 
-/* Edit and New contact (PH5, a Form of two pages): the names, Show as, up
- * to four numbers labelled by their kind, Add number, up to two email
- * addresses, Add email, Favourite.  The contact Get gave is changed in
- * place and Put whole, so what Edit does not show (more numbers or
- * addresses, LoRa nodes, an address past 64 bytes) is kept.  Back is
- * PH5's Done: changes are saved; Options' Discard changes asks first.
- * New with nothing typed saves nothing, though Add to contacts filled in
- * the number.  Options on a number: Change kind
- * (a Choice sheet), Make default, Remove; on an address, Remove.
+/* Edit and New contact (PH5, a Form of two pages; the mesh mockups' 4c and
+ * 4d): the names, Show as, up to four LoRa nodes, up to four numbers
+ * labelled by their kind, Add number, Add node, up to two email addresses,
+ * Add email, Favourite.  A node, or Add node, opens a page of its own
+ * (phone_node.c).  The contact Get gave is changed in place and Put whole,
+ * so what Edit does not show (more numbers or addresses, an address past
+ * 64 bytes) is kept.  Back is PH5's Done: changes are saved; Options'
+ * Discard changes asks first.  New with nothing typed saves nothing, though
+ * Add to contacts filled in the number.  Options on a number: Change kind
+ * (a Choice sheet), Make default, Remove; on an address or a node, Remove.
  */
 
 /****************************************************************************
@@ -72,6 +73,18 @@ static void phone_option(FAR pnut_ui_show_request_t *in, uint32_t id,
   o->id = id;
   strlcpy(o->label, label, sizeof(o->label));
   strlcpy(o->letter, letter, sizeof(o->letter));
+}
+
+/* A row that opens a LoRa node's page */
+
+static void phone_form_node(FAR pnut_ui_show_request_t *in, uint32_t id,
+                            FAR const char *label, FAR const char *text)
+{
+  FAR pnut_ui_form_row_t *r =
+    phone_form_row(in, id, PNUT_UI_FORM_ROW_KIND_CHOICE, label);
+
+  r->which_value = PNUT_UI_FORM_ROW_TEXT_TAG;
+  strlcpy(r->value.text, text, sizeof(r->value.text));
 }
 
 /* A number's label: its kind, and which is called when it has others */
@@ -378,12 +391,13 @@ bool phoneapp_edit_changed(FAR struct phoneapp_s *d)
  * new one's: anything typed, not just the number it was given) saved as
  * Back saves them, the app leaving once they are, saved or not; true
  * while that Put is out.  Nothing to save: false, and the app leaves at
- * once.
+ * once.  A node's page over Edit goes as Cancel would have it go.
  */
 
 bool phoneapp_edit_stop(FAR struct phoneapp_s *d)
 {
-  if (d->screen != PHONEAPP_EDIT || (!d->putting && !phone_to_save(d)))
+  if ((d->screen != PHONEAPP_EDIT && d->screen != PHONEAPP_NODE) ||
+      (!d->putting && !phone_to_save(d)))
     {
       return false;
     }
@@ -404,6 +418,7 @@ void phoneapp_build_edit(FAR struct phoneapp_s *d)
   FAR pnut_ui_show_request_t *in = &d->show;
   FAR pnut_ui_form_row_t *r;
   char label[sizeof(r->label)];
+  char text[sizeof(r->value.text)];
   int i;
 
   memset(in, 0, sizeof(*in));
@@ -415,8 +430,18 @@ void phoneapp_build_edit(FAR struct phoneapp_s *d)
   phone_form_text(in, PHONEAPP_ROW_LAST, _("Last name"), c->last);
   phone_form_text(in, PHONEAPP_ROW_SHOW_AS, _("Show as"), c->show_as);
 
+  /* Its LoRa nodes, by their meshes (4c) */
+
+  for (i = 0; i < c->nodes_count; i++)
+    {
+      phoneapp_node_label(c->nodes[i].mesh, label, sizeof(label));
+      pnut_node_short(c->nodes[i].mesh, c->nodes[i].id, text,
+                      sizeof(text));
+      phone_form_node(in, PHONEAPP_ROW_NODE + i, label, text);
+    }
+
   /* Page 2: more numbers, by their kinds, and addresses; no Add row at
-   * this week's limits
+   * this week's limits, nor for a node more than a contact holds
    */
 
   for (i = 0; i < c->numbers_count && i < PHONEAPP_EDIT_NUMBERS; i++)
@@ -430,6 +455,13 @@ void phoneapp_build_edit(FAR struct phoneapp_s *d)
     {
       phone_form_row(in, PHONEAPP_ROW_ADD_NUMBER,
                      PNUT_UI_FORM_ROW_KIND_TEXT, _("Add number"));
+    }
+
+  if (c->nodes_count < PHONEAPP_NODES)
+    {
+      snprintf(text, sizeof(text), _("%s \xc2\xb7 by key or link"),
+               pnut_node_mesh(PNUT_NODE_MESHCORE));
+      phone_form_node(in, PHONEAPP_ROW_ADD_NODE, _("Add node"), text);
     }
 
   for (i = 0; i < c->emails_count && i < PHONEAPP_EDIT_EMAILS; i++)
@@ -603,13 +635,25 @@ void phoneapp_edit_input(FAR struct phoneapp_s *d,
   FAR pnut_contacts_contact_t *c = &d->edit;
   int number = (int)in->row - PHONEAPP_ROW_NUMBER;
   int email = (int)in->row - PHONEAPP_ROW_EMAIL;
+  int node = (int)in->row - PHONEAPP_ROW_NODE;
   bool on_number = number >= 0 && number < PHONEAPP_EDIT_NUMBERS &&
                    number < c->numbers_count;
   bool on_email = email >= 0 && email < PHONEAPP_EDIT_EMAILS &&
                   email < c->emails_count;
+  bool on_node = node >= 0 && node < c->nodes_count;
 
   switch (in->action)
     {
+      case PNUT_UI_INPUT_ACTION_ROW_OPENED:
+        if (on_node || (in->row == PHONEAPP_ROW_ADD_NODE &&
+                        c->nodes_count < PHONEAPP_NODES))
+          {
+            d->edit_focus = in->row;
+            phoneapp_node_open(d, on_node ? node : c->nodes_count);
+          }
+
+        break;
+
       case PNUT_UI_INPUT_ACTION_VALUE_CHANGED:
         if (in->row == PHONEAPP_ROW_FAVOURITE &&
             in->which_value == PNUT_UI_INPUT_ON_TAG)
@@ -663,8 +707,12 @@ void phoneapp_edit_input(FAR struct phoneapp_s *d,
                 {
                   phone_remove_email(c, email);
                 }
+              else if (on_node)
+                {
+                  phoneapp_node_remove(c, node);
+                }
 
-              if (on_number || on_email)
+              if (on_number || on_email || on_node)
                 {
                   d->changed = true;
                   phone_reshow(d, PHONEAPP_ROW_FIRST);

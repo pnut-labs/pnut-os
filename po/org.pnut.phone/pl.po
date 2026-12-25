@@ -5,6 +5,11 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_node.c
+msgid "LoRa node"
+msgstr "Węzeł LoRa"
+
+#: src/apps/phone/phone_contacts.c
 msgid "Delete %s?"
 msgstr "Usunąć %s?"
 
@@ -68,10 +73,6 @@ msgid "Email"
 msgstr "E-mail"
 
 #: src/apps/phone/phone_contacts.c
-msgid "LoRa node"
-msgstr "Węzeł LoRa"
-
-#: src/apps/phone/phone_contacts.c
 msgid "Full name"
 msgstr "Imię i nazwisko"
 
@@ -79,6 +80,14 @@ msgstr "Imię i nazwisko"
 #: src/apps/phone/phone_edit.c
 msgid "Show as"
 msgstr "Wyświetlaj jako"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Message"
+msgstr "Napisz"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Show whole key"
+msgstr "Pokaż cały klucz"
 
 #: src/apps/phone/phone_contacts.c
 msgid "Remove from favourites"
@@ -183,6 +192,14 @@ msgid "Add number"
 msgstr "Dodaj numer"
 
 #: src/apps/phone/phone_edit.c
+msgid "%s · by key or link"
+msgstr "%s · kluczem lub linkiem"
+
+#: src/apps/phone/phone_edit.c
+msgid "Add node"
+msgstr "Dodaj węzeł"
+
+#: src/apps/phone/phone_edit.c
 msgid "Add email"
 msgstr "Dodaj e-mail"
 
@@ -213,6 +230,42 @@ msgstr "Odrzucić zmiany?"
 #: src/apps/phone/phone_edit.c
 msgid "Discard"
 msgstr "Odrzuć"
+
+#: src/apps/phone/phone_node.c
+msgid "Whole key · they need yours too"
+msgstr "Cały klucz · potrzebują też twojego"
+
+#: src/apps/phone/phone_node.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Link niepełny: cyfr w kluczu %u, nie %u"
+
+#: src/apps/phone/phone_node.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "To nie klucz: tylko 0–9 i A–F"
+
+#: src/apps/phone/phone_node.c
+msgid "Key has %u digits, not %u"
+msgstr "Cyfr w kluczu: %u, nie %u"
+
+#: src/apps/phone/phone_node.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u z %u cyfr · albo link meshcore://"
+
+#: src/apps/phone/phone_node.c
+msgid "Next"
+msgstr "Dalej"
+
+#: src/apps/phone/phone_node.c
+msgid "%s node"
+msgstr "Węzeł %s"
+
+#: src/apps/phone/phone_node.c
+msgid "Add by key or link"
+msgstr "Dodaj kluczem lub linkiem"
+
+#: src/apps/phone/phone_node.c
+msgid "Whole key"
+msgstr "Cały klucz"
 
 #: src/apps/phone/phone_recent.c
 #: src/data/contacts_notify.c

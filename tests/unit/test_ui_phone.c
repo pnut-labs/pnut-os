@@ -31,6 +31,19 @@
 
 #define PHONE  "org.pnut.phone"
 
+/* The mesh mockups' made-up keys, as Contacts keeps them; the start of
+ * Rowan's, as it is typed
+ */
+
+#define KEY_MAMA \
+  "7f3a0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_RIDGE \
+  "2b910123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_ROWAN \
+  "c3d40123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define ROWAN_PART \
+  "C3D4 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB CDEF"
+
 /****************************************************************************
  * Private Data
  ****************************************************************************/
@@ -43,12 +56,17 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_FORM,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EDITOR
 };
 
 /* The app's state its screens are built from, made up for each test */
 
 static FAR struct phoneapp_s *g_d;
+
+/* The app's side of an Editor, over the fake app's connection */
+
+static struct edtext_s g_ed;
 
 /****************************************************************************
  * Private Functions
@@ -67,6 +85,26 @@ static void open_app(void)
 static void send(void)
 {
   app_send_show(&g_app, &g_d->show);
+}
+
+static void written(FAR struct edtext_s *ed, int status)
+{
+  assert_int_equal(status, PNUT_STATUS_OK);
+}
+
+static void send_text(void)
+{
+  edtext_init(&g_ed, &g_app.client, NULL, 0, written, NULL, NULL);
+  assert_int_equal(edtext_show(&g_ed, &g_d->show, g_d->node_text,
+                               strlen(g_d->node_text)), 0);
+}
+
+static void node(FAR pnut_contacts_contact_t *c, FAR const char *id)
+{
+  FAR pnut_contacts_node_t *n = &c->nodes[c->nodes_count++];
+
+  strcpy(n->mesh, PNUT_NODE_MESHCORE);
+  strcpy(n->id, id);
 }
 
 static void row(uint32_t id, bool fav, FAR const char *name,
@@ -98,8 +136,7 @@ static void mama(FAR pnut_contacts_contact_t *c)
   c->numbers_count = 2;
   strcpy(c->emails[0].address, "ewa@example.com");
   c->emails_count = 1;
-  strcpy(c->nodes[0].id, "7F3A");
-  c->nodes_count = 1;
+  node(c, KEY_MAMA);
   c->favourite = true;
   c->revision = 1000;
 }
@@ -129,9 +166,10 @@ static void show_list(void)
   row(5, true, "Ola Example", "+10005550105");
   row(1, false, "Ada Example", "+10005550100");
   row(3, false, "\xc5\x81ucja \xc5\xbb" "ak", "601 234 567");
-  row(4, false, "Tomek Example", "+10005550104");
+  row(7, false, "Ridge hut", "");
+  g_d->rows[4].nodes = 1;
   row(6, false, "+10005550106", "+10005550106");
-  row(7, false, "Base camp", "");
+  row(4, false, "Tomek Example", "+10005550104");
   phoneapp_build_list(g_d);
   send();
 }
@@ -161,6 +199,80 @@ static void show_new(void)
   memset(&g_d->edit, 0, sizeof(g_d->edit));
   strcpy(g_d->edit.numbers[0].number, "+48221234567");
   g_d->edit.numbers_count = 1;
+  phoneapp_build_edit(g_d);
+  send();
+}
+
+/* Ridge hut (1f, PH4b): a contact with a node alone */
+
+static void show_ridge(void)
+{
+  memset(&g_d->contact, 0, sizeof(g_d->contact));
+  g_d->contact.id = 7;
+  strcpy(g_d->contact.show_as, "Ridge hut");
+  strcpy(g_d->contact.first, "Ridge hut shelter");
+  node(&g_d->contact, KEY_RIDGE);
+  phoneapp_build_contact(g_d);
+  send();
+}
+
+static void show_ridge_key(void)
+{
+  phoneapp_build_key(g_d);
+  send_text();
+}
+
+/* Rowan's node, by its key: typed so far (4a), whole (4b), a link cut
+ * short; then New contact with it (4c); and Add node on a contact there is
+ * (4d)
+ */
+
+static void node_page(FAR const char *text)
+{
+  memset(&g_d->edit, 0, sizeof(g_d->edit));
+  g_d->node = 0;
+  strcpy(g_d->node_text, text);
+  g_d->node_cursor = strlen(text);
+  phoneapp_build_node(g_d);
+  send_text();
+}
+
+static void show_node_part(void)
+{
+  node_page(ROWAN_PART);
+  assert_true(g_d->show.middle_off);
+}
+
+static void show_node_whole(void)
+{
+  node_page(ROWAN_PART " 0123 4567 89AB");
+  assert_false(g_d->show.middle_off);
+}
+
+static void show_node_link(void)
+{
+  node_page("meshcore://contact/add?name=Rowan&public_key="
+            "c3d40123456789abcdef0123456789ab");
+}
+
+static void show_new_node(void)
+{
+  memset(&g_d->edit, 0, sizeof(g_d->edit));
+  node(&g_d->edit, KEY_ROWAN);
+  g_d->edit_focus = PHONEAPP_ROW_FIRST;
+  phoneapp_build_edit(g_d);
+  send();
+}
+
+static void show_edit_node(void)
+{
+  memset(&g_d->edit, 0, sizeof(g_d->edit));
+  g_d->edit.id = 9;
+  strcpy(g_d->edit.first, "Rowan");
+  strcpy(g_d->edit.show_as, "Rowan");
+  strcpy(g_d->edit.numbers[0].number, "+1 000 555 0107");
+  g_d->edit.numbers_count = 1;
+  g_d->edit_focus = PHONEAPP_ROW_ADD_NODE;
   phoneapp_build_edit(g_d);
   send();
 }
@@ -350,7 +462,7 @@ static void down_to_page2(void)
 {
   int i;
 
-  for (i = 0; i < 8; i++)
+  for (i = 0; i < 10; i++)
     {
       key('s', false);
     }
@@ -404,6 +516,46 @@ static void img_discard(void)
 static void img_new(void)
 {
   save("phone-new");
+}
+
+static void img_ridge(void)
+{
+  save("phone-contact-node");
+}
+
+static void img_ridge_options(void)
+{
+  save("phone-contact-node-options");
+}
+
+static void img_key(void)
+{
+  save("phone-key");
+}
+
+static void img_node_part(void)
+{
+  save("phone-node");
+}
+
+static void img_node_whole(void)
+{
+  save("phone-node-whole");
+}
+
+static void img_node_link(void)
+{
+  save("phone-node-link");
+}
+
+static void img_new_node(void)
+{
+  save("phone-new-node");
+}
+
+static void img_edit_node(void)
+{
+  save("phone-edit-node");
 }
 
 static void img_recent(void)
@@ -476,7 +628,7 @@ static int setup(void **state)
   fake_setup(state);
   strcpy(g_named, PHONE);
   g_manifest_name = "Phone";
-  write_manifest(PHONE, "phone", 7, g_templates);
+  write_manifest(PHONE, "phone", 8, g_templates);
   g_d = calloc(1, sizeof(*g_d));
   assert_non_null(g_d);
   phoneapp_init(g_d);
@@ -494,7 +646,8 @@ static int teardown(void **state)
  *
  * Description:
  *   Contacts (PH3, choice 2B): favourites first, initials, the default
- *   number; none: Empty, its middle New.
+ *   number, or that a contact has a node alone; none: Empty, its middle
+ *   New.
  ****************************************************************************/
 
 static void test_phone_contacts(void **state)
@@ -597,6 +750,80 @@ static void test_phone_new(void **state)
   };
 
   run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_phone_contact_node
+ *
+ * Description:
+ *   A contact with a node alone (PH4b, 1f): nothing to call, Message off
+ *   until something can carry one; Options, with its whole key; the key
+ *   whole, for the owner to compare.
+ ****************************************************************************/
+
+static void test_phone_contact_node(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_ridge },
+    { 900, img_ridge },
+    { 950, options },
+    { 1900, img_ridge_options },
+    { 1950, options },
+    { 2000, show_ridge_key },
+    { 2900, img_key },
+    { 2950, NULL },
+  };
+
+  run(steps, 10);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_phone_node
+ *
+ * Description:
+ *   A node by its key or a link: 4a, the digits counted, no Next; 4b, the
+ *   whole key; a link cut short.  Then New contact with the node in it
+ *   (4c), and Add node, focused, on a contact there is (4d).
+ ****************************************************************************/
+
+static void test_phone_node(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_node_part },
+    { 900, img_node_part },
+    { 1000, show_node_whole },
+    { 1900, img_node_whole },
+    { 2000, show_node_link },
+    { 2900, img_node_link },
+    { 2950, NULL },
+  };
+
+  run(steps, 9);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+static void test_phone_edit_node(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_new_node },
+    { 900, img_new_node },
+    { 1000, show_edit_node },
+    { 1900, img_edit_node },
+    { 1950, NULL },
+  };
+
+  run(steps, 7);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
 }
 
@@ -794,6 +1021,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_phone_contact, setup, teardown),
     cmocka_unit_test_setup_teardown(test_phone_edit, setup, teardown),
     cmocka_unit_test_setup_teardown(test_phone_new, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phone_contact_node, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phone_node, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phone_edit_node, setup, teardown),
     cmocka_unit_test_setup_teardown(test_phone_recent, setup, teardown),
     cmocka_unit_test_setup_teardown(test_phone_recent_empty, setup,
                                     teardown),

@@ -20,6 +20,7 @@
 
 #include <pnut/language.h>
 #include <pnut/module.h>
+#include <pnut/node.h>
 #include <pnut/tz.h>
 
 #include "pnut/contacts.pnut.h"
@@ -28,6 +29,8 @@
 #include "pnut/telephony.topics.h"
 #include "pnut/time.topics.h"
 #include "pnut/ui.pnut.h"
+
+#include "edtext.h"
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT   /* The configuration: pnut/module.h's */
 #  include <libintl.h>
@@ -76,6 +79,9 @@
 #define PHONEAPP_NUMBER   5       /* A number not in contacts: Detail */
 #define PHONEAPP_SHEET    6       /* A Confirm or a Choice over any */
 #define PHONEAPP_DIAL     7       /* Dial: a Readout (PH1) */
+#define PHONEAPP_NODE     8       /* Edit's LoRa node: an Editor */
+#define PHONEAPP_KEY      9       /* A contact's whole keys: an Editor,
+                                   * read-only */
 
 /* Options' ids */
 
@@ -93,9 +99,10 @@
 #define PHONEAPP_OPT_REMOVE     14  /* Edit: a number or an address */
 #define PHONEAPP_OPT_DISCARD    15  /* Edit: Discard changes (Confirm) */
 #define PHONEAPP_OPT_EMERGENCY  16  /* An emergency number (Confirm) */
+#define PHONEAPP_OPT_KEY        17  /* A contact's LoRa nodes' whole keys */
 
-/* Edit's rows: the names, each number and email address by its index,
- * the rows that add one, Favourite
+/* Edit's rows: the names, each number, email address and LoRa node by its
+ * index, the rows that add one, Favourite
  */
 
 #define PHONEAPP_ROW_FIRST       1
@@ -106,6 +113,8 @@
 #define PHONEAPP_ROW_EMAIL       30
 #define PHONEAPP_ROW_ADD_EMAIL   40
 #define PHONEAPP_ROW_FAVOURITE   50
+#define PHONEAPP_ROW_NODE        60
+#define PHONEAPP_ROW_ADD_NODE    70
 
 /* A contact's items that take the focus: its numbers, by index */
 
@@ -122,8 +131,8 @@
 
 /* Limits: contacts in the list (Contacts keeps 1000), calls in Recent; a
  * page of rows to the system UI; what Edit shows this week (contacts.md:
- * 4 numbers and 2 addresses; the others are kept as they are); the calls
- * on a number's screen
+ * 4 numbers and 2 addresses; the others are kept as they are) and every
+ * LoRa node a contact can have; the calls on a number's screen
  */
 
 #define PHONEAPP_CONTACTS_MAX   1000
@@ -131,6 +140,9 @@
 #define PHONEAPP_ROWS           20
 #define PHONEAPP_EDIT_NUMBERS   4
 #define PHONEAPP_EDIT_EMAILS    2
+#define PHONEAPP_NODES \
+  ((int)(sizeof(((FAR pnut_contacts_contact_t *)0)->nodes) / \
+         sizeof(((FAR pnut_contacts_contact_t *)0)->nodes[0])))
 #define PHONEAPP_NUMBER_CALLS   5
 
 /* Dial: the characters typed (phone.md: 32 bytes), its rows (the Call row
@@ -146,6 +158,12 @@
 
 #define PHONEAPP_TEXT           65
 
+/* A node's key as it is typed, or a link with one, whose name another
+ * phone's owner chose; or a contact's keys, whole, each under its mesh
+ */
+
+#define PHONEAPP_NODE_TEXT      513
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -156,6 +174,7 @@ struct phoneapp_row_s
 {
   uint32_t id;
   bool favourite;
+  uint8_t nodes;                  /* How many LoRa nodes it has */
   char name[sizeof(((FAR pnut_contacts_row_t *)0)->name)];
   char number[sizeof(((FAR pnut_contacts_row_t *)0)->number)];
 };
@@ -282,6 +301,22 @@ struct phoneapp_s
   bool stopping;                  /* Stopped: leaves once the Put is done */
   uint32_t edit_focus;
 
+  /* Edit's LoRa node: the index of the one changed, or the count to add
+   * one; its key as typed (or a contact's keys, on their own screen), the
+   * cursor in it, a buffer it is read back into; the line under it and
+   * whether Next is on, as last sent; an Editor owed while another's text
+   * is still written down
+   */
+
+  struct edtext_s ed;
+  int node;
+  char node_text[PHONEAPP_NODE_TEXT];
+  char node_up[PHONEAPP_NODE_TEXT];
+  uint32_t node_cursor;
+  char node_line[sizeof(((FAR pnut_ui_editor_t *)0)->line)];
+  bool node_whole;
+  bool text_owed;
+
   /* Recent: the calls, newest first, and the one to focus */
 
   pnut_contacts_call_t calls[PHONEAPP_CALLS_MAX];
@@ -384,7 +419,7 @@ void phoneapp_init(FAR struct phoneapp_s *d);
  * a call as Recent says it ("Missed", "Outgoing · 4 min"); a time as a
  * number's screen says it ("12:41" today, "22.09 12:41", "22.09.2025");
  * the name a contact shows (Show as, else the first and last names, else
- * its default number or first address)
+ * its default number, its first address or its first node's id, short)
  */
 
 size_t phoneapp_initials(FAR const char *name, FAR char *out, size_t size);
@@ -402,14 +437,17 @@ size_t phoneapp_cut(FAR const char *text, FAR char *out, size_t size);
 
 /* The screens, each built into d->show from what is read (so that the
  * screens' tests draw them as the app sends them): the contacts' list,
- * a contact's screen (d->contact), Edit (d->edit), Recent, a number's
- * screen (d->number, d->number_calls), at the time now; a Confirm sheet,
- * and the Choice of a number's kind (Edit's number of that index)
+ * a contact's screen (d->contact), Edit (d->edit), Edit's LoRa node and a
+ * contact's whole keys (their text apart, in d->node_text), Recent, a
+ * number's screen (d->number, d->number_calls), at the time now; a Confirm
+ * sheet, and the Choice of a number's kind (Edit's number of that index)
  */
 
 void phoneapp_build_list(FAR struct phoneapp_s *d);
 void phoneapp_build_contact(FAR struct phoneapp_s *d);
 void phoneapp_build_edit(FAR struct phoneapp_s *d);
+void phoneapp_build_node(FAR struct phoneapp_s *d);
+void phoneapp_build_key(FAR struct phoneapp_s *d);
 void phoneapp_build_recent(FAR struct phoneapp_s *d);
 void phoneapp_build_number(FAR struct phoneapp_s *d, time_t now);
 void phoneapp_build_confirm(FAR struct phoneapp_s *d, uint32_t option,
@@ -433,9 +471,9 @@ bool phoneapp_modem_off(FAR struct phoneapp_s *d);
 bool phoneapp_emergency_number(FAR const char *dialable);
 
 /* Between the app's files (phoneapp.c, phone_contacts.c, phone_edit.c,
- * phone_recent.c): sending a Show, an Update, a page of rows; the
- * header's views, on a view's first screen; a Confirm
- * or a Choice sheet; the place for the system UI to keep; a call from a
+ * phone_node.c, phone_recent.c): sending a Show, an Update, a page of
+ * rows; the header's views, on a view's first screen; a Confirm or a
+ * Choice sheet; the place for the system UI to keep; a call from a
  * row (an emergency number's asked first, phone_dial.c); dialling; going
  * to a screen; leaving; each part's own work
  */
@@ -478,6 +516,21 @@ void phoneapp_edit_got(FAR struct phoneapp_s *d,
                        FAR const pnut_contacts_contact_t *c);
 bool phoneapp_edit_changed(FAR struct phoneapp_s *d);
 bool phoneapp_edit_stop(FAR struct phoneapp_s *d);
+
+/* LoRa nodes (phone_node.c): the Editor's side, once; a node's label by its
+ * mesh ("MeshCore node", "LoRa node" for a mesh not known); one taken off a
+ * contact; Edit's page for the node of an index, or past them for a new
+ * one; its text sent up; either Editor shown
+ */
+
+void phoneapp_node_init(FAR struct phoneapp_s *d);
+size_t phoneapp_node_label(FAR const char *mesh, FAR char *out,
+                           size_t size);
+void phoneapp_node_remove(FAR pnut_contacts_contact_t *c, int i);
+void phoneapp_node_open(FAR struct phoneapp_s *d, int i);
+void phoneapp_node_edited(FAR struct phoneapp_s *d,
+                          FAR const pnut_ui_edited_t *ev);
+void phoneapp_text_go(FAR struct phoneapp_s *d, uint8_t screen);
 
 void phoneapp_recent_load(FAR struct phoneapp_s *d);
 void phoneapp_recent_rows(FAR struct phoneapp_s *d, uint32_t first);
