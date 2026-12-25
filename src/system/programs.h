@@ -24,7 +24,9 @@
  ****************************************************************************/
 
 /* The table's limits: its text, its programs, all their services and
- * permissions together, and the longest name, without its NUL.  Each
+ * permissions together, and the longest name, without its NUL; a
+ * permission's is longer, as it may end in a program's name
+ * (messages.carry.org.example.mesh, RFC 0029; Who's request).  Each
  * built-in app is a program of its own (RFC 0037), with a line of about
  * 40 bytes; the table is in the system's heap, with States.
  */
@@ -33,6 +35,7 @@
 #define PROGRAMS_MAX           48
 #define PROGRAMS_SERVICES_MAX  128
 #define PROGRAMS_NAME_MAX      63
+#define PROGRAMS_PERMISSION_MAX 79
 
 /****************************************************************************
  * Public Types
