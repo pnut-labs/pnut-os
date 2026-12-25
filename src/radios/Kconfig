@@ -11,9 +11,10 @@ config PNUT_RADIOS
 	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_SYSTEM && LPWAN_SX126X
 	---help---
 		The radios program (RFC 0007): so far Radio (RFC 0034), which
-		gives one caller at a time the LoRa radio Board's description
-		names, set up as it asks, and checks every send against the
-		region's band plan.  Bluetooth and NFC come later.
+		gives the LoRa radio Board's description names to the program
+		the owner chose, set up as it asks, and checks every send
+		against the region's band plan and for a clear channel.
+		Bluetooth and NFC come later.
 
 if PNUT_RADIOS
 
@@ -25,7 +26,8 @@ config PNUT_RADIOS_WORKER_STACKSIZE
 	int "A worker's stack, in bytes"
 	default 4096
 	---help---
-		The worker sends Radio's packets: a write() to the driver,
-		which waits until the packet is on the air.
+		The worker sends Radio's packets: it asks the driver whether
+		the channel is clear, then a write(), which waits until the
+		packet is on the air.
 
 endif

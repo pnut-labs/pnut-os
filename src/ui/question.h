@@ -26,12 +26,12 @@
  ****************************************************************************/
 
 /* The options' frame, over the screen above its softkeys, a question's
- * too: its rows, and the letters at their right end
+ * too, and an app's Confirm's with answers (app.c): its rows, and the
+ * letters at their right end
  */
 
 #define UI_OPTIONS_X        6
 #define UI_OPTIONS_W        (240 - 6 - 10)
-#define UI_OPTIONS_HEAD     20
 #define UI_OPTIONS_ROW      30
 #define UI_OPTIONS_FOOT     40
 #define UI_OPTIONS_LETTER   8

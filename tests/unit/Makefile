@@ -61,9 +61,16 @@ CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
 
 CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
 
-# Settings' secrets: libsodium (libsodium-dev), as on the targets
+# Settings' secrets and libpnut's cryptography: libsodium (libsodium-dev),
+# as on the targets; and AES, Mbed TLS (libmbedtls-dev), which pkg-config
+# finds.  MBEDTLS_CFLAGS and MBEDTLS_LIBS name it where it does not.
 
-LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
+MBEDTLS_CFLAGS ?= $(shell pkg-config --cflags mbedcrypto 2> /dev/null)
+MBEDTLS_LIBS   ?= $(or $(shell pkg-config --libs mbedcrypto 2> /dev/null), \
+                       -lmbedcrypto)
+
+CFLAGS  += $(MBEDTLS_CFLAGS)
+LDLIBS  := $(CMOCKA_LIBS) -lsodium $(MBEDTLS_LIBS) -lpthread
 
 # The tests' clock (fake_clock.c): the computer's monotonic clock, less
 # the time a busy computer did not let the test run, so that a test's
@@ -149,7 +156,7 @@ UIGEN   := $(ROOT)/build/ui
 UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
 UI_SRCS += $(wildcard $(UIGEN)/*.c)
 UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
-UI_HDRS += fake_charts.h
+UI_HDRS += fake_charts.h fake_games.h fake_board.h
 
 LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
 LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
@@ -190,6 +197,8 @@ SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_perm
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
+SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
+SCREEN_TESTS += $(BUILD)/test_ui_answers
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -212,6 +221,7 @@ screens: $(SCREEN_TESTS)
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
 UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
+UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -300,6 +310,28 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The Board's pictures: made-up apps' sets, drawn in text in pictures/,
+# their files made as a built-in app's are (tools/mkpictures.py)
+
+PYTHON   ?= python3
+PICTURES := $(patsubst pictures/%.txt,$(BUILD)/pictures/%.pic, \
+              $(wildcard pictures/*.txt))
+
+$(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
+                                      $(ROOT)/tools/mkpictures.py
+	@mkdir -p $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
+
+$(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
+$(BUILD)/test_ui_pictures: $(PICTURES)
+
+# Memory that runs out, and what is freed: the linker's --wrap of malloc()
+# and free(), for the link alone, so that these tests share the objects
+
+$(BUILD)/test_ui_board: LDLIBS += -Wl,--wrap=malloc
+$(BUILD)/test_ui_answers $(BUILD)/test_ui_pictures: \
+  LDLIBS += -Wl,--wrap=malloc,--wrap=free
+
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
 # for the rest, after the computer's.  Only where the nuttx submodule is
@@ -376,6 +408,17 @@ $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
+# The cryptography's published vectors
+
+$(BUILD)/test_crypto: crypto_vectors.h
+
+# Sealed key files: the system's calls that write a file fail for a test at
+# the step it asks for, as does the source of random bytes, and memory
+# given back is searched for keys (the test's own __wrap_ calls)
+
+$(BUILD)/test_keyfile: TEST_CFLAGS := \
+  -Wl,--wrap=open,--wrap=write,--wrap=fsync,--wrap=rename,--wrap=free
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

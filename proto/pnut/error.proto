@@ -19,4 +19,8 @@ message Error {
   // For the log and developers, never shown on a screen (RFC 0017), and
   // never the user's data (RFC 0026)
   string text = 2 [(nanopb).max_size = 64];
+
+  // When asking again may succeed, in seconds from now, where the service
+  // knows (a budget that frees up with time); 0 when it does not
+  uint32 wait_s = 3;
 }

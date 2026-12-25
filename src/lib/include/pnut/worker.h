@@ -73,6 +73,11 @@ typedef CODE void (*pnut_job_drop_t)(FAR void *arg);
  *     for another module that saves in its finish handler: that save waits
  *     behind the job until the finish time is up.
  *
+ *   A SIGTERM ends the loop at once when no module has a finish handler,
+ *   and a save still queued is dropped with it.  So an app that saves in a
+ *   job has one: it returns -EINPROGRESS, and once the last save has run,
+ *   the app calls pnut_module_finished() (module.h).
+ *
  *   pnut_loop_destroy() waits for the job to end, however long it takes:
  *   one that was not told keeps the program past the 3 s an app has to
  *   stop (RFC 0037), until it is killed.
@@ -139,8 +144,8 @@ void pnut_job_hurry(FAR struct pnut_loop_s *loop);
  *   arg  - Passed to both.
  *
  * Returned Value:
- *   Zero (OK) on success; -EBUSY when the queue is full; -ENOSYS when the
- *   loop has no workers.
+ *   Zero (OK) on success; -EINVAL when run is NULL; -EBUSY when the queue
+ *   is full; -ENOSYS when the loop has no workers.
  *
  ****************************************************************************/
 

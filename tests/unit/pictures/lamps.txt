@@ -1,0 +1,47 @@
+; SPDX-License-Identifier: Apache-2.0
+; Copyright 2026 Mateusz Pianka
+;
+; A puzzle's lamps, each a whole square with its own outline.
+; Original work, pixel by pixel, for the Board's tests (test_ui_board.c);
+; tools/mkpictures.py says what the lines mean.
+
+
+x a lamp that is off
+##################
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooo####oooooo#
+#oooo##oooo##oooo#
+#oooo#oooooo#oooo#
+#ooo#oooooooo#ooo#
+#ooo#oooooooo#ooo#
+#ooo#oooooooo#ooo#
+#ooo#oooooooo#ooo#
+#oooo#oooooo#oooo#
+#oooo##oooo##oooo#
+#oooooo####oooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+##################
+
+X one that is on
+##################
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooo####oooooo#
+#oooo########oooo#
+#oooo########oooo#
+#ooo##########ooo#
+#ooo##########ooo#
+#ooo##########ooo#
+#ooo##########ooo#
+#oooo########oooo#
+#oooo########oooo#
+#oooooo####oooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+#oooooooooooooooo#
+##################

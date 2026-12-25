@@ -69,7 +69,7 @@
 
 #define FAKE_PID      1000
 
-/* The time the screens show: 2026-09-22 12:07:00 in Warsaw */
+/* The time the screens show: 2026-09-22 12:07:00 UTC, 14:07 by FAKE_RULE */
 
 #define FAKE_NOW      1790078820
 #define FAKE_RULE     "CET-1CEST,M3.5.0,M10.5.0/3"
@@ -280,6 +280,12 @@ static FAR const char *g_alarms;
  */
 
 static FAR const char *g_call_service;
+
+/* The folder of the built-in apps' own files, a folder in it for each app
+ * by its id: their Boards' pictures (NULL: none)
+ */
+
+static FAR const char *g_files;
 
 /* The font pack the UI starts in, its id written to the font's file, as
  * Settings › Font writes it (NULL: no file, Pnut Pixel)
@@ -1153,6 +1159,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.now      = fake_now;
   uconfig.apps     = g_apps;
   uconfig.services = "services";
+  uconfig.files    = g_files;
   uconfig.times    = g_times;
   uconfig.notifications = g_notifications;
   uconfig.alarms   = g_alarms;
@@ -1218,6 +1225,7 @@ static int fake_setup(void **state)
   g_notifications = NULL;
   g_alarms = NULL;
   g_call_service = NULL;
+  g_files = NULL;
   g_pack = NULL;
   g_perms = NULL;
   g_question_armed = 0;

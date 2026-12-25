@@ -55,10 +55,12 @@
 #define UI_TELEPHONY "telephony"
 #define UI_POWER     "power"
 
-/* The options' rows' ids, that of a tap outside them, and of one on the
- * line that opens a question's list
+/* The options' head, a row's part; their rows' ids, that of a tap outside
+ * them, and of one on the line that opens a question's list
  */
 
+#define UI_OPTIONS_HEAD     20
+#define UI_OPTIONS_PLACE    24    /* A letter's place, at a row's right */
 #define UI_OPTIONS_ID       0xfe00
 #define UI_OPTIONS_OUTSIDE  (UI_OPTIONS_ID + UI_OPTIONS)
 #define UI_OPTIONS_MORE     (UI_OPTIONS_OUTSIDE + 1)
@@ -73,12 +75,6 @@
 
 #define UI_TITLE_X          16
 #define UI_TITLE_Y          17
-
-/* A question's options, a full screen, or the screen beneath one gone,
- * take no input before: not yet drawn
- */
-
-#define UI_ARMED_UNDRAWN    UINT64_MAX
 
 /****************************************************************************
  * Private Functions
@@ -112,10 +108,11 @@ static void ui_header_update(FAR struct ui_s *ui, FAR struct screen_s *s)
 }
 
 /* A text field has the keys, or no longer: Input, and Notifications (no
- * banner, no vibration while the owner types)
+ * banner, no vibration while the owner types); idle: a Board's line that
+ * has them with nothing typed in it
  */
 
-static void ui_input_typing(FAR struct ui_s *ui, bool typing)
+static void ui_input_typing(FAR struct ui_s *ui, bool typing, bool idle)
 {
   if (ui->config.input != NULL)
     {
@@ -124,12 +121,33 @@ static void ui_input_typing(FAR struct ui_s *ui, bool typing)
 
   if (ui->notif_open)
     {
-      notif_typing(&ui->notif, typing);
+      notif_typing(&ui->notif, typing && !idle);
     }
 
   if (ui->perm_open && !typing)
     {
       perm_later(&ui->perm);
+    }
+}
+
+/* The field of the screen on top, or none, told those who ask: what the
+ * keys mean in it, and that the owner types.  A Board's line has the keys
+ * for as long as its game lasts: with nothing typed in it, a banner and a
+ * full refresh due do not wait for it (RFC 0019).
+ */
+
+static void ui_typing_tell(FAR struct ui_s *ui, FAR struct screen_s *s)
+{
+  ui_input_typing(ui, s->typing, s->idle);
+  if (ui->config.input != NULL)
+    {
+      input_line(ui->config.input, s->line);
+      input_board(ui->config.input, s->board);
+    }
+
+  if (s->board && ui->shown)
+    {
+      display_typing(&ui->display, !s->idle);
     }
 }
 
@@ -226,7 +244,7 @@ void ui_notifs_changed(FAR struct ui_s *ui)
 
 static void ui_typing_off(FAR struct ui_s *ui)
 {
-  ui_input_typing(ui, false);
+  ui_input_typing(ui, false, false);
 }
 
 /* Wi-Fi's service came (back): the top screen reads its state again */
@@ -358,16 +376,12 @@ static void ui_options_dismiss(FAR struct ui_s *ui)
 
 static void ui_options_focus(FAR struct ui_options_s *o, uint8_t focus)
 {
-  lv_obj_t *label;
   int i;
 
   o->focus = focus;
   for (i = 0; i < o->count; i++)
     {
-      theme_inverted(o->rows[i], i == focus);
-      label = lv_obj_get_child(o->rows[i], 0);
-      lv_obj_set_style_text_font(label, i == focus ? &g_ui_text_bold :
-                                                     &g_ui_text, 0);
+      ui_option_focus(o->rows[i], i == focus);
     }
 }
 
@@ -925,6 +939,12 @@ static void ui_drawn(FAR void *arg, bool full, bool sent)
                                    ui->config.armed : UI_ARMED_MS);
     }
 
+  if (s != NULL && s->cls == &g_scr_app)
+    {
+      app_drawn(s, glass + (ui->config.armed != 0 ? ui->config.armed :
+                                                    UI_ARMED_MS));
+    }
+
   if (s != NULL && s->cls->full && s->armed == UI_ARMED_UNDRAWN)
     {
       s->armed = glass + (ui->config.armed != 0 ? ui->config.armed :
@@ -956,7 +976,8 @@ static void ui_input_came(FAR void *arg)
 }
 
 /* Before a draw: whether the field with the keys holds text being typed.
- * The system UI's own fields are taken as so.
+ * The system UI's own fields are taken as so.  An app's screen says, a
+ * Board whose cursor has the keys among them.
  */
 
 static bool ui_filled(FAR void *arg)
@@ -964,7 +985,7 @@ static bool ui_filled(FAR void *arg)
   FAR struct ui_s *ui = arg;
   FAR struct screen_s *s = ui_top(ui);
 
-  return s != NULL && s->typing && (s->cls != &g_scr_app || app_filled(s));
+  return s != NULL && (s->cls == &g_scr_app ? app_filled(s) : s->typing);
 }
 
 /* The screen is open: Input's devices, then the screens */
@@ -1614,12 +1635,7 @@ void ui_pop(FAR struct ui_s *ui)
   ui_load(ui, below);
   display_screen(&ui->display);
   ui_drop(ui, true);
-  ui_input_typing(ui, below->typing);
-  if (ui->config.input != NULL)
-    {
-      input_line(ui->config.input, below->line);
-    }
-
+  ui_typing_tell(ui, below);
   if (below->cls->status != NULL)
     {
       below->cls->status(below, UI_STATUS_ALL);
@@ -1698,11 +1714,27 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
   s = ui_screen_new(ui, cls, arg);
   if (s == NULL)
     {
+      if (top)
+        {
+          ui_typing_tell(ui, old);
+        }
+
       return -ENOMEM;
     }
 
   ui->stack[i] = s;
   cls->build(s);
+  if (s->failed && ui_index(ui, s) == i)
+    {
+      ui->stack[i] = old;
+      ui_drop_screen(ui, s, false);     /* Never loaded: not in use */
+      if (top)
+        {
+          ui_typing_tell(ui, old);
+        }
+
+      return -ENOMEM;
+    }
 
   /* The old one is deleted after: LVGL may be going through its handlers.
    * Building may have taken the new one off again: then the screen below
@@ -1835,6 +1867,84 @@ void ui_options_shut(FAR struct ui_s *ui, FAR struct screen_s *s)
     }
 }
 
+int32_t ui_question(FAR lv_obj_t *box, FAR const char *heading,
+                    FAR const char *title, FAR const char *text)
+{
+  FAR lv_obj_t *head = lv_obj_create(box);
+  FAR lv_obj_t *label;
+
+  theme_box(head);
+  lv_obj_set_pos(head, 0, 0);
+  lv_obj_set_size(head, UI_OPTIONS_W - 4, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_hor(head, UI_QUESTION_PAD, 0);
+  lv_obj_set_style_pad_ver(head, UI_QUESTION_PAD, 0);
+  lv_obj_set_style_pad_row(head, UI_QUESTION_GAP, 0);
+
+  label = lv_label_create(head);
+  theme_caps(label);
+  lv_label_set_text(label, heading);
+
+  label = lv_label_create(head);
+  theme_label(label, &g_ui_text_bold);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_label_set_text(label, title);
+
+  label = lv_label_create(head);
+  theme_label(label, &g_ui_text);
+  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_label_set_text(label, text);
+  if (text[0] == '\0')
+    {
+      lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);     /* No empty line */
+    }
+
+  lv_obj_update_layout(head);
+  return lv_obj_get_height(head);
+}
+
+FAR lv_obj_t *ui_option(FAR lv_obj_t *box, int32_t y, FAR const char *label,
+                        char letter)
+{
+  FAR lv_obj_t *row = lv_obj_create(box);
+  FAR lv_obj_t *text;
+  char caps[2];
+
+  /* The label on one line, cut before its letter */
+
+  theme_box(row);
+  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
+  text = lv_label_create(row);
+  theme_label(text, &g_ui_text);
+  lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+  lv_obj_set_size(text, UI_OPTIONS_W - 4 - 6 - UI_OPTIONS_PLACE,
+                  lv_font_get_line_height(&g_ui_text));
+  lv_label_set_text(text, label);
+  lv_obj_align(text, LV_ALIGN_LEFT_MID, 6, 0);
+  if (letter != '\0')
+    {
+      caps[0] = letter >= 'a' && letter <= 'z' ? letter - 'a' + 'A' : letter;
+      caps[1] = '\0';
+      text = lv_label_create(row);
+      theme_label(text, &g_ui_small);
+      lv_label_set_text(text, caps);
+      lv_obj_align(text, LV_ALIGN_RIGHT_MID, -UI_OPTIONS_LETTER, 0);
+    }
+
+  block_rule(row, 0, 0, UI_OPTIONS_W - 4, true);
+  return row;
+}
+
+void ui_option_focus(FAR lv_obj_t *row, bool focused)
+{
+  theme_inverted(row, focused);
+  lv_obj_set_style_text_font(lv_obj_get_child(row, 0),
+                             focused ? &g_ui_text_bold : &g_ui_text, 0);
+}
+
 /* The options' box, under the options' head, or under a question's words
  */
 
@@ -1848,7 +1958,6 @@ static int ui_options_make(FAR struct screen_s *s,
                                                bool back))
 {
   FAR struct ui_options_s *o = &s->ui->options;
-  char caps[2];
   FAR lv_obj_t *head;
   FAR lv_obj_t *label;
   int32_t top;
@@ -1943,28 +2052,9 @@ static int ui_options_make(FAR struct screen_s *s,
 
   for (i = 0; i < count; i++)
     {
-      o->rows[i] = lv_obj_create(o->box);
-      theme_box(o->rows[i]);
-      lv_obj_set_pos(o->rows[i], 0, top + i * UI_OPTIONS_ROW);
-      lv_obj_set_size(o->rows[i], UI_OPTIONS_W - 4, UI_OPTIONS_ROW);
-      label = lv_label_create(o->rows[i]);
-      theme_label(label, &g_ui_text);
-      lv_label_set_text(label, items[i]);
-      lv_obj_align(label, LV_ALIGN_LEFT_MID, 6, 0);
-
       o->letters[i] = letters != NULL ? letters[i] : '\0';
-      if (o->letters[i] != '\0')
-        {
-          caps[0] = o->letters[i] >= 'a' && o->letters[i] <= 'z' ?
-                    o->letters[i] - 'a' + 'A' : o->letters[i];
-          caps[1] = '\0';
-          label = lv_label_create(o->rows[i]);
-          theme_label(label, &g_ui_small);
-          lv_label_set_text(label, caps);
-          lv_obj_align(label, LV_ALIGN_RIGHT_MID, -UI_OPTIONS_LETTER, 0);
-        }
-
-      block_rule(o->rows[i], 0, 0, UI_OPTIONS_W - 4, true);
+      o->rows[i] = ui_option(o->box, top + i * UI_OPTIONS_ROW, items[i],
+                             o->letters[i]);
       lv_obj_add_flag(o->rows[i], LV_OBJ_FLAG_CLICKABLE);
       lv_obj_add_event_cb(o->rows[i], ui_options_tapped, LV_EVENT_CLICKED,
                           (FAR void *)(uintptr_t)(UI_OPTIONS_ID + i));
@@ -2043,24 +2133,34 @@ FAR struct pnut_wifi_client_s *ui_wifi(FAR struct ui_s *ui)
   return &ui->wifi;
 }
 
-void ui_typing(FAR struct screen_s *s, bool typing)
+/* A field of the screen has the keys, of a kind, or none has */
+
+static void ui_typing_set(FAR struct screen_s *s, bool typing, bool line,
+                          bool board, bool idle)
 {
   s->typing = typing;
-  s->line   = false;
+  s->line   = typing && line;
+  s->board  = typing && board;
+  s->idle   = typing && idle;
   if (s == ui_top(s->ui))
     {
-      ui_input_typing(s->ui, typing);
+      ui_typing_tell(s->ui, s);
     }
+}
+
+void ui_typing(FAR struct screen_s *s, bool typing)
+{
+  ui_typing_set(s, typing, false, false, false);
 }
 
 void ui_typing_line(FAR struct screen_s *s, bool line)
 {
-  ui_typing(s, line);
-  s->line = line;
-  if (s == ui_top(s->ui) && s->ui->config.input != NULL)
-    {
-      input_line(s->ui->config.input, line);
-    }
+  ui_typing_set(s, line, true, false, false);
+}
+
+void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled)
+{
+  ui_typing_set(s, typing, false, true, !filled);
 }
 
 FAR struct pnut_power_client_s *ui_power(FAR struct ui_s *ui)

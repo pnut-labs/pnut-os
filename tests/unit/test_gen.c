@@ -55,6 +55,7 @@ struct fixture_s
   int failwith;                   /* Answer with this error status */
   bool bare;                      /* The error without its detail */
   FAR const char *why;            /* The detail's text */
+  uint32_t wait_s;                /* And its time to ask again */
   int expect;                     /* Answers to wait for */
   int answers;
   int status[PNUT_CLIENT_INFLIGHT + 2];
@@ -207,8 +208,8 @@ static void on_count(FAR struct pnut_test_echo_server_s *server,
 
   if (f->failwith != PNUT_STATUS_OK)
     {
-      assert_int_equal(pnut_test_echo_fail(server, req, f->failwith, 9,
-                                           f->why), 0);
+      assert_int_equal(pnut_test_echo_fail_wait(server, req, f->failwith, 9,
+                                                f->wait_s, f->why), 0);
       return;
     }
 
@@ -792,6 +793,7 @@ static void test_gen_fail(void **state)
       assert_true(f->detail[i]);
       assert_int_equal(f->err[i].code, 7);
       assert_string_equal(f->err[i].text, "read-only");
+      assert_int_equal(f->err[i].wait_s, 0);
     }
 }
 
@@ -812,7 +814,8 @@ static void test_gen_fail_bare(void **state)
 }
 
 /* A method whose answer is a few bytes has room for an error's whole
- * detail; a longer text is cut, and not inside a character
+ * detail, its time to ask again among it; a longer text is cut, and not
+ * inside a character
  */
 
 static void test_gen_fail_long(void **state)
@@ -837,12 +840,14 @@ static void test_gen_fail_long(void **state)
                                         &f->server), 0);
   f->failwith = PNUT_STATUS_DENIED;
   f->why      = why;
+  f->wait_s   = UINT32_MAX;
   run(f, count_state, 1);
   assert_int_equal(f->answers, 1);
   assert_int_equal(f->status[0], PNUT_STATUS_DENIED);
   assert_true(f->detail[0]);
   assert_int_equal(f->err[0].code, 9);
   assert_string_equal(f->err[0].text, cut);
+  assert_int_equal(f->err[0].wait_s, UINT32_MAX);
 }
 
 /* A detail that does not decode is dropped, and the status stands */

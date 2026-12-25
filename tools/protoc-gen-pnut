@@ -1023,14 +1023,16 @@ def header(path, svc, fdesc):
              "-EINVAL for")
     w.append(" * PNUT_STATUS_OK, -ENOTCONN once the server is closed, or "
              "what")
-    w.append(" * pnut_reply() returns.  The permission a method names is not "
-             "checked")
-    w.append(" * yet.  A method that answers with a stream is accepted with "
-             "_accept(),")
-    w.append(" * which answers OK, and its items go with _push() as the "
-             "caller's")
-    w.append(" * credit allows (pnut_stream_push()); pnut_stream_end() ends "
-             "it.")
+    w.append(" * pnut_reply() returns.  _fail_wait() says too in how many "
+             "seconds asking")
+    w.append(" * again may succeed.  The permission a method names is for "
+             "the service to")
+    w.append(" * check, asking Service states (pnut.Services' Who).  A "
+             "method that")
+    w.append(" * answers with a stream is accepted with _accept(), which "
+             "answers OK, and")
+    w.append(" * its items go with _push() as the caller's credit allows")
+    w.append(" * (pnut_stream_push()); pnut_stream_end() ends it.")
     w.append(" */")
     w.append("")
     w.append(f"struct {p}_server_s;")
@@ -1145,6 +1147,10 @@ def header(path, svc, fdesc):
     w.append("    FAR const struct pnut_request_s *req, int status, "
              "uint32_t code,")
     w.append("    FAR const char *text);")
+    w.append(f"int {p}_fail_wait(FAR struct {p}_server_s *server,")
+    w.append("    FAR const struct pnut_request_s *req, int status, "
+             "uint32_t code,")
+    w.append("    uint32_t wait_s, FAR const char *text);")
     for m in svc.methods:
         if m.stream:
             w.append(f"int {p}_{m.snake}_accept(FAR struct {p}_server_s "
@@ -1605,6 +1611,14 @@ def source(path, svc, fdesc):
              "uint32_t code,")
     w.append("    FAR const char *text)")
     w.append("{")
+    w.append(f"  return {p}_fail_wait(server, req, status, code, 0, text);")
+    w.append("}")
+    w.append("")
+    w.append(f"int {p}_fail_wait(FAR struct {p}_server_s *server,")
+    w.append("    FAR const struct pnut_request_s *req, int status, "
+             "uint32_t code,")
+    w.append("    uint32_t wait_s, FAR const char *text)")
+    w.append("{")
     w.append("  pb_ostream_t stream = pb_ostream_from_buffer"
              "(server->out,")
     w.append("                                               "
@@ -1622,7 +1636,8 @@ def source(path, svc, fdesc):
     w.append("      return -EINVAL;")
     w.append("    }")
     w.append("")
-    w.append("  err.code = code;")
+    w.append("  err.code   = code;")
+    w.append("  err.wait_s = wait_s;")
     w.append("  if (text != NULL)")
     w.append("    {")
     w.append("      /* A longer text is cut, at a character's start */")

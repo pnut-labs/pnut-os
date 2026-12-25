@@ -63,14 +63,17 @@ void redraw_filled(FAR struct redraw_s *r, bool filled)
   r->filled = filled;
 }
 
+uint64_t redraw_answer_by(FAR const struct redraw_s *r, uint64_t now)
+{
+  uint64_t by = now + REDRAW_ANSWER_MS;
+
+  return r->window && r->due > by ? r->due : by;
+}
+
 void redraw_action(FAR struct redraw_s *r, uint64_t now)
 {
   r->acted     = true;
-  r->answer_by = now + REDRAW_ANSWER_MS;
-  if (r->window && r->due > r->answer_by)
-    {
-      r->answer_by = r->due;
-    }
+  r->answer_by = redraw_answer_by(r, now);
 }
 
 bool redraw_request(FAR struct redraw_s *r, uint64_t now)
