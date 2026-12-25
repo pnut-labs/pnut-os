@@ -17,8 +17,9 @@
  *          cr=<5-8> sync=<byte> pre=<symbols> dbm=<dBm> crc=<0|1>
  *          iq=<0|1> data=<hex>
  *     A packet, on one line: when it began (ms since 1970, the
- *     computer's), who sent it (0: the tool, tools/lora-air.py), its
- *     sender's count, its configuration.  It lasts as long as on the air.
+ *     computer's; it may be still to come), who sent it (0: the tool,
+ *     tools/lora-air.py), its sender's count, its configuration.  It lasts
+ *     as long as on the air.
  *
  *   rule [from=<radio>] [to=<radio>] [path=<dB>] [noise=<dB>]
  *        [lose=<percent>] [damage=<percent>] [seed=<number>]
@@ -63,6 +64,12 @@
  */
 
 #define AIR_FIND         5
+
+/* The copies' clocks agree to some ms: a packet that begins this soon, in
+ * ms, is on the air
+ */
+
+#define AIR_SOON         20
 
 /* A packet's SNR as the chip tells it: quarters of a dB, a signed byte */
 
@@ -573,12 +580,6 @@ int sim_air_format(FAR const struct sim_air_packet_s *packet,
   return (int)used;
 }
 
-FAR struct sim_air_packet_s *sim_air_latest(FAR struct sim_air_s *air)
-{
-  return air->npackets == 0 ? NULL :
-         &air->packets[(air->npackets - 1) % SIM_AIR_PACKETS];
-}
-
 FAR struct sim_air_packet_s *sim_air_ended(FAR struct sim_air_s *air,
                                            uint64_t now_ms)
 {
@@ -692,8 +693,8 @@ bool sim_air_busy(FAR const struct sim_air_s *air,
   for (i = air_oldest(air); i < air->npackets; i++)
     {
       p = &air->packets[i % SIM_AIR_PACKETS];
-      if (p->from != ear->number && now_ms < p->end_ms &&
-          air_reaches(air, p, ear))
+      if (p->from != ear->number && p->start_ms <= now_ms + AIR_SOON &&
+          now_ms < p->end_ms && air_reaches(air, p, ear))
         {
           return true;
         }

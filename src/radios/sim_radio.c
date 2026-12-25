@@ -85,23 +85,29 @@ static uint64_t sim_now(FAR struct sim_radio_s *sim)
 }
 
 /****************************************************************************
- * Name: sim_ahead
+ * Name: sim_stamp
  *
  * Description:
- *   A moment of the air's clock that has passed.  The copies of the
- *   simulator share no clock, but the computer stamps the file with its
- *   own when a line is written, and a packet's line says when it began:
- *   neither can lie ahead, so whoever finds one ahead is behind.
+ *   Set the air's clock by the file, a line just written or found there.
+ *   The copies of the simulator share no clock, but the computer stamps
+ *   the file with its own at each line.  That moment has passed: a clock
+ *   it lies ahead of is behind (the computer was asleep, say).
  *
  ****************************************************************************/
 
-static void sim_ahead(FAR struct sim_radio_s *sim, uint64_t passed_ms)
+static void sim_stamp(FAR struct sim_radio_s *sim)
 {
-  int64_t ahead = (int64_t)passed_ms - sim_monotonic();
+  struct stat st;
+  int64_t ahead;
 
-  if (ahead > sim->ahead_ms)
+  if (fstat(sim->fd, &st) >= 0)
     {
-      sim->ahead_ms = ahead;
+      ahead = (int64_t)st.st_mtim.tv_sec * 1000 +
+              st.st_mtim.tv_nsec / 1000000 - sim_monotonic();
+      if (ahead > sim->ahead_ms)
+        {
+          sim->ahead_ms = ahead;
+        }
     }
 }
 
@@ -116,7 +122,6 @@ static void sim_ahead(FAR struct sim_radio_s *sim, uint64_t passed_ms)
 static int sim_write(FAR struct sim_radio_s *sim, FAR const char *line,
                      size_t len)
 {
-  struct stat st;
   ssize_t n;
 
   n = write(sim->fd, line, len);
@@ -130,13 +135,7 @@ static int sim_write(FAR struct sim_radio_s *sim, FAR const char *line,
       return -EIO;
     }
 
-  if (fstat(sim->fd, &st) < 0)
-    {
-      return -errno;
-    }
-
-  sim_ahead(sim, (uint64_t)st.st_mtim.tv_sec * 1000 +
-            (uint64_t)st.st_mtim.tv_nsec / 1000000);
+  sim_stamp(sim);
   return OK;
 }
 
@@ -170,6 +169,7 @@ static void sim_read(FAR struct sim_radio_s *sim)
           return;
         }
 
+      sim_stamp(sim);
       line = sim->buf;
       while ((end = memchr(line, '\n', sim->buf + n - line)) != NULL)
         {
@@ -179,10 +179,6 @@ static void sim_read(FAR struct sim_radio_s *sim)
           if (ret == SIM_AIR_ON && at == sim->joined)
             {
               sim->ear.number = sim->air.radios;
-            }
-          else if (ret == SIM_AIR_PACKET)
-            {
-              sim_ahead(sim, sim_air_latest(&sim->air)->start_ms);
             }
           else if (ret < 0)
             {
@@ -428,7 +424,6 @@ static int sim_send(FAR void *arg, FAR const uint8_t *data, size_t len)
 {
   FAR struct sim_radio_s *sim = arg;
   struct sim_air_packet_s p;
-  char line[SIM_AIR_LINE];
   struct timespec ts;
   uint32_t ms;
   int ret;
@@ -447,10 +442,10 @@ static int sim_send(FAR void *arg, FAR const uint8_t *data, size_t len)
   p.from     = sim->ear.number;
   p.count    = ++sim->sent;
   p.start_ms = sim_now(sim);
-  ret = sim_air_format(&p, line, sizeof(line));
+  ret = sim_air_format(&p, sim->buf, sizeof(sim->buf));
   if (ret >= 0)
     {
-      ret = sim_write(sim, line, (size_t)ret);
+      ret = sim_write(sim, sim->buf, (size_t)ret);
     }
 
   pthread_mutex_unlock(&sim->lock);

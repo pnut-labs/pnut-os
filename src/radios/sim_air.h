@@ -165,16 +165,6 @@ int sim_air_format(FAR const struct sim_air_packet_s *packet,
                    FAR char *line, size_t size);
 
 /****************************************************************************
- * Name: sim_air_latest
- *
- * Description:
- *   The packet taken in last, or NULL.
- *
- ****************************************************************************/
-
-FAR struct sim_air_packet_s *sim_air_latest(FAR struct sim_air_s *air);
-
-/****************************************************************************
  * Name: sim_air_ended
  *
  * Description:

@@ -363,8 +363,8 @@ static void test_sim_duty_cycle(void **state)
   leaves(&sim);
 }
 
-/* The channel is busy while somebody else sends on it, not the radio
- * itself, nor on another channel
+/* The channel is busy while somebody else sends on it: not before, not
+ * the radio itself, nor on another channel
  */
 
 static void test_sim_clear(void **state)
@@ -382,7 +382,11 @@ static void test_sim_clear(void **state)
 
   add_packet(g_now, 2, "sf=9");
   add_packet(g_now, 3, "hz=869680500");
+  add_packet(START + 500, 4, "");
   assert_int_equal(g_radio_sim.clear(&sim), 1);
+  g_now = START + 500;
+  assert_int_equal(g_radio_sim.clear(&sim), 0);
+  g_now = START + 700;
 
   assert_int_equal(g_radio_sim.send(&sim, (FAR const uint8_t *)"hello", 5),
                    0);
@@ -632,8 +636,7 @@ static void test_sim_clock(void **state)
 
   assert_in_range(i, 0, 19);
   assert_memory_equal(h.data, "hello", 5);
-  assert_in_range(sim_air_latest(&a.air)->start_ms / 1000, before - 1,
-                  before + 5);
+  assert_in_range(a.air.packets[0].start_ms / 1000, before - 1, before + 5);
   leaves(&a);
   leaves(&b);
 }
