@@ -97,14 +97,17 @@
  * Public Types
  ****************************************************************************/
 
-/* A conversation as the inbox shows it */
+/* A conversation as the inbox shows it: named by its title, or its peer */
 
 struct msgapp_conv_s
 {
   uint64_t id;
   char transport[sizeof(((FAR pnut_messages_conversation_t *)0)->transport)];
   char peer[sizeof(((FAR pnut_messages_conversation_t *)0)->peer)];
+  char title[sizeof(((FAR pnut_messages_conversation_t *)0)->title)];
   char latest[sizeof(((FAR pnut_messages_conversation_t *)0)->latest)];
+  bool group;                     /* A channel, not a peer */
+  bool read_only;                 /* Its transport was removed */
   int64_t stored;
   uint32_t count;
   uint32_t unread;
@@ -144,6 +147,12 @@ struct msgapp_s
 
   bool resumed;
   pnut_ui_welcome_t welcome;
+
+  /* How messages travel, as Messages said last (Transports): what a
+   * thread's composer goes by, and how it counts
+   */
+
+  pnut_messages_transports_t ways;
 
   /* The inbox */
 
@@ -257,5 +266,12 @@ void msgapp_build_whole(FAR struct msgapp_s *d);
  */
 
 size_t msgapp_sms_count(FAR const char *text, FAR char *buf, size_t size);
+
+/* The counter of the thread open: an SMS's, or, its transport counting
+ * bytes, the text's against its limit ("54/160"); none without a limit
+ */
+
+void msgapp_count(FAR struct msgapp_s *d, FAR const char *text,
+                  FAR char *buf, size_t size);
 
 #endif /* __PNUT_OS_APPS_MESSAGES_MSGAPP_H */
