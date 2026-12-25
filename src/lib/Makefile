@@ -15,6 +15,10 @@ CSRCS += pool.c
 CSRCS += ready.c service.c timer.c topic.c tz.c tz_zones.c worker.c
 CSRCS += daynames.c file.c
 
+# LoRa nodes' ids (pnut/node.h)
+
+CSRCS += node.c
+
 # A reader of JSON, fed as a reply comes (pnut/json.h)
 
 CSRCS += json.c
