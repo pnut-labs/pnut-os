@@ -31,7 +31,8 @@
 // answers invalid (MALFORMED): a Show whose focus names the chart, and an
 // Update of the headline, of the chart or of the tag.  So an app reads the
 // level in Welcome first, and below 6 sends the same content as text, in a
-// Detail's items.  A Form of more than 12 rows, too, is level 6's.
+// Detail's items.  A Form of more than 12 rows belongs to level 6 too: no
+// release had that level while a Form ended at 12.
 
 syntax = "proto3";
 

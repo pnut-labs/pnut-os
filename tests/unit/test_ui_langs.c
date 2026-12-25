@@ -761,6 +761,8 @@ static void test_langs_chart(void **state)
 
 #define PHONE_KEY \
   "c3d40123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define PHONE_PART \
+  "C3D4 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB CDEF"
 
 static FAR struct phoneapp_s *g_phone;
 
@@ -809,14 +811,13 @@ static void img_phone_edit(void)
 
 static void img_phone_node(void)
 {
-  phone_node("C3D4 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB "
-             "CDEF");
+  phone_node(PHONE_PART);
   save("phone-node");
 }
 
 static void img_phone_whole(void)
 {
-  phone_node(PHONE_KEY);
+  phone_node(PHONE_PART " 0123 4567 89AB");
   save("phone-node-whole");
 }
 
