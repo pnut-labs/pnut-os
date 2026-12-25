@@ -24,6 +24,9 @@
 #include <pnut/module.h>
 
 #include "packetradio.h"
+#ifdef CONFIG_PNUT_RADIOS_SIM
+#  include "sim_radio.h"
+#endif
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -46,6 +49,9 @@ int main(int argc, FAR char *argv[])
   struct radio_config_s rconfig;
   FAR struct pnut_loop_s *loop;
   FAR struct radio_s *radio;
+#ifdef CONFIG_PNUT_RADIOS_SIM
+  FAR struct sim_radio_s *sim;
+#endif
   int ret;
 
   /* The module's state (14 KB) from the heap, in external memory: a
@@ -75,7 +81,24 @@ int main(int argc, FAR char *argv[])
     }
 
   memset(&rconfig, 0, sizeof(rconfig));
+#ifdef CONFIG_PNUT_RADIOS_SIM
+  /* The simulator's: a file on the computer is the air */
+
+  sim = calloc(1, sizeof(*sim));
+  if (sim == NULL)
+    {
+      fprintf(stderr, "pnut_radios: no memory\n");
+      pnut_loop_destroy(loop);
+      free(radio);
+      return EXIT_FAILURE;
+    }
+
+  sim_radio_init(sim, &radio->module, NULL);
+  rconfig.ops      = &g_radio_sim;
+  rconfig.arg      = sim;
+#else
   rconfig.ops      = &g_radio_sx126x;
+#endif
   rconfig.board    = RADIOS_BOARD;
   rconfig.services = RADIOS_SERVICES;
   radio_init(radio, &rconfig);
@@ -88,6 +111,10 @@ int main(int argc, FAR char *argv[])
 
   pnut_loop_destroy(loop);
   radio_deinit(radio);
+#ifdef CONFIG_PNUT_RADIOS_SIM
+  sim_radio_deinit(sim);
+  free(sim);
+#endif
   free(radio);
   return ret < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
