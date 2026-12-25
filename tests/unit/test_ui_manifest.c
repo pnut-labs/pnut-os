@@ -161,7 +161,8 @@ static void test_manifest_channel(void **state)
  * Name: test_manifest_bad
  *
  * Description:
- *   No manifest; one that does not decode; one over 1 KB; an id that is
+ *   No manifest; one that does not decode; one over MANIFEST_SIZE_MAX; an
+ *   id that is
  *   not one is never looked for.
  ****************************************************************************/
 
@@ -213,6 +214,118 @@ static void test_manifest_bad(void **state)
 }
 
 /****************************************************************************
+ * Name: test_manifest_network
+ *
+ * Description:
+ *   The Internet's reason and hosts, location's reasons and the scheduled
+ *   runs, decoded as written; a manifest with every field at its largest
+ *   is read whole.
+ ****************************************************************************/
+
+static void fill(FAR char *field, size_t size, char c)
+{
+  memset(field, c, size - 1);
+  field[size - 1] = '\0';
+}
+
+static void test_manifest_network(void **state)
+{
+  static pnut_app_manifest_t m;
+  static pnut_app_manifest_t in;
+  static uint8_t buf[PNUT_APP_MANIFEST_SIZE];
+  pb_ostream_t out;
+  int i;
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.icon, "netradio");
+  strcpy(m.name, "Forecast");
+  m.has_internet = true;
+  strcpy(m.internet.reason, "Fetches the forecast");
+  m.internet.hosts_count = 2;
+  strcpy(m.internet.hosts[0], "api.example.com");
+  strcpy(m.internet.hosts[1], "example.org");
+  m.has_location = true;
+  strcpy(m.location.approximate, "Forecasts for where you are");
+  m.has_schedule = true;
+  m.schedule.every = 180;
+  m.schedule.needs_link = true;
+  strcpy(m.schedule.reason, "Keeps the forecast fresh");
+  write_manifest("org.example.forecast", &m);
+
+  assert_int_equal(manifest_decode(g_dir, "org.example.forecast", &in), 0);
+  assert_true(in.has_internet);
+  assert_string_equal(in.internet.reason, "Fetches the forecast");
+  assert_int_equal(in.internet.hosts_count, 2);
+  assert_string_equal(in.internet.hosts[0], "api.example.com");
+  assert_string_equal(in.internet.hosts[1], "example.org");
+  assert_true(in.has_location);
+  assert_string_equal(in.location.approximate,
+                      "Forecasts for where you are");
+  assert_string_equal(in.location.precise, "");
+  assert_true(in.has_schedule);
+  assert_int_equal(in.schedule.every, 180);
+  assert_true(in.schedule.needs_link);
+  assert_string_equal(in.schedule.reason, "Keeps the forecast fresh");
+
+  /* None asked: none there */
+
+  memset(&m, 0, sizeof(m));
+  strcpy(m.icon, "notes");
+  write_manifest("org.example.quiet", &m);
+  assert_int_equal(manifest_decode(g_dir, "org.example.quiet", &in), 0);
+  assert_false(in.has_internet);
+  assert_false(in.has_location);
+  assert_false(in.has_schedule);
+
+  /* Every field at its largest */
+
+  memset(&m, 0, sizeof(m));
+  fill(m.icon, sizeof(m.icon), 'i');
+  fill(m.name, sizeof(m.name), 'n');
+  m.templates_count = 32;
+  for (i = 0; i < 32; i++)
+    {
+      m.templates[i] = PNUT_UI_TEMPLATE_UI_TEMPLATE_LIST;
+    }
+
+  m.channels_count = 8;
+  for (i = 0; i < 8; i++)
+    {
+      fill(m.channels[i].id, sizeof(m.channels[i].id), 'c');
+      fill(m.channels[i].name, sizeof(m.channels[i].name), 'c');
+      fill(m.channels[i].description, sizeof(m.channels[i].description),
+           'c');
+      m.channels[i].level =
+        PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_URGENT;
+    }
+
+  m.has_internet = true;
+  fill(m.internet.reason, sizeof(m.internet.reason), 'r');
+  m.internet.hosts_count = 8;
+  for (i = 0; i < 8; i++)
+    {
+      fill(m.internet.hosts[i], sizeof(m.internet.hosts[i]), 'h');
+    }
+
+  m.has_location = true;
+  fill(m.location.approximate, sizeof(m.location.approximate), 'a');
+  fill(m.location.precise, sizeof(m.location.precise), 'p');
+  m.has_schedule = true;
+  m.schedule.every = UINT32_MAX;
+  m.schedule.needs_link = true;
+  fill(m.schedule.reason, sizeof(m.schedule.reason), 's');
+
+  out = pb_ostream_from_buffer(buf, sizeof(buf));
+  assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
+  assert_true(out.bytes_written <= MANIFEST_SIZE_MAX);
+  write_file("org.example.largest", buf, out.bytes_written);
+  assert_int_equal(manifest_decode(g_dir, "org.example.largest", &in), 0);
+  assert_int_equal(in.internet.hosts_count, 8);
+  assert_string_equal(in.internet.hosts[7], m.internet.hosts[7]);
+  assert_string_equal(in.schedule.reason, m.schedule.reason);
+}
+
+/****************************************************************************
  * Name: test_manifest_good_id
  ****************************************************************************/
 
@@ -252,6 +365,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_manifest_load, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest_bad, setup, teardown),
     cmocka_unit_test_setup_teardown(test_manifest_channel, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_manifest_network, setup,
                                     teardown),
     cmocka_unit_test(test_manifest_good_id),
   };

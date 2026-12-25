@@ -24,11 +24,11 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* The longest manifest read, and an app's id, without its NUL: NxInit's
- * longest service name (RFC 0037)
+/* The longest manifest read, the message's largest encoding, and an
+ * app's id, without its NUL: NxInit's longest service name (RFC 0037)
  */
 
-#define MANIFEST_SIZE_MAX  2048
+#define MANIFEST_SIZE_MAX  PNUT_APP_MANIFEST_SIZE
 #define MANIFEST_ID_MAX    63
 
 /****************************************************************************
@@ -60,7 +60,8 @@ int manifest_load(FAR const char *dir, FAR const char *id,
                   FAR struct manifest_s *m);
 
 /* The whole manifest, decoded into in, which the caller takes from the
- * heap: with its channels it is some 1.5 KB, too much for a loop's stack.
+ * heap: with its channels and hosts it is some 2.5 KB, too much for a
+ * loop's stack.
  * manifest_load()'s errors.
  */
 

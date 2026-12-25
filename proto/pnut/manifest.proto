@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Mateusz Pianka
 
-// An app's manifest (RFC 0008), as far as the system UI reads it so far
-// (RFC 0037): the app's icon and name, the templates it may show, and its
-// notification channels (RFC 0020).
+// An app's manifest (RFC 0008), as far as the system reads it so far
+// (RFC 0037): the app's icon and name, the templates it may show, its
+// notification channels (RFC 0020), the hosts it talks to (RFC 0015),
+// the location it asks for (RFC 0035) and its scheduled runs (RFC 0008).
 // Until Packages exists (RFC 0009), a built-in app's manifest is the file
 // /etc/apps/<id>.manifest, this message encoded.
 
@@ -24,9 +25,43 @@ message AppChannel {
   NotificationLevel level = 4;
 }
 
+// The Internet permission (RFC 0015): the app's reason, shown on the
+// system's sheet, and the hosts it talks to, which the sheet names too.
+// A host is a domain, which covers the names under it ("example.com"
+// covers "api.example.com", not "badexample.com"), or "any", alone, for
+// every host. The library's fetch helper keeps to them (RFC 0023);
+// whether and how they are enforced otherwise is open (RFC 0015).
+message AppInternet {
+  string reason = 1 [(nanopb).max_size = 81];
+  repeated string hosts = 2 [(nanopb).max_count = 8,
+                             (nanopb).max_size = 64];
+}
+
+// Location (RFC 0035): the app's reason for each permission it asks for,
+// empty for one it does not. Approximate location is the 0.05 degree
+// grid, with no height; precise is asked for on its own sheet. Nothing
+// checks them yet (RFC 0035, Open questions).
+message AppLocation {
+  string approximate = 1 [(nanopb).max_size = 81];
+  string precise = 2 [(nanopb).max_size = 81];
+}
+
+// Scheduled runs (RFC 0008): every so many minutes, 15 at least, each run
+// 10 s at most; needs_link: skipped while no link is already up, so that a
+// run never wakes the modem. Native apps' runs come later (RFC 0037):
+// recorded now, run then.
+message AppSchedule {
+  uint32 every = 1;               // Minutes between runs
+  bool needs_link = 2;
+  string reason = 3 [(nanopb).max_size = 81];
+}
+
 message AppManifest {
   string icon = 1 [(nanopb).max_size = 17];   // From the system's set
   string name = 2 [(nanopb).max_size = 33];
   repeated UiTemplate templates = 3 [(nanopb).max_count = 32];
   repeated AppChannel channels = 4 [(nanopb).max_count = 8];
+  AppInternet internet = 5;       // None: the app asks for no Internet
+  AppLocation location = 6;       // None: no location
+  AppSchedule schedule = 7;       // None: no scheduled runs
 }
