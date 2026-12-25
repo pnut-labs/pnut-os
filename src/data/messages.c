@@ -3225,11 +3225,11 @@ static bool msg_may(FAR struct messages_s *m,
       return true;
     }
 
-  /* Reading everything, or sending over that transport */
+  /* Reading everything, or sending over that transport: no permission is
+   * asked for anything else
+   */
 
-  if (who->permitted &&
-      (job->kind == MESSAGES_LIST || job->kind == MESSAGES_READ ||
-       job->kind == MESSAGES_SEND))
+  if (who->permitted)
     {
       return true;
     }

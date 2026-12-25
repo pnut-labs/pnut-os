@@ -2286,6 +2286,44 @@ static void rm_opened(FAR struct tp_s *t)
   ask_send(t, MC, NODE, false, "again");
 }
 
+/* The last of it, slowly: told to no one from the moment it is removed,
+ * though its queued message has not failed yet
+ */
+
+static void rm_slow_queue(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_send(t, MC, NODE, false, "queued, and slow to fail");
+}
+
+static void rm_slow(FAR struct tp_s *t)
+{
+  pnut_messages_remove_request_t in;
+
+  tp_ok(t);
+  assert_int_equal(t->sent.status, QUEUED);
+  assert_non_null(told(t, MC));
+  g_hold = true;
+  memset(&in, 0, sizeof(in));
+  assert_int_equal(pnut_messages_remove_transport(&t->mesh, &in, 0, done, t),
+                   0);
+}
+
+static void rm_slow_told(FAR struct tp_s *t)
+{
+  assert_int_equal(sem_trywait(&g_held), 0);
+  assert_null(told(t, MC));
+  ask_ways(t);
+}
+
+static void rm_slow_ways(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->ways.transports_count, 0);
+  sem_post(&g_let_go);
+  tp_wait(t);
+}
+
 static void test_transports_removed(void **state)
 {
   static const tp_step_t steps[] =
@@ -2306,11 +2344,18 @@ static void test_transports_removed(void **state)
     rm_open_list, rm_opened, rm_end, NULL
   };
 
+  static const tp_step_t slowly[] =
+  {
+    on_one, rm_wait, rm_slow_queue, rm_slow, rm_open, rm_slow_told,
+    rm_slow_ways, tp_next, NULL
+  };
+
   FAR struct tp_s *t = *state;
 
   tp_run(t, steps);
   tp_run(t, again);
   tp_run(t, after);
+  tp_run(t, slowly);
 }
 
 /****************************************************************************
