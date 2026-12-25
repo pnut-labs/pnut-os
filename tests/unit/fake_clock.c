@@ -384,15 +384,20 @@ int __wrap_epoll_wait(int epfd, FAR struct epoll_event *events, int max,
 }
 
 /* The loop's timer set: its thread is a loop's, and its wait asks the
- * descriptor when it is due
+ * descriptor when it is due.  A loop sets its own for one time; one that
+ * repeats is somebody else's (the simulated radio's, sim_radio.c).
  */
 
 int __wrap_timerfd_settime(int fd, int flags,
                            FAR const struct itimerspec *value,
                            FAR struct itimerspec *old)
 {
-  t_loop  = true;
-  t_timer = fd;
+  if (fake_ns(&value->it_interval) == 0)
+    {
+      t_loop  = true;
+      t_timer = fd;
+    }
+
   return __real_timerfd_settime(fd, flags, value, old);
 }
 

@@ -87,8 +87,9 @@ struct radio_heard_s
 
 /* How the radio listens: pnut_radio_listen_t's values */
 
-/* The radio: NuttX's SX126x driver on the device, a fake in the tests.
- * Each returns OK or a negated errno value.
+/* The radio: NuttX's SX126x driver on the device (device.c), a stand-in in
+ * the simulator (sim_radio.c), a fake in the tests.  Each returns OK or a
+ * negated errno value.
  *
  *   open    - The radio's device: a descriptor that is readable while
  *             packets heard wait, or a negated errno value.
