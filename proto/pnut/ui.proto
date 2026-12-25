@@ -29,8 +29,8 @@
 // older level skips each as it decodes the message and draws the rest,
 // a Detail of its items alone, a header without its tag.  Two cases it
 // answers invalid (MALFORMED): a Show whose focus names the chart, and an
-// Update of the chart or of the tag.  So an app reads the level in
-// Welcome first, and below 6 sends the same content as text, in a
+// Update of the headline, of the chart or of the tag.  So an app reads the
+// level in Welcome first, and below 6 sends the same content as text, in a
 // Detail's items.
 
 syntax = "proto3";
@@ -225,9 +225,10 @@ message UiWelcome {
   // The view the tile the owner pressed names, in the app's own words
   // (one app behind two tiles: Phone's "dial", "contacts"); empty for
   // none, and for NOTIFIED.  A warm app brought back by such a tile is
-  // sent Welcome again, with only this and the fields above reason, just
-  // before Shown: its screen is then that view's, unless leaving the one
-  // it is on would lose the owner's changes.
+  // sent Welcome again just before Shown, its reason OPENED, with this and
+  // every other field but the token and a notification's: its screen is
+  // then that view's, unless leaving the one it is on would lose the
+  // owner's changes.
   string view = 13 [(nanopb).max_size = 17];
 
   // How the owner writes numbers, for those in an app's own text ("Feels
@@ -558,8 +559,14 @@ message UiQuantity {
 // a bold line and up to 3 lines of text under the value, a line each, cut
 // with an ellipsis.  A part not given, or a value of a kind this system UI
 // does not know, leaves its room empty, the icon's apart, whose room the
-// texts take.  It takes no focus and sends nothing.  It changes with a new
-// Show.
+// texts take: so its height is the same whatever it holds.  It takes no
+// focus and sends nothing.
+//
+// An Update replaces all of it in place: a part it does not give is empty.
+// The rest of the screen stays: the focus, how far it is scrolled, a menu
+// or a sheet open over it, the chart's window.  Only what changed is drawn
+// again, nothing when it is the same.  A Detail shown without a headline
+// takes none in an Update (MALFORMED): it gets one with a new Show.
 message UiHeadline {
   string icon = 1 [(nanopb).max_size = 17];
 
@@ -570,8 +577,10 @@ message UiHeadline {
     string text = 2 [(nanopb).max_size = 33];
     int64 at = 3;                 // A time, UTC seconds, from 1970 to
                                   // 9999 (MALFORMED otherwise), as a
-                                  // row's: its clock today, once that day
-                                  // has passed its date, with no Show
+                                  // row's: "13:40" today, "22 Sep" on
+                                  // another day of this year, in another
+                                  // year only the year; kept right as the
+                                  // days pass, with no Show
     UiQuantity number = 4;
     uint32 duration = 5;          // Seconds: "3:42", "1:02:05"
   }
@@ -613,37 +622,60 @@ message UiChartNotes {
 //
 // Above them the days the window spans and, at the right, a few words of
 // the app's (where the data comes from); at the left the scales, the same
-// in every window; under them the times, in the owner's clock (the days of
-// the month for steps of a day or more), a dotted line where a day starts,
-// and a dot at now.  Under it, the window's notes: 3 at most, for two of
-// its windows at most; a window without shows none.
+// in every window; under them the times (the days of the month for steps
+// of a day or more), a dotted line where a day starts, and a dot at now.
+// Under it, the window's notes: 3 at most, for two of its windows at most;
+// a window without shows none.
+//
+// Every time and day the chart writes is in one clock.  With no clock
+// given, it is the phone's own, which follows the owner to another zone.
+// For another place, as in its forecast, the app gives that place's: by
+// zone, its IANA name, and summer time starts and ends among the points as
+// it does there now; or, where the app does not know the zone, by
+// utc_offset, the same for every point, so wrong past the next change
+// there.  A day then starts at midnight there.  Now is an instant: the dot
+// stays at the same point in any clock.  The clock is the chart's alone: a
+// time in the headline or in the tag stays in the phone's.
+//
+// The system UI does not write whose clock it is.  An app that gives
+// another place's says so in its own words, in source, a note or an item
+// ("Times at Sample Ridge"): else the owner takes them for the phone's.
+//
+// A zone is known by its current name ("Asia/Kathmandu"), not by an older
+// one ("Asia/Katmandu").  An app that has the name from elsewhere asks
+// pnut_tz_find() (pnut/tz.h) first, and gives the offset if it is not
+// found.
 //
 // With a step of a whole day, or of several, a point is a day of the
 // calendar (the data used each day), not a moment: the first is the day
-// start is in, in the owner's clock, and the others follow it, each named
+// start is in, in the chart's clock, and the others follow it, each named
 // once, though summer time starts or ends among them; the dot is at
-// today's.  A start at 23:00 or later is the next day's, so that an app may
-// count its days of 86400 s back from today's midnight.
+// today's, the day it is now in that clock.  A start at 23:00 or later is
+// the next day's, so that an app may count its days of 86400 s back from
+// today's midnight.
 //
 // It takes the focus, as an item with an id does: a frame round it.
 // Focused, A and D (Find held too) move the window back and on by its
 // length, a key held one move (its repeats are none), never past the
-// first or the last; so does a tap on its left half and on its right,
-// which focuses it too.  The system UI draws the window and its notes at
-// once, with the key's redraw, and sends VALUE_CHANGED, row the chart's
-// id, number the window's; the app need not answer.  The header shows the
-// window's number in the page's place ("1/2").  The primary action on it
-// is the screen's, as on any item (ROW_OPENED).
+// first or the last; so does a tap on the left half of the drawing and on
+// its right, which focuses it too.  A tap on a note only focuses it.  The
+// system UI draws the window and its notes at once, with the key's redraw,
+// and sends VALUE_CHANGED, row the chart's id, number the window's; the
+// app need not answer.  The header shows the window's number in the page's
+// place ("1/2").  The primary action on it is the screen's, as on any item
+// (ROW_OPENED).
 //
 // An Update replaces all of it, the focus kept.  Once the owner has moved
 // the window, it keeps the one shown, by its number, or shows the last if
 // there are fewer now; a new Show starts at the window it names.
 //
 // MALFORMED: an id of 0, or one of an item's; no point at all; a step of
-// 0; a time before 1970 or past the year 9999, of a point or of a place
-// left empty after the last; a window of more than 48;
-// shown, or a note's window, past the last window; two UiChartNotes for
-// one window.
+// 0; a time before 1970 or past the year 9999, in UTC, of a point or of a
+// place left empty after the last; a window of more than 48; shown, or a
+// note's window, past the last window; two UiChartNotes for one window; a
+// zone the phone does not know; a utc_offset no zone has: less than -43200
+// (UTC-12), more than 50400 (UTC+14), or not a multiple of 900 (a quarter
+// of an hour).
 message UiChart {
   uint32 id = 1;                  // The app's; never 0
   int64 start = 2;                // The first point's time, UTC seconds
@@ -656,9 +688,17 @@ message UiChart {
   uint32 label_every = 8;         // Points from one time written under
                                   // the axis to the next, from the
                                   // window's first; 0: that one alone.
-                                  // One with no room is left out
+                                  // Without room for all, every second
+                                  // is written, or third, and so on
   string source = 9 [(nanopb).max_size = 33];     // At the top right
   repeated UiChartNotes notes = 10 [(nanopb).max_count = 2];
+
+  // The clock of every time and day written; none: the phone's own
+  oneof clock {
+    string zone = 11 [(nanopb).max_size = 40];    // An IANA name, such as
+                                                  // "Asia/Kathmandu"
+    sint32 utc_offset = 12;       // Seconds east of UTC: 20700 for +05:45
+  }
 }
 
 // Items, under a headline and a chart if the app gives them.  All of it,
@@ -1026,7 +1066,9 @@ message UiGridCell {
 // clock this year, the date before.  Beside a page's number, or what else
 // the template puts in its place (a chart's window, a Month's year), "tag
 // · 1/2".  It replaces a Readout's own tag, drawn while this one is
-// empty.  The title gives it room, cut with an ellipsis.  Empty: no tag.
+// empty.  The title gives it room, cut with an ellipsis, but keeps 48 px,
+// its views' mark in them: past that the tag's words are cut, never its
+// time or the page.  Empty: no tag.
 message UiTag {
   string text = 1 [(nanopb).max_size = 17];
   optional int64 at = 2;          // UTC seconds, from 1970 to 9999
@@ -1129,6 +1171,8 @@ message UiUpdateRequest {
     // window the owner moved to (UiChart)
     UiChart chart = 24;           // Catalogue level 6
     UiTag tag = 25;               // The header's; empty: none.  Level 6
+    // The Detail's headline, all of it, replaced in place (UiHeadline)
+    UiHeadline headline = 27;     // Catalogue level 6
   }
 
   // As a Show's (e-paper)
