@@ -227,8 +227,8 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
 size_t chess_game_saved_size(FAR const struct chess_game_s *g);
 
 /* What a saved game's header says: 0, or -EINVAL for bytes that are not a
- * whole game.  Its moves are not played, which on a long game takes the
- * phone a while: chess_game_load() may still refuse them.
+ * whole game.  Its moves are not played, so that a list of many games needs
+ * no room for one, and is quick: chess_game_load() may still refuse them.
  */
 
 int chess_game_peek(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
