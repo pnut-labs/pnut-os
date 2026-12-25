@@ -99,7 +99,8 @@ config PNUT_LIB_CONNS
 	---help---
 		Each takes a receive buffer of one message (4096 bytes) and a send
 		buffer (PNUT_LIB_SENDBUF): 96 KB for 8 connections with the
-		defaults.  A client takes as much for its own connection.
+		defaults.  A client takes as much for its own connection, and
+		a little more in its send buffer.
 
 config PNUT_LIB_PERCALLER
 	int "Connections a program holds to one service"
@@ -144,6 +145,10 @@ config PNUT_LIB_SENDBUF
 		two requests of methods that say nothing (a whole message each)
 		wait for their answers at most, and those after them in the
 		socket.
+
+		A client's is larger by 16 bytes for each call it may have in
+		flight (PNUT_LIB_INFLIGHT), 128 bytes with 8: kept for the ends
+		of its streams, so that a cancel is always sent.
 
 config PNUT_LIB_MP3
 	bool "An MP3 decoder (pnut/mp3.h)"

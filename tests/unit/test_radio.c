@@ -764,6 +764,55 @@ static bool rad_one_caller(FAR struct rad_s *t)
 }
 
 /****************************************************************************
+ * Name: rad_cancel_early
+ *
+ * Description:
+ *   A caller that opens the radio and changes its mind at once, before the
+ *   answer: the radio opens all the same, and is given back with no packet
+ *   heard, free for another.
+ *
+ ****************************************************************************/
+
+static bool rad_cancel_early(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  rad_lora(&lora, 869525000, 250000, 11, 22);
+  switch (t->step)
+    {
+      case 0:
+        rad_open(t, &t->client, &lora, 4);
+        assert_int_equal(pnut_radio_open_cancel(&t->client, t->stream), 0);
+        t->waiting = false;
+        break;
+
+      case 1:
+        if (t->opens == 0 || t->opened || t->state.radios[0].open)
+          {
+            assert_true(t->ticks < 100);
+            return false;
+          }
+
+        rad_open(t, &t->other, &lora, 4);
+        break;
+
+      case 2:
+        if (t->waiting)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_true(t->opened);
+        assert_int_equal(t->opens, 2);
+        assert_int_equal(t->ngot, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: rad_rules
  *
  * Description:
@@ -2767,6 +2816,11 @@ static void test_radio_one_caller(void **state)
   rad_run(rad_one_caller, 7);
 }
 
+static void test_radio_cancel_early(void **state)
+{
+  rad_run(rad_cancel_early, 2);
+}
+
 static void test_radio_rules(void **state)
 {
   rad_run(rad_rules, 16);
@@ -2874,6 +2928,7 @@ int main(void)
   {
     cmocka_unit_test(test_radio_listen),
     cmocka_unit_test(test_radio_one_caller),
+    cmocka_unit_test(test_radio_cancel_early),
     cmocka_unit_test(test_radio_rules),
     cmocka_unit_test(test_radio_slow_reader),
     cmocka_unit_test(test_radio_airplane),

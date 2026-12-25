@@ -39,6 +39,8 @@ struct pnut_call_s
   uint8_t mversion;
   bool used;
   bool streaming;                 /* Its stream is open: no deadline */
+  bool given_up;                  /* Its stream, before it was open: only
+                                   * the opening answer is waited for */
 };
 
 /* The client keeps one timer: while it is not connected, for its next try;
@@ -70,6 +72,8 @@ struct pnut_client_s
 
 static void client_connect(FAR struct pnut_client_s *client);
 static void client_schedule(FAR struct pnut_client_s *client);
+static int client_tell(FAR struct pnut_client_s *client, uint16_t seq,
+                       uint16_t credit, int status);
 
 /****************************************************************************
  * Private Functions
@@ -119,7 +123,8 @@ static bool client_leave(FAR struct pnut_client_s *client)
  * Name: client_finish
  *
  * Description:
- *   End a call: free its place, then give its handler the answer.
+ *   End a call: free its place, unless its stream was given up, then give
+ *   its handler the answer.
  *
  * Returned Value:
  *   true if the client is gone.
@@ -133,11 +138,46 @@ static bool client_finish(FAR struct pnut_call_s *call, int status,
   pnut_reply_t reply = call->reply;
   FAR void *arg = call->arg;
 
-  call->used      = false;
+  call->used      = call->given_up;
   call->streaming = false;
 
   client_enter(client);
   reply(client, status, payload, len, arg);
+  return client_leave(client);
+}
+
+/****************************************************************************
+ * Name: client_giveup, client_late
+ *
+ * Description:
+ *   A stream given up before its opening answer: cancelled, or timed out.
+ *   The service may open it yet, and would then keep what the stream takes
+ *   for nobody.  So the call stays until the answer comes, its number no
+ *   other call's, and a stream opened after all is ended at once.
+ *   client_late() returns true if the client is gone.
+ *
+ ****************************************************************************/
+
+static void client_giveup(FAR struct pnut_call_s *call)
+{
+  call->given_up = true;
+  call->deadline = UINT64_MAX;
+}
+
+static bool client_late(FAR struct pnut_call_s *call, int status)
+{
+  FAR struct pnut_client_s *client = call->client;
+
+  call->given_up = false;
+  if (status != PNUT_STATUS_OK)
+    {
+      call->used = false;         /* Refused: nothing to end */
+      return false;
+    }
+
+  call->streaming = true;
+  client_enter(client);
+  client_tell(client, call->seq, 0, PNUT_STATUS_ENDED);
   return client_leave(client);
 }
 
@@ -248,8 +288,17 @@ static void client_timer(FAR struct pnut_loop_s *loop,
   now = pnut_now();
   for (i = 0; i < client->ncalls; i++)
     {
-      if (client->calls[i].used && client->calls[i].deadline <= now &&
-          client_finish(&client->calls[i], PNUT_STATUS_TIMEOUT, NULL, 0))
+      if (!client->calls[i].used || client->calls[i].deadline > now)
+        {
+          continue;
+        }
+
+      if (client->calls[i].item != NULL)
+        {
+          client_giveup(&client->calls[i]);
+        }
+
+      if (client_finish(&client->calls[i], PNUT_STATUS_TIMEOUT, NULL, 0))
         {
           return;
         }
@@ -295,6 +344,16 @@ static void client_closed(FAR struct pnut_conn_s *conn)
 
   for (i = 0; i < client->ncalls; i++)
     {
+      /* A stream given up: its caller has heard, and the service ends it
+       * with the connection
+       */
+
+      if (client->calls[i].given_up)
+        {
+          client->calls[i].given_up = false;
+          client->calls[i].used     = false;
+        }
+
       if (client->calls[i].used &&
           (client->calls[i].streaming ?
            client_item(&client->calls[i], PNUT_STATUS_UNAVAILABLE, NULL,
@@ -349,6 +408,12 @@ static int client_message(FAR struct pnut_conn_s *conn,
           if (client->calls[i].used && !client->calls[i].streaming &&
               client->calls[i].seq == hdr->seq)
             {
+              if (client->calls[i].given_up)
+                {
+                  return client_late(&client->calls[i], hdr->status) ?
+                         PNUT_CONN_GONE : PNUT_CONN_NEXT;
+                }
+
               /* A stream's call stays, open, on an OK answer */
 
               if (client->calls[i].item != NULL &&
@@ -381,24 +446,9 @@ static int client_message(FAR struct pnut_conn_s *conn,
             }
         }
 
-      /* An item for a stream the client no longer has (cancelled, or
-       * its opening timed out): dropped, and the service told it is over
+      /* An item for a stream the client no longer has is dropped: it was
+       * sent before the service read that the stream is over
        */
-
-      if (hdr->status == PNUT_STATUS_OK)
-        {
-          struct pnut_msghdr_s end = *hdr;
-
-          end.status = PNUT_STATUS_ENDED;
-          end.credit = 0;
-          end.len    = 0;
-          client_enter(client);
-          pnut_conn_send(&client->conn, &end, NULL);
-          if (client_leave(client))
-            {
-              return PNUT_CONN_GONE;
-            }
-        }
     }
   else if (hdr->kind == PNUT_KIND_EVENT && client->event != NULL)
     {
@@ -447,11 +497,35 @@ static void client_connect(FAR struct pnut_client_s *client)
 }
 
 /****************************************************************************
+ * Name: client_room
+ *
+ * Description:
+ *   Whether the send buffer has room for size bytes, beside the room kept
+ *   for the end of each stream, so that the end always fits.
+ *
+ ****************************************************************************/
+
+static bool client_room(FAR struct pnut_client_s *client, size_t size)
+{
+  uint8_t i;
+
+  for (i = 0; i < client->ncalls; i++)
+    {
+      if (client->calls[i].used && client->calls[i].item != NULL)
+        {
+          size += PNUT_MSG_HEADER;
+        }
+    }
+
+  return client->conn.txsize - client->conn.txlen >= size;
+}
+
+/****************************************************************************
  * Name: client_seq
  *
  * Description:
- *   The next request's number, past those of the streams still open: a
- *   stream keeps its number while it lasts.
+ *   The next request's number, past those of the streams still open, or
+ *   given up but not answered: a stream keeps its number while it lasts.
  *
  ****************************************************************************/
 
@@ -521,7 +595,9 @@ static int client_call(FAR struct pnut_client_s *client, uint16_t iface,
         }
     }
 
-  if (call == NULL)
+  if (call == NULL ||
+      !client_room(client, PNUT_MSG_HEADER + (size_t)len +
+                           (item != NULL ? PNUT_MSG_HEADER : 0)))
     {
       return -EBUSY;
     }
@@ -549,6 +625,7 @@ static int client_call(FAR struct pnut_client_s *client, uint16_t iface,
     {
       call->used      = true;
       call->streaming = false;
+      call->given_up  = false;
       call->seq       = hdr.seq;
       call->iface     = iface;
       call->method    = method;
@@ -590,15 +667,14 @@ static int client_tell(FAR struct pnut_client_s *client, uint16_t seq,
       return -ENOTCONN;
     }
 
-  /* A stream not open yet, its opening answer still to come, is
-   * cancelled too: its call is dropped, the late answer with it, and an
-   * item that still comes is answered with its end
+  /* A stream not open yet, its opening answer still to come, may be
+   * cancelled too: the service is told once it has opened it
    */
 
   for (i = 0; i < client->ncalls; i++)
     {
       if (client->calls[i].used && client->calls[i].item != NULL &&
-          client->calls[i].seq == seq &&
+          client->calls[i].seq == seq && !client->calls[i].given_up &&
           (client->calls[i].streaming || status != PNUT_STATUS_OK))
         {
           call = &client->calls[i];
@@ -613,7 +689,7 @@ static int client_tell(FAR struct pnut_client_s *client, uint16_t seq,
 
   if (!call->streaming)
     {
-      call->used = false;
+      client_giveup(call);
       return OK;
     }
 
@@ -627,14 +703,18 @@ static int client_tell(FAR struct pnut_client_s *client, uint16_t seq,
   hdr.status   = status;
   hdr.credit   = credit;
 
-  /* Cancelled, the stream is over here whether the service hears of it
-   * or not: an item that still comes is answered with its end
+  /* Its end takes the room kept for it, which ending the call gives
+   * back; credit, room beside that
    */
 
   if (status != PNUT_STATUS_OK)
     {
       call->used      = false;
       call->streaming = false;
+    }
+  else if (!client_room(client, PNUT_MSG_HEADER))
+    {
+      return -EBUSY;
     }
 
   client_enter(client);
@@ -680,8 +760,13 @@ int pnut_client_open(FAR struct pnut_loop_s *loop, FAR const char *name,
       return -ENAMETOOLONG;
     }
 
+  /* The streams' ends have room beside the configuration's, so that a
+   * whole message always fits an empty buffer
+   */
+
   client->calls = calloc(client->ncalls, sizeof(struct pnut_call_s));
-  ret = pnut_conn_init(&client->conn, loop, CONFIG_PNUT_LIB_SENDBUF);
+  ret = pnut_conn_init(&client->conn, loop, CONFIG_PNUT_LIB_SENDBUF +
+                       client->ncalls * PNUT_MSG_HEADER);
   if (client->calls == NULL || ret < 0)
     {
       client_free(client);
