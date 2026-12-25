@@ -11,6 +11,7 @@ time a packet lasts, what it prints; and that the simulated radio is the
 simulator's alone (RFC 0022). What the simulator makes of the tool's lines
 is tools/sim-lora-test.py's."""
 
+import fcntl
 import glob
 import importlib.util
 import os
@@ -19,6 +20,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -121,6 +123,20 @@ class TestFile(unittest.TestCase):
         with open(self.path, encoding="utf-8") as f:
             self.assertEqual(re.findall(r"from=\d+ n=\d+", f.read()),
                              ["from=0 n=1", "from=0 n=2", "from=9 n=1"])
+
+    def test_two_at_once(self):
+        """One waits for the other's line, and counts it"""
+        with open(self.path, "a", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            p = subprocess.Popen([sys.executable, TOOL, "--air", self.path,
+                                  "send", "868.1", "500", "7", "x"],
+                                 stdout=subprocess.DEVNULL)
+            time.sleep(1)
+            f.write("packet at=0 from=0 n=1 hz=1 bw=500000 sf=7 data=00\n")
+        self.assertEqual(p.wait(30), 0)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(re.findall(r"n=\d+", f.read()),
+                             ["n=1", "n=2"])
 
     def test_refused(self):
         out = self.run_tool("rule", "lose=200")

@@ -25,8 +25,9 @@
     tools/lora-air.py [--air FILE] rule [from=<radio>] [to=<radio>]
                                    [path=<dB>] [noise=<dB>] [lose=<percent>]
                                    [damage=<percent>] [seed=<number>]
-        Say what the way from one radio to another is like, from now on;
-        without from or to, from or to any. path: what it takes off the
+        Say what the way from one radio to another is like, for the
+        packets sent after this (those whose lines come after it in the
+        file); without from or to, from or to any. path: what it takes off the
         power (110 dB without a rule). noise: how far the noise is over
         the receiver's own (0). lose, damage: how many packets of a
         hundred are lost, or arrive with a wrong bit; which ones follows
@@ -34,10 +35,12 @@
 
 The air is a file: build/lora-air of the folder the simulators were started
 in, without --air this clone's. src/radios/sim_air.c says what its lines
-mean. Radios are numbered as they first open their radio, from 1.
+mean. Radios are numbered as they first open their radio, from 1 in a new
+file; a simulator's log says its own.
 """
 
 import argparse
+import fcntl
 import os
 import re
 import sys
@@ -163,27 +166,27 @@ def words(line):
     return first, dict(w.partition("=")[::2] for w in rest)
 
 
-def add(path, line):
-    """The line written whole, at the end, whoever else writes"""
+def opened(path):
+    """The air's file, where each write is a whole line, at the end, whoever
+    else writes"""
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        return open(path, "a+b", buffering=0)
     except FileNotFoundError:
         raise Refused(f"no folder for {path}") from None
-    try:
-        os.write(fd, line.encode())
-    finally:
-        os.close(fd)
 
 
-def sent_by(path, sender):
-    """How many packets of a radio's the file has"""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return sum(1 for line in f
-                       if line.startswith("packet ") and
-                       words(line)[1].get("from") == str(sender))
-    except FileNotFoundError:
-        return 0
+def send(path, p):
+    """Add a packet that begins now. Its count is one more than the file has
+    of its sender's: of two tools at once, one waits for the other's line"""
+    with opened(path) as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        lines = f.read().decode(errors="replace").split("\n")
+        count = sum(1 for line in lines
+                    if line.startswith("packet ") and
+                    words(line)[1].get("from") == str(p["from"]))
+        f.write(packet_line(p, time.time_ns() // 1000000,
+                            count + 1).encode())
 
 
 def described(line, radios):
@@ -250,11 +253,12 @@ def main():
         if args.command == "watch":
             watch(args.air, args.all)
         elif args.command == "rule":
-            add(args.air, rule_line(args.options))
+            line = rule_line(args.options)
+            with opened(args.air) as f:
+                f.write(line.encode())
         else:
             p = packet(args.mhz, args.khz, args.sf, args.text, args.options)
-            count = sent_by(args.air, p["from"]) + 1
-            add(args.air, packet_line(p, time.time_ns() // 1000000, count))
+            send(args.air, p)
             ms = airtime_ms(p)
             time.sleep(ms / 1000)
             print(f"Sent {len(p['data'])} bytes, {ms} ms on the air")
