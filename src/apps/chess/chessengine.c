@@ -176,15 +176,19 @@ struct chess_engine_s
  * Private Data
  ****************************************************************************/
 
-/* The design note's levels: depth, margin, longest think */
+/* The design note's levels: depth, margin, longest think.  Levels 1 and 2
+ * normally answer well before theirs; at 500 ms, one position of the bench
+ * ran out of time on the phone before its first half-move was done, and
+ * the move played was then hardly a choice.
+ */
 
 static const struct chess_level_s g_levels[CHESS_LEVEL_MAX] =
 {
   {
-    1, 300, 500
+    1, 300, 2000
   },
   {
-    1, 150, 500
+    1, 150, 2000
   },
   {
     2, 80, 5000
