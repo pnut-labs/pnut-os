@@ -170,6 +170,7 @@ struct pnut_job_s
   FAR struct pnut_job_s *next;
   pnut_job_run_t run;
   pnut_job_done_t done;
+  pnut_job_drop_t drop;
   FAR void *arg;
   bool background;                /* Run below every program's priority */
   uint32_t hurries;               /* The loop's, as it was submitted */

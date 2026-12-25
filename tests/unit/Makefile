@@ -296,6 +296,28 @@ $(BUILD)/test_http $(BUILD)/test_netradio_dir: TEST_SRCS := fake_server.c
 $(BUILD)/test_http: TEST_CFLAGS := \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo
 
+# The fetch helper's: the same server, on a loop with a worker; its
+# connect() and getaddrinfo() the test's, for made-up names and a lookup
+# held as a cancel does not end one; its fsync() too, for a flush that
+# ends past the deadline, and its recv(), for a fetch stopped with bytes
+# received and not yet handed over
+
+$(BUILD)/test_fetch: fake_server.c fake_server.h
+$(BUILD)/test_fetch: TEST_SRCS := fake_server.c
+$(BUILD)/test_fetch: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=fsync,--wrap=recv
+
+# It times how long the loop's thread is held (a cancel, the loop
+# destroyed with a fetch under way): on the computer's clock as it is, not
+# the tests' own, which leaves out such a wait as a runner's pause
+
+$(BUILD)/test_fetch: CLOCK_LIBS :=
+
+# Safe file writes': their fsync() the test's, to fail as a disk does
+
+$(BUILD)/test_file: TEST_CFLAGS := -Wl,--wrap=fsync
+
 # The Radio app's: its directory a server of the tests' own too; its
 # fake system UI takes a List as the system UI does (applist.c); its
 # getaddrinfo() the test's, a lookup held as a cancel does not end one
