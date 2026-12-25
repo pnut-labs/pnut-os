@@ -1129,7 +1129,8 @@ static bool cstore_has_node(FAR const pnut_contacts_contact_t *c,
  * Name: cstore_put_nodes
  *
  * Description:
- *   A contact's nodes, to be written, in the form they are kept in.
+ *   A contact's nodes, to be written, in the form they are kept in; old is
+ *   the contact as it is kept, or NULL for a new one.
  *
  * Returned Value:
  *   Zero (OK); -EINVAL for an id that is not its mesh's, and that the
@@ -1147,7 +1148,8 @@ static int cstore_put_nodes(FAR pnut_contacts_contact_t *c,
     {
       node = &c->nodes[i];
       if (pnut_node_id(node->mesh, node->id, node->id,
-                       sizeof(node->id)) < 0 && !cstore_has_node(old, node))
+                       sizeof(node->id)) < 0 &&
+          (old == NULL || !cstore_has_node(old, node)))
         {
           return -EINVAL;
         }
@@ -1874,6 +1876,14 @@ int cstore_plan_put(FAR struct cstore_s *s,
   put->revision = c->revision;
   if (c->id == 0)
     {
+      /* A new one's nodes are checked now: refused, it takes no id */
+
+      ret = cstore_put_nodes(&put->contact, NULL);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
       put->add        = true;
       put->contact.id = s->next++;
       put->next       = s->next;
@@ -1907,12 +1917,6 @@ void cstore_put_run(FAR struct cstore_put_s *w)
 
   if (w->add)
     {
-      ret = cstore_put_nodes(c, old);
-      if (ret < 0)
-        {
-          goto out;
-        }
-
       /* The next id first: this one is never given again */
 
       ret = cstore_next_write(w->dir, w->next);

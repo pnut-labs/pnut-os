@@ -1150,7 +1150,8 @@ static void test_cstore_nodes_list(void **state)
  *
  * Description:
  *   A node with no mesh, with no id, or whose id is not its mesh's, is not
- *   kept, in a new contact or in one that is there, and nothing changes.
+ *   kept, in a new contact or in one that is there, and nothing changes: a
+ *   refused new contact takes no id either.
  *
  ****************************************************************************/
 
@@ -1189,9 +1190,10 @@ static void test_cstore_nodes_refused(void **state)
     }
 
   assert_int_equal(s.count, 1);
+  assert_int_equal(cst_add(&s, "Rowan", NULL, false), id + 1);
   cstore_free(&s);
   cst_open(&s, "48", 1000);
-  assert_int_equal(s.count, 1);
+  assert_int_equal(s.count, 2);
   assert_int_equal(s.rebuilt, 0);
   cstore_free(&s);
 }

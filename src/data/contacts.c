@@ -599,7 +599,12 @@ static void ct_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   c->work_kind = CONTACTS_WORK_NONE;
   if (ret < 0)
     {
-      callers = ret == -ESTALE || ret == -ENOENT || ret == -EINVAL;
+      /* -EINVAL is the caller's from Put alone, a node's id; from any other
+       * job it is the store's, as a damaged file is for Get
+       */
+
+      callers = ret == -ESTALE || ret == -ENOENT ||
+                (ret == -EINVAL && job->kind == CONTACTS_PUT);
       pnut_log(&c->module, callers ? PNUT_LOG_DEBUG : PNUT_LOG_WARNING,
                "A job of kind %d failed: %d", (int)job->kind, ret);
 

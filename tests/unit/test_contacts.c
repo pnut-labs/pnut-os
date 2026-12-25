@@ -19,6 +19,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -786,6 +787,79 @@ static const ctt_step_t g_part_again[] =
   part_again_1, part_again_2, part_again_3, NULL
 };
 
+/* A contact's file damaged on flash: the store's failure, not a mistake of
+ * the caller's, whatever is asked of it; a bad node put into a contact that
+ * is there is the caller's
+ */
+
+static void damage_1(FAR struct ctt_s *t)
+{
+  ctt_put_node(t, "Ilse", KEY_ILSE);
+}
+
+static void damage_2(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  t->a = t->put.id;
+  ctt_get(t, t->a);
+}
+
+static void damage_3(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_OK);
+  strlcpy(t->contact.nodes[0].id, "7f3a", sizeof(t->contact.nodes[0].id));
+  assert_int_equal(pnut_contacts_put(&t->client, &t->contact, 0,
+                                     ctt_put_done, t), 0);
+}
+
+static void damage_4(FAR struct ctt_s *t)
+{
+  static const uint8_t junk[] =
+  {
+    0xff, 0xff, 0xff, 0xff, 0x07, 0x00, 0x12, 0x7f
+  };
+
+  char path[128];
+  int fd;
+
+  assert_int_equal(t->status, PNUT_STATUS_INVALID);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_INVALID);
+
+  snprintf(path, sizeof(path), "%s/%02u/%08x", t->store,
+           (unsigned)(t->a % CSTORE_FOLDERS), (unsigned)t->a);
+  fd = open(path, O_WRONLY | O_TRUNC);
+  assert_true(fd >= 0);
+  assert_int_equal(write(fd, junk, sizeof(junk)), sizeof(junk));
+  close(fd);
+  ctt_get(t, t->a);
+}
+
+static void damage_5(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INTERNAL);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_STORE);
+  ctt_put(t, t->a, t->put.revision, "Ilse", "+1 000 555 0107", false);
+}
+
+static void damage_6(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INTERNAL);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_STORE);
+  ctt_whose(t, PNUT_NODE_MESHCORE, KEY_ILSE, "");
+}
+
+static void damage_7(FAR struct ctt_s *t)
+{
+  assert_int_equal(t->status, PNUT_STATUS_INTERNAL);
+  assert_int_equal(t->code, PNUT_CONTACTS_ERROR_CODE_STORE);
+  ctt_next(t);
+}
+
+static const ctt_step_t g_damage[] =
+{
+  damage_1, damage_2, damage_3, damage_4, damage_5, damage_6, damage_7, NULL
+};
+
 /* Who calls, for the fake Service states */
 
 static void ctt_as(FAR struct ctt_s *t, FAR const char *who, bool shell)
@@ -1316,12 +1390,32 @@ static void test_contacts_part(void **state)
 }
 
 /****************************************************************************
+ * Name: test_contacts_damage
+ *
+ * Description:
+ *   A contact whose file is damaged: Get, Put and a node's Match answer
+ *   that the store failed, not that the caller asked for what is not
+ *   valid.
+ *
+ ****************************************************************************/
+
+static void test_contacts_damage(void **state)
+{
+  FAR struct ctt_s *t = ctt_new();
+
+  assert_int_equal(ctt_run(t, g_damage), 0);
+  assert_null(g_damage[t->step]);
+  ctt_free(t);
+}
+
+/****************************************************************************
  * Name: test_contacts_may
  *
  * Description:
- *   RFC 0038's who may, in the programs' table the system ships: the
- *   system UI and Phone have every permission, Messages reads all, the
- *   mesh layer who the contacts are alone; no other program has any.
+ *   RFC 0038's who may: Contacts asks for each method the permission that
+ *   method names, and the programs' table the system ships gives the system
+ *   UI and Phone every one, Messages both that read, the mesh layer who the
+ *   contacts are alone, and no other program any.
  *
  ****************************************************************************/
 
@@ -1437,6 +1531,7 @@ int main(void)
     cmocka_unit_test(test_contacts_life),
     cmocka_unit_test(test_contacts_calls),
     cmocka_unit_test(test_contacts_part),
+    cmocka_unit_test(test_contacts_damage),
     cmocka_unit_test(test_contacts_may),
     cmocka_unit_test(test_contacts_mesh),
     cmocka_unit_test(test_contacts_who),

@@ -103,7 +103,8 @@ struct cstore_put_s
   int64_t now;                    /* ms since 1970, for its revision */
   int64_t revision;               /* The one it was made from */
   int ret;                        /* -ENOENT gone; -ESTALE changed;
-                                   * -EINVAL a node's id */
+                                   * -EINVAL a node's id; any other, the
+                                   * store's */
   struct cstore_entry_s entry;    /* Out: for memory */
 };
 
@@ -122,7 +123,8 @@ struct cstore_get_s
   char dir[CSTORE_DIR_MAX];
   uint32_t id;
   pnut_contacts_contact_t contact;
-  int ret;
+  int ret;                        /* -ENOENT gone; -EINVAL a damaged
+                                   * file; any other, the store's too */
 };
 
 /* Whose a node is: the contacts that may hold it from memory, by its key,
@@ -194,7 +196,8 @@ void cstore_name(FAR const pnut_contacts_contact_t *contact,
  * Description:
  *   Whether a contact may be kept: something in it, a digit in each
  *   number, its default number among them, a mesh and an id for each node.
- *   Whether an id is one of its mesh's, cstore_put_run() says.
+ *   Whether an id is one of its mesh's, the plan of a Put says, or, for a
+ *   contact that is there, its run.
  *
  * Returned Value:
  *   Zero (OK); -EINVAL.
@@ -311,11 +314,13 @@ void cstore_part_run(FAR struct cstore_part_s *part);
  *   id), written on a worker, taken into memory on the loop.  Its nodes'
  *   ids are kept as pnut_node_id() gives them; one that is not its mesh's
  *   is refused, unless the contact holds it already: an older image kept
- *   any.
+ *   any.  So a new contact's are checked by the plan, before it takes an
+ *   id; one's that is there, on the worker, with its file.
  *
  * Returned Value:
- *   plan: zero (OK); -EINVAL as cstore_check(); -ENOENT for no such
- *   contact; -ENOSPC when the store is full; -ENOMEM.
+ *   plan: zero (OK); -EINVAL as cstore_check(), or for a new contact's
+ *   node; -ENOENT for no such contact; -ENOSPC when the store is full;
+ *   -ENOMEM.
  *
  ****************************************************************************/
 
