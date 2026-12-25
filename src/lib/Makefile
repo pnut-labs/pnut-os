@@ -19,6 +19,10 @@ CSRCS += daynames.c file.c
 
 CSRCS += json.c
 
+# A text counted as SMS (pnut/sms.h)
+
+CSRCS += sms.c
+
 # A client of plain HTTP, for worker threads (pnut/http.h), and the fetch
 # helper on it, for native apps (pnut/fetch.h)
 
