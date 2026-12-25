@@ -114,6 +114,7 @@ static void crc_fix(FAR uint8_t *p, size_t n)
 static int round_trip(FAR const struct chess_game_s *g)
 {
   int saved = chess_game_save(g, g_buf, sizeof(g_buf));
+  struct chess_saved_s peek;
   size_t n;
   size_t i;
   size_t k;
@@ -135,6 +136,16 @@ static int round_trip(FAR const struct chess_game_s *g)
   assert_int_equal(chess_game_save(&g_back, g_again, sizeof(g_again)), n);
   assert_memory_equal(g_again, g_buf, n);
 
+  /* The header alone says the same */
+
+  assert_int_equal(chess_game_peek(&peek, g_buf, n), 0);
+  assert_memory_equal(&peek.meta, &g->meta, sizeof(g->meta));
+  assert_int_equal(peek.result, g->result);
+  assert_int_equal(peek.end, g->end);
+  assert_int_equal(peek.plies, g->plies);
+  assert_int_equal(peek.side, g->pos.side);
+  assert_int_equal(peek.move, g->pos.fullmove);
+
   /* Each byte changed, each length cut or grown: refused, the game a new
    * one
    */
@@ -151,6 +162,7 @@ static int round_trip(FAR const struct chess_game_s *g)
           memcpy(g_bad, g_buf, n);
           g_bad[i] ^= flips[k];
           assert_int_equal(chess_game_load(&g_back, g_bad, n), -EINVAL);
+          assert_int_equal(chess_game_peek(&peek, g_bad, n), -EINVAL);
           assert_int_equal(g_back.plies, 0);
           assert_int_equal(g_back.result, CHESS_ONGOING);
         }
@@ -159,6 +171,7 @@ static int round_trip(FAR const struct chess_game_s *g)
   for (i = 0; i < n; i++)
     {
       assert_int_equal(chess_game_load(&g_back, g_buf, i), -EINVAL);
+      assert_int_equal(chess_game_peek(&peek, g_buf, i), -EINVAL);
     }
 
   memcpy(g_bad, g_buf, n);
@@ -178,6 +191,7 @@ static int round_trip(FAR const struct chess_game_s *g)
           crc_fix(g_bad, n);
           if (chess_game_load(&g_back, g_bad, n) == 0)
             {
+              assert_int_equal(chess_game_peek(&peek, g_bad, n), 0);
               assert_int_equal(chess_game_save(&g_back, g_again,
                                                sizeof(g_again)), n);
               assert_memory_equal(g_again, g_bad, n);
@@ -482,6 +496,15 @@ static void test_chessgame_saved(FAR void **state)
   assert_int_equal(round_trip(&g_game),
                    CHESS_SAVED_FIXED + sizeof(made_up) +
                    strlen("r3k3/1P6/8/8/8/8/1p6/4K2R w Kq - 0 30") + 10);
+
+  /* Black to move first: the number goes up after his move */
+
+  game_fen(&g_game, "4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 7");
+  round_trip(&g_game);
+  play(&g_game, "d5");
+  round_trip(&g_game);
+  play(&g_game, "exd6 Kd7");
+  round_trip(&g_game);
 
   /* Random moves, 40 plies of them, corrupted as the rest */
 
