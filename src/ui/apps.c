@@ -36,6 +36,7 @@
 #define UI_ID_CALCULATOR  "org.pnut.calculator"
 #define UI_ID_NETRADIO  "org.pnut.netradio"
 #define UI_ID_TWOFOLD   "org.pnut.twofold"
+#define UI_ID_CHESS     "org.pnut.chess"
 
 /****************************************************************************
  * Private Data
@@ -51,7 +52,7 @@ static const struct ui_app_s g_tools[] =
 
 static const struct ui_app_s g_games[] =
 {
-  { N_("Chess"),      UI_ICON_CHESS,      NULL, false },
+  { N_("Chess"),      UI_ICON_CHESS,      NULL, false, UI_ID_CHESS },
   { N_("Twofold"),    UI_ICON_TWOFOLD,    NULL, false, UI_ID_TWOFOLD },
 };
 

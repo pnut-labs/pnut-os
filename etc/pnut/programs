@@ -35,6 +35,7 @@ org.pnut.reminders  org.pnut.reminders
 org.pnut.calculator org.pnut.calculator
 org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
+org.pnut.chess      org.pnut.chess
 
 # The mesh providers (RFC 0039), which the LoRa radio goes to: the one the
 # owner chose

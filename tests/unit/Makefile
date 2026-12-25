@@ -198,6 +198,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
 SCREEN_TESTS += $(BUILD)/test_ui_answers
+SCREEN_TESTS += $(BUILD)/test_ui_chess
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -220,6 +221,7 @@ screens: $(SCREEN_TESTS)
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
 UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
+UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -297,6 +299,22 @@ $(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
 
 $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
 $(BUILD)/test_ui_pictures: $(PICTURES)
+
+# The Chess app's own manifest and pieces, made as the device's build makes
+# them (tools/stage-etc.sh, tools/stage-usr.sh): $(BUILD)/apps/<id>.manifest
+# and $(BUILD)/apps/<id>/
+
+CHESS := $(BUILD)/apps/org.pnut.chess.manifest
+
+$(CHESS): $(APPS_SRC)/chess/manifest.toml $(APPS_SRC)/chess/chess.txt \
+          $(ROOT)/tools/app-manifest $(ROOT)/tools/mkpictures.py \
+          $(wildcard $(GEN)/descriptors.pb)
+	@mkdir -p $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py --manifest $< $(dir $@)
+	@PYTHONPATH="$(GEN)/py$${PYTHONPATH:+:$$PYTHONPATH}" \
+	  $(PYTHON) $(ROOT)/tools/app-manifest $(GEN)/descriptors.pb $< $(dir $@)
+
+$(BUILD)/test_ui_chess $(BUILD)/test_ui_langs: $(CHESS)
 
 # Memory that runs out, and what is freed: the linker's --wrap of malloc()
 # and free(), for the link alone, so that these tests share the objects

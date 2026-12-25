@@ -1,0 +1,23 @@
+# The Chess app's manifest (RFC 0037), encoded by tools/app-manifest
+# into /etc/apps/org.pnut.chess.manifest
+
+id = "org.pnut.chess"
+icon = "chess"
+name = "Chess"
+templates = [
+  "ui_template_list",
+  "ui_template_board",
+  "ui_template_choice",
+  "ui_template_confirm",
+  "ui_template_empty",
+]
+
+# White's pieces and Black's, drawn in chess.txt: whose is whose is in their
+# colours, so they keep them in a dark theme
+
+[[pictures]]
+name = "chess"
+file = "chess.pic"
+size = 22
+letters = "KQRBNPkqrbnp"
+keep_colours = true
