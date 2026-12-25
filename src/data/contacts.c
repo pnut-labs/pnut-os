@@ -413,8 +413,8 @@ static void ct_status(FAR struct contacts_s *c,
     {
       case -EINVAL:
         ct_fail(c, req, PNUT_STATUS_INVALID, CT_CODE(INVALID),
-                "nothing to keep, a number with no digit, a node's id "
-                "not its mesh's, or two things at once");
+                "nothing to keep, a bad number or node, or two things at "
+                "once");
         break;
 
       case -ENOENT:
