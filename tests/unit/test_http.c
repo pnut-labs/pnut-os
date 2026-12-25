@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <netdb.h>
@@ -106,6 +107,21 @@ static size_t g_nlookup;
 static struct addrinfo g_lookup_ai[LOOKUP_MAX];
 static struct sockaddr_storage g_lookup_sa[LOOKUP_MAX];
 static char g_tried[LOOKUP_MAX * (INET6_ADDRSTRLEN + 1)];
+
+/* A port of 127.0.0.1's connect() takes to the server's, so that the one
+ * server answers at two ports; 0: none
+ */
+
+static uint16_t g_other_port;
+
+/* LOOKUP_HOST's lookups, all told; how long each takes, in ms */
+
+static int g_lookups;
+static int g_lookup_ms;
+
+/* connect()'s calls, all told */
+
+static int g_connects;
 
 /* Each range's first and last address, and those just outside it; the
  * IPv6 forms that carry an IPv4 address with a public one and a local
@@ -369,6 +385,8 @@ static int teardown(void **state)
 {
   g_lookup = NULL;
   g_nlookup = 0;
+  g_lookup_ms = 0;
+  g_other_port = 0;
   pnut_http_deinit(&g_http);
   return 0;
 }
@@ -510,6 +528,71 @@ static void test_http_chunked_bad(void **state)
   fake_server_end(s);
 }
 
+/* The trailer's lines, all together, are held to what the headers are:
+ * that many bytes with the empty line are read, one more is not HTTP, and
+ * so are lines that never end, for a client with no deadline
+ */
+
+static void test_http_trailer_limit(void **state)
+{
+  static const char line[] = "X-Trailer: abc\r\n";
+  static char trailer[PNUT_HTTP_HEADERS + 2];
+  FAR struct fake_server_s *s = fake_server_new(3);
+  size_t n = sizeof(line) - 1;
+  char where[128];
+  char body[64];
+  size_t got;
+  size_t at;
+  int i;
+
+  /* 16 bytes a line, and as many in the last with the empty one */
+
+  assert_int_equal(PNUT_HTTP_HEADERS % n, 0);
+  for (at = 0; at < PNUT_HTTP_HEADERS - n; at += n)
+    {
+      memcpy(trailer + at, line, n);
+    }
+
+  strcpy(trailer + at, "X-Last: abcd\r\n\r\n");
+  assert_int_equal(strlen(trailer), PNUT_HTTP_HEADERS);
+
+  for (i = 0; i < 3; i++)
+    {
+      fake_server_reply(s, i,
+                        "HTTP/1.1 200 OK\r\n"
+                        "Transfer-Encoding: chunked\r\n\r\n"
+                        "2\r\nok\r\n0\r\n%s", i == 1 ? "X" : "");
+    }
+
+  /* The second's is a byte longer, the third's 16 MB of lines: enough to
+   * tell a reader that stops from one that does not
+   */
+
+  fake_server_body(s, 0, trailer, PNUT_HTTP_HEADERS, 1, 0);
+  fake_server_body(s, 1, trailer, PNUT_HTTP_HEADERS, 1, 0);
+  fake_server_body(s, 2, line, n, 1 << 20, 0);
+  fake_server_go(s);
+
+  url(where, sizeof(where), "/");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), 0);
+  assert_string_equal(body, "ok");
+
+  for (i = 0; i < 2; i++)
+    {
+      assert_int_equal(pnut_http_get(&g_http, where), 0);
+      assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
+                       -EPROTO);
+      assert_string_equal(body, "ok");
+    }
+
+  /* The client gone, the server stops writing */
+
+  client(2000, 2000);
+  fake_server_end(s);
+  assert_true(s->sent[2] < 1 << 20);
+}
+
 /* A body shorter than its length */
 
 static void test_http_length_short(void **state)
@@ -528,6 +611,46 @@ static void test_http_length_short(void **state)
   assert_int_equal(pnut_http_get(&g_http, where), 0);
   assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got), -EIO);
   assert_string_equal(body, "only ten..");
+  fake_server_end(s);
+}
+
+/* A body cut short wherever its framing can tell: after a chunk's bytes,
+ * after a whole chunk, in the last chunk's line, before the first byte of
+ * a length.  With neither length nor chunks, it cannot: the end
+ */
+
+static void test_http_cut(void **state)
+{
+  static const char *const cut[] =
+  {
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf",
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n",
+    "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n0",
+    "Content-Length: 40\r\n\r\n",
+    "\r\nhalf"
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(5);
+  char where[128];
+  char body[64];
+  size_t got;
+  int i;
+
+  for (i = 0; i < 5; i++)
+    {
+      fake_server_reply(s, i, "HTTP/1.1 200 OK\r\n%s", cut[i]);
+    }
+
+  fake_server_go(s);
+  url(where, sizeof(where), "/");
+  for (i = 0; i < 5; i++)
+    {
+      assert_int_equal(pnut_http_get(&g_http, where), 0);
+      assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
+                       i < 4 ? -EIO : 0);
+      assert_string_equal(body, i == 3 ? "" : "half");
+    }
+
   fake_server_end(s);
 }
 
@@ -778,6 +901,312 @@ static void test_http_urls(void **state)
   assert_int_equal(pnut_http_parse_url(longer, &parts), -ENAMETOOLONG);
 }
 
+/* A URL of len bytes, without its NUL, to the tests' server: its path
+ * filled with c
+ */
+
+static void long_url(FAR char *buf, size_t len, char c)
+{
+  size_t n;
+
+  url(buf, len + 1, "/");
+  n = strlen(buf);
+  memset(buf + n, c, len - n);
+  buf[len] = '\0';
+}
+
+/* The limit, 768 bytes with the NUL (RFC 0023): a URL of 767 is asked
+ * whole, of 768 or 769 refused before anything is sent; and one of 767
+ * whose path, escaped, passes the request's 1 KB, refused once connected,
+ * nothing sent
+ */
+
+static void test_http_url_limit(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(2);
+  char where[PNUT_HTTP_URL_MAX + 2];
+  char want[PNUT_HTTP_URL_MAX + 16];
+
+  assert_int_equal(PNUT_HTTP_URL_MAX, 768);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  long_url(where, PNUT_HTTP_URL_MAX - 1, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  assert_string_equal(g_http.url, where);
+  snprintf(want, sizeof(want), "GET %s HTTP/1.1\r\n",
+           strchr(where + 7, '/'));
+  assert_non_null(strstr(s->request[0], want));
+
+  long_url(where, PNUT_HTTP_URL_MAX, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  long_url(where, PNUT_HTTP_URL_MAX + 1, 'p');
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+
+  /* Each byte past ASCII is sent as three: 745 of them pass 1 KB, found
+   * before anything is connected
+   */
+
+  long_url(where, PNUT_HTTP_URL_MAX - 1, (char)0xc3);
+  g_connects = 0;
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  assert_int_equal(g_connects, 0);
+  fake_server_end(s);
+  assert_string_equal(s->request[1], "");
+}
+
+/* The caller's own headers, sent after the User-Agent; a request they
+ * take past 1 KB refused before anything is connected
+ */
+
+static void test_http_headers(void **state)
+{
+  FAR struct fake_server_s *s = fake_server_new(1);
+  char where[128];
+  char many[1024];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  url(where, sizeof(where), "/h");
+  g_http.headers = "X-Key: made-up\r\nAccept-Language: pl\r\n";
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_non_null(strstr(s->request[0], "User-Agent: " AGENT "\r\n"
+                         "X-Key: made-up\r\nAccept-Language: pl\r\n"
+                         "Accept: */*\r\n"));
+
+  memset(many, 'x', sizeof(many) - 3);
+  memcpy(many, "X-Pad: ", 7);
+  strcpy(many + sizeof(many) - 3, "\r\n");
+  g_http.headers = many;
+  g_connects = 0;
+  assert_int_equal(pnut_http_get(&g_http, where), -ENAMETOOLONG);
+  assert_int_equal(g_connects, 0);
+  g_http.headers = NULL;
+  fake_server_end(s);
+}
+
+/* The caller's own headers go to the URL's origin alone, its host and its
+ * port: a redirect within it carries them, however the host's case is
+ * written; one to another host the client may reach, or to another port,
+ * does not, nor does any after it, one back to the origin included.  The
+ * User-Agent goes to all, and the next get starts afresh.
+ */
+
+static void test_http_redirect_headers(void **state)
+{
+  static const char *const hosts[] =
+  {
+    "127.0.0.1", LOOKUP_HOST
+  };
+
+  static const struct lookup_s list[] =
+  {
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s;
+  char where[128];
+  int i;
+
+  g_http.headers = "X-Key: made-up\r\n";
+  g_http.hosts = hosts;
+  g_http.nhosts = 2;
+  g_lookup = list;
+  g_nlookup = 1;
+
+  /* The same origin: a path, then a whole URL in other letters */
+
+  s = fake_server_new(3);
+  fake_server_reply(s, 0, "HTTP/1.1 302 Found\r\nLocation: /b\r\n\r\n");
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://Several.TEST:%u/c\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/a", s->port);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  for (i = 0; i < 3; i++)
+    {
+      assert_non_null(strstr(s->request[i], "\r\nX-Key: made-up\r\n"));
+    }
+
+  /* Another host, though at the same address and port, a path of its
+   * own, then back; the next get, of the first URL again, sends them
+   */
+
+  s = fake_server_new(5);
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n", s->port);
+  fake_server_reply(s, 1, "HTTP/1.1 302 Found\r\nLocation: /c\r\n\r\n");
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" LOOKUP_HOST ":%u/d\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 3,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_reply(s, 4,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  snprintf(where, sizeof(where), "http://" LOOKUP_HOST ":%u/a", s->port);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.redirects, 3);
+  g_tried[0] = '\0';
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[0], "X-Key"));
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_null(strstr(s->request[1], "X-Key"));
+  assert_non_null(strstr(s->request[1], "User-Agent: " AGENT "\r\n"));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  assert_null(strstr(s->request[2], "X-Key"));
+  assert_non_null(strstr(s->request[3], "GET /d "));
+  assert_null(strstr(s->request[3], "X-Key"));
+  assert_non_null(strstr(s->request[4], "X-Key"));
+
+  /* Another port of the same host, then back */
+
+  g_lookup = NULL;
+  g_nlookup = 0;
+  s = fake_server_new(3);
+  g_other_port = s->port == 65535 ? 65534 : s->port + 1;
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 307 Temporary\r\n"
+                    "Location: http://127.0.0.1:%u/b\r\n\r\n",
+                    g_other_port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 307 Temporary\r\n"
+                    "Location: http://127.0.0.1:%u/c\r\n\r\n", s->port);
+  fake_server_reply(s, 2,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/a");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.redirects, 2);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[0], "X-Key"));
+  assert_non_null(strstr(s->request[1], "GET /b "));
+  assert_null(strstr(s->request[1], "X-Key"));
+  assert_non_null(strstr(s->request[2], "GET /c "));
+  assert_null(strstr(s->request[2], "X-Key"));
+}
+
+/* Which hosts a list covers: a domain itself and the names under it, an
+ * address only itself, "any" every one
+ */
+
+static void test_http_host_allowed(void **state)
+{
+  static const char *const hosts[] =
+  {
+    "example.com", "api.example.org.", "203.0.113.7", "2001:db8::1"
+  };
+
+  static const char *const any[] =
+  {
+    "example.net", "any"
+  };
+
+  assert_true(pnut_http_host_allowed(hosts, 4, "example.com"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "api.example.com"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "a.b.Example.COM"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "example.com."));
+  assert_true(pnut_http_host_allowed(hosts, 4, "api.example.org"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "v1.api.example.org"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "203.0.113.7"));
+  assert_true(pnut_http_host_allowed(hosts, 4, "2001:DB8::1"));
+
+  assert_false(pnut_http_host_allowed(hosts, 4, "badexample.com"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "example.com.evil.test"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "com"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "example.org"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "www.example.org"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "1.203.0.113.7"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "203.0.113.70"));
+  assert_false(pnut_http_host_allowed(hosts, 4, "2001:db8::2"));
+  assert_false(pnut_http_host_allowed(hosts, 0, "example.com"));
+
+  assert_true(pnut_http_host_allowed(any, 2, "example.com"));
+  assert_true(pnut_http_host_allowed(any, 2, "198.51.100.1"));
+}
+
+/* A client kept to its hosts: a URL elsewhere fails before its lookup,
+ * and so does a redirect elsewhere, nothing sent to it
+ */
+
+static void test_http_hosts(void **state)
+{
+  static const char *const server[] =
+  {
+    "127.0.0.1"
+  };
+
+  static const char *const other[] =
+  {
+    "example.com"
+  };
+
+  static const struct lookup_s never[] =
+  {
+    {"127.0.0.1", 0},
+  };
+
+  FAR struct fake_server_s *s = fake_server_new(2);
+  char where[128];
+
+  fake_server_reply(s, 0,
+                    "HTTP/1.1 302 Found\r\n"
+                    "Location: http://" LOOKUP_HOST ":%u/next\r\n\r\n",
+                    s->port);
+  fake_server_reply(s, 1,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+
+  /* Elsewhere: not looked up, not connected to */
+
+  g_http.hosts = other;
+  g_http.nhosts = 1;
+  url(where, sizeof(where), "/first");
+  assert_int_equal(pnut_http_get(&g_http, where), -EPERM);
+
+  /* Its own host, then a redirect elsewhere: LOOKUP_HOST is never looked
+   * up, and the server asked once
+   */
+
+  g_http.hosts = server;
+  g_lookup = never;
+  g_nlookup = 1;
+  g_lookups = 0;
+  assert_int_equal(pnut_http_get(&g_http, where), -EPERM);
+  assert_int_equal(g_lookups, 0);
+  assert_non_null(strstr(s->request[0], "GET /first "));
+  g_lookup = NULL;
+  g_nlookup = 0;
+
+  /* The client of no list, as Radio's, goes anywhere */
+
+  g_http.hosts = NULL;
+  g_http.nhosts = 0;
+  url(where, sizeof(where), "/again");
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  assert_int_equal(g_http.status, 200);
+  fake_server_end(s);
+  assert_non_null(strstr(s->request[1], "GET /again "));
+}
+
 /* Nobody listening */
 
 static void test_http_refused(void **state)
@@ -836,6 +1265,137 @@ static FAR void *canceller(FAR void *arg)
   sleep_ms(c->ms);
   pnut_http_cancel(c->http);
   return NULL;
+}
+
+/* A deadline over the whole of a get: headers that come a byte a
+ * millisecond, each in time, end at it, and so does a server that never
+ * answers, and a chain of redirects each in time; one passed already
+ * connects to nothing
+ */
+
+static void test_http_deadline(void **state)
+{
+  FAR struct fake_server_s *s;
+  char pad[2001];
+  char where[128];
+  int64_t t;
+  int i;
+
+  /* Some 2 s of headers */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  memset(pad, 'p', 2000);
+  pad[2000] = '\0';
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nX-Pad: %s\r\n"
+                    "Content-Length: 0\r\n\r\n", pad);
+  s->piece = 1;
+  fake_server_go(s);
+  url(where, sizeof(where), "/slow");
+  pnut_http_deadline(&g_http, 300);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 250 && t < 900);
+  fake_server_end(s);
+
+  /* A server that never answers: one wait of read_ms's 2 s, ended at
+   * the deadline
+   */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  s->silent[0] = true;
+  fake_server_go(s);
+  url(where, sizeof(where), "/silent");
+  pnut_http_deadline(&g_http, 300);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 250 && t < 1000);
+  fake_server_end(s);
+
+  /* Four answers of some 270 ms each, redirected in turn */
+
+  client(2000, 2000);
+  s = fake_server_new(4);
+  for (i = 0; i < 4; i++)
+    {
+      fake_server_reply(s, i, "HTTP/1.1 302 Found\r\nLocation: /%d\r\n"
+                        "X-Pad: %s\r\nContent-Length: 0\r\n\r\n",
+                        i + 1, pad + 2000 - 200);
+    }
+
+  s->piece = 1;
+  fake_server_go(s);
+  url(where, sizeof(where), "/0");
+  pnut_http_deadline(&g_http, 600);
+  t = now_ms();
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  t = now_ms() - t;
+  assert_true(t >= 550 && t < 1200);
+  assert_true(g_http.redirects >= 1);
+  fake_server_end(s);
+
+  /* Passed before the get: nothing connected */
+
+  client(2000, 2000);
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/late");
+  pnut_http_deadline(&g_http, 1);
+  usleep(5000);
+  assert_int_equal(pnut_http_get(&g_http, where), -ETIMEDOUT);
+  assert_false(pending(s));
+  fake_server_end(s);
+
+  /* None again: it is fetched */
+
+  s = fake_server_new(1);
+  fake_server_reply(s, 0, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  fake_server_go(s);
+  url(where, sizeof(where), "/late");
+  pnut_http_deadline(&g_http, 0);
+  assert_int_equal(pnut_http_get(&g_http, where), 0);
+  fake_server_end(s);
+}
+
+/* A lookup that returns past the deadline: that is what the get says,
+ * whether the name was found or not, and nothing is connected; a name not
+ * found in time is said to have no address
+ */
+
+static void test_http_deadline_lookup(void **state)
+{
+  static const struct lookup_s list[] =
+  {
+    {PUBLIC_HOST, 0}
+  };
+
+  int connects = g_connects;
+
+  g_lookup_ms = 60;
+
+  client(2000, 2000);
+  pnut_http_deadline(&g_http, 20);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ETIMEDOUT);
+
+  client(2000, 2000);
+  g_lookup = list;
+  g_nlookup = 1;
+  pnut_http_deadline(&g_http, 20);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ETIMEDOUT);
+
+  client(2000, 2000);
+  g_lookup = NULL;
+  g_nlookup = 0;
+  pnut_http_deadline(&g_http, 2000);
+  assert_int_equal(pnut_http_get(&g_http, "http://" LOOKUP_HOST "/"),
+                   -ENXIO);
+  assert_int_equal(g_connects, connects);
 }
 
 /* Cancelled from another thread: a reader waiting for the body, and a
@@ -1296,7 +1856,7 @@ static void test_http_public(void **state)
  * on the Internet; the loopback's addresses connect as they are, and any
  * other is unreachable: nothing leaves the computer.  While LOOKUP_HOST
  * has a list, each address is noted in g_tried, and one of the list's
- * gets its error.
+ * gets its error.  g_other_port of 127.0.0.1 is the server's port.
  */
 
 int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
@@ -1307,6 +1867,7 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
   size_t used;
   size_t i;
 
+  g_connects++;
   if (g_lookup != NULL)
     {
       addr_text(addr, len, text, sizeof(text));
@@ -1335,7 +1896,13 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
       if ((ntohl(in.sin_addr.s_addr) >> 24) == 127)
         {
-          return __real_connect(fd, addr, len);
+          if (g_other_port != 0 && ntohs(in.sin_port) == g_other_port)
+            {
+              in.sin_port = htons(fake_server()->port);
+            }
+
+          return __real_connect(fd, (FAR struct sockaddr *)&in,
+                                sizeof(in));
         }
     }
   else if (addr->sa_family == AF_INET6 && len >= sizeof(in6))
@@ -1353,7 +1920,8 @@ int __wrap_connect(int fd, FAR const struct sockaddr *addr, socklen_t len)
 
 /* getaddrinfo(), wrapped: LOOKUP_HOST's addresses are its list's, in
  * that order, at the port asked for, with nothing looked up; without a
- * list, the name is unknown.  Any other name is looked up as it is.
+ * list, the name is unknown; either after g_lookup_ms.  Any other name is
+ * looked up as it is.
  */
 
 int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
@@ -1366,9 +1934,15 @@ int __wrap_getaddrinfo(FAR const char *host, FAR const char *service,
   uint16_t port;
   size_t i;
 
-  if (host == NULL || strcmp(host, LOOKUP_HOST) != 0)
+  if (host == NULL || strcasecmp(host, LOOKUP_HOST) != 0)
     {
       return __real_getaddrinfo(host, service, hints, res);
+    }
+
+  g_lookups++;
+  if (g_lookup_ms > 0)
+    {
+      sleep_ms(g_lookup_ms);
     }
 
   if (g_lookup == NULL || g_nlookup == 0)
@@ -1429,8 +2003,11 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_chunked, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_chunked_bad, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_http_trailer_limit, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_http_length_short, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_http_cut, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_redirects, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_redirect_relative, setup,
                                     teardown),
@@ -1442,8 +2019,17 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_icy, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_not_http, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_urls, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_url_limit, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_headers, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_redirect_headers, setup,
+                                    teardown),
+    cmocka_unit_test(test_http_host_allowed),
+    cmocka_unit_test_setup_teardown(test_http_hosts, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_timeout, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_deadline, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_http_deadline_lookup, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel, setup, teardown),
     cmocka_unit_test_setup_teardown(test_http_cancel_headers, setup,
                                     teardown),

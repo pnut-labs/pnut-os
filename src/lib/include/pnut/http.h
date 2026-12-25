@@ -24,13 +24,16 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define PNUT_HTTP_URL_MAX     512   /* A URL, with its NUL */
+#define PNUT_HTTP_URL_MAX     768   /* A URL, with its NUL (RFC 0023): a
+                                     * forecast's request, which names
+                                     * each field it wants, is 579 */
 #define PNUT_HTTP_HOST_MAX    128   /* A host's name, with its NUL */
 #define PNUT_HTTP_TYPE_MAX    64    /* Content-Type, cut short */
 #define PNUT_HTTP_NAME_MAX    64    /* icy-name, cut short */
 #define PNUT_HTTP_BUFFER      1024  /* Bytes read ahead */
 #define PNUT_HTTP_REDIRECTS   3     /* Redirects followed, at most */
-#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most */
+#define PNUT_HTTP_HEADERS     16384 /* A response's headers, at most, and
+                                     * a chunked body's trailer */
 
 /****************************************************************************
  * Public Types
@@ -64,7 +67,23 @@ struct pnut_http_url_s
  * or the phone itself: anyone can add a station to a directory.  A URL
  * the owner types may be local, and so may a local server's redirect.
  *
- * The caller allocates it (about 3 KB: on the heap) and keeps it from
+ * It may be kept to a list of hosts, an app's manifest's (RFC 0015): set
+ * hosts and nhosts after pnut_http_init(), and a URL or a redirect to any
+ * other host fails with -EPERM before its name is looked up.
+ *
+ * It may send headers of its caller's own, an API's key say: set headers
+ * after pnut_http_init().  They go only to the origin of the URL the
+ * caller gives, its host (compared without regard to case) and its port.
+ * A redirect to another host, one in hosts too, or to another port is
+ * followed without them, and so is every redirect after it, one back to
+ * the first origin included.  The User-Agent is sent to all.
+ *
+ * It may be given a deadline (pnut_http_deadline()): every wait then ends
+ * by it, each address's connect, each byte, each redirect's, and a call
+ * that finds it passed fails with -ETIMEDOUT.  A name's lookup cannot be
+ * cut short: it is checked once the lookup returns.
+ *
+ * The caller allocates it (about 3.5 KB: on the heap) and keeps it from
  * pnut_http_init() to pnut_http_deinit(); the fields below the comment
  * "The response" are the last response's, to read after pnut_http_get().
  */
@@ -72,11 +91,24 @@ struct pnut_http_url_s
 struct pnut_http_s
 {
   FAR const char *agent;          /* User-Agent, the caller's */
+  FAR const char *headers;        /* More of the request's headers, the
+                                   * caller's, each "Name: value\r\n";
+                                   * NULL for none.  The caller checks
+                                   * them: they are sent as they are, to
+                                   * the URL's host and port alone, never
+                                   * to a redirect's other one */
   int connect_ms;                 /* Waiting to connect, per address */
   int read_ms;                    /* Waiting for each byte, at most */
   bool local;                     /* A local address too: the URL's,
                                    * a local server's redirect's; false
                                    * unless the caller sets it */
+  FAR const char *const *hosts;   /* The hosts it may reach, kept by the
+                                   * caller (pnut_http_host_allowed());
+                                   * NULL for any */
+  size_t nhosts;
+  uint64_t end;                   /* When every wait ends, whatever its
+                                   * own time: CLOCK_MONOTONIC, in ms
+                                   * (pnut_http_deadline()); 0 for none */
   int fd;                         /* The connection; -1 for none */
   int wake;                       /* An eventfd: pnut_http_cancel() */
   volatile bool cancelled;
@@ -95,7 +127,8 @@ struct pnut_http_s
 
   /* The body's reading, the library's */
 
-  int64_t left;                   /* Of the body or the chunk */
+  int64_t left;                   /* Of the body, of the chunk, or of
+                                   * what the trailer may take */
   uint8_t state;
   uint16_t pos;
   uint16_t len;
@@ -144,8 +177,11 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *   response's status and headers, following up to PNUT_HTTP_REDIRECTS
  *   redirects (301, 302, 303, 307, 308 to http://, absolute or relative),
  *   each host's addresses checked as the URL's; a redirect's local only
- *   with http->local and from a server at a local address.  The body is
- *   read with pnut_http_read() next.
+ *   with http->local and from a server at a local address.  With
+ *   http->hosts, the URL's host and each redirect's must be one of them.
+ *   http->headers are sent until a redirect leaves the URL's host and
+ *   port, and not after.
+ *   The body is read with pnut_http_read() next.
  *
  * Returned Value:
  *   Zero (OK) with a response, whatever its status (http->status);
@@ -157,6 +193,8 @@ void pnut_http_deinit(FAR struct pnut_http_s *http);
  *     -EACCES           the host has no public address, and http->local
  *                       is not set or the host is a redirect's from a
  *                       public server: nothing was sent to it
+ *     -EPERM            the host, the URL's or a redirect's, is not in
+ *                       http->hosts: it was not looked up
  *     -ETIMEDOUT        no connection, or no byte, in time
  *     -ECANCELED        pnut_http_cancel() was called
  *     -EPROTO           the answer is not HTTP, or its headers too long
@@ -177,14 +215,29 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url);
  *
  * Returned Value:
  *   The bytes read; 0 at the body's end (its length, its last chunk, or
- *   the server closing, for a body of neither); or a negated errno value,
- *   as pnut_http_get()'s, and -EIO when the connection ends before its
- *   length or its last chunk.
+ *   the server closing, for a body of neither: whole or cut short there,
+ *   it cannot tell); or a negated errno value, as pnut_http_get()'s: -EIO
+ *   when the connection ends before its length or its last chunk, -EPROTO
+ *   when a chunk's size is not one, or the lines after the last chunk (the
+ *   trailer, read and dropped) are longer than PNUT_HTTP_HEADERS in all.
  *
  ****************************************************************************/
 
 ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
                        size_t len);
+
+/****************************************************************************
+ * Name: pnut_http_deadline
+ *
+ * Description:
+ *   Set when the client's calls end, ms from now: each wait no longer than
+ *   the time left, whatever connect_ms and read_ms say, and -ETIMEDOUT
+ *   once it has passed, until another deadline is set; 0 for none.  Call
+ *   it from the client's thread, or before handing the client to it.
+ *
+ ****************************************************************************/
+
+void pnut_http_deadline(FAR struct pnut_http_s *http, uint32_t ms);
 
 /****************************************************************************
  * Name: pnut_http_cancel
@@ -244,5 +297,28 @@ int pnut_http_parse_url(FAR const char *url,
  ****************************************************************************/
 
 bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len);
+
+/****************************************************************************
+ * Name: pnut_http_host_allowed
+ *
+ * Description:
+ *   Whether a URL's host is one of a list's, as an app's manifest names
+ *   them (RFC 0015): each a domain, which covers itself and the names
+ *   under it ("example.com" covers "api.example.com", not
+ *   "badexample.com"), or "any", which covers every host.  Names are
+ *   compared without regard to case, and without a final dot.  An
+ *   address, IPv4 or IPv6, in the list or as the host, covers and is
+ *   covered only by the same address, written the same; "any" covers it
+ *   too.
+ *
+ * Input Parameters:
+ *   hosts  - The list.
+ *   nhosts - Its length; none covers nothing.
+ *   host   - The host, as pnut_http_parse_url() gives it.
+ *
+ ****************************************************************************/
+
+bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
+                            FAR const char *host);
 
 #endif /* __PNUT_OS_LIB_PNUT_HTTP_H */

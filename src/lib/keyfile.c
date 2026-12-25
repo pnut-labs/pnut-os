@@ -512,6 +512,7 @@ static int keyfile_seal(FAR struct pnut_keyfile_s *kf)
                                              kf->buf + KEYFILE_AT_NONCE,
                                              kf->secret);
   kf->len = KEYFILE_AT_KEYS + len;
+  atomic_store(&kf->stale, false);
   return OK;
 }
 
@@ -525,7 +526,7 @@ static int keyfile_save(FAR struct pnut_keyfile_s *kf)
   struct stat st;
   int ret;
 
-  if (kf->len == 0)
+  if (kf->len == 0 || atomic_load(&kf->stale))
     {
       return -EINVAL;
     }
@@ -688,6 +689,11 @@ int pnut_keyfile_read(FAR struct pnut_keyfile_s *kf)
 
 void pnut_keyfile_forget(FAR struct pnut_keyfile_s *kf)
 {
+  /* What is sealed goes too, but a worker may be writing it, and the loop
+   * does not wait for one: only marked
+   */
+
+  atomic_store(&kf->stale, true);
   keyfile_wipe_list(kf);
   kf->ready = true;
 }

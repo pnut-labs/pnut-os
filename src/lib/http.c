@@ -21,15 +21,18 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 
 #include <pnut/http.h>
@@ -62,7 +65,8 @@ enum http_state_e
   HTTP_CHUNK_SIZE,                /* A chunk's size line next */
   HTTP_CHUNK_DATA,                /* http->left bytes of a chunk */
   HTTP_CHUNK_END,                 /* The line ending a chunk's bytes */
-  HTTP_TRAILER,                   /* The trailer's lines, to an empty one */
+  HTTP_TRAILER,                   /* The trailer's lines, to an empty one,
+                                   * http->left bytes at most */
   HTTP_DONE                       /* The body's end */
 };
 
@@ -180,6 +184,30 @@ static bool http_public6(FAR const uint8_t *a)
   return (a[0] & 0xe0) == 0x20;
 }
 
+/* A name's length without a final dot */
+
+static size_t http_name_len(FAR const char *name)
+{
+  size_t n = strlen(name);
+
+  if (n > 0 && name[n - 1] == '.')
+    {
+      n--;
+    }
+
+  return n;
+}
+
+/* Whether a host is an IPv4 or IPv6 address, not a name */
+
+static bool http_is_address(FAR const char *host)
+{
+  uint8_t addr[16];
+
+  return inet_pton(AF_INET, host, addr) == 1 ||
+         inet_pton(AF_INET6, host, addr) == 1;
+}
+
 static void http_close(FAR struct pnut_http_s *http)
 {
   if (http->fd >= 0)
@@ -193,11 +221,49 @@ static void http_close(FAR struct pnut_http_s *http)
   http->len = 0;
 }
 
-/* Wait for the socket, the cancel or the time to pass */
+static uint64_t http_now(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+/* The time left to the deadline, in ms, at most ms (negative for no
+ * limit): ms when there is none; -ETIMEDOUT when it has passed
+ */
+
+static int http_left(FAR struct pnut_http_s *http, int ms)
+{
+  uint64_t now;
+
+  if (http->end == 0)
+    {
+      return ms;
+    }
+
+  now = http_now();
+  if (now >= http->end)
+    {
+      return -ETIMEDOUT;
+    }
+
+  if (ms < 0 || http->end - now < (uint64_t)ms)
+    {
+      ms = http->end - now > INT_MAX ? INT_MAX : (int)(http->end - now);
+    }
+
+  return ms;
+}
+
+/* Wait for the socket, the cancel or the time to pass: ms, or the
+ * deadline's time left if less
+ */
 
 static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
 {
   struct pollfd fds[2];
+  int wait;
   int ret;
 
   for (; ; )
@@ -207,6 +273,12 @@ static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
           return -ECANCELED;
         }
 
+      wait = http_left(http, ms);
+      if (wait == -ETIMEDOUT)
+        {
+          return wait;
+        }
+
       fds[0].fd = http->fd;
       fds[0].events = events;
       fds[0].revents = 0;
@@ -214,7 +286,7 @@ static int http_wait(FAR struct pnut_http_s *http, short events, int ms)
       fds[1].events = POLLIN;
       fds[1].revents = 0;
 
-      ret = poll(fds, 2, ms);
+      ret = poll(fds, 2, wait);
       if (ret < 0)
         {
           if (errno == EINTR)
@@ -580,8 +652,14 @@ static void http_hostport(FAR const struct pnut_http_url_s *parts,
     }
 }
 
+/* The request, headers its caller's own (NULL for none), built in
+ * http->buf before anything is looked up, so that one too long for it
+ * fails before the network is used: its length
+ */
+
 static int http_request(FAR struct pnut_http_s *http,
-                        FAR const struct pnut_http_url_s *parts)
+                        FAR const struct pnut_http_url_s *parts,
+                        FAR const char *headers)
 {
   static const char hex[] = "0123456789ABCDEF";
   FAR const char *p;
@@ -623,17 +701,18 @@ static int http_request(FAR struct pnut_http_s *http,
 
   http_hostport(parts, http->line, sizeof(http->line));
   ret = snprintf(http->buf + n, size - n,
-                 " HTTP/1.1\r\nHost: %s\r\n%s%s%sAccept: */*\r\n"
+                 " HTTP/1.1\r\nHost: %s\r\n%s%s%s%sAccept: */*\r\n"
                  "Connection: close\r\n\r\n",
                  http->line, http->agent != NULL ? "User-Agent: " : "",
                  http->agent != NULL ? http->agent : "",
-                 http->agent != NULL ? "\r\n" : "");
+                 http->agent != NULL ? "\r\n" : "",
+                 headers != NULL ? headers : "");
   if (ret < 0 || (size_t)ret >= size - n)
     {
       return -ENAMETOOLONG;
     }
 
-  return http_send(http, http->buf, n + ret);
+  return n + ret;
 }
 
 /* Connect to one of the host's addresses, a local one only when local is
@@ -661,15 +740,19 @@ static int http_connect(FAR struct pnut_http_s *http,
   hints.ai_socktype = SOCK_STREAM;
   snprintf(port, sizeof(port), "%u", parts->port);
 
+  /* The deadline passed or the get cancelled meanwhile: said before
+   * what the lookup found, or that it found nothing
+   */
+
   ret = getaddrinfo(parts->host, port, &hints, &res);
-  if (http->cancelled)
+  if (http_left(http, 0) == -ETIMEDOUT || http->cancelled)
     {
       if (ret == 0)
         {
           freeaddrinfo(res);
         }
 
-      return -ECANCELED;
+      return http->cancelled ? -ECANCELED : -ETIMEDOUT;
     }
 
   if (ret != 0)
@@ -811,6 +894,21 @@ static int http_follow(FAR struct pnut_http_s *http,
   return OK;
 }
 
+/* Whether a redirect's URL, in http->url, has the origin of the one
+ * redirected: its host, whatever the case, and its port.  A name written
+ * otherwise, with a final dot say, is another; so is a URL that cannot be
+ * taken apart, which the get then refuses.
+ */
+
+static bool http_same_origin(FAR const struct pnut_http_s *http,
+                             FAR const struct pnut_http_url_s *from)
+{
+  struct pnut_http_url_s to;
+
+  return pnut_http_parse_url(http->url, &to) == OK &&
+         to.port == from->port && strcasecmp(to.host, from->host) == 0;
+}
+
 /* Copy out what the read-ahead holds, or receive into buf */
 
 static ssize_t http_body(FAR struct pnut_http_s *http, FAR void *buf,
@@ -869,8 +967,22 @@ static int http_chunk_size(FAR struct pnut_http_s *http)
       return -EPROTO;
     }
 
-  http->left = size;
-  http->state = size == 0 ? HTTP_TRAILER : HTTP_CHUNK_DATA;
+  /* After the last chunk, the trailer: all its lines together held to
+   * what the headers are, or lines without end would hold a caller with
+   * no deadline for ever
+   */
+
+  if (size == 0)
+    {
+      http->left = PNUT_HTTP_HEADERS;
+      http->state = HTTP_TRAILER;
+    }
+  else
+    {
+      http->left = size;
+      http->state = HTTP_CHUNK_DATA;
+    }
+
   return OK;
 }
 
@@ -905,6 +1017,11 @@ void pnut_http_deinit(FAR struct pnut_http_s *http)
       close(http->wake);
       http->wake = -1;
     }
+}
+
+void pnut_http_deadline(FAR struct pnut_http_s *http, uint32_t ms)
+{
+  http->end = ms == 0 ? 0 : http_now() + ms;
 }
 
 void pnut_http_cancel(FAR struct pnut_http_s *http)
@@ -1039,11 +1156,56 @@ bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len)
   return false;
 }
 
+bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
+                            FAR const char *host)
+{
+  bool address = http_is_address(host);
+  size_t hlen = http_name_len(host);
+  size_t dlen;
+  size_t i;
+
+  for (i = 0; i < nhosts; i++)
+    {
+      if (strcmp(hosts[i], "any") == 0)
+        {
+          return true;
+        }
+
+      if (address || http_is_address(hosts[i]))
+        {
+          if (strcasecmp(hosts[i], host) == 0)
+            {
+              return true;
+            }
+
+          continue;
+        }
+
+      /* The domain itself, or a name under it: the domain after a dot */
+
+      dlen = http_name_len(hosts[i]);
+      if (dlen == 0 || dlen > hlen)
+        {
+          continue;
+        }
+
+      if (strncasecmp(host + hlen - dlen, hosts[i], dlen) == 0 &&
+          (dlen == hlen || host[hlen - dlen - 1] == '.'))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
 int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
 {
   struct pnut_http_url_s parts;
+  FAR const char *headers = http->headers;
   bool local = http->local;
   bool public = true;
+  int len;
   int ret;
 
   http_close(http);
@@ -1076,6 +1238,29 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
           return ret;
         }
 
+      /* Only the caller's hosts, a redirect's too: nothing looked up or
+       * sent elsewhere
+       */
+
+      if (http->hosts != NULL &&
+          !pnut_http_host_allowed(http->hosts, http->nhosts, parts.host))
+        {
+          return -EPERM;
+        }
+
+      /* Past the deadline: nothing more looked up, a redirect's name */
+
+      if (http_left(http, 0) == -ETIMEDOUT)
+        {
+          return -ETIMEDOUT;
+        }
+
+      len = http_request(http, &parts, headers);
+      if (len < 0)
+        {
+          return len;
+        }
+
       ret = http_connect(http, &parts, local, &public);
       if (ret < 0)
         {
@@ -1083,7 +1268,7 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
         }
 
       http->location[0] = '\0';
-      ret = http_request(http, &parts);
+      ret = http_send(http, http->buf, len);
       if (ret == OK)
         {
           ret = http_response(http);
@@ -1112,6 +1297,17 @@ int pnut_http_get(FAR struct pnut_http_s *http, FAR const char *url)
       if (ret < 0)
         {
           return ret;
+        }
+
+      /* The caller's headers are for its URL's origin: a key in one is
+       * not another server's to read.  Dropped at the first redirect that
+       * leaves it, for the rest of the chain: where one back leads was
+       * chosen by the other server.
+       */
+
+      if (!http_same_origin(http, &parts))
+        {
+          headers = NULL;
         }
 
       /* The caller's local addresses are for its URL.  A redirect may
@@ -1236,12 +1432,13 @@ ssize_t pnut_http_read(FAR struct pnut_http_s *http, FAR void *buf,
             break;
 
           case HTTP_TRAILER:
-            ret = http_line(http, PNUT_HTTP_HEADERS, &used, &cut);
+            ret = http_line(http, (size_t)http->left, &used, &cut);
             if (ret < 0)
               {
                 return ret;
               }
 
+            http->left -= used;
             if (http->line[0] == '\0')
               {
                 http->state = HTTP_DONE;

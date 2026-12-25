@@ -67,7 +67,7 @@ warns when they differ from the commits pnut-os records.
 
 | For | You need |
 |---|---|
-| every target | GNU make; kconfig-frontends; Python 3.11 or later with kconfiglib; genromfs and xxd; protoc and Python's protobuf; curl, unzip and the network: the build fetches nanopb, and nuttx-apps fetches libsodium, each pinned and checked against its SHA-256; nuttx-apps fetches Mbed TLS too, for `sim` and `tdeck-max`, at a pinned version |
+| every target | GNU make; kconfig-frontends; Python 3.11 or later with kconfiglib; genromfs and xxd; protoc and Python's protobuf; curl, unzip and the network: the build fetches nanopb, and nuttx-apps fetches libsodium and, for `sim` and `tdeck-max`, Mbed TLS, each pinned and checked against its SHA-256 |
 | `sim` | gcc, zlib's headers |
 | `qemu`, `tdeck-max` | Espressif's toolchain `xtensa-esp-elf` 14.2 (GCC 15 does not build the ESP HAL); esptool; for `make qemu run`, Espressif's QEMU, which has the `esp32s3` machine |
 | `tdeck-max` | the system UI's Python packages (below); CMake (and Ninja, if there) and MCUboot's `imgtool` (`pip install imgtool`); the network while it builds, for minimp3, LVGL, the IMU's firmware and MCUboot's sources, each pinned |

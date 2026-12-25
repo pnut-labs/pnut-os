@@ -675,7 +675,7 @@ static void test_x25519(void **state)
 
 static void test_heap(void **state)
 {
-  static const uint8_t seed[PNUT_ED25519_SEED] = "a seed made up for this test";
+  static const uint8_t seed[PNUT_ED25519_SEED] = "a seed made up for this";
   static const uint8_t msg[32] = "a message";
   uint8_t secret[PNUT_ED25519_SECRET];
   uint8_t sig[PNUT_ED25519_SIGNATURE];
