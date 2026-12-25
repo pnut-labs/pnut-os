@@ -652,7 +652,8 @@ static void test_settings_secret_kept(void **state)
   assert_true(f->schema.settings[1].keep_on_reset);
   assert_false(f->schema.settings[2].keep_on_reset);
   assert_int_equal(settings_store_list(&f->store, OWNER, "", true,
-                                       &f->values, &f->code), PNUT_STATUS_OK);
+                                       &f->values, &f->code),
+                   PNUT_STATUS_OK);
   assert_int_equal(f->values.entries_count, 3);
   assert_false(f->values.entries[0].keep_on_reset);
   assert_true(f->values.entries[1].keep_on_reset);
