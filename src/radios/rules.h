@@ -133,6 +133,10 @@ bool radio_ldro(uint8_t sf, uint32_t bw_hz);
 
 uint32_t radio_airtime_us(FAR const struct radio_lora_s *lora, size_t len);
 
+/* An air time as it is counted: in ms, rounded up */
+
+uint32_t radio_air_ms(uint32_t air_us);
+
 /* The air time sent in the hour up to a minute, in ms */
 
 uint32_t radio_air_used(FAR const struct radio_air_s *air, uint32_t now);
