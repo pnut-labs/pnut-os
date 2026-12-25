@@ -111,9 +111,11 @@ int pnut_loop_create(FAR const struct pnut_loop_config_s *config,
  * Description:
  *   Stop the workers and free the loop.  It waits for the jobs that are
  *   running, so a job must finish in bounded time (no read without a
- *   timeout); jobs still queued are dropped.  No done handler is called any
- *   more, not even that of a job it waited for.  SIGTERM and SIGINT are
- *   unblocked again, unless they were blocked before pnut_loop_create().
+ *   timeout); jobs still queued are dropped, and their done handlers are
+ *   never called, nor those of jobs that ran and were not yet handed
+ *   back: their drop handlers are, if they have one
+ *   (pnut_job_submit_drop()).  SIGTERM and SIGINT are unblocked again,
+ *   unless they were blocked before pnut_loop_create().
  *
  *   Before it waits, it hurries the background jobs (pnut_job_hurry()):
  *   the modules' stop handlers have told them to stop by then (worker.h).

@@ -55,7 +55,7 @@
 #define NOTIF_CONNS        8
 #define NOTIF_GATHER_MS    5000
 #define NOTIF_EXPIRY_MS    (3600 * 1000)
-#define NOTIF_MANIFEST_MAX 2048
+#define NOTIF_MANIFEST_MAX PNUT_APP_MANIFEST_SIZE
 #define NOTIF_APPS_MAX     64     /* Manifests listed by Apps */
 #define NOTIF_PAGE_APPS    4
 
