@@ -255,6 +255,7 @@ static void host_forget(FAR struct host_app_s *app)
 
   host_opened(app, UI_OPENED_FAILED);
   host_text_drop(app);
+  pictures_forget(&h->pictures, app->id);
 
   if (app->busy != NULL)
     {
@@ -474,6 +475,7 @@ static void host_owe_busy(FAR struct pnut_loop_s *loop,
   if (app->wait == HOST_WAIT_NONE)
     {
       app->wait = HOST_WAIT_WAITING;
+      app_unseen(h->ui);
       app_opening_mode(h->ui, app);
     }
 
@@ -502,6 +504,7 @@ static void host_unowe(FAR struct host_app_s *app)
   FAR struct host_s *h = app->host;
 
   app->back = false;
+  app->move = false;
   if (app->owe != NULL)
     {
       pnut_timer_cancel(h->loop, app->owe);
@@ -968,6 +971,24 @@ static void host_hide(FAR struct host_app_s *app)
     }
 }
 
+/* The owner opens an app: from Home, Menu or a notification, started or
+ * brought back.  What they closed with Back when it was last open may be
+ * asked again (perm.c).
+ */
+
+static void host_visit(FAR struct host_s *h, FAR const char *id)
+{
+  if (h->ui->perm_open)
+    {
+      perm_opened(&h->ui->perm, id);
+    }
+
+  if (h->ui->notif_open)
+    {
+      notif_opened(&h->ui->notif);
+    }
+}
+
 /* The app becomes the open one: the one open before is kept warm, its
  * screen off
  */
@@ -1375,6 +1396,8 @@ static int host_template(FAR const pnut_ui_show_request_t *in)
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_MONTH;
       case PNUT_UI_SHOW_REQUEST_GRID_TAG:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_GRID;
+      case PNUT_UI_SHOW_REQUEST_BOARD_TAG:
+        return PNUT_UI_TEMPLATE_UI_TEMPLATE_BOARD;
 
       default:
         return PNUT_UI_TEMPLATE_UI_TEMPLATE_NONE;
@@ -1452,6 +1475,31 @@ host_open_from(FAR struct pnut_ui_server_s *server,
   return app;
 }
 
+/* Whether the open app may draw a Board with these pictures: none, or a
+ * set its manifest lists; if not, it is refused.  The set itself is read
+ * once the board is found to hold together, by the template.
+ */
+
+static bool host_pictured(FAR struct pnut_ui_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const struct host_app_s *app,
+                          FAR const pnut_ui_board_t *board)
+{
+  FAR struct host_s *h = app->host;
+
+  if (board->pictures[0] != '\0' &&
+      pictures_listed(&h->pictures, h->apps, app->id,
+                      board->pictures) == -ENOENT)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
+                   PNUT_UI_ERROR_CODE_NOT_LISTED,
+                   "pictures its manifest does not list");
+      return false;
+    }
+
+  return true;
+}
+
 static void host_show(FAR struct pnut_ui_server_s *server,
                       FAR const struct pnut_request_s *req,
                       FAR const pnut_ui_show_request_t *in, FAR void *arg)
@@ -1486,8 +1534,15 @@ static void host_show(FAR struct pnut_ui_server_s *server,
       return;
     }
 
+  if (in->which_content == PNUT_UI_SHOW_REQUEST_BOARD_TAG &&
+      !host_pictured(server, req, app, &in->content.board))
+    {
+      return;
+    }
+
   /* Only a Show drawn answers what is owed: one refused leaves the times
-   * running.  A page its new list asks is owed afresh (the owner, L56).
+   * running.  A page its new list asks, and the next square of a Board
+   * shown again, are owed afresh (the owner, L56).
    * An Editor's text comes after its Show: the screen is drawn once all of
    * it came, as the Show would have been, never its empty frame alone.
    */
@@ -1505,12 +1560,12 @@ static void host_show(FAR struct pnut_ui_server_s *server,
       host_draw_begin(app, in->now, in->quiet);
     }
 
-  app->paged = false;
+  app->afresh = false;
   ret = app_show(h->ui, in);
   if (ret == 0)
     {
       host_unowe(app);            /* Answered */
-      if (app->paged && app->state == HOST_OPEN)
+      if (app->afresh && app->state == HOST_OPEN)
         {
           host_owe(app);
         }
@@ -1536,12 +1591,11 @@ static void host_show(FAR struct pnut_ui_server_s *server,
 
       host_opened(app, UI_OPENED_SHOWN);
 
-      /* Its screen up: a permission it asked is asked now */
+      /* Its screen up: a permission it asked is asked now, and
+       * notifications', if the owner sent that away before they opened it
+       */
 
-      if (h->ui->perm_open)
-        {
-          perm_later(&h->ui->perm);
-        }
+      ui_ask_waiting(h->ui);
     }
 
   host_answer(server, req, pnut_ui_show_reply, ret);
@@ -1556,7 +1610,9 @@ static void host_update(FAR struct pnut_ui_server_s *server,
   FAR struct host_app_s *app = host_open_from(server, req, h);
   int ret;
 
-  if (app != NULL)
+  if (app != NULL &&
+      (in->which_change != PNUT_UI_UPDATE_REQUEST_BOARD_TAG ||
+       host_pictured(server, req, app, &in->change.board)))
     {
       host_draw_begin(app, in->now, in->quiet);
       ret = app_update(h->ui, in);
@@ -1581,12 +1637,12 @@ static void host_rows(FAR struct pnut_ui_server_s *server,
        */
 
       host_draw_begin(app, false, false);
-      app->paged = false;
+      app->afresh = false;
       ret = app_rows(h->ui, in);
       if (ret > 0)
         {
           host_unowe(app);        /* Answered */
-          if (app->paged && app->state == HOST_OPEN)
+          if (app->afresh && app->state == HOST_OPEN)
             {
               host_owe(app);
             }
@@ -1754,7 +1810,8 @@ static void host_read_text(FAR struct pnut_ui_server_s *server,
 }
 
 /* A permission its manifest names (perm.c): the answer kept, or ASK and
- * the sheet to come over its screen, the open app's only
+ * the sheet to come over its screen, the open app's only, and not again
+ * in the visit in which the owner sent it away
  */
 
 static void host_ask(FAR struct pnut_ui_server_s *server,
@@ -1764,6 +1821,7 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
   FAR struct host_s *h = arg;
   FAR struct host_app_s *app = host_from(h, req);
   pnut_ui_ask_reply_t out;
+  int ret;
 
   if (app == NULL || !h->ui->perm_open)
     {
@@ -1779,7 +1837,16 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
       return;
     }
 
-  if (app->shell || !perm_named(h->ui, app->id, in->kind))
+  ret = app->shell ? -ENOENT :
+                     perm_ask(&h->ui->perm, app, in->kind, &out);
+  if (ret == -ENOMEM)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                   PNUT_UI_ERROR_CODE_NONE, NULL);
+      return;
+    }
+
+  if (ret < 0)
     {
       pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
                    PNUT_UI_ERROR_CODE_NOT_LISTED,
@@ -1787,8 +1854,6 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
       return;
     }
 
-  memset(&out, 0, sizeof(out));
-  out.answer = perm_ask(&h->ui->perm, app, in->kind, &out.coming);
   pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
@@ -2443,6 +2508,8 @@ static int host_start_any(FAR struct host_s *h, FAR const char *id,
                    "app %s: no manifest: %d", id, ret);
           return ret == -EACCES ? -EIO : ret;
         }
+
+      host_visit(h, id);
     }
 
   /* The newer tap wins: an app still opening, nothing drawn since its
@@ -2493,6 +2560,8 @@ static int host_start_any(FAR struct host_s *h, FAR const char *id,
             {
               host_bring(found);
             }
+
+          host_visit(h, id);
 
           /* A tile's view: Welcome again, with it, before Shown */
 
@@ -2725,6 +2794,7 @@ void host_top(FAR struct host_s *h)
   if (app->hidden)
     {
       app_editor_out(h->ui, app);   /* What was typed, before Hidden */
+      app_unseen(h->ui);
     }
 
   pnut_log(&h->ui->module, PNUT_LOG_INFO, "app %s %s", app->id,
@@ -2746,6 +2816,11 @@ void host_top(FAR struct host_s *h)
  * a switch changed), nor Back, nor a sheet cancelled, nor an echo.  An
  * input the catalogue gains is none until it is named here.
  *
+ * Nor a Board's square chosen or move, or its line submitted, though most
+ * are: only the app's answer tells a piece placed from one picked up, so
+ * the template judges it as it comes (tpl_board.c, display_judge()).  Its
+ * cursor's move is a step.
+ *
  * Only the open app is told these (host_event()).  One may be told as a
  * request of the app's is handled (a Grid's waiting move): it is the
  * owner's all the same, though by_hand is false then, so that is not asked.
@@ -2755,7 +2830,7 @@ static bool host_action(FAR const pnut_ui_event_t *ev)
 {
   if (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG)
     {
-      return ev->kind.text.submitted;
+      return ev->kind.text.submitted && ev->kind.text.serial == 0;
     }
 
   if (ev->which_kind != PNUT_UI_EVENT_INPUT_TAG)
@@ -2772,6 +2847,7 @@ static bool host_action(FAR const pnut_ui_event_t *ev)
       case PNUT_UI_INPUT_ACTION_MIDDLE:
       case PNUT_UI_INPUT_ACTION_ROW_OPENED:
       case PNUT_UI_INPUT_ACTION_CONFIRMED:
+      case PNUT_UI_INPUT_ACTION_ANSWER_CHOSEN:
       case PNUT_UI_INPUT_ACTION_CHOICE_MADE:
       case PNUT_UI_INPUT_ACTION_DATE_CHOSEN:
       case PNUT_UI_INPUT_ACTION_TIME_SET:
@@ -2783,14 +2859,58 @@ static bool host_action(FAR const pnut_ui_event_t *ev)
     }
 }
 
+/* Whether an event is an input of an action */
+
+static bool host_input(FAR const pnut_ui_event_t *ev, int action)
+{
+  return ev->which_kind == PNUT_UI_EVENT_INPUT_TAG &&
+         ev->kind.input.action == action;
+}
+
+/* A Board's cursor's place not sent yet gives way to its next (RFC 0037):
+ * a key held moves it 20 times a second, which an app that does not keep
+ * up would be taken off for.  One waits at most, so one is all to look for.
+ */
+
+static void host_cursor(FAR struct host_app_s *app)
+{
+  int i;
+
+  for (i = 0; i < app->count; i++)
+    {
+      if (host_input(&app->queue[(app->head + i) % HOST_EVENTS],
+                     PNUT_UI_INPUT_ACTION_CURSOR_MOVED))
+        {
+          break;
+        }
+    }
+
+  if (i < app->count)
+    {
+      for (; i + 1 < app->count; i++)
+        {
+          app->queue[(app->head + i) % HOST_EVENTS] =
+            app->queue[(app->head + i + 1) % HOST_EVENTS];
+        }
+
+      app->count--;
+    }
+}
+
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
+  bool move;
   bool by_hand;
 
   if (!app->connected)
     {
       return -ENOTCONN;
+    }
+
+  if (host_input(ev, PNUT_UI_INPUT_ACTION_CURSOR_MOVED))
+    {
+      host_cursor(app);
     }
 
   if (app->count == HOST_EVENTS)
@@ -2822,18 +2942,25 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
       display_action(&app->host->ui->display);
     }
 
-  /* An answer owed to what the open app is sent */
+  /* An answer owed to what the open app is sent; a Grid's move is, and what
+   * a Board tells when it names a serial
+   */
 
+  move = host_input(ev, PNUT_UI_INPUT_ACTION_MOVE) ||
+         host_input(ev, PNUT_UI_INPUT_ACTION_SQUARE_CHOSEN) ||
+         host_input(ev, PNUT_UI_INPUT_ACTION_PIECE_MOVED) ||
+         (ev->which_kind == PNUT_UI_EVENT_TEXT_TAG &&
+          ev->kind.text.serial != 0);
   if (app->state == HOST_OPEN &&
       (ev->which_kind == PNUT_UI_EVENT_WELCOME_TAG ||
        ev->which_kind == PNUT_UI_EVENT_SHOWN_TAG ||
-       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG ||
-       (ev->which_kind == PNUT_UI_EVENT_INPUT_TAG &&
-        ev->kind.input.action == PNUT_UI_INPUT_ACTION_BACK)))
+       ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || move ||
+       host_input(ev, PNUT_UI_INPUT_ACTION_BACK)))
     {
       host_owe(app);
-      app->paged |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG;
-      app->back  |= ev->which_kind == PNUT_UI_EVENT_INPUT_TAG;
+      app->afresh |= ev->which_kind == PNUT_UI_EVENT_PAGE_TAG || move;
+      app->back   |= host_input(ev, PNUT_UI_INPUT_ACTION_BACK);
+      app->move   |= move;
     }
 
   host_flush(app);
@@ -2931,4 +3058,65 @@ FAR struct host_app_s *host_app(FAR struct host_s *h)
     }
 
   return NULL;
+}
+
+uint32_t host_serial(FAR struct host_s *h)
+{
+  h->board_serials++;
+  if (h->board_serials == 0)
+    {
+      h->board_serials = 1;
+    }
+
+  return h->board_serials;
+}
+
+void host_answered(FAR struct host_s *h, bool back)
+{
+  FAR struct host_app_s *app = host_app(h);
+  bool other;
+
+  if (app == NULL || (back && !app->back))
+    {
+      return;
+    }
+
+  other = back ? app->move : app->back;
+  host_unowe(app);
+  if (other)
+    {
+      app->back = !back;
+      app->move = back;
+      host_owe(app);
+    }
+}
+
+int host_pictures(FAR struct host_s *h, FAR const char *name,
+                  FAR struct pictures_s **set)
+{
+  FAR struct host_app_s *app = host_app(h);
+  bool fresh;
+  int ret;
+
+  if (app == NULL)
+    {
+      return -ENOENT;
+    }
+
+  ret = pictures_get(&h->pictures, h->apps, h->ui->config.files, app->id,
+                     name, set, &fresh);
+  if (ret < 0)
+    {
+      pnut_log(&h->ui->module, PNUT_LOG_WARNING,
+               "app %s: pictures of %s not read for now: %d", app->id, name,
+               ret);
+    }
+  else if (fresh && (*set)->error != 0)
+    {
+      pnut_log(&h->ui->module, PNUT_LOG_WARNING,
+               "app %s: no pictures of %s: %s: %d", app->id, name,
+               (*set)->set.file, (*set)->error);
+    }
+
+  return ret;
 }

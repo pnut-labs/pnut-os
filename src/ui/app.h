@@ -61,6 +61,19 @@ bool app_again(FAR struct screen_s *old, FAR struct screen_s *s);
 
 bool app_filled(FAR struct screen_s *s);
 
+/* A draw went out with the app's screen s: answers new on it (a Confirm's)
+ * take a key or a tap from armed on (ms)
+ */
+
+void app_drawn(FAR struct screen_s *s, uint64_t armed);
+
+/* The app's screen is no longer in view, under "Waiting for" or a screen of
+ * the system UI's own: a Board's squares that wait are dropped, and a
+ * Grid's move, made for a board the owner does not see
+ */
+
+void app_unseen(FAR struct ui_s *ui);
+
 /* The app's Editor sends its text up (Edited), if typed into since it
  * last did: before the app goes behind, is covered, or is told to stop
  * (host.c), while its screen is still there

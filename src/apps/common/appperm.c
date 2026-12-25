@@ -63,6 +63,8 @@ static void appperm_replied(FAR struct appperm_s *p, int kind, int status,
       return;                     /* Answered meanwhile, or lost */
     }
 
+  p->failed = status == PNUT_STATUS_TIMEOUT ||
+              status == PNUT_STATUS_UNAVAILABLE;
   if (status != PNUT_STATUS_OK || out == NULL)
     {
       appperm_take(p, kind, APPPERM_ASK);
@@ -131,6 +133,7 @@ int appperm_ask(FAR struct appperm_s *p, int kind)
   if (ret < 0)
     {
       p->asking[kind - APPPERM_INTERNET] = false;
+      p->failed = true;
       return ret;
     }
 
@@ -142,6 +145,7 @@ void appperm_event(FAR struct appperm_s *p, FAR const pnut_ui_event_t *ev)
   if (ev->which_kind == PNUT_UI_EVENT_PERMISSION_TAG &&
       appperm_kind_ok(ev->kind.permission.kind))
     {
+      p->failed = false;
       appperm_take(p, ev->kind.permission.kind, ev->kind.permission.answer);
     }
 }

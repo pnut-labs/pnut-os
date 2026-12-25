@@ -606,6 +606,8 @@ static void cache_declare(FAR const struct pnut_setting_decl_s *decl,
   setting->max_length = decl->max_length;
   setting->is_public  = decl->is_public;
 
+  setting->keep_on_reset = decl->keep_on_reset;
+
   if (decl->label != NULL)
     {
       strlcpy(setting->label, decl->label, sizeof(setting->label));

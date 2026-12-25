@@ -199,6 +199,11 @@ uint32_t radio_airtime_us(FAR const struct radio_lora_s *lora, size_t len)
   return us > UINT32_MAX ? UINT32_MAX : (uint32_t)us;
 }
 
+uint32_t radio_air_ms(uint32_t air_us)
+{
+  return air_us / 1000 + (air_us % 1000 != 0);
+}
+
 uint32_t radio_air_used(FAR const struct radio_air_s *air, uint32_t now)
 {
   uint32_t used = 0;

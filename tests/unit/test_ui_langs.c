@@ -52,6 +52,7 @@
 #include "full.h"
 #include "input.h"
 #include "keymap.h"
+#include "manifest.h"
 #include "perm.h"
 #include "text.h"
 #include "theme.h"
@@ -91,6 +92,7 @@ static FAR struct pnut_publisher_s *g_time;
 static FAR struct pnut_publisher_s *g_battery;
 static FAR const char *g_lang;    /* The language of the run */
 static pnut_ui_show_request_t g_show;
+static FAR const char *g_apps;    /* The manifests' folder, or NULL */
 
 /****************************************************************************
  * Private Functions
@@ -241,6 +243,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.screen = &screen;
   uconfig.input  = &g_input;
   uconfig.now    = fixed_now;
+  uconfig.apps   = g_apps;
   ui_init(&g_ui, &uconfig);
   assert_int_equal(pnut_module_add(loop, &g_ui.module), 0);
   assert_int_equal(pnut_module_add(loop, &g_input.module), 0);
@@ -272,7 +275,7 @@ static FAR const char *top(void)
   return ui_top(&g_ui)->cls->name;
 }
 
-/* The frame as a PBM picture, named for the language */
+/* The frame as a PBM picture, named for the language, if not English */
 
 static void save(FAR const char *name)
 {
@@ -282,7 +285,8 @@ static void save(FAR const char *name)
 
   display_draw_now(&g_ui.display);
   mkdir(SCREENS_DIR, 0755);
-  snprintf(path, sizeof(path), "%s/%s-%s.pbm", SCREENS_DIR, g_lang, name);
+  snprintf(path, sizeof(path), "%s/%s%s%s.pbm", SCREENS_DIR,
+           g_lang != NULL ? g_lang : "", g_lang != NULL ? "-" : "", name);
   f = fopen(path, "wb");
   assert_non_null(f);
   fprintf(f, "P4\n%d %d\n", WIDTH, HEIGHT);
@@ -587,53 +591,145 @@ static void test_langs_call(void **state)
  *
  * Description:
  *   The Internet and rough-location sheets in Polish and in French (perm.c),
- *   drawn over Home: each fits below the screen's header as measured in
- *   the system's fonts, its answers on one line beside their letters;
- *   eight long hosts cut to what fits, the notice whole; so too with the
- *   longest name and reason a manifest holds.  The app and its
+ *   drawn over Home: the system's sentence from its own catalogue, the
+ *   app's reasons from the app's.  The tallest a manifest may ask for is
+ *   whole, off the status bar, its answers on one line beside their
+ *   letters; so is one with the widest name.  The app, its words and its
  *   hosts are made up.
  ****************************************************************************/
 
-static void perm_manifest(FAR pnut_app_manifest_t *m, int nhosts)
+#define PERM_APP  "org.example.notes"
+
+static FAR const char * const g_perm_hosts[PERM_HOSTS] =
 {
+  "sync.notes.example.com", "share.notes.example.org",
+  "tiles.maps.example.net", "files.eu-west.example.com",
+  "images.pages.example.org", "videos.pages.example.net",
+  "accounts.example.com", "search.example.org"
+};
+
+/* The app's words, the English sorted as a catalogue's are */
+
+static FAR const char * const g_perm_en[4] =
+{
+  "marking where you wrote a note",
+  "sharing a note by its link",
+  "showing the maps in your notes",
+  "syncing your notes"
+};
+
+static FAR const char * const g_perm_pl[4] =
+{
+  "oznaczać, gdzie powstała notatka",
+  "udostępniać notatkę przez link",
+  "pokazywać mapy w notatkach",
+  "synchronizować notatki"
+};
+
+static FAR const char * const g_perm_fr[4] =
+{
+  "noter le lieu où vous écrivez",
+  "partager une note par son lien",
+  "afficher les cartes de vos notes",
+  "synchroniser vos notes"
+};
+
+/* The app's own catalogue, in the slot beside the pack's: the slot a
+ * folder now, not a link to the pack
+ */
+
+static void perm_catalogue(FAR const char * const *words)
+{
+  static uint8_t mo[1024];
+  FAR uint32_t *w = (FAR uint32_t *)mo;
+  size_t at = 28 + 2 * 4 * 8;
+  char buf[512];
+  FILE *f;
+  int col;
+  int i;
+
+  snprintf(buf, sizeof(buf), "cd %s && rm %s && cp -rs %s/%s %s",
+           CONFIG_LIBC_LOCALE_PATH, g_lang, PACKS_DIR, g_lang, g_lang);
+  assert_int_equal(system(buf), 0);
+
+  memset(mo, 0, sizeof(mo));
+  w[0] = 0x950412de;
+  w[2] = 4;
+  w[3] = 28;
+  w[4] = 28 + 4 * 8;
+  for (col = 0; col < 2; col++)
+    {
+      for (i = 0; i < 4; i++)
+        {
+          FAR const char *t = col == 0 ? g_perm_en[i] : words[i];
+
+          w[7 + col * 8 + i * 2]     = strlen(t);
+          w[7 + col * 8 + i * 2 + 1] = at;
+          strcpy((FAR char *)mo + at, t);
+          at += strlen(t) + 1;
+          assert_true(at < sizeof(mo));
+        }
+    }
+
+  snprintf(buf, sizeof(buf), "%s/%s/LC_MESSAGES/%s.mo",
+           CONFIG_LIBC_LOCALE_PATH, g_lang, PERM_APP);
+  f = fopen(buf, "wb");
+  assert_non_null(f);
+  assert_int_equal(fwrite(mo, 1, at, f), at);
+  fclose(f);
+}
+
+static void perm_manifest(FAR pnut_app_manifest_t *m, int nreasons,
+                          int nhosts)
+{
+  static const uint8_t order[3] =
+  {
+    3, 1, 2
+  };
+
   int i;
 
   memset(m, 0, sizeof(*m));
   strcpy(m->name, "Notes");
   m->has_internet = true;
-  strcpy(m->internet.reason, "Syncs your notes.");
+  m->internet.reasons_count = nreasons;
+  for (i = 0; i < nreasons; i++)
+    {
+      strcpy(m->internet.reasons[i], g_perm_en[order[i]]);
+    }
+
   m->internet.hosts_count = nhosts;
   for (i = 0; i < nhosts; i++)
     {
-      if (nhosts <= 2)
-        {
-          strcpy(m->internet.hosts[i], i == 0 ? "sync.example.com" :
-                                                "files.example.org");
-        }
-      else
-        {
-          memset(m->internet.hosts[i], 'a', 51);
-          strcpy(&m->internet.hosts[i][51], ".example.com");
-        }
+      strcpy(m->internet.hosts[i], g_perm_hosts[i]);
     }
 
   m->has_location = true;
-  strcpy(m->location.approximate, "Notes where you wrote them.");
+  m->location.approximate_count = 1;
+  strcpy(m->location.approximate[0], g_perm_en[0]);
 }
 
 static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
-                      FAR const char *name)
+                      int nreasons, FAR const char *name)
 {
+  static struct perm_words_s w;
+  struct ui_question_s q;
   FAR const char *answers[2];
-  char title[PERM_TITLE_MAX];
-  char text[PERM_TEXT_MAX];
   lv_point_t size;
   int i;
 
-  assert_int_equal(perm_sheet_text(m, kind, title, sizeof(title), text,
-                                   sizeof(text)), 0);
-  assert_true(ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
-              BLOCK_HEADER_H);
+  assert_int_equal(perm_words(m, PERM_APP, kind, &w), 0);
+  assert_int_equal(w.nreasons, nreasons);
+
+  /* In the app's own words */
+
+  assert_string_equal(w.reasons[0],
+                      kind == PERM_LOCATION ?
+                      (strcmp(g_lang, "pl") == 0 ? g_perm_pl[0] :
+                                                   g_perm_fr[0]) :
+                      (strcmp(g_lang, "pl") == 0 ? g_perm_pl[3] :
+                                                   g_perm_fr[3]));
+  perm_question(&w, 2, &q);
   answers[0] = UI_T_ALLOW;
   answers[1] = UI_T_DONT_ALLOW;
   for (i = 0; i < 2; i++)
@@ -645,54 +741,61 @@ static void img_sheet(FAR const pnut_app_manifest_t *m, int kind,
       assert_true(6 + size.x < 220 - 24);
     }
 
-  assert_int_equal(ui_options_asked(ui_top(&g_ui), UI_T_PERMISSION_HEAD,
-                                    title, text, answers, "yn", 2, NULL,
-                                    NULL), 0);
-  assert_true(lv_obj_get_y(g_ui.options.box) >= BLOCK_HEADER_H);
+  assert_int_equal(ui_options_asked(ui_top(&g_ui), &q, answers, "yn", 2,
+                                    NULL, NULL), 0);
+  assert_true(lv_obj_get_y(g_ui.options.box) >= 30);
   if (name != NULL)
     {
       save(name);
     }
 
-  key(KEYMAP_BACKSPACE, true);
+  ui_options_shut(&g_ui, ui_top(&g_ui));
 }
 
 static void img_perm(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 2);
-  img_sheet(&m, PERM_INTERNET, "perm-internet");
+  perm_manifest(&m, 1, 2);
+  img_sheet(&m, PERM_INTERNET, 1, "perm-internet");
 }
 
 static void img_perm_location(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 2);
-  img_sheet(&m, PERM_LOCATION, "perm-location");
+  perm_manifest(&m, 1, 2);
+  img_sheet(&m, PERM_LOCATION, 1, "perm-location");
 }
 
 static void img_perm_many(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 8);
-  img_sheet(&m, PERM_INTERNET, "perm-internet-many");
+  perm_manifest(&m, 3, 4);
+  img_sheet(&m, PERM_INTERNET, 3, "perm-internet-many");
 }
 
-/* The longest name and reason a manifest holds, in the widest letters */
+/* Eight hosts: counted, the count and its letter on one line */
+
+static void img_perm_hosts(void)
+{
+  static pnut_app_manifest_t m;
+
+  perm_manifest(&m, 1, 8);
+  img_sheet(&m, PERM_INTERNET, 1, "perm-hosts");
+}
+
+/* The longest name a manifest holds, in the widest letters */
 
 static void img_perm_longest(void)
 {
   static pnut_app_manifest_t m;
 
-  perm_manifest(&m, 8);
+  perm_manifest(&m, 1, 2);
   memset(m.name, 'W', sizeof(m.name) - 1);
-  memset(m.internet.reason, 'W', sizeof(m.internet.reason) - 1);
-  memset(m.location.approximate, 'W', sizeof(m.location.approximate) - 1);
-  img_sheet(&m, PERM_INTERNET, NULL);
-  img_sheet(&m, PERM_LOCATION, NULL);
+  img_sheet(&m, PERM_INTERNET, 1, NULL);
+  img_sheet(&m, PERM_LOCATION, 1, NULL);
 }
 
 static void test_langs_perm(void **state)
@@ -703,7 +806,8 @@ static void test_langs_perm(void **state)
     { 800, img_perm },
     { 1600, img_perm_location },
     { 2400, img_perm_many },
-    { 3200, img_perm_longest },
+    { 3000, img_perm_hosts },
+    { 3600, img_perm_longest },
     { 4000, NULL },
   };
 
@@ -718,9 +822,106 @@ static void test_langs_perm(void **state)
     {
       g_lang = langs[i];
       slot(g_lang);
-      run(steps, 6);
+      perm_catalogue(i == 0 ? g_perm_pl : g_perm_fr);
+      run(steps, 7);
     }
 
+  slot(NULL);
+}
+
+/****************************************************************************
+ * Name: test_langs_apps
+ *
+ * Description:
+ *   The built-in apps' permission sheets, from their own manifests: in
+ *   English, and in Polish and French from their own catalogues.  Every
+ *   reason is there on a line of its own, and translated; the sheet keeps
+ *   off the status bar.
+ ****************************************************************************/
+
+struct app_sheet_s
+{
+  FAR const char *app;
+  int kind;
+  FAR const char *name;           /* Its image's */
+  bool drawn;                     /* In Polish and French too */
+};
+
+static void img_apps(void)
+{
+  static const struct app_sheet_s sheets[] =
+  {
+    { "org.pnut.calendar", PERM_NOTIFY, "perm-calendar", false },
+    { "org.pnut.clock", PERM_NOTIFY, "perm-clock", true },
+    { "org.pnut.messages", PERM_NOTIFY, "perm-messages", true },
+    { "org.pnut.phone", PERM_NOTIFY, "perm-phone", false },
+    { "org.pnut.reminders", PERM_NOTIFY, "perm-reminders", false },
+    { "org.pnut.netradio", PERM_INTERNET, "perm-radio", true },
+  };
+
+  static pnut_app_manifest_t m;
+  FAR const struct perm_words_s *w = &g_ui.perm.words;
+  FAR const struct app_sheet_s *a;
+  FAR char (*reasons)[65];
+  size_t i;
+  int n;
+  int k;
+
+  for (i = 0; i < sizeof(sheets) / sizeof(sheets[0]); i++)
+    {
+      a = &sheets[i];
+      assert_int_equal(manifest_decode(APPS_DIR, a->app, &m), 0);
+      reasons = a->kind == PERM_NOTIFY ? m.notifications.reasons :
+                                         m.internet.reasons;
+      n = a->kind == PERM_NOTIFY ? m.notifications.reasons_count :
+                                   m.internet.reasons_count;
+      assert_true(n > 0);
+      assert_int_equal(perm_sheet(&g_ui.perm, ui_top(&g_ui), a->app,
+                                  a->kind, NULL, NULL), 0);
+      assert_int_equal(w->nreasons, n);
+      for (k = 0; k < n; k++)
+        {
+          assert_null(strstr(w->reasons[k], "\xe2\x80\xa6"));
+          assert_null(strchr(w->reasons[k], '\n'));
+          assert_int_equal(strcmp(w->reasons[k], reasons[k]) == 0,
+                           g_lang == NULL);
+        }
+
+      assert_true(lv_obj_get_y(g_ui.options.box) >= 30);
+      if (g_lang == NULL || a->drawn)
+        {
+          save(a->name);
+        }
+
+      ui_options_shut(&g_ui, ui_top(&g_ui));
+    }
+}
+
+static void test_langs_apps(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_apps },
+    { 900, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    NULL, "pl", "fr"
+  };
+
+  size_t i;
+
+  g_apps = APPS_DIR;
+  for (i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
+    {
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 3);
+    }
+
+  g_apps = NULL;
   slot(NULL);
 }
 
@@ -888,6 +1089,187 @@ static void test_langs_chart(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_board
+ *
+ * Description:
+ *   A Board that takes typed moves, one being typed: the right softkey's
+ *   Clear fits its place in Polish and in French; the app's words, made up
+ *   here, beside what is typed.
+ ****************************************************************************/
+
+static void img_board(void)
+{
+  FAR pnut_ui_board_t *b = &g_show.content.board;
+  bool polish = strcmp(g_lang, "pl") == 0;
+
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  strcpy(g_show.title, polish ? "Ty i Jarz\xc4\x99" "bina" :
+                                "Vous et Sorbier");
+  strcpy(g_show.middle, polish ? "Zagraj" : "Jouer");
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_BOARD_TAG;
+  b->rows    = 8;
+  b->columns = 8;
+  b->shade   = PNUT_UI_BOARD_SHADE_SHADED;
+  strcpy(b->row_labels, "87654321");
+  strcpy(b->column_labels, "abcdefgh");
+  strcpy(b->accept, "abcdefgh12345678");
+  b->has_line = true;
+  strcpy(b->line.left, polish ? "c3 czy e3? Wpisz c lub e" :
+                                "c3 ou e3 ? Tapez c ou e");
+  strcpy(b->line.right, polish ? "tw\xc3\xb3j ruch" : "\xc3\xa0 vous");
+  b->marks.size = 64;
+  b->marks.bytes[42] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[44] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[35] = PNUT_UI_BOARD_MARK_BOX;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  key('d', false);
+  key('4', false);
+  save("board-typed");
+}
+
+static void test_langs_board(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_board },
+    { 1000, NULL },
+  };
+
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 3);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 3);
+  slot(NULL);
+}
+
+/****************************************************************************
+ * Name: test_langs_answers
+ *
+ * Description:
+ *   A Confirm with answers, of two made-up apps in their own languages, its
+ *   texts long: a question of two lines and a detail of four have room over
+ *   three answers, and the app's words after its name in the heading.
+ ****************************************************************************/
+
+static void answers_begin(FAR const char *app, FAR const char *heading)
+{
+  FAR struct host_app_s *host = &g_ui.host.slots[0];
+
+  host->state = HOST_OPEN;        /* The app, for its name alone */
+  strcpy(host->manifest.name, app);
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 2;
+  g_show.sheet  = true;
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  strcpy(g_show.content.confirm.heading, heading);
+}
+
+static void answers_add(FAR pnut_ui_confirm_t *c, FAR const char *label,
+                        FAR const char *letter)
+{
+  FAR pnut_ui_option_t *a = &c->answers[c->answers_count++];
+
+  a->id = c->answers_count;
+  strcpy(a->label, label);
+  strcpy(a->letter, letter);
+}
+
+static void img_answers_three(void)
+{
+  FAR pnut_ui_confirm_t *c = &g_show.content.confirm;
+
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      answers_begin("Warcaby", "Przez LoRa \xc2\xb7 2 skoki");
+      strcpy(c->question, "Schronisko na Przyk\xc5\x82" "adowej "
+                          "Prze\xc5\x82\xc4\x99" "czy zaprasza Ci\xc4\x99 "
+                          "do gry");
+      strcpy(c->detail, "Grasz czarnymi, bez limitu czasu. Zaproszenie "
+                        "czeka jeszcze 6 dni, potem wyga\xc5\x9bnie, a "
+                        "druga strona zobaczy \xe2\x80\x9e" "bez "
+                        "odpowiedzi\xe2\x80\x9d.");
+      answers_add(c, "Przyjmij", "p");
+      answers_add(c, "Odrzu\xc4\x87", "o");
+      answers_add(c, "Zdecyduj p\xc3\xb3\xc5\xbaniej", "z");
+    }
+  else
+    {
+      answers_begin("Dames", "Par LoRa \xc2\xb7 2 relais");
+      strcpy(c->question, "Le refuge du Col de l\xe2\x80\x99" "Exemple "
+                          "vous invite \xc3\xa0 une partie");
+      strcpy(c->detail, "Vous jouez les noirs, sans limite de temps. "
+                        "L\xe2\x80\x99invitation reste encore 6 jours, "
+                        "puis elle expire, et l\xe2\x80\x99" "autre verra "
+                        "\xc2\xab pas de r\xc3\xa9ponse \xc2\xbb.");
+      answers_add(c, "Accepter", "y");
+      answers_add(c, "Refuser", "n");
+      answers_add(c, "D\xc3\xa9" "cider plus tard", "l");
+    }
+
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("answers-three");
+}
+
+static void img_answers_one(void)
+{
+  FAR pnut_ui_confirm_t *c = &g_show.content.confirm;
+
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      answers_begin("Spotkania", "pt. 25 wrz");
+      strcpy(c->question, "Pr\xc3\xb3" "ba ch\xc3\xb3ru jest "
+                          "odwo\xc5\x82" "ana");
+      strcpy(c->detail, "\xc5\x9awietlica jest w pi\xc4\x85tek "
+                        "zamkni\xc4\x99ta. Nast\xc4\x99pna pr\xc3\xb3" "ba "
+                        "odb\xc4\x99" "dzie si\xc4\x99 w "
+                        "\xc5\x9brod\xc4\x99 o 18:00, w tej samej sali.");
+      answers_add(c, "Usu\xc5\x84 z kalendarza", "u");
+    }
+  else
+    {
+      answers_begin("R\xc3\xa9unions", "ven. 25 sept.");
+      strcpy(c->question, "La r\xc3\xa9p\xc3\xa9tition de la chorale est "
+                          "annul\xc3\xa9" "e");
+      strcpy(c->detail, "La salle des f\xc3\xaates est ferm\xc3\xa9" "e "
+                        "vendredi. La prochaine r\xc3\xa9p\xc3\xa9tition "
+                        "aura lieu mercredi \xc3\xa0 18:00, au m\xc3\xaame "
+                        "endroit.");
+      answers_add(c, "Retirer du calendrier", "r");
+    }
+
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("answers-one");
+  g_ui.host.slots[0].state = HOST_FREE;
+}
+
+static void test_langs_answers(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_answers_three },
+    { 1500, img_answers_one },
+    { 1600, NULL },
+  };
+
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 4);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 4);
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -996,7 +1378,10 @@ int main(void)
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
     cmocka_unit_test(test_langs_perm),
+    cmocka_unit_test(test_langs_apps),
     cmocka_unit_test(test_langs_chart),
+    cmocka_unit_test(test_langs_board),
+    cmocka_unit_test(test_langs_answers),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

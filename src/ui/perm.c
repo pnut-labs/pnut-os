@@ -10,16 +10,23 @@
  * 0015) and approximate location (RFC 0035), laid out as the
  * notifications' sheet is (notif.c, Proto-Perm-Notif) and asked through
  * the same gate: one question over the screen at a time, never while the
- * owner types, nor over options, a screen of layer 5, or the app's own
- * sheet that waits for the owner.  An app asks with the Ask method before
- * it first needs one (host.c); the sheet comes over its own screen, only
+ * owner types (a Board's line has the keys, but nobody types while it is
+ * empty), nor over options, a screen of layer 5, or the app's own sheet
+ * that waits for the owner.  An app asks with the Ask method before it
+ * first needs one (host.c); the sheet comes over its own screen, only
  * while that screen is on top, and names what the app's manifest gives:
- * its name, its reason, its hosts.  Settings opens the same sheet for an
- * answer changed there (scr_notif_set.c), so that an app is never allowed
- * the internet without its hosts and the notice seen.  The owner's
- * answers are the system UI's own, kept in a file as the font's choice
- * is: Allow and Don't allow are kept until Settings changes them; Back
- * keeps nothing, and the app asks again when it next needs it.
+ * its name, its reasons, a list that ends the system's sentence ("Notes
+ * wants to use the internet for:"), its hosts, those an update added
+ * first, counted when there is no room for all, and then listed by H.
+ * Notifications' own sheet is made here too.  Settings opens the same
+ * sheets for an answer changed there (scr_notif_set.c), so that an app is
+ * never allowed the internet without its hosts and the notice in view.
+ *
+ * The owner's answers are the system UI's own, kept in a file as the
+ * font's choice is: Allow and Don't allow are kept until Settings changes
+ * them, but an Allow no longer stands once an update of the app names a
+ * new host.  Back keeps nothing, and the app is not asked again until the
+ * owner next opens it, which is known here and not to the app (RFC 0037).
  */
 
 /****************************************************************************
@@ -30,8 +37,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 
 #include <pnut/file.h>
+#include <pnut/http.h>
 #include <pnut/log.h>
 
 #include "app.h"
@@ -39,6 +48,7 @@
 #include "blocks.h"
 #include "host.h"
 #include "perm.h"
+#include "question.h"
 #include "text.h"
 #include "ui.h"
 
@@ -46,10 +56,12 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* A line of the file: the app's id, a space, a letter for each kind */
+/* A line of the file: the app's id, a space, a letter for each kind; and
+ * after another space, with the internet allowed, its hosts
+ */
 
-#define PERM_LINE     (MANIFEST_ID_MAX + 1 + PERM_KINDS + 1)
-#define PERM_FILE_MAX (PERM_APPS * PERM_LINE)
+#define PERM_LINE     (MANIFEST_ID_MAX + 1 + PERM_KINDS + 1 + \
+                       PERM_HOSTS * PERM_HOST_MAX + 1)
 
 /* A line read: one of a newer version's may have more letters */
 
@@ -57,28 +69,9 @@
 
 #define PERM_CUT      "\xe2\x80\xa6"   /* An ellipsis: a reason cut */
 
-/* The app's reason, its own words, when the sheet is too tall: cut to
- * this many lines first, then fewer hosts named, the system's
- */
+#define PERM_ANY      "any"            /* For a host: every site */
 
-#define PERM_REASON_LINES  2
-
-/****************************************************************************
- * Private Types
- ****************************************************************************/
-
-/* A sheet's words while it is laid out: from the heap, some 2 KB being
- * much for the loop's stack
- */
-
-struct perm_words_s
-{
-  char name[UI_TEXT_MAX];
-  char reason[UI_TEXT_MAX];
-  char host[UI_TEXT_MAX];
-  char hosts[PERM_TEXT_MAX];
-  char what[PERM_TEXT_MAX];
-};
+#define PERM_BIT(k)   (1u << ((k) - PERM_INTERNET))
 
 /****************************************************************************
  * Private Functions
@@ -105,10 +98,29 @@ static FAR struct perm_app_s *perm_find(FAR struct perm_s *p,
   return NULL;
 }
 
+/* A slot with nothing to say any more is given back */
+
+static void perm_tidy(FAR struct perm_app_s *a)
+{
+  int k;
+
+  for (k = 0; k < PERM_KINDS && a->answer[k] == PERM_ASK; k++)
+    {
+    }
+
+  if (k == PERM_KINDS && a->away == 0)
+    {
+      free(a->hosts);
+      memset(a, 0, sizeof(*a));
+    }
+}
+
 /* The file: a line per app with an answer, "<id> <internet><location>",
- * each "-" (not asked), "y" or "n".  A kind added later adds its letter at
- * the end: a line of an older version has fewer letters, the kinds it
- * lacks not asked yet, and one of a newer version more, those left out.
+ * each "-" (not asked), "y" or "n"; then, for an internet allowed, a space
+ * and the hosts it was allowed for, a comma between them.  A kind added
+ * later adds its letter at the end: a line of an older version has fewer
+ * letters, the kinds it lacks not asked yet, and one of a newer version
+ * more, those left out.
  */
 
 static char perm_letter(uint8_t answer)
@@ -121,25 +133,62 @@ static uint8_t perm_unletter(char c)
   return c == 'y' ? PERM_ALLOWED : c == 'n' ? PERM_DENIED : PERM_ASK;
 }
 
+static void perm_line(FAR struct perm_s *p, FAR char *line, FAR int *n)
+{
+  FAR struct perm_app_s *a;
+  FAR char *space = strchr(line, ' ');
+  FAR char *hosts;
+  size_t letters;
+  int k;
+
+  if (space == NULL)
+    {
+      return;                     /* Not one of ours: dropped */
+    }
+
+  letters = strspn(space + 1, "-yn");
+  hosts   = space + 1 + letters;
+  if (letters == 0 || (*hosts != '\0' && *hosts != ' '))
+    {
+      return;
+    }
+
+  *space = '\0';
+  if (!manifest_good_id(line) || perm_find(p, line) != NULL)
+    {
+      return;
+    }
+
+  a = &p->apps[(*n)++];
+  strlcpy(a->app, line, sizeof(a->app));
+  for (k = 0; k < PERM_KINDS; k++)
+    {
+      a->answer[k] = k < (int)letters ? perm_unletter(space[1 + k]) :
+                                        PERM_ASK;
+    }
+
+  /* No memory for the hosts: none known, and it is asked about again */
+
+  if (*hosts == ' ')
+    {
+      a->hosts = strdup(hosts + 1);
+    }
+
+  perm_tidy(a);
+}
+
 static void perm_load(FAR struct perm_s *p)
 {
-  char line[PERM_LINE_MAX];
-  FAR struct perm_app_s *a;
-  FAR char *space;
+  FAR char *line = malloc(PERM_LINE_MAX);
   FAR char *end;
   FAR FILE *f;
   bool rest = false;
   bool cut;
   int n = 0;
-  int k;
 
-  f = fopen(p->path, "r");
-  if (f == NULL)
-    {
-      return;                     /* None yet: nothing asked */
-    }
-
-  while (n < PERM_APPS && fgets(line, sizeof(line), f) != NULL)
+  f = line != NULL ? fopen(p->path, "r") : NULL;
+  while (f != NULL && n < PERM_APPS &&
+         fgets(line, PERM_LINE_MAX, f) != NULL)
     {
       /* A line longer than any of ours is dropped, whole: its rest, read
        * next, is not a line of its own
@@ -148,40 +197,26 @@ static void perm_load(FAR struct perm_s *p)
       cut  = rest;
       end  = strchr(line, '\n');
       rest = end == NULL;
-      if (cut || rest)
+      if (!cut && !rest)
         {
-          continue;
-        }
-
-      *end  = '\0';
-      space = strchr(line, ' ');
-      if (space == NULL || space[1] == '\0' ||
-          space[1 + strspn(space + 1, "-yn")] != '\0')
-        {
-          continue;               /* Not one of ours: dropped */
-        }
-
-      *space = '\0';
-      if (!manifest_good_id(line) || perm_find(p, line) != NULL)
-        {
-          continue;
-        }
-
-      a = &p->apps[n++];
-      strlcpy(a->app, line, sizeof(a->app));
-      memset(a->answer, PERM_ASK, sizeof(a->answer));
-      for (k = 0; k < PERM_KINDS && space[1 + k] != '\0'; k++)
-        {
-          a->answer[k] = perm_unletter(space[1 + k]);
+          *end = '\0';
+          perm_line(p, line, &n);
         }
     }
 
-  fclose(f);
+  if (f != NULL)
+    {
+      fclose(f);                  /* None yet: nothing asked */
+    }
+
+  free(line);
 }
 
 static int perm_save(FAR struct perm_s *p)
 {
+  FAR struct perm_app_s *a;
   FAR char *buf;
+  size_t size = 1;
   size_t len = 0;
   int ret;
   int i;
@@ -192,7 +227,14 @@ static int perm_save(FAR struct perm_s *p)
       return 0;
     }
 
-  buf = malloc(PERM_FILE_MAX + 1);
+  for (i = 0; i < PERM_APPS; i++)
+    {
+      a     = &p->apps[i];
+      size += sizeof(a->app) + PERM_KINDS + 2;
+      size += a->hosts != NULL ? strlen(a->hosts) + 1 : 0;
+    }
+
+  buf = malloc(size);
   if (buf == NULL)
     {
       return -ENOMEM;
@@ -200,16 +242,25 @@ static int perm_save(FAR struct perm_s *p)
 
   for (i = 0; i < PERM_APPS; i++)
     {
-      if (p->apps[i].app[0] == '\0')
+      a = &p->apps[i];
+      for (k = 0; k < PERM_KINDS && a->answer[k] == PERM_ASK; k++)
         {
-          continue;
         }
 
-      len += snprintf(buf + len, PERM_FILE_MAX + 1 - len, "%s ",
-                      p->apps[i].app);
+      if (a->app[0] == '\0' || k == PERM_KINDS)
+        {
+          continue;               /* Free, or only sent away */
+        }
+
+      len += snprintf(buf + len, size - len, "%s ", a->app);
       for (k = 0; k < PERM_KINDS; k++)
         {
-          buf[len++] = perm_letter(p->apps[i].answer[k]);
+          buf[len++] = perm_letter(a->answer[k]);
+        }
+
+      if (a->hosts != NULL)
+        {
+          len += snprintf(buf + len, size - len, " %s", a->hosts);
         }
 
       buf[len++] = '\n';
@@ -224,6 +275,60 @@ static int perm_save(FAR struct perm_s *p)
   return ret;
 }
 
+/* Whether a host is one of those kept with an Allow, or under one (a
+ * domain covers the names under it): "any" only if any was allowed
+ */
+
+static bool perm_covers(FAR const char *kept, FAR const char *host)
+{
+  char one[PERM_HOST_MAX];
+  FAR const char *hosts = one;
+  size_t len;
+
+  while (kept != NULL && *kept != '\0')
+    {
+      len = strcspn(kept, ",");
+      if (len < sizeof(one))      /* A longer one is none of ours */
+        {
+          memcpy(one, kept, len);
+          one[len] = '\0';
+          if (pnut_http_host_allowed(&hosts, 1, host))
+            {
+              return true;
+            }
+        }
+
+      kept += len;
+      kept += *kept == ',';
+    }
+
+  return false;
+}
+
+/* The hosts an Allow kept does not cover put first, those an update of the
+ * app added, since the question is about them (RFC 0015); the rest in the
+ * manifest's order, and all of them with no Allow kept
+ */
+
+static void perm_added_first(FAR const char *kept,
+                             FAR pnut_app_internet_t *net)
+{
+  char host[PERM_HOST_MAX];
+  pb_size_t added = 0;
+  pb_size_t i;
+
+  for (i = 0; i < net->hosts_count; i++)
+    {
+      if (!perm_covers(kept, net->hosts[i]))
+        {
+          strlcpy(host, net->hosts[i], sizeof(host));
+          memmove(net->hosts[added + 1], net->hosts[added],
+                  (i - added) * sizeof(net->hosts[0]));
+          strlcpy(net->hosts[added++], host, sizeof(net->hosts[0]));
+        }
+    }
+}
+
 static void perm_tell(FAR struct perm_s *p, FAR const char *app, int kind,
                       int answer)
 {
@@ -233,20 +338,37 @@ static void perm_tell(FAR struct perm_s *p, FAR const char *app, int kind,
     }
 }
 
-/* A slot for one more app: a free one, or, with none left, that of an app
- * with no manifest any more, which cannot ask; NULL when there is none
+/* A slot for one more app: a free one; or, with none left, that of an app
+ * only sent away with Back, which may then be asked again too soon; or
+ * that of one with no manifest any more, which cannot ask; NULL when
+ * there is none
  */
 
 static FAR struct perm_app_s *perm_slot(FAR struct perm_s *p)
 {
+  FAR struct perm_app_s *a;
   struct manifest_s m;
   int i;
+  int k;
 
   for (i = 0; i < PERM_APPS; i++)
     {
       if (p->apps[i].app[0] == '\0')
         {
           return &p->apps[i];
+        }
+    }
+
+  for (i = 0; i < PERM_APPS; i++)
+    {
+      a = &p->apps[i];
+      for (k = 0; k < PERM_KINDS && a->answer[k] == PERM_ASK; k++)
+        {
+        }
+
+      if (k == PERM_KINDS)
+        {
+          return a;
         }
     }
 
@@ -259,6 +381,27 @@ static FAR struct perm_app_s *perm_slot(FAR struct perm_s *p)
     }
 
   return NULL;
+}
+
+/* An app's slot, a new one if it has none; NULL when there is none */
+
+static FAR struct perm_app_s *perm_make(FAR struct perm_s *p,
+                                        FAR const char *app)
+{
+  FAR struct perm_app_s *a = perm_find(p, app);
+
+  if (a == NULL && p->apps != NULL)
+    {
+      a = perm_slot(p);
+      if (a != NULL)
+        {
+          free(a->hosts);
+          memset(a, 0, sizeof(*a));
+          strlcpy(a->app, app, sizeof(a->app));
+        }
+    }
+
+  return a;
 }
 
 static void perm_drop(FAR struct perm_s *p, int i)
@@ -312,7 +455,8 @@ static void perm_chosen(FAR struct screen_s *s, int index)
       pnut_log(&s->ui->module, PNUT_LOG_INFO, "app %s %s permission %d",
                a.app->id, index == 0 ? "allowed" : "denied", a.kind);
       ret = perm_set(p, a.app->id, a.kind,
-                     index == 0 ? PERM_ALLOWED : PERM_DENIED);
+                     index == 0 ? PERM_ALLOWED : PERM_DENIED,
+                     p->words.list);
       if (ret < 0)
         {
           pnut_log(&s->ui->module, PNUT_LOG_WARNING,
@@ -324,8 +468,8 @@ static void perm_chosen(FAR struct screen_s *s, int index)
 }
 
 /* Closed unanswered: by the owner's Back, nothing kept and the app told,
- * which asks again when it next needs it; by a change of screen, asked
- * again over the app's screen once it is on top
+ * and not asked again until they next open it; by a change of screen,
+ * asked again over the app's screen once it is on top
  */
 
 static void perm_closed(FAR struct screen_s *s, bool back)
@@ -337,6 +481,7 @@ static void perm_closed(FAR struct screen_s *s, bool back)
   p->asking.app = NULL;
   if (a.app != NULL && back)
     {
+      perm_sent_away(p, a.app->id, a.kind);
       perm_tell(p, a.app->id, a.kind, PERM_ASK);
     }
   else if (a.app != NULL)
@@ -381,9 +526,9 @@ static void perm_try(FAR struct perm_s *p)
   struct perm_ask_s a;
   int ret;
 
-  if (p->sheet || p->npending == 0 || s == NULL || s->typing ||
-      s->cls->full || ui_options_open(p->ui) || ui_over(p->ui) ||
-      app_answering(p->ui) || perm_ready(p) < 0)
+  if (p->sheet || p->npending == 0 || s == NULL ||
+      (s->typing && !s->idle) || s->cls->full || ui_options_open(p->ui) ||
+      ui_over(p->ui) || app_answering(p->ui) || perm_ready(p) < 0)
     {
       return;                     /* Asked once what keeps it back goes */
     }
@@ -406,77 +551,127 @@ static void perm_try(FAR struct perm_s *p)
            a.app->id, a.kind);
 }
 
-/* "Only a.example.com, b.example.org and 3 more.", then the notice that
- * the connection is not encrypted: the first shown hosts named, each in
- * one piece, the rest counted
+/* "Only a.example.com, b.example.org.", the first so many hosts named,
+ * each in one piece; the others counted, "and 3 more", under them
  */
 
-static void perm_hosts(FAR const pnut_app_internet_t *net, pb_size_t shown,
-                       FAR struct perm_words_s *w)
+static void perm_hosts(FAR struct perm_words_s *w, uint8_t shown)
 {
-  FAR char *hosts = w->hosts;
-  FAR char *buf = w->what;
-  size_t size = sizeof(w->what);
-  pb_size_t i;
+  FAR const char *host = w->list;
+  size_t len;
+  int i;
 
-  hosts[0] = '\0';
+  w->shown = shown;
+  w->named[0] = '\0';
   for (i = 0; i < shown; i++)
     {
-      if (i > 0)
-        {
-          strlcat(hosts, ", ", sizeof(w->hosts));
-        }
-
-      strlcat(hosts, app_text(net->hosts[i], w->host, sizeof(w->host)),
-              sizeof(w->hosts));
+      strlcat(w->named, i > 0 ? ", " : "", sizeof(w->named));
+      len = strlen(w->named) + strcspn(host, "\n") + 1;
+      strlcat(w->named, host, MIN(len, sizeof(w->named)));
+      host += strcspn(host, "\n") + 1;
     }
 
-  if (shown < net->hosts_count)
+  snprintf(w->text, sizeof(w->text),
+           shown < w->nhosts ? UI_T_NET_SOME : UI_T_NET_ONLY, w->named);
+  question_wrap(w->text, sizeof(w->text), false);
+  w->more[0] = '\0';
+  if (shown < w->nhosts)
     {
-      snprintf(buf, size, UI_T_NET_MORE(net->hosts_count - shown), hosts,
-               (unsigned int)(net->hosts_count - shown));
+      snprintf(w->more, sizeof(w->more), UI_T_NET_MORE(w->nhosts - shown),
+               w->nhosts - shown);
     }
-  else
-    {
-      snprintf(buf, size, UI_T_NET_ONLY, hosts);
-    }
-
-  ui_options_asked_wrap(buf, size);
-  strlcat(buf, "\n", size);
-  strlcat(buf, UI_T_NET_PLAIN, size);
 }
 
-/* A reason's last word, or its last character, given up for an ellipsis;
- * one of the ellipsis alone, empty
+/* Whether the hosts a manifest names are ones to ask about: each a domain,
+ * whose bytes can be nothing else on the sheet or in the file; or "any",
+ * alone
+ */
+
+static bool perm_hosts_ok(FAR const pnut_app_internet_t *net)
+{
+  pb_size_t i;
+
+  if (net->hosts_count == 1 && strcmp(net->hosts[0], PERM_ANY) == 0)
+    {
+      return true;
+    }
+
+  for (i = 0; i < net->hosts_count && manifest_good_host(net->hosts[i]); i++)
+    {
+    }
+
+  return i > 0 && i == net->hosts_count;
+}
+
+/* The hosts a manifest names, or that it is any site; then the notice that
+ * the connection is not encrypted
+ */
+
+static void perm_internet(FAR const pnut_app_internet_t *net,
+                          FAR struct perm_words_s *w)
+{
+  pb_size_t i;
+
+  strlcpy(w->after, UI_T_NET_PLAIN, sizeof(w->after));
+  for (i = 0; i < net->hosts_count; i++)
+    {
+      strlcat(w->list, i > 0 ? "\n" : "", sizeof(w->list));
+      strlcat(w->list, net->hosts[i], sizeof(w->list));
+    }
+
+  if (strcmp(w->list, PERM_ANY) == 0)
+    {
+      strlcpy(w->text, UI_T_NET_ANY, sizeof(w->text));
+      return;                     /* None to name */
+    }
+
+  w->nhosts = net->hosts_count;
+  perm_hosts(w, w->nhosts);
+}
+
+/* One more of the app's reasons, in its own catalogue */
+
+static void perm_reason(FAR struct perm_words_s *w, FAR const char *app,
+                        FAR const char *reason)
+{
+  if (reason[0] != '\0' && w->nreasons < PERM_REASONS)
+    {
+      app_text(ui_trd(app, reason), w->reasons[w->nreasons],
+               PERM_REASON_MAX);
+      w->nreasons++;
+    }
+}
+
+/* A reason of more than a line cut to one: its first, then a word, or a
+ * character of a word alone, given up for an ellipsis at a time
  */
 
 static void perm_cut(FAR char *reason, size_t size)
 {
-  FAR char *end = reason + strlen(reason);
+  FAR char *end = strchr(reason, '\n');
   FAR char *p;
 
-  if (end - reason >= 3 && strcmp(end - 3, PERM_CUT) == 0)
+  while (end != NULL)
     {
-      end -= 3;
       *end = '\0';
-    }
-
-  p = strrchr(reason, ' ');
-  if (p == NULL && end > reason)
-    {
-      for (p = end - 1; p > reason && (*p & 0xc0) == 0x80; p--)
+      strlcat(reason, PERM_CUT, size);
+      if (question_lines(reason) <= 1)
         {
+          return;
+        }
+
+      reason[strlen(reason) - strlen(PERM_CUT)] = '\0';
+      end = strrchr(reason, ' ');
+      if (end == NULL)
+        {
+          for (p = reason + strlen(reason) - 1;
+               p > reason && (*p & 0xc0) == 0x80; p--)
+            {
+            }
+
+          end = p > reason ? p : NULL;
         }
     }
-
-  if (p == NULL || p == reason)
-    {
-      reason[0] = '\0';
-      return;
-    }
-
-  *p = '\0';
-  strlcat(reason, PERM_CUT, size);
 }
 
 /****************************************************************************
@@ -505,10 +700,17 @@ int perm_start(FAR struct perm_s *p, FAR struct ui_s *ui,
 
 void perm_stop(FAR struct perm_s *p)
 {
+  int i;
+
   if (p->later != NULL)
     {
       pnut_timer_cancel(p->ui->module.loop, p->later);
       p->later = NULL;
+    }
+
+  for (i = 0; p->apps != NULL && i < PERM_APPS; i++)
+    {
+      free(p->apps[i].hosts);
     }
 
   free(p->apps);
@@ -521,31 +723,15 @@ bool perm_names(FAR const pnut_app_manifest_t *m, int kind)
   switch (kind)
     {
       case PERM_INTERNET:
-        return m->has_internet && m->internet.hosts_count > 0;
+        return m->has_internet && m->internet.reasons_count > 0 &&
+               perm_hosts_ok(&m->internet);
 
       case PERM_LOCATION:
-        return m->has_location && m->location.approximate[0] != '\0';
+        return m->has_location && m->location.approximate_count > 0;
 
       default:
         return false;
     }
-}
-
-bool perm_named(FAR struct ui_s *ui, FAR const char *app, int kind)
-{
-  FAR pnut_app_manifest_t *m;
-  bool named;
-
-  if (ui->config.apps == NULL || !perm_kind_ok(kind))
-    {
-      return false;
-    }
-
-  m = malloc(sizeof(*m));
-  named = m != NULL && manifest_decode(ui->config.apps, app, m) == 0 &&
-          perm_names(m, kind);
-  free(m);
-  return named;
 }
 
 int perm_answer(FAR struct perm_s *p, FAR const char *app, int kind)
@@ -556,30 +742,39 @@ int perm_answer(FAR struct perm_s *p, FAR const char *app, int kind)
          a->answer[kind - PERM_INTERNET] : PERM_ASK;
 }
 
+int perm_stands(FAR struct perm_s *p, FAR const char *app, int kind,
+                FAR const pnut_app_manifest_t *m)
+{
+  FAR struct perm_app_s *a = perm_find(p, app);
+  int answer = perm_answer(p, app, kind);
+  pb_size_t i;
+
+  for (i = 0; answer == PERM_ALLOWED && kind == PERM_INTERNET &&
+              i < m->internet.hosts_count; i++)
+    {
+      if (!perm_covers(a->hosts, m->internet.hosts[i]))
+        {
+          return PERM_ASK;
+        }
+    }
+
+  return answer;
+}
+
 int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
-             int answer)
+             int answer, FAR const char *hosts)
 {
   FAR struct perm_app_s *a;
+  FAR char *end;
   int ret = 0;
   int i;
-  int k;
 
   if (!perm_kind_ok(kind) || p->apps == NULL || !manifest_good_id(app))
     {
       return -EINVAL;
     }
 
-  a = perm_find(p, app);
-  if (a == NULL)
-    {
-      a = perm_slot(p);
-      if (a != NULL)
-        {
-          memset(a, 0, sizeof(*a));
-          strlcpy(a->app, app, sizeof(a->app));
-        }
-    }
-
+  a = perm_make(p, app);
   if (a == NULL)
     {
       ret = -ENOSPC;
@@ -587,18 +782,25 @@ int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
   else
     {
       a->answer[kind - PERM_INTERNET] = answer;
+      a->away &= ~PERM_BIT(kind);
 
-      /* An app with nothing answered gives its slot back */
+      /* An Allow of the internet is for the hosts its sheet had; with no
+       * memory for them none is known, and it is asked again
+       */
 
-      for (k = 0; k < PERM_KINDS && a->answer[k] == PERM_ASK; k++)
+      if (kind == PERM_INTERNET)
         {
+          free(a->hosts);
+          a->hosts = answer == PERM_ALLOWED && hosts != NULL ?
+                     strdup(hosts) : NULL;
+          end = a->hosts;
+          while (end != NULL && (end = strchr(end, '\n')) != NULL)
+            {
+              *end = ',';
+            }
         }
 
-      if (k == PERM_KINDS)
-        {
-          a->app[0] = '\0';
-        }
-
+      perm_tidy(a);
       ret = perm_save(p);         /* Not written: kept for this run */
     }
 
@@ -618,36 +820,80 @@ int perm_set(FAR struct perm_s *p, FAR const char *app, int kind,
 }
 
 int perm_ask(FAR struct perm_s *p, FAR struct host_app_s *app, int kind,
-             FAR bool *coming)
+             FAR pnut_ui_ask_reply_t *out)
 {
-  int answer = perm_answer(p, app->id, kind);
+  FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
+  int ret;
   int i;
 
-  *coming = false;
-  if (answer != PERM_ASK)
+  memset(out, 0, sizeof(*out));
+  ret = m == NULL ? -ENOMEM : p->ui->config.apps == NULL ? -ENOENT :
+        manifest_decode(p->ui->config.apps, app->id, m);
+  if (ret == 0 && !perm_names(m, kind))
     {
-      return answer;
+      ret = -ENOENT;
+    }
+
+  if (ret == 0)
+    {
+      out->answer = perm_stands(p, app->id, kind, m);
+    }
+
+  free(m);
+  if (ret < 0 || out->answer != PERM_ASK)
+    {
+      return ret;
     }
 
   /* On the screen now, or asked already: the one sheet */
 
-  *coming = p->sheet && p->asking.kind == kind && p->asking.app == app;
+  out->coming = p->sheet && p->asking.kind == kind && p->asking.app == app;
   for (i = 0; i < p->npending; i++)
     {
-      *coming |= p->pending[i].kind == kind && p->pending[i].app == app;
+      out->coming |= p->pending[i].kind == kind && p->pending[i].app == app;
     }
 
-  if (*coming || app->state != HOST_OPEN || p->npending == PERM_PENDING)
+  if (out->coming || app->state != HOST_OPEN ||
+      p->npending == PERM_PENDING || perm_away(p, app->id, kind))
     {
-      return PERM_ASK;
+      return 0;
     }
 
   p->pending[p->npending].app  = app;
   p->pending[p->npending].kind = kind;
   p->npending++;
-  *coming = true;
+  out->coming = true;
   perm_later(p);
-  return PERM_ASK;
+  return 0;
+}
+
+void perm_sent_away(FAR struct perm_s *p, FAR const char *app, int kind)
+{
+  FAR struct perm_app_s *a = manifest_good_id(app) ? perm_make(p, app) :
+                                                     NULL;
+
+  if (a != NULL)
+    {
+      a->away |= PERM_BIT(kind);
+    }
+}
+
+bool perm_away(FAR struct perm_s *p, FAR const char *app, int kind)
+{
+  FAR struct perm_app_s *a = perm_find(p, app);
+
+  return a != NULL && (a->away & PERM_BIT(kind)) != 0;
+}
+
+void perm_opened(FAR struct perm_s *p, FAR const char *app)
+{
+  FAR struct perm_app_s *a = perm_find(p, app);
+
+  if (a != NULL)
+    {
+      a->away = 0;
+      perm_tidy(a);
+    }
 }
 
 void perm_later(FAR struct perm_s *p)
@@ -685,27 +931,48 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
                CODE void (*closed)(FAR struct screen_s *s, bool back))
 {
   FAR pnut_app_manifest_t *m = malloc(sizeof(*m));
-  FAR const char *items[2];
+  FAR struct perm_app_s *a = perm_find(p, app);
+  FAR const char *items[3];
+  struct ui_question_s q;
+  uint8_t count = 0;
   int ret;
 
   ret = m == NULL ? -ENOMEM : p->ui->config.apps == NULL ? -ENOENT :
         manifest_decode(p->ui->config.apps, app, m);
+  if (ret < 0 && m != NULL && kind == PERM_NOTIFY)
+    {
+      memset(m, 0, sizeof(*m));   /* Its id, and no reason */
+      ret = 0;
+    }
+
   if (ret == 0)
     {
-      ret = perm_sheet_text(m, kind, p->title, sizeof(p->title), p->text,
-                            sizeof(p->text));
+      if (kind == PERM_INTERNET)
+        {
+          perm_added_first(a != NULL ? a->hosts : NULL, &m->internet);
+        }
+
+      ret = perm_words(m, app, kind, &p->words);
     }
 
   free(m);
 
-  /* Y and N: never a steering letter (RFC 0037), Q being Back */
+  /* Y, U and N: never a steering letter (RFC 0037), Q being Back, nor H,
+   * which lists the hosts
+   */
 
   if (ret == 0)
     {
-      items[0] = UI_T_ALLOW;
-      items[1] = UI_T_DONT_ALLOW;
-      ret = ui_options_asked(s, UI_T_PERMISSION_HEAD, p->title, p->text,
-                             items, "yn", 2, chosen, closed);
+      items[count++] = UI_T_ALLOW;
+      if (kind == PERM_NOTIFY)
+        {
+          items[count++] = UI_T_ALLOW_QUIETLY;
+        }
+
+      items[count++] = UI_T_DONT_ALLOW;
+      perm_question(&p->words, count, &q);
+      ret = ui_options_asked(s, &q, items, count == 3 ? "yun" : "yn", count,
+                             chosen, closed);
     }
 
   if (ret < 0)
@@ -717,95 +984,110 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
   return ret;
 }
 
-int perm_sheet_text(FAR const pnut_app_manifest_t *m, int kind,
-                    FAR char *title, size_t tsize, FAR char *text,
-                    size_t size)
+int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
+               int kind, FAR struct perm_words_s *w)
 {
-  FAR struct perm_words_s *w;
-  pb_size_t hosts = 0;            /* The hosts named; 0: none to cut */
+  FAR const char *title;
+  char name[UI_TEXT_MAX];
   pb_size_t i;
 
-  if (!perm_names(m, kind))
+  if (kind != PERM_NOTIFY && !perm_names(m, kind))
     {
       return -ENOENT;
     }
 
-  w = malloc(sizeof(*w));
-  if (w == NULL)
+  memset(w, 0, sizeof(*w));
+  switch (kind)
     {
-      return -ENOMEM;
+      case PERM_INTERNET:
+        title = UI_T_NET_FOR;
+        for (i = 0; i < m->internet.reasons_count; i++)
+          {
+            perm_reason(w, app, m->internet.reasons[i]);
+          }
+
+        perm_internet(&m->internet, w);
+        break;
+
+      case PERM_LOCATION:
+        title = UI_T_LOC_FOR;
+        for (i = 0; i < m->location.approximate_count; i++)
+          {
+            perm_reason(w, app, m->location.approximate[i]);
+          }
+
+        strlcpy(w->text, UI_T_LOC_ROUGH, sizeof(w->text));
+        break;
+
+      default:
+        for (i = 0; m->has_notifications &&
+                    i < m->notifications.reasons_count; i++)
+          {
+            perm_reason(w, app, m->notifications.reasons[i]);
+          }
+
+        title = w->nreasons > 0 ? UI_T_NOTIFY_FOR : UI_T_NOTIFY_WANTS;
+        strlcpy(w->text, UI_T_PERM_LATER, sizeof(w->text));
+        break;
     }
 
-  app_name(m->name, w->name, sizeof(w->name));
-  if (kind == PERM_LOCATION)
+  app_name(m->name[0] != '\0' ? m->name : app, name, sizeof(name));
+  snprintf(w->title, sizeof(w->title), title, name);
+  return perm_fit(w, kind == PERM_NOTIFY ? 3 : 2);
+}
+
+int perm_fit(FAR struct perm_words_s *w, uint8_t count)
+{
+  struct ui_question_s q;
+  int i;
+
+  question_wrap(w->text, sizeof(w->text), false);
+  question_wrap(w->after, sizeof(w->after), false);
+  for (i = 0; i < w->nreasons; i++)
     {
-      snprintf(title, tsize, UI_T_LOC_WANTS, w->name);
-      app_text(m->location.approximate, w->reason, sizeof(w->reason));
-      strlcpy(w->what, UI_T_LOC_ROUGH, sizeof(w->what));
-    }
-  else
-    {
-      snprintf(title, tsize, UI_T_NET_WANTS, w->name);
-      app_text(m->internet.reason, w->reason, sizeof(w->reason));
-
-      /* "any" covers every host: none is named */
-
-      hosts = m->internet.hosts_count;
-      for (i = 0; i < m->internet.hosts_count; i++)
-        {
-          if (strcmp(m->internet.hosts[i], "any") == 0)
-            {
-              hosts = 0;
-            }
-        }
-
-      if (hosts > 0)
-        {
-          perm_hosts(&m->internet, hosts, w);
-        }
-      else
-        {
-          snprintf(w->what, sizeof(w->what), "%s\n%s", UI_T_NET_ANY,
-                   UI_T_NET_PLAIN);
-        }
+      question_wrap(w->reasons[i], PERM_REASON_MAX, true);
     }
 
-  /* Too tall for the screen, measured as drawn: the app's reason, its own
-   * words, cut to PERM_REASON_LINES first, so that they never take the
-   * place of the hosts; then fewer hosts named, one at least; then the
-   * rest of the reason.  What the system says is always whole.
-   */
+  /* Measured as drawn */
 
-  for (; ; )
+  perm_question(w, count, &q);
+  for (i = w->nreasons - 1;
+       i >= 0 && question_top(&q, count) < UI_QUESTION_TOP; i--)
     {
-      snprintf(text, size, "%s%s%s", w->reason,
-               w->reason[0] != '\0' ? "\n" : "", w->what);
-      if (ui_options_asked_top(UI_T_PERMISSION_HEAD, title, text, 2) >=
-          BLOCK_HEADER_H)
-        {
-          break;
-        }
-
-      if (ui_options_asked_lines(w->reason) > PERM_REASON_LINES)
-        {
-          perm_cut(w->reason, sizeof(w->reason));
-        }
-      else if (hosts > 1)
-        {
-          perm_hosts(&m->internet, --hosts, w);
-        }
-      else if (w->reason[0] != '\0')
-        {
-          perm_cut(w->reason, sizeof(w->reason));
-        }
-      else
-        {
-          break;                  /* A name and a host of the widest
-                                   * letters: over the header, on the
-                                   * screen whole */
-        }
+      perm_cut(w->reasons[i], PERM_REASON_MAX);
     }
 
-  free(w);
-  return 0;
+  while (w->nreasons > 1 && question_top(&q, count) < UI_QUESTION_TOP)
+    {
+      w->nreasons--;
+      perm_question(w, count, &q);
+    }
+
+  while (w->shown > 1 && question_top(&q, count) < UI_QUESTION_TOP)
+    {
+      perm_hosts(w, w->shown - 1);
+      perm_question(w, count, &q);
+    }
+
+  return question_top(&q, count) < UI_QUESTION_TOP ? -E2BIG : 0;
+}
+
+void perm_question(FAR const struct perm_words_s *w, uint8_t count,
+                   FAR struct ui_question_s *q)
+{
+  int i;
+
+  memset(q, 0, sizeof(*q));
+  q->heading    = UI_T_PERMISSION_HEAD;
+  q->title      = w->title;
+  q->text       = w->text;
+  q->more       = w->more[0] != '\0' ? w->more : NULL;
+  q->after      = w->after[0] != '\0' ? w->after : NULL;
+  q->list_title = UI_T_NET_THESE;
+  q->list       = w->list;
+  q->by_hand    = (1u << (count - 1)) - 1;
+  for (i = 0; i < w->nreasons && i < UI_REASONS; i++)
+    {
+      q->reasons[i] = w->reasons[i];
+    }
 }

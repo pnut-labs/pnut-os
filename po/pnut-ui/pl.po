@@ -343,6 +343,10 @@ msgid "Cancel"
 msgstr "Anuluj"
 
 #: src/ui/text.h
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: src/ui/text.h
 msgid "Opening %s…"
 msgstr "Otwieranie: %s…"
 
@@ -457,6 +461,7 @@ msgid "Language"
 msgstr "Język"
 
 #: src/ui/text.h
+#: src/ui/tpl_board.c
 #: src/ui/tpl_choice.c
 #: src/ui/tpl_grid.c
 #: src/ui/tpl_month.c
@@ -787,16 +792,55 @@ msgid "PERMISSION"
 msgstr "UPRAWNIENIE"
 
 #: src/ui/text.h
-msgid "%s wants to notify you"
-msgstr "%s chce wysyłać powiadomienia"
+msgid "%s wants to use the internet for:"
+msgstr "%s chce korzystać z internetu, aby:"
 
 #: src/ui/text.h
-msgid "About %s."
-msgstr "Dotyczy: %s."
+msgid "%s wants to use your rough location for:"
+msgstr "%s chce korzystać z twojej przybliżonej lokalizacji, aby:"
+
+#: src/ui/text.h
+msgid "%s wants to use notifications for:"
+msgstr "%s chce korzystać z powiadomień, aby:"
+
+#: src/ui/text.h
+msgid "%s wants to use notifications"
+msgstr "%s chce korzystać z powiadomień"
 
 #: src/ui/text.h
 msgid "You can change each kind later in Settings."
 msgstr "Każdy rodzaj zmienisz później w Ustawieniach."
+
+#: src/ui/text.h
+msgid "Only %s."
+msgstr "Tylko %s."
+
+#: src/ui/text.h
+msgid "Only %s"
+msgstr "Tylko %s"
+
+#: src/ui/text.h
+msgid "and %u more"
+msgid_plural "and %u more"
+msgstr[0] "i %u inna"
+msgstr[1] "i %u inne"
+msgstr[2] "i %u innych"
+
+#: src/ui/text.h
+msgid "Only these sites:"
+msgstr "Tylko te strony:"
+
+#: src/ui/text.h
+msgid "Any site on the internet."
+msgstr "Dowolna strona w internecie."
+
+#: src/ui/text.h
+msgid "Not encrypted: your network can see it."
+msgstr "Bez szyfrowania: twoja sieć to widzi."
+
+#: src/ui/text.h
+msgid "To a few km, with no height, only while it is on screen."
+msgstr "Z dokładnością do kilku km, bez wysokości, tylko gdy aplikacja jest na ekranie."
 
 #: src/ui/text.h
 msgid "Allow"
@@ -809,37 +853,6 @@ msgstr "Zezwól po cichu"
 #: src/ui/text.h
 msgid "Don’t allow"
 msgstr "Nie zezwalaj"
-
-#: src/ui/text.h
-msgid "%s wants the internet"
-msgstr "%s chce korzystać z internetu"
-
-#: src/ui/text.h
-msgid "Only %s."
-msgstr "Tylko %s."
-
-#: src/ui/text.h
-msgid "Only %s and %u more."
-msgid_plural "Only %s and %u more."
-msgstr[0] "Tylko %s i %u inny."
-msgstr[1] "Tylko %s i %u inne."
-msgstr[2] "Tylko %s i %u innych."
-
-#: src/ui/text.h
-msgid "Any site on the internet."
-msgstr "Dowolna strona w internecie."
-
-#: src/ui/text.h
-msgid "Not encrypted: your network can see it."
-msgstr "Bez szyfrowania: twoja sieć to widzi."
-
-#: src/ui/text.h
-msgid "%s wants your rough location"
-msgstr "%s chce znać twoją przybliżoną lokalizację"
-
-#: src/ui/text.h
-msgid "To a few km, with no height, only while it is on screen."
-msgstr "Z dokładnością do kilku km, bez wysokości, tylko gdy aplikacja jest na ekranie."
 
 #: src/ui/text.h
 msgid "Permission"
@@ -1086,6 +1099,24 @@ msgstr "%s %d %s"
 #: src/ui/tpl_editor.c
 msgid "Done"
 msgstr "Gotowe"
+
+#~ msgid "%s wants to notify you"
+#~ msgstr "%s chce wysyłać powiadomienia"
+
+#~ msgid "About %s."
+#~ msgstr "Dotyczy: %s."
+
+#~ msgid "%s wants the internet"
+#~ msgstr "%s chce korzystać z internetu"
+
+#~ msgid "Only %s and %u more."
+#~ msgid_plural "Only %s and %u more."
+#~ msgstr[0] "Tylko %s i %u inny."
+#~ msgstr[1] "Tylko %s i %u inne."
+#~ msgstr[2] "Tylko %s i %u innych."
+
+#~ msgid "%s wants your rough location"
+#~ msgstr "%s chce znać twoją przybliżoną lokalizację"
 
 #~ msgctxt "weekday-short"
 #~ msgid "Sun"

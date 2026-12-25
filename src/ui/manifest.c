@@ -31,8 +31,8 @@
  ****************************************************************************/
 
 /* The catalogue's templates: the bits of struct manifest_s's templates
- * that can be set, every one the interface names (level 5: LIST to
- * GRID)
+ * that can be set, every one the interface names (level 7: LIST to
+ * BOARD)
  */
 
 #define MANIFEST_CATALOGUE \
@@ -80,6 +80,48 @@ bool manifest_good_id(FAR const char *id)
     }
 
   return dots > 0 && label > 0;
+}
+
+bool manifest_good_host(FAR const char *host)
+{
+  bool digits = true;             /* The label, so far */
+  size_t label = 0;
+  int dots = 0;
+  char last = '\0';
+  char c;
+
+  for (; ; host++)
+    {
+      c = *host;
+      if (c == '.' || c == '\0')
+        {
+          if (label == 0 || last == '-')
+            {
+              return false;
+            }
+
+          if (c == '\0')
+            {
+              return dots > 0 && !digits;
+            }
+
+          label  = 0;
+          digits = true;
+          dots++;
+        }
+      else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+               (c == '-' && label > 0))
+        {
+          digits &= c >= '0' && c <= '9';
+          label++;
+        }
+      else
+        {
+          return false;
+        }
+
+      last = c;
+    }
 }
 
 int manifest_decode(FAR const char *dir, FAR const char *id,

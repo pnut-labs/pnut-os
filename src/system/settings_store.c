@@ -106,6 +106,7 @@ struct settings_entry_s
   uint8_t type;                          /* pnut_setting_type_t */
   uint8_t nchoices;
   bool is_public;
+  bool keep_on_reset;                    /* A secret's: a reset leaves it */
   bool declared;                         /* In the schema registering */
   uint32_t max_length;
   int64_t min;
@@ -697,6 +698,11 @@ static int settings_schema_check(FAR const pnut_setting_t *setting,
 
   *code = PNUT_SETTINGS_ERROR_CODE_BAD_SCHEMA;
 
+  if (setting->keep_on_reset && setting->type != PNUT_SETTING_TYPE_SECRET)
+    {
+      return PNUT_STATUS_INVALID;
+    }
+
   switch (setting->type)
     {
       case PNUT_SETTING_TYPE_BOOLEAN:
@@ -819,6 +825,8 @@ static void settings_schema_put(FAR struct settings_store_s *store,
   entry->max        = setting->max;
   entry->declared   = true;
 
+  entry->keep_on_reset = setting->keep_on_reset;
+
   memset(&entry->value, 0, sizeof(entry->value));
   memset(&entry->def, 0, sizeof(entry->def));
 
@@ -877,6 +885,8 @@ static void settings_schema_get(FAR const struct settings_entry_s *entry,
   out->max_length = entry->max_length;
   out->min        = entry->min;
   out->max        = entry->max;
+
+  out->keep_on_reset = entry->keep_on_reset;
 
   for (choice = entry->choices; choice != NULL; choice = choice->next)
     {
@@ -1579,15 +1589,28 @@ int settings_store_reset(FAR struct settings_store_s *store,
       return ret;
     }
 
+  /* A secret declared to stay is no part of a reset; asked for by its own
+   * key, that is said, rather than done as if it were gone
+   */
+
   if (key[0] != '\0')
     {
+      if (entry->keep_on_reset)
+        {
+          *code = PNUT_SETTINGS_ERROR_CODE_KEPT;
+          return PNUT_STATUS_INVALID;
+        }
+
       *changedp = settings_reset_one(store, entry);
     }
   else
     {
       for (entry = o->entries; entry != NULL; entry = entry->next)
         {
-          *changedp |= settings_reset_one(store, entry);
+          if (!entry->keep_on_reset)
+            {
+              *changedp |= settings_reset_one(store, entry);
+            }
         }
     }
 
@@ -1771,6 +1794,7 @@ int settings_store_list(FAR struct settings_store_s *store,
 
       item = &out->entries[out->entries_count++];
       strlcpy(item->key, entry->key, sizeof(item->key));
+      item->keep_on_reset = entry->keep_on_reset;
       if (entry->type != PNUT_SETTING_TYPE_SECRET)
         {
           item->has_value = true;

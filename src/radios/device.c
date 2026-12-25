@@ -152,6 +152,26 @@ static int sx126x_receive(FAR void *arg, FAR struct radio_heard_s *heard)
   return 1;
 }
 
+/* Whether nobody is sending on the channel, by the chip's channel activity
+ * detection: a call the driver has from SX126XIOC_CHANNELBUSY on.  Without
+ * it the driver cannot tell; before a send it still lets a packet it hears
+ * end.
+ */
+
+static int sx126x_clear(FAR void *arg)
+{
+#ifdef SX126XIOC_CHANNELBUSY
+  bool busy = true;
+  int ret;
+
+  ret = sx126x_ioctl(SX126XIOC_CHANNELBUSY, &busy);
+  return ret < 0 ? ret : !busy;
+#else
+#warning "No SX126XIOC_CHANNELBUSY: packets go out with no channel check"
+  return -ENOSYS;
+#endif
+}
+
 static int sx126x_send(FAR void *arg, FAR const uint8_t *data, size_t len)
 {
   ssize_t n;
@@ -196,6 +216,7 @@ const struct radio_dev_ops_s g_radio_sx126x =
   sx126x_close_dev,
   sx126x_setup,
   sx126x_receive,
+  sx126x_clear,
   sx126x_send,
   sx126x_antenna
 };

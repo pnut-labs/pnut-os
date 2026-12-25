@@ -10,7 +10,7 @@
  * (Set-Notif): the apps with a manifest, as Notifications' Apps gives
  * them, each its name, its channels' names and the owner's answer.  An
  * app (Set-Notif-App): its permission (Allow, Allow quietly, Don't allow,
- * as the sheet asks); the internet and approximate location, for a
+ * on the sheet that asks it); the internet and approximate location, for a
  * manifest that names them, each on its own sheet, as the app asks it,
  * with its hosts and the notice (perm.c: until the apps' own screen in
  * Settings is built, the one place an app's permissions are); then its
@@ -278,8 +278,8 @@ static void nset_perm_row(FAR struct screen_s *s,
     }
 
   block_app_row_set(block_app_row(st->list.box, id), NULL, false, title,
-                    nset_perm(perm_answer(&s->ui->perm, app, kind)), NULL,
-                    false, BLOCK_TRAILER_CHEVRON);
+                    nset_perm(perm_stands(&s->ui->perm, app, kind, m)),
+                    NULL, false, BLOCK_TRAILER_CHEVRON);
   if (st->not_kept == kind)
     {
       nset_line(s, UI_T_PERM_NOT_KEPT);
@@ -600,7 +600,7 @@ static void nset_sent(FAR struct screen_s *s, int ret)
     }
 }
 
-/* The app's permission chosen (as the sheet asks) */
+/* The app's permission chosen, on its sheet */
 
 static void nset_answered(FAR struct screen_s *s, int index)
 {
@@ -626,7 +626,8 @@ static void nset_perm_chosen(FAR struct screen_s *s, int index)
   int ret;
 
   ret = perm_set(&s->ui->perm, st->arg.app, st->kind,
-                 index == 0 ? PERM_ALLOWED : PERM_DENIED);
+                 index == 0 ? PERM_ALLOWED : PERM_DENIED,
+                 s->ui->perm.words.list);
   if (ret < 0)
     {
       pnut_log(&s->ui->module, PNUT_LOG_WARNING, "Permission not kept: %d",
@@ -671,7 +672,6 @@ static void nset_open(FAR struct screen_s *s)
   FAR struct nset_scr_s *st = s->state;
   FAR const pnut_notification_app_t *a;
   uint16_t id = st->list.focus != NULL ? block_id(st->list.focus) : 0;
-  FAR const char *items[3];
 
   if (id == 0 || !s->ui->notif_open)
     {
@@ -686,10 +686,15 @@ static void nset_open(FAR struct screen_s *s)
     }
   else if (s->cls == &g_scr_notif_app && id == NSET_ID_PERM)
     {
-      items[0] = UI_T_ALLOW;
-      items[1] = UI_T_ALLOW_QUIETLY;
-      items[2] = UI_T_DONT_ALLOW;
-      ui_options_lettered(s, items, "yun", 3, nset_answered);
+      /* The sheet its first post brings, its reasons on it: here too only
+       * a person's own key or tap allows
+       */
+
+      if (s->ui->perm_open)
+        {
+          perm_sheet(&s->ui->perm, s, st->arg.app, PERM_NOTIFY,
+                     nset_answered, NULL);
+        }
     }
   else if (s->cls == &g_scr_notif_app &&
            (id == NSET_ID_NET || id == NSET_ID_LOC))

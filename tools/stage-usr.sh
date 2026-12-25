@@ -12,7 +12,9 @@
 # sounds (RFC 0032), synthesized by gen-sounds for a target whose
 # description has a speaker, and share/licenses/fonts, the licences of
 # the system UI's fonts (src/ui/theme/fonts, each a .txt) for a target
-# with the system UI; share/ alone for the others.
+# with the system UI; share/ alone for the others.  With the system UI too,
+# lib/apps/<id>, a built-in app's own files: the pictures of its Boards
+# (RFC 0037), drawn in text beside its manifest, for an app that has any.
 #
 #   tools/stage-usr.sh <root> <out> <target> <python>
 #
@@ -47,6 +49,11 @@ fi
 if [ -f "$fragment" ] && grep -q '^CONFIG_PNUT_UI=y' "$fragment"; then
   mkdir -p "$tree/share/licenses/fonts"
   cp "$root"/src/ui/theme/fonts/*.txt "$tree/share/licenses/fonts/"
+  for manifest in "$root"/src/apps/*/manifest.toml; do
+    [ -f "$manifest" ] || continue
+    "$python" "$root/tools/mkpictures.py" --manifest "$manifest" \
+      "$tree/lib/apps"
+  done
 fi
 
 genromfs -f "$out/usr.img" -d "$tree" -V "pnut-usr"

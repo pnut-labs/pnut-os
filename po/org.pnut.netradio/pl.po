@@ -2,6 +2,14 @@ msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
+#: src/apps/netradio/manifest.toml
+msgid "finding radio stations"
+msgstr "wyszukiwać stacje radiowe"
+
+#: src/apps/netradio/manifest.toml
+msgid "playing them"
+msgstr "odtwarzać je"
+
 #: src/apps/netradio/netradio_show.c
 msgid "Search"
 msgstr "Szukaj"
@@ -87,6 +95,10 @@ msgid "Audio refused it"
 msgstr "Audio odmówiło"
 
 #: src/apps/netradio/netradio_show.c
+msgid "Radio can’t use the internet"
+msgstr "Radio nie może korzystać z internetu"
+
+#: src/apps/netradio/netradio_show.c
 msgid "Now playing"
 msgstr "Teraz gra"
 
@@ -109,6 +121,10 @@ msgstr "Szukanie stacji…"
 #: src/apps/netradio/netradio_show.c
 msgid "Asking radio-browser.info"
 msgstr "Pytanie do radio-browser.info"
+
+#: src/apps/netradio/netradio_show.c
+msgid "Allow it in Settings: Notifications, then Radio."
+msgstr "Zezwól w Ustawieniach: Powiadomienia, potem Radio."
 
 #: src/apps/netradio/netradio_show.c
 msgid "Can’t reach the station directory"

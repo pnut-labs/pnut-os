@@ -61,9 +61,16 @@ CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
 
 CFLAGS  += $(patsubst %/,-I%,$(wildcard $(APPS_SRC)/*/))
 
-# Settings' secrets: libsodium (libsodium-dev), as on the targets
+# Settings' secrets and libpnut's cryptography: libsodium (libsodium-dev),
+# as on the targets; and AES, Mbed TLS (libmbedtls-dev), which pkg-config
+# finds.  MBEDTLS_CFLAGS and MBEDTLS_LIBS name it where it does not.
 
-LDLIBS  := $(CMOCKA_LIBS) -lsodium -lpthread
+MBEDTLS_CFLAGS ?= $(shell pkg-config --cflags mbedcrypto 2> /dev/null)
+MBEDTLS_LIBS   ?= $(or $(shell pkg-config --libs mbedcrypto 2> /dev/null), \
+                       -lmbedcrypto)
+
+CFLAGS  += $(MBEDTLS_CFLAGS)
+LDLIBS  := $(CMOCKA_LIBS) -lsodium $(MBEDTLS_LIBS) -lpthread
 
 # The tests' clock (fake_clock.c): the computer's monotonic clock, less
 # the time a busy computer did not let the test run, so that a test's
@@ -128,6 +135,10 @@ HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
+# test_ipc once more, with the smallest send buffer (its rule, below)
+
+TESTS   += $(BUILD)/test_ipc_small
+
 # test_uc8253 needs the nuttx submodule's driver (its rule, below): left
 # out here, before run and screens name TESTS, where it is not checked out
 
@@ -149,7 +160,7 @@ UIGEN   := $(ROOT)/build/ui
 UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
 UI_SRCS += $(wildcard $(UIGEN)/*.c)
 UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
-UI_HDRS += fake_charts.h
+UI_HDRS += fake_charts.h fake_games.h fake_board.h
 
 LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
 LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
@@ -191,6 +202,8 @@ SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_perm
 SCREEN_TESTS += $(BUILD)/test_ui_weather
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
+SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
+SCREEN_TESTS += $(BUILD)/test_ui_answers
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -212,6 +225,8 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
+UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -257,6 +272,23 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The built-in apps' own manifests, encoded as for the device
+# (tools/stage-etc.sh), in APPS_DIR: their permissions' sheets drawn
+
+$(BUILD)/test_ui_langs $(BUILD)/test_ui_radio: $(BUILD)/apps/.stamp
+
+PYTHON ?= python3
+APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
+
+$(BUILD)/apps/.stamp: $(APP_MANIFESTS) $(ROOT)/tools/app-manifest \
+                      $(GEN)/.stamp
+	@mkdir -p $(@D)
+	@for m in $(APP_MANIFESTS); do \
+	  PYTHONPATH=$(GEN)/py $(PYTHON) $(ROOT)/tools/app-manifest \
+	    $(GEN)/descriptors.pb $$m $(@D) || exit 1; \
+	done
+	@touch $@
+
 # Settings' Notifications pages in the packs' languages, the same way
 
 $(BUILD)/test_ui_notif_set: fake_gettext.c
@@ -300,6 +332,28 @@ $(BUILD)/test_units: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-units\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The Board's pictures: made-up apps' sets, drawn in text in pictures/,
+# their files made as a built-in app's are (tools/mkpictures.py)
+
+PYTHON   ?= python3
+PICTURES := $(patsubst pictures/%.txt,$(BUILD)/pictures/%.pic, \
+              $(wildcard pictures/*.txt))
+
+$(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
+                                      $(ROOT)/tools/mkpictures.py
+	@mkdir -p $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
+
+$(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
+$(BUILD)/test_ui_pictures: $(PICTURES)
+
+# Memory that runs out, and what is freed: the linker's --wrap of malloc()
+# and free(), for the link alone, so that these tests share the objects
+
+$(BUILD)/test_ui_board: LDLIBS += -Wl,--wrap=malloc
+$(BUILD)/test_ui_answers $(BUILD)/test_ui_pictures: \
+  LDLIBS += -Wl,--wrap=malloc,--wrap=free
+
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
 # for the rest, after the computer's.  Only where the nuttx submodule is
@@ -326,12 +380,20 @@ $(BUILD)/test_http: TEST_CFLAGS := \
 # The fetch helper's: the same server, on a loop with a worker; its
 # connect() and getaddrinfo() the test's, for made-up names and a lookup
 # held as a cancel does not end one; its fsync() too, for a flush that
-# ends past the deadline
+# ends past the deadline, and its recv(), for a fetch stopped with bytes
+# received and not yet handed over
 
 $(BUILD)/test_fetch: fake_server.c fake_server.h
 $(BUILD)/test_fetch: TEST_SRCS := fake_server.c
 $(BUILD)/test_fetch: TEST_CFLAGS := \
-  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=fsync,--wrap=recv
+
+# It times how long the loop's thread is held (a cancel, the loop
+# destroyed with a fetch under way): on the computer's clock as it is, not
+# the tests' own, which leaves out such a wait as a runner's pause
+
+$(BUILD)/test_fetch: CLOCK_LIBS :=
 
 # Safe file writes': their fsync() the test's, to fail as a disk does
 
@@ -351,6 +413,15 @@ $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 
 $(BUILD)/test_background: TEST_CFLAGS := \
   -Wl,--wrap=pthread_setschedprio,--wrap=pthread_getschedparam
+
+# The clients' and the services' with a send buffer of one message, the
+# least there is (PNUT_LIB_SENDBUF), as qemu has it: test_ipc.c again, the
+# library compiled with it
+
+$(BUILD)/test_ipc_small: TEST_CFLAGS := -DCONFIG_PNUT_LIB_SENDBUF=4096
+$(BUILD)/test_ipc_small: test_ipc.c $(SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(SRCS) $(CLOCK_LIBS) $(LDLIBS)
 
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
@@ -406,6 +477,22 @@ $(BUILD)/test_weather_app: TEST_SRCS := weather_fixture.c fake_server.c \
 $(BUILD)/test_weather_app: TEST_CFLAGS := -I$(UI) \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
   -Wl,--wrap=pnut_job_submit_drop
+
+# The cryptography's published vectors
+
+$(BUILD)/test_crypto: crypto_vectors.h
+
+# The settings command, which includes NuttX's configuration
+
+$(BUILD)/test_settings_cmd: $(ROOT)/src/commands/settings.c
+$(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
+
+# Sealed key files: the system's calls that write a file fail for a test at
+# the step it asks for, as does the source of random bytes, and memory
+# given back is searched for keys (the test's own __wrap_ calls)
+
+$(BUILD)/test_keyfile: TEST_CFLAGS := \
+  -Wl,--wrap=open,--wrap=write,--wrap=fsync,--wrap=rename,--wrap=free
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

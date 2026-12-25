@@ -15,7 +15,8 @@
  *   notify dismiss <id>               one, to the history
  *   notify clear                      all but the ongoing ones
  *   notify asks                       the apps waiting for an answer
- *   notify answer <app> allow|quietly|deny|ask
+ *   notify answer <app> deny|ask      never allowed from here: a person
+ *                                     does that, on the sheet (RFC 0027)
  *
  * Do not disturb is a setting: `settings set notifications dnd true`.
  */
@@ -77,11 +78,6 @@ struct notify_cmd_s
  * Private Data
  ****************************************************************************/
 
-static FAR const char * const g_notify_answers[] =
-{
-  "ask", "allow", "quietly", "deny"
-};
-
 static FAR const char * const g_notify_levels[] =
 {
   "silent", "quiet", "normal", "urgent"
@@ -97,7 +93,8 @@ static void notify_usage(void)
           "Usage: notify [history|clear|asks]\n"
           "       notify post <app> <channel> <title> <text>\n"
           "       notify dismiss <id>\n"
-          "       notify answer <app> allow|quietly|deny|ask\n");
+          "       notify answer <app> deny|ask\n"
+          "Only the owner allows an app, on the screen.\n");
 }
 
 static void notify_end(FAR struct notify_cmd_s *cmd, int ret)
@@ -377,8 +374,6 @@ static void notify_stop(FAR struct pnut_module_s *module,
 static int notify_args(FAR struct notify_cmd_s *cmd, int argc,
                        FAR char *argv[])
 {
-  int i;
-
   cmd->argv = argv;
   if (argc == 1)
     {
@@ -420,13 +415,16 @@ static int notify_args(FAR struct notify_cmd_s *cmd, int argc,
   if (argc == 4 && strcmp(argv[1], "answer") == 0)
     {
       cmd->op = NOTIFY_ANSWER;
-      for (i = 0; i < 4; i++)
+      if (strcmp(argv[3], "deny") == 0)
         {
-          if (strcmp(argv[3], g_notify_answers[i]) == 0)
-            {
-              cmd->answer = i;
-              return OK;
-            }
+          cmd->answer = PNUT_NOTIFICATION_ANSWER_NOTIFICATION_ANSWER_DENY;
+          return OK;
+        }
+
+      if (strcmp(argv[3], "ask") == 0)
+        {
+          cmd->answer = PNUT_NOTIFICATION_ANSWER_NOTIFICATION_ANSWER_ASK;
+          return OK;
         }
     }
 

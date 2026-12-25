@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, measures in the owner's units, safe file writes, an HTTP client and the fetch helper on it, a JSON reader, an MP3 decoder; its headers in `src/lib/include/pnut/` |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, measures in the owner's units, safe file writes, an HTTP client and the fetch helper on it, a JSON reader, an MP3 decoder, cryptography and sealed key files; its headers in `src/lib/include/pnut/` |
 | `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
@@ -79,7 +79,7 @@ under it. The whole site, listed for language models:
 | `tests/unit/` | the unit tests (cmocka) and the shared fakes |
 | `tests/screens/` | the system UI's screens as images |
 | `tests/tools/` | the tests of the Python tools |
-| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
+| `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkpictures.py` (a Board's pictures, from a drawing in text), `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others |
 | `tools/device/` | `nsh.py`, `uiscreen.py`: the phone's serial console |
 | `nuttx/`, `apps/` | submodules: the forks of NuttX and nuttx-apps |
 | `build/` | everything the build makes; never committed |
@@ -92,7 +92,7 @@ the tools.
 | Command | Does | Needs |
 |---|---|---|
 | `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
-| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
+| `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium, Mbed TLS; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
 | One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; `test_ui_langs` and `test_daynames`, `make packs`) | the same |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
 | `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |

@@ -130,8 +130,8 @@ static uint32_t g_chat_held;            /* The held at each one's last */
 static uint32_t g_other_held;
 static int g_questions;                 /* Questions' calls */
 
-/* Questions answered late, as things were, while the chat app posts
- * again meanwhile (once)
+/* Questions answered late, as things were, while the other app posts
+ * meanwhile (once)
  */
 
 static bool g_race;
@@ -286,7 +286,8 @@ static void fake_questions(FAR struct pnut_notifications_server_s *server,
       g_race_req  = *req;
       g_race_out  = out;
       g_held++;
-      g_chat_held = g_held;
+      g_asking     = 2;
+      g_other_held = g_held;
       publish(0, 0, false);
       assert_int_equal(pnut_timer_start(g_loop, 50, 0, race_answer, NULL,
                                         NULL), 0);
@@ -344,7 +345,11 @@ static void manifest(FAR const char *app, FAR const char *icon)
 
   memset(&m, 0, sizeof(m));
   strcpy(m.icon, icon);
-  strcpy(m.name, "An app");
+  strcpy(m.name, "Notes");
+  m.has_notifications = true;
+  m.notifications.reasons_count = 2;
+  strcpy(m.notifications.reasons[0], "reminding you of a note");
+  strcpy(m.notifications.reasons[1], "changes to a note you share");
   m.channels_count = 1;
   strcpy(m.channels[0].id, "new");
   strcpy(m.channels[0].name, "New messages");
@@ -526,6 +531,14 @@ static void key(uint32_t code, bool special)
 {
   input_key(&g_input, code, special, true);
   input_key(&g_input, code, special, false);
+}
+
+/* A key from the developer's shell (RFC 0027), as Input marks it */
+
+static void key_injected(uint32_t code, bool special)
+{
+  input_key_from(&g_input, code, special, true, true);
+  input_key_from(&g_input, code, special, false, true);
 }
 
 static void save(FAR const char *name)
@@ -1152,6 +1165,60 @@ static void test_banner_not_while_typing(void **state)
   };
 
   run(steps, 7);
+}
+
+/* A Board's line, whose keys type for as long as its game lasts: with
+ * nothing typed in it the owner is not typing, and a banner shows; with a
+ * letter there, one waits until the line is empty again
+ */
+
+static void line_empty(void)
+{
+  publish_time();
+  ui_typing_board(ui_top(&g_ui), true, false);
+  post(1, CHAT, "Ola", "Are we still on for Thursday?", NORMAL);
+}
+
+static void line_letter(void)
+{
+  assert_false(g_typing);
+  assert_string_equal(banner(), "Ola: Are we still on for Thursday?");
+  key('c', false);                /* The banner goes with it */
+  ui_typing_board(ui_top(&g_ui), true, true);
+}
+
+static void line_post(void)
+{
+  assert_true(g_typing);
+  assert_string_equal(banner(), "");
+  post(2, OTHER, "Tomek", "Invoice attached", NORMAL);
+}
+
+static void line_none(void)
+{
+  assert_string_equal(banner(), "");
+  ui_typing_board(ui_top(&g_ui), true, false);
+}
+
+static void line_shown(void)
+{
+  assert_false(g_typing);
+  assert_string_equal(banner(), "Tomek: Invoice attached");
+}
+
+static void test_banner_board_line(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, line_empty },
+    { 1500, line_letter },
+    { 1600, line_post },
+    { 1900, line_none },
+    { 2100, line_shown },
+    { 2200, NULL },
+  };
+
+  run(steps, 6);
 }
 
 /* One that alerts while the owner types: no banner then; once the field
@@ -2148,7 +2215,8 @@ static void test_banner_app_text_escaped(void **state)
 
 /* Asking (Proto-Perm-Notif): a sheet over the screen, its letters Y, U
  * and N; the answer told; nothing while typing; Back answers nothing, and
- * the app is asked again only once it posts again
+ * the app is not asked again, however often it posts, until the owner
+ * opens it
  */
 
 static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
@@ -2180,7 +2248,7 @@ static bool shown_in(FAR lv_obj_t *obj, FAR const char *text)
 static bool sheet(void)
 {
   return ui_options_open(&g_ui) &&
-         shown_in(g_ui.options.box, "An app wants to notify you");
+         shown_in(g_ui.options.box, "Notes wants to use notifications for:");
 }
 
 static void ask_arrives(void)
@@ -2196,10 +2264,12 @@ static void ask_shown(void)
 {
   assert_true(sheet());
   assert_true(shown_in(g_ui.options.box, "PERMISSION"));
+  assert_true(shown_in(g_ui.options.box, "reminding you of a note"));
+  assert_true(shown_in(g_ui.options.box, "changes to a note you share"));
   assert_true(shown_in(g_ui.options.box,
-                       "About all conversations. You can change each "
-                       "kind later in Settings."));
+                       "You can change each kind later in\nSettings."));
   assert_int_equal(g_ui.options.count, 3);
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
   assert_true(shown_in(g_ui.options.rows[0], "Allow"));
   assert_true(shown_in(g_ui.options.rows[0], "Y"));
   assert_true(shown_in(g_ui.options.rows[1], "Allow quietly"));
@@ -2295,11 +2365,40 @@ static void ask_still_not(void)
 {
   assert_false(ui_options_open(&g_ui));
 
-  /* It posts again: asked again */
+  /* It posts again, twice: still not */
 
   g_held = 2;
   g_chat_held = 2;
   publish(1, QUIET, false);
+}
+
+static void ask_third(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  g_held = 3;
+  g_chat_held = 3;
+  publish(1, QUIET, false);
+}
+
+/* The owner opens an app, as the host tells it, then its screen is up */
+
+static void opens(FAR const char *app)
+{
+  assert_false(ui_options_open(&g_ui));
+  perm_opened(&g_ui.perm, app);
+  notif_opened(&g_ui.notif);
+  ui_ask_waiting(&g_ui);
+}
+
+static void ask_opens_other(void)
+{
+  opens(OTHER);
+}
+
+static void ask_opens(void)
+{
+  assert_int_equal(g_answers, 0);
+  opens(CHAT);
 }
 
 static void ask_again(void)
@@ -2315,7 +2414,7 @@ static void ask_denied(void)
                    PNUT_NOTIFICATION_ANSWER_NOTIFICATION_ANSWER_DENY);
 }
 
-static void test_permission_back_asks_again(void **state)
+static void test_permission_back_until_opened(void **state)
 {
   static const struct step_s steps[] =
   {
@@ -2323,94 +2422,54 @@ static void test_permission_back_asks_again(void **state)
     { 300, ask_back },
     { 500, ask_not_again },
     { 700, ask_still_not },
-    { 1100, ask_again },                  /* Drawn at Back's window's end */
-    { 1300, ask_denied },
-    { 1400, NULL },
+    { 1100, ask_third },
+    { 1500, ask_opens_other },            /* Not this one */
+    { 1900, ask_opens },
+    { 2600, ask_again },
+    { 2800, ask_denied },
+    { 2900, NULL },
   };
 
-  run(steps, 7);
+  run(steps, 10);
 }
 
-/* Back holds once the app posted again while it was asked: only a post
- * after the Back asks again (a second message before the owner looked)
+/* A key from the developer's shell allows nothing, loudly or quietly, nor
+ * leaves an answer highlighted; it may say Don't allow
  */
 
-static int g_questions_back;
-
-static void again_while_up(void)
+static void shell_allows(void)
 {
   assert_true(sheet());
-  g_held = 2;
-  g_chat_held = 2;
-  publish(0, 0, false);
+  key_injected('y', false);
+  key_injected('u', false);
+  key_injected('s', false);
+  key_injected(KEYMAP_ENTER, true);
 }
 
-static void again_back(void)
+static void shell_denies(void)
 {
   assert_true(sheet());
-  g_questions_back = g_questions;
-  key(KEYMAP_BACKSPACE, true);
-}
-
-static void again_held(void)
-{
-  assert_true(g_questions > g_questions_back);  /* Questions asked */
-  assert_false(ui_options_open(&g_ui));
   assert_int_equal(g_answers, 0);
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
+  key_injected('n', false);
 }
 
-static void again_third(void)
-{
-  again_held();
-  g_held = 3;
-  g_chat_held = 3;
-  publish(0, 0, false);
-}
-
-static void test_permission_back_after_post(void **state)
+static void test_permission_shell(void **state)
 {
   static const struct step_s steps[] =
   {
     { 100, ask_arrives },
-    { 600, again_while_up },
-    { 1500, again_back },
-    { 2500, again_held },
-    { 2600, again_third },
-    { 3500, ask_again },
-    { 3700, ask_denied },
-    { 3800, NULL },
+    { 500, shell_allows },
+    { 700, shell_denies },
+    { 900, ask_denied },
+    { 1000, NULL },
   };
 
-  run(steps, 8);
-}
-
-/* ... also when Questions told of that post before the topic did */
-
-static void late_topic_arrives(void)
-{
-  publish_time();
-  g_asking = 1;
-  g_held = 1;
-  g_chat_held = 2;                        /* Its second, not told yet */
-  publish(0, 0, false);
-}
-
-static void test_permission_back_topic_late(void **state)
-{
-  static const struct step_s steps[] =
-  {
-    { 100, late_topic_arrives },
-    { 1500, again_back },
-    { 2500, again_held },
-    { 2600, NULL },
-  };
-
-  run(steps, 4);
+  run(steps, 5);
 }
 
 /* Back holds for each app: with two waiting, Back on each leaves both
- * unasked; one asked again only once it posts again, not when the other
- * does
+ * unasked; opened, the one is asked about again, not the other
  */
 
 static void two_arrive(void)
@@ -2459,11 +2518,9 @@ static void two_not_asked(void)
   assert_int_equal(g_questions, g_questions_seen);
   assert_false(ui_options_open(&g_ui));
 
-  /* The other posts again: it alone is asked again */
+  /* The other is opened: it alone is asked about again */
 
-  g_held = 3;
-  g_other_held = 3;
-  publish(0, 0, false);
+  opens(OTHER);
 }
 
 static void two_other_denied(void)
@@ -2493,18 +2550,13 @@ static void test_permission_back_two_apps(void **state)
   run(steps, 10);
 }
 
-/* What the UI remembered of Back goes when Notifications starts again
- * (its held from 0): the app posting again then is asked
+/* Back holds when Notifications starts again (its held from 0) and the
+ * app posts again: that is no visit of the owner's
  */
-
-static void restart_not_asked(void)
-{
-  assert_false(ui_options_open(&g_ui));
-  assert_int_equal(g_answers, 0);
-}
 
 static void restart_posts_again(void)
 {
+  assert_false(ui_options_open(&g_ui));
   g_version = 0;
   g_held = 1;
   g_chat_held = 1;
@@ -2517,18 +2569,18 @@ static void test_permission_back_restart(void **state)
   {
     { 100, ask_arrives },
     { 300, ask_back },
-    { 500, restart_not_asked },
     { 600, restart_posts_again },
-    { 1200, ask_again },
-    { 1300, ask_denied },
-    { 1400, NULL },
+    { 1200, ask_opens },
+    { 1900, ask_again },
+    { 2100, ask_denied },
+    { 2200, NULL },
   };
 
   run(steps, 7);
 }
 
-/* Questions answered as things were before the app posted again (the
- * topic saying so came first): asked again, not left unasked
+/* Questions answered as things were before another app posted (the topic
+ * saying so came first): asked again, the other not left unasked
  */
 
 static void race_back(void)
@@ -2538,13 +2590,19 @@ static void race_back(void)
   key(KEYMAP_BACKSPACE, true);
 }
 
+static void race_other(void)
+{
+  assert_string_equal(g_ui.notif.ask_app, OTHER);
+  ask_again();
+}
+
 static void test_permission_back_race(void **state)
 {
   static const struct step_s steps[] =
   {
     { 100, ask_arrives },
     { 300, race_back },
-    { 1200, ask_again },
+    { 1200, race_other },
     { 1300, ask_denied },
     { 1400, NULL },
   };
@@ -2796,6 +2854,7 @@ int main(void)
     cmocka_unit_test(test_banner_list_refused_none_waiting),
     cmocka_unit_test(test_banner_list_unsent),
     cmocka_unit_test(test_banner_not_while_typing),
+    cmocka_unit_test(test_banner_board_line),
     cmocka_unit_test(test_banner_typing_held),
     cmocka_unit_test(test_banner_typing_gone),
     cmocka_unit_test(test_banner_private),
@@ -2824,9 +2883,8 @@ int main(void)
     cmocka_unit_test(test_banner_app_text_escaped),
     cmocka_unit_test(test_permission_sheet_letters),
     cmocka_unit_test(test_permission_after_typing),
-    cmocka_unit_test(test_permission_back_asks_again),
-    cmocka_unit_test(test_permission_back_after_post),
-    cmocka_unit_test(test_permission_back_topic_late),
+    cmocka_unit_test(test_permission_back_until_opened),
+    cmocka_unit_test(test_permission_shell),
     cmocka_unit_test(test_permission_back_two_apps),
     cmocka_unit_test(test_permission_back_restart),
     cmocka_unit_test(test_permission_back_race),

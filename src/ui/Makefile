@@ -16,7 +16,7 @@ MODULE    = $(CONFIG_PNUT_UI)
 MAINSRC   = main.c
 CSRCS     = apps.c blocks.c describe.c display.c fb.c glue.c input.c text.c
 CSRCS    += input_dev.c keymap.c page.c redraw.c status.c theme.c ui.c
-CSRCS    += list.c notif.c perm.c setting.c wifilist.c
+CSRCS    += list.c notif.c perm.c question.c setting.c wifilist.c
 CSRCS    += app.c applist.c host.c manifest.c
 CSRCS    += tpl_busy.c tpl_conversation.c tpl_detail.c tpl_empty.c
 CSRCS    += tpl_choice.c tpl_form.c tpl_list.c tpl_number.c tpl_pick.c
@@ -28,6 +28,7 @@ CSRCS    += scr_pin.c scr_unavailable.c scr_wifi.c
 CSRCS    += callscr.c full.c ring.c tpl_month.c
 CSRCS    += tpl_grid.c
 CSRCS    += chart.c
+CSRCS    += pictures.c squares.c tpl_board.c
 
 # The interfaces' code, and the fonts and icons, which the top-level
 # Makefile makes in build/gen and build/ui

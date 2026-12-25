@@ -23,10 +23,10 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* The table's limits: its text, its programs, all their services
- * together, and the longest name, without its NUL.  Each built-in app
- * is a program of its own (RFC 0037), with a line of about 40 bytes; the
- * table is in the system's heap, with States.
+/* The table's limits: its text, its programs, all their services and
+ * permissions together, and the longest name, without its NUL.  Each
+ * built-in app is a program of its own (RFC 0037), with a line of about
+ * 40 bytes; the table is in the system's heap, with States.
  */
 
 #define PROGRAMS_TEXT_MAX      4096
@@ -38,21 +38,22 @@
  * Public Types
  ****************************************************************************/
 
-/* Which services each program runs (RFC 0007): a text file of lines
+/* Which services each program runs (RFC 0007), and the permissions it has
+ * (RFC 0009): a text file of lines
  *
- *   <program> <service>...
+ *   <program> <service>... +<permission>...
  *
  * with "#" starting a comment, and blank lines.  A program is a service
  * of NxInit's, named as there; its services are named as their settings'
- * owner (RFC 0025), and each is one program's.  Names are letters,
- * digits, '_', '-' and '.'.  The names point into the table's own copy of
- * the text.
+ * owner (RFC 0025), and each is one program's.  A permission, "+" before
+ * its name, may be many programs'.  Names are letters, digits, '_', '-'
+ * and '.'.  The names point into the table's own copy of the text.
  */
 
 struct programs_entry_s
 {
   FAR const char *name;
-  uint8_t first;                  /* Its first service in services[] */
+  uint8_t first;                  /* Its first word in services[] */
   uint8_t count;
 };
 
@@ -60,7 +61,8 @@ struct programs_s
 {
   char text[PROGRAMS_TEXT_MAX];
   struct programs_entry_s programs[PROGRAMS_MAX];
-  FAR const char *services[PROGRAMS_SERVICES_MAX];
+  FAR const char *services[PROGRAMS_SERVICES_MAX];   /* And permissions,
+                                                      * with their "+" */
   uint8_t nprograms;
   uint8_t nservices;
 };
@@ -78,8 +80,9 @@ struct programs_s
  *
  * Returned Value:
  *   Zero (OK) on success; -E2BIG for a text, programs or services over the
- *   limits; -EINVAL for a bad name, or a program or a service named twice,
- *   with *linep (if not NULL) its line, from 1.
+ *   limits; -EINVAL for a bad name, a program or a service named twice, or
+ *   a permission given to a program twice, with *linep (if not NULL) its
+ *   line, from 1.
  *
  ****************************************************************************/
 
@@ -110,6 +113,17 @@ int programs_load(FAR struct programs_s *programs, FAR const char *path,
 
 bool programs_runs(FAR const struct programs_s *programs,
                    FAR const char *program, FAR const char *service);
+
+/****************************************************************************
+ * Name: programs_permits
+ *
+ * Description:
+ *   Whether the program has the permission.
+ *
+ ****************************************************************************/
+
+bool programs_permits(FAR const struct programs_s *programs,
+                      FAR const char *program, FAR const char *permission);
 
 /****************************************************************************
  * Name: programs_listed

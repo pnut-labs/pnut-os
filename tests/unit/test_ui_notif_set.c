@@ -119,6 +119,7 @@ static FAR struct pnut_loop_s *g_loop;
 static char g_apps[64];
 static char g_perms[64];                  /* The permissions' file */
 static bool g_perms_fail;                 /* ... which cannot be written */
+static FAR const char *g_perms_text;      /* ... what it says, or NULL */
 static FAR const char *g_lang;            /* The run's language, or NULL */
 
 /* Notifications' topic: its version, the apps waiting for an answer */
@@ -369,12 +370,15 @@ static void manifest(FAR const char *app, FAR const char *name,
   if (strcmp(app, POD) == 0)
     {
       m.has_internet = true;
-      strcpy(m.internet.reason, "Gets new episodes.");
+      m.internet.reasons_count = 2;
+      strcpy(m.internet.reasons[0], "finding new episodes");
+      strcpy(m.internet.reasons[1], "playing what you pick");
       m.internet.hosts_count = 2;
       strcpy(m.internet.hosts[0], "feeds.example.com");
       strcpy(m.internet.hosts[1], "cdn.example.org");
       m.has_location = true;
-      strcpy(m.location.approximate, "Finds shows near you.");
+      m.location.approximate_count = 1;
+      strcpy(m.location.approximate[0], "finding live shows near you");
     }
 
   m.channels_count = nchannels;
@@ -466,6 +470,14 @@ static void key(uint32_t code, bool special)
 {
   input_key(&g_input, code, special, true);
   input_key(&g_input, code, special, false);
+}
+
+/* A key from the developer's shell (RFC 0027), as Input marks it */
+
+static void key_injected(uint32_t code, bool special)
+{
+  input_key_from(&g_input, code, special, true, true);
+  input_key_from(&g_input, code, special, false, true);
 }
 
 static void down(void)
@@ -622,6 +634,17 @@ static void run(FAR const struct step_s *steps, int nsteps)
       close(fd);
     }
 
+  if (g_perms_text != NULL)
+    {
+      snprintf(cmd, sizeof(cmd), "%s/ui", dir);
+      assert_int_equal(mkdir(cmd, 0700), 0);
+      fd = open(g_perms, O_CREAT | O_WRONLY, 0600);
+      assert_true(fd >= 0);
+      assert_int_equal(write(fd, g_perms_text, strlen(g_perms_text)),
+                       strlen(g_perms_text));
+      close(fd);
+    }
+
   textdomain(UI_DOMAIN);
   pnut_loop_defaults(&lconfig);
   lconfig.rundir = dir;
@@ -769,9 +792,24 @@ static void app_shown(void)
   enter();                                /* Permission: the choice */
 }
 
+static void sheet_shows(FAR const char *text);
+
+/* The sheet its first post brings; a key from the developer's shell does
+ * not allow here either, loudly or quietly
+ */
+
 static void app_quietly(void)
 {
+  sheet_shows("PERMISSION|Messages wants to use notifications|"
+              "You can change each kind later in\nSettings.|"
+              "Allow|Y|Allow quietly|U|Don\xe2\x80\x99t allow|N");
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
+  key_injected('y', false);
+  key_injected('u', false);
+  key_injected('s', false);
+  key_injected(KEYMAP_ENTER, true);
   assert_true(ui_options_open(&g_ui));
+  assert_int_equal(g_ui.options.focus, UI_OPTIONS_NONE);
   key('u', false);                        /* Allow quietly */
 }
 
@@ -791,9 +829,9 @@ static void test_set_answer_changed(void **state)
     { 200, to_notifications },
     { 400, enter },
     { 600, app_shown },
-    { 700, app_quietly },
-    { 900, app_changed },
-    { 1000, NULL },
+    { 3000, app_quietly },
+    { 3200, app_changed },
+    { 3300, NULL },
   };
 
   run(steps, 7);
@@ -845,10 +883,10 @@ static void sheet_shows(FAR const char *text)
 
 static void pod_allow(void)
 {
-  sheet_shows("PERMISSION|Podcasts wants the internet|"
-              "Gets new episodes.\n"
+  sheet_shows("PERMISSION|Podcasts wants to use the internet for:|"
+              "finding new episodes|playing what you pick|"
               "Only feeds.example.com,\n"
-              "cdn.example.org.\n"
+              "cdn.example.org.|"
               "Not encrypted: your network can see it.|"
               "Allow|Y|Don\xe2\x80\x99t allow|N");
   save("notif-app-perm-sheet");
@@ -871,16 +909,17 @@ static void pod_allowed(void)
   assert_non_null(f);
   assert_non_null(fgets(buf, sizeof(buf), f));
   fclose(f);
-  assert_string_equal(buf, POD " y-\n");
+  assert_string_equal(buf, POD " y- feeds.example.com,cdn.example.org\n");
   down();                                 /* Location */
   enter();
 }
 
 static void pod_deny(void)
 {
-  sheet_shows("PERMISSION|Podcasts wants your rough location|"
-              "Finds shows near you.\n"
-              "To a few km, with no height, only while it is on screen.|"
+  sheet_shows("PERMISSION|Podcasts wants to use your rough location for:|"
+              "finding live shows near you|"
+              "To a few km, with no height, only while\n"
+              "it is on screen.|"
               "Allow|Y|Don\xe2\x80\x99t allow|N");
   key('n', false);                        /* Don't allow */
 }
@@ -943,6 +982,55 @@ static void test_set_permissions(void **state)
   run(steps, 12);
 }
 
+static void to_internet(void)
+{
+  down();
+  enter();
+}
+
+static void allow(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key('y', false);
+}
+
+/* Allowed before an update of the app named another host: not answered
+ * any more, until the owner allows it again on the sheet, which has the
+ * new list
+ */
+
+static void update_stale(void)
+{
+  look();
+  assert_non_null(strstr(g_rows, "Internet|Not asked|"));
+  assert_non_null(strstr(g_rows, "Location|Not allowed|"));
+  to_internet();
+}
+
+static void update_allowed(void)
+{
+  look();
+  assert_non_null(strstr(g_rows, "Internet|Allowed|"));
+  assert_non_null(strstr(g_rows, "Location|Not allowed|"));
+}
+
+static void test_set_permission_new_host(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, pod_open },
+    { 600, update_stale },
+    { 3000, allow },
+    { 3200, update_allowed },
+    { 3300, NULL },
+  };
+
+  g_perms_text = POD " yn feeds.example.com\n";
+  run(steps, 7);
+}
+
 /* An answer that cannot be written holds for the run, and a line under
  * its row says so, until the next that is
  */
@@ -985,18 +1073,6 @@ static void written_shown(void)
   assert_non_null(strstr(g_rows, "Internet|Not allowed|"));
 }
 
-static void to_internet(void)
-{
-  down();
-  enter();
-}
-
-static void allow(void)
-{
-  assert_true(ui_options_open(&g_ui));
-  key('y', false);
-}
-
 static void test_set_permission_not_written(void **state)
 {
   static const struct step_s steps[] =
@@ -1022,7 +1098,8 @@ static void test_set_permission_not_written(void **state)
 
 static void langs_answer(void)
 {
-  assert_true(perm_set(&g_ui.perm, POD, PERM_LOCATION, PERM_DENIED) < 0);
+  assert_true(perm_set(&g_ui.perm, POD, PERM_LOCATION, PERM_DENIED,
+                       NULL) < 0);
   pod_open();
 }
 
@@ -1087,8 +1164,6 @@ static void test_set_no_permissions(void **state)
 
 static void refused_quietly(void)
 {
-  assert_string_equal(top(), "notif-app");
-  enter();
   g_refuse = true;
   key('u', false);                        /* Allow quietly */
 }
@@ -1111,6 +1186,10 @@ static void refused_shown(void)
   save("notif-app-not-saved");
   g_refuse = false;
   enter();
+}
+
+static void refused_again(void)
+{
   key('u', false);
 }
 
@@ -1128,13 +1207,15 @@ static void test_set_answer_refused(void **state)
     { 100, to_settings },
     { 200, to_notifications },
     { 400, enter },
-    { 600, refused_quietly },
-    { 800, refused_shown },
-    { 1000, refused_then_taken },
-    { 1100, NULL },
+    { 600, enter },
+    { 3000, refused_quietly },
+    { 3200, refused_shown },
+    { 5600, refused_again },
+    { 5800, refused_then_taken },
+    { 5900, NULL },
   };
 
-  run(steps, 7);
+  run(steps, 9);
 }
 
 /* A channel: its importance, the four levels; Quiet chosen */
@@ -1525,10 +1606,10 @@ static void test_set_read_back_on_top(void **state)
     { 200, to_notifications },
     { 400, enter },
     { 600, app_shown },
-    { 700, app_quietly },
-    { 900, back_changed },
-    { 1100, back_shown },
-    { 1200, NULL },
+    { 3000, app_quietly },
+    { 3200, back_changed },
+    { 3400, back_shown },
+    { 3500, NULL },
   };
 
   run(steps, 8);
@@ -1622,6 +1703,7 @@ static void test_focus_dnd_switch(void **state)
 static int plain(void **state)
 {
   g_perms_fail = false;
+  g_perms_text = NULL;
   slot(NULL);
   return 0;
 }
@@ -1649,6 +1731,7 @@ int main(void)
     cmocka_unit_test(test_set_open_while_reading),
     cmocka_unit_test(test_focus_dnd_switch),
     cmocka_unit_test(test_set_permissions),
+    cmocka_unit_test_teardown(test_set_permission_new_host, plain),
     cmocka_unit_test_teardown(test_set_permission_not_written, plain),
     cmocka_unit_test_teardown(test_set_permissions_langs, plain),
     cmocka_unit_test(test_set_no_permissions),

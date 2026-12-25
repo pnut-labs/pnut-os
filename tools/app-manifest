@@ -22,22 +22,39 @@ fields by name, an enum's value by its name in lowercase:
     templates = ["ui_template_list", "ui_template_conversation"]
 
     [internet]
-    reason = "Fetches the forecast"
+    reasons = ["fetching the forecast"]
     hosts = ["api.example.com"]
 
     [location]
-    approximate = "Forecasts for where you are"
+    approximate = ["the forecast where you are"]
+
+    [notifications]
+    reasons = ["storm warnings"]
 
     [schedule]
     every = 180
     needs_link = true
     reason = "Keeps the forecast fresh"
 
+The sets of pictures of an app's Boards are tables, one each, whose files
+tools/mkpictures.py makes and prints most of the entry of:
+
+    [[pictures]]
+    name = "men"
+    file = "men.pic"
+    size = 22
+    letters = "wWbB"
+
 Every field is checked against the message and nanopb's sizes, as
 tools/board-description checks a target's description.  The Internet's
-hosts are domains, each covering the names under it, or "any" alone
-(RFC 0015); each permission and scheduled run has its reason; a
-scheduled run comes every 15 minutes at most (RFC 0008).
+hosts are domains, up to eight, each covering the names under it, or "any"
+alone (RFC 0015).  Each permission has its reasons, one to three, a list
+that ends the sentence on the system's sheet ("Notes wants to use the
+internet for:"): each at most 40 characters, starting with a small letter,
+with no full stop and no line break.  An app with notification channels
+gives its reasons for notifying.  Each scheduled run has its reason, and
+comes every 15 minutes at most (RFC 0008).  The pictures are checked
+against what the system UI takes (src/ui/pictures.c).
 """
 
 import importlib.machinery
@@ -64,6 +81,43 @@ PROTO = "pnut/manifest.proto"
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 ID_MAX = 63
 
+# A set of pictures: its name, its file, a plain name in the app's folder,
+# its cells' side (pictures.h's PICTURES_SIZE_MAX), a letter for each
+
+PICTURES_NAME = re.compile(r"[a-z0-9-]+")
+PICTURES_FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+PICTURES_LETTERS = re.compile(r"[A-Za-z]+")
+PICTURES_SIDE = range(2, 65)
+
+
+def check_pictures(sets, templates):
+    """The sets of pictures, each of whose fields the message has."""
+    names = set()
+    for i, entry in enumerate(sets):
+        where = f"pictures[{i}]"
+        name = entry.get("name", "")
+        letters = entry.get("letters", "")
+        if not PICTURES_NAME.fullmatch(name):
+            raise board.DescriptionError(f"{where}.name: a to z, 0 to 9 and "
+                                         "hyphens")
+        if name in names:
+            raise board.DescriptionError(f"{where}.name: another set is "
+                                         f"named {name!r}")
+        names.add(name)
+        if not PICTURES_FILE.fullmatch(entry.get("file", "")):
+            raise board.DescriptionError(f"{where}.file: a file's name in "
+                                         "the app's folder, no path")
+        if entry.get("size", 0) not in PICTURES_SIDE:
+            raise board.DescriptionError(f"{where}.size: 2 to 64 pixels")
+        if not PICTURES_LETTERS.fullmatch(letters) or \
+                len(set(letters)) != len(letters):
+            raise board.DescriptionError(f"{where}.letters: A to Z and a to "
+                                         "z, a picture's letter each, once")
+    if names and "ui_template_board" not in templates:
+        raise board.DescriptionError("pictures: only a Board draws them, and "
+                                     "ui_template_board is not listed")
+
+
 # A host: a domain's name in lowercase, two labels at least (not a
 # top-level domain, nor "localhost"), of letters, digits and hyphens,
 # none starting or ending with a hyphen, the last not all digits (not an
@@ -73,9 +127,40 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
                   r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 LABEL_MAX = 63
 
+# A reason on the system's sheet (src/ui/perm.c): a line of its own, as a
+# rule.  How many reasons and hosts there may be, three and eight, is the
+# message's own limit.
+
+REASON_CHARS = 40
+
 # Scheduled runs, at most every 15 minutes (RFC 0008)
 
 EVERY_MIN = 15
+
+
+def check_reasons(where, value):
+    """A permission's reasons: one to three, short, each the end of the
+    system's sentence, so in a small letter and without a full stop."""
+    if not isinstance(value, list) or not value:
+        raise board.DescriptionError(f"{where}: a list of the reasons shown "
+                                     "when the owner is asked, one to three")
+    for i, reason in enumerate(value):
+        if not isinstance(reason, str) or not reason:
+            fault = "a string"
+        elif not reason.isprintable():
+            fault = "no line break, nor any other control character"
+        elif not reason[0].islower():
+            fault = ("a small letter first: it ends the sentence \"... "
+                     "wants to use ... for:\"")
+        elif reason.endswith(".") or reason != reason.rstrip():
+            fault = "no full stop, nor a space, at its end"
+        elif len(reason) > REASON_CHARS:
+            fault = f"up to {REASON_CHARS} characters"
+        elif reason in value[:i]:
+            fault = "given twice"
+        else:
+            continue
+        raise board.DescriptionError(f"{where}[{i}]: {fault}")
 
 
 def check(toml):
@@ -83,9 +168,7 @@ def check(toml):
     given, the schedule's interval."""
     internet = toml.get("internet")
     if isinstance(internet, dict):
-        if not internet.get("reason"):
-            raise board.DescriptionError("internet.reason: the reason "
-                                         "shown when the owner is asked")
+        check_reasons("internet.reasons", internet.get("reasons"))
         hosts = internet.get("hosts")
         if not isinstance(hosts, list) or not hosts:
             raise board.DescriptionError("internet.hosts: the hosts the "
@@ -107,10 +190,18 @@ def check(toml):
             if host in hosts[:i]:
                 raise board.DescriptionError(f"{where}: named twice")
     location = toml.get("location")
-    if isinstance(location, dict) and not location.get("approximate") and \
-            not location.get("precise"):
-        raise board.DescriptionError("location: approximate or precise, "
-                                     "with the reason")
+    if isinstance(location, dict):
+        if not location:
+            raise board.DescriptionError("location: approximate or precise, "
+                                         "with the reasons")
+        for name, value in location.items():
+            check_reasons(f"location.{name}", value)
+    notifications = toml.get("notifications")
+    if isinstance(notifications, dict):
+        check_reasons("notifications.reasons", notifications.get("reasons"))
+    elif toml.get("channels"):
+        raise board.DescriptionError("notifications.reasons: an app with "
+                                     "channels says what it notifies for")
     schedule = toml.get("schedule")
     if isinstance(schedule, dict):
         every = schedule.get("every")
@@ -140,6 +231,7 @@ def main(argv):
         text = "\n".join(board.message("", messages["." + MESSAGE], toml,
                                        messages, enums)) + "\n"
         check(toml)
+        check_pictures(toml.get("pictures", []), toml.get("templates", []))
         encoded = subprocess.run(
             ["protoc", f"--descriptor_set_in={descriptors}",
              f"--encode={MESSAGE}", PROTO],
