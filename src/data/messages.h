@@ -54,6 +54,7 @@
 /* The reasons Messages fails a message with by itself (messages.proto) */
 
 #define MESSAGES_TOO_LONG  "too-long"
+#define MESSAGES_NO_KIND   "unsupported"
 #define MESSAGES_REMOVED   "transport removed"
 #define MESSAGES_UNREAD    "the message cannot be read"
 

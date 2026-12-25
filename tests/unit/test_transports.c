@@ -1408,8 +1408,9 @@ static void test_transports_mesh(void **state)
  *   A text as long as the transport takes for its kind of conversation
  *   goes; one byte, or one SMS part, more is refused, whoever sends it, and
  *   not stored.  A kind the transport has not is refused.  One queued
- *   before its transport was there to say is told too long as it would be
- *   handed over, and does not stand in the others' way.
+ *   before its transport was there to say fails as it would be handed over,
+ *   too long, or of a kind it has not, and does not stand in the others'
+ *   way.
  *
  ****************************************************************************/
 
@@ -1436,10 +1437,18 @@ static void lm_early_ok(FAR struct tp_s *t)
   ask_send(t, MC, NODE, false, "behind it");
 }
 
-static void lm_taken(FAR struct tp_s *t)
+static void lm_early_group(FAR struct tp_s *t)
 {
   tp_ok(t);
   t->second = t->sent.message;
+  ask_send(t, MT, CHANNEL, true, "to a group it has not");
+}
+
+static void lm_taken(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->channel = t->sent.conversation;
+  t->third   = t->sent.message;
   on_one(t);
 }
 
@@ -1449,11 +1458,25 @@ static void lm_waited(FAR struct tp_s *t)
   tp_wait(t);
 }
 
-static void lm_read(FAR struct tp_s *t)
+static void lm_read_group(FAR struct tp_s *t)
 {
   assert_int_equal(t->taken[0], 1);
+  assert_int_equal(t->taken[1], 0);
   assert_int_equal(t->items[0][0].message, t->second);
   as(t, "ui");
+  ask_read(t, t->channel);
+}
+
+static void lm_unmade(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->third, FAILED, "unsupported");
+  ask_delete(t, t->channel, 0);
+}
+
+static void lm_read(FAR struct tp_s *t)
+{
+  tp_ok(t);
   ask_read(t, t->dm);
 }
 
@@ -1575,10 +1598,11 @@ static void test_transports_limit(void **state)
 {
   static const tp_step_t steps[] =
   {
-    lm_early, lm_early_ok, lm_taken, on_two, on_take_one, lm_waited,
-    lm_read, lm_most, lm_over, lm_own, lm_bytes, lm_channel, lm_channel_ok,
-    lm_channel_kept, lm_no_groups, lm_stored, lm_sms, lm_parts,
-    lm_parts_over, lm_parts_ucs2, lm_end, NULL
+    lm_early, lm_early_ok, lm_early_group, lm_taken, on_two, on_take_one,
+    on_take_two, lm_waited, lm_read_group, lm_unmade, lm_read, lm_most,
+    lm_over, lm_own, lm_bytes, lm_channel, lm_channel_ok, lm_channel_kept,
+    lm_no_groups, lm_stored, lm_sms, lm_parts, lm_parts_over, lm_parts_ucs2,
+    lm_end, NULL
   };
 
   tp_run(*state, steps);

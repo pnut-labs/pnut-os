@@ -421,8 +421,9 @@ message MessagesReportRequest {
   // "no-answer", no receipt after its tries; "radio-busy", the channel
   // stayed busy; "air-time", the hour's sending time is used up; "switched"
   // and a space and the name of the mesh or the program that has the radio,
-  // cut at a whole character to fit.  Messages' own: "too-long", queued
-  // before its transport told a shorter limit; "transport removed".
+  // cut at a whole character to fit.  Messages' own: "too-long" and
+  // "unsupported" (a group, for a transport that has none), of one queued
+  // before its transport said so; "transport removed".
   string reason = 4 [(nanopb).max_size = 65];
   string transport = 5 [(nanopb).max_size = 65];
   MessagesMessage.Receipt receipt = 6;          // DELIVERED's: how

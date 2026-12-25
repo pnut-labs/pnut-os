@@ -1110,7 +1110,12 @@ static void tr_told(FAR struct pnut_messages_client_s *client, int status,
     {
       pnut_log(&tr->tel->module, PNUT_LOG_INFO,
                "Messages did not take sms's state: %d", status);
-      tr->ready = !tr->ready;     /* Told again with the next thing done */
+      tr->ready = !tr->ready;     /* As it still has it: told again */
+      if (tr->registered)
+        {
+          tr_later(tr, TR_LATER_MS);
+        }
+
       return;
     }
 
@@ -1131,11 +1136,14 @@ static void tr_tell(FAR struct transport_s *tr)
   in.state = ready ? PNUT_MESSAGES_TRANSPORT_STATE_READY :
                      PNUT_MESSAGES_TRANSPORT_STATE_WAITING;
   if (pnut_messages_set_state(&tr->messages, &in, TR_REGISTER_MS, tr_told,
-                              tr) == 0)
+                              tr) < 0)
     {
-      tr->telling = true;
-      tr->ready   = ready;
+      tr_later(tr, TR_LATER_MS);
+      return;
     }
+
+  tr->telling = true;
+  tr->ready   = ready;
 }
 
 /****************************************************************************

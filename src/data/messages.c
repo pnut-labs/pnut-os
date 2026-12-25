@@ -1493,8 +1493,8 @@ msg_texts(FAR const struct messages_transport_s *t, bool group)
  *
  * Description:
  *   A queued message read: written as sending, then handed over.  One its
- *   transport would not have taken, sent before it said its limit or told
- *   a shorter one since, fails.
+ *   transport would not have taken, sent before it said its kinds and
+ *   limits or others since, fails.
  *
  ****************************************************************************/
 
@@ -1537,7 +1537,8 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
                     messages_over(texts, r->records[0].kind.message.text)))
     {
       msg_requeue(m, job->in.hand.message,
-                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED, MESSAGES_TOO_LONG);
+                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED,
+                  texts == NULL ? MESSAGES_NO_KIND : MESSAGES_TOO_LONG);
       m->hand = true;
       msg_next(m);
       return;
