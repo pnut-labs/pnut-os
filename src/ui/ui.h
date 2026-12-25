@@ -660,8 +660,8 @@ void ui_typing_line(FAR struct screen_s *s, bool line);
 
 /* ... a Board's line (RFC 0037): Alt and Backspace the same, Alt+N the
  * notification centre; filled: it holds text.  Empty, the owner is not
- * typing, though the keys are its own: a banner shows, and a full refresh
- * due comes, as with no field.
+ * typing, though the keys are its own: a banner shows, a permission's sheet
+ * and a full refresh due come, as with no field.
  */
 
 void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled);

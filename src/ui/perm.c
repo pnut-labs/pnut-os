@@ -10,9 +10,10 @@
  * 0015) and approximate location (RFC 0035), laid out as the
  * notifications' sheet is (notif.c, Proto-Perm-Notif) and asked through
  * the same gate: one question over the screen at a time, never while the
- * owner types, nor over options, a screen of layer 5, or the app's own
- * sheet that waits for the owner.  An app asks with the Ask method before
- * it first needs one (host.c); the sheet comes over its own screen, only
+ * owner types (a Board's line has the keys, but nobody types while it is
+ * empty), nor over options, a screen of layer 5, or the app's own sheet
+ * that waits for the owner.  An app asks with the Ask method before it
+ * first needs one (host.c); the sheet comes over its own screen, only
  * while that screen is on top, and names what the app's manifest gives:
  * its name, its reasons, a list that ends the system's sentence ("Notes
  * wants to use the internet for:"), its hosts, those an update added
@@ -525,9 +526,9 @@ static void perm_try(FAR struct perm_s *p)
   struct perm_ask_s a;
   int ret;
 
-  if (p->sheet || p->npending == 0 || s == NULL || s->typing ||
-      s->cls->full || ui_options_open(p->ui) || ui_over(p->ui) ||
-      app_answering(p->ui) || perm_ready(p) < 0)
+  if (p->sheet || p->npending == 0 || s == NULL ||
+      (s->typing && !s->idle) || s->cls->full || ui_options_open(p->ui) ||
+      ui_over(p->ui) || app_answering(p->ui) || perm_ready(p) < 0)
     {
       return;                     /* Asked once what keeps it back goes */
     }

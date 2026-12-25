@@ -107,9 +107,10 @@ static void ui_header_update(FAR struct ui_s *ui, FAR struct screen_s *s)
     }
 }
 
-/* A text field has the keys, or no longer: Input, and Notifications (no
- * banner, no vibration while the owner types); idle: a Board's line that
- * has them with nothing typed in it
+/* A text field has the keys, or no longer: Input, Notifications (no
+ * banner, no vibration while the owner types) and the permissions' sheets,
+ * which wait for it too; idle: a Board's line that has them with nothing
+ * typed in it
  */
 
 static void ui_input_typing(FAR struct ui_s *ui, bool typing, bool idle)
@@ -124,7 +125,7 @@ static void ui_input_typing(FAR struct ui_s *ui, bool typing, bool idle)
       notif_typing(&ui->notif, typing && !idle);
     }
 
-  if (ui->perm_open && !typing)
+  if (ui->perm_open && (!typing || idle))
     {
       perm_later(&ui->perm);
     }
@@ -132,8 +133,8 @@ static void ui_input_typing(FAR struct ui_s *ui, bool typing, bool idle)
 
 /* The field of the screen on top, or none, told those who ask: what the
  * keys mean in it, and that the owner types.  A Board's line has the keys
- * for as long as its game lasts: with nothing typed in it, a banner and a
- * full refresh due do not wait for it (RFC 0019).
+ * for as long as its game lasts: with nothing typed in it, a banner, a
+ * permission's sheet and a full refresh due do not wait for it (RFC 0019).
  */
 
 static void ui_typing_tell(FAR struct ui_s *ui, FAR struct screen_s *s)
