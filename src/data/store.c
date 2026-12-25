@@ -165,19 +165,7 @@ static int store_path(FAR const struct store_s *store,
 static void store_latest_set(FAR struct store_conv_s *conv,
                              FAR const char *text)
 {
-  size_t n = strlen(text);
-
-  if (n > STORE_LATEST_MAX)
-    {
-      n = STORE_LATEST_MAX;
-      while (n > 0 && ((uint8_t)text[n] & 0xc0) == 0x80)
-        {
-          n--;
-        }
-    }
-
-  memcpy(conv->latest, text, n);
-  conv->latest[n] = '\0';
+  store_cut_text(conv->latest, text, sizeof(conv->latest));
   conv->stale = false;
 }
 
@@ -399,6 +387,92 @@ static void store_newest(FAR struct store_conv_s *conv)
 }
 
 /****************************************************************************
+ * Name: store_drop
+ *
+ * Description:
+ *   A message no longer of its conversation: deleted, or past a group's
+ *   most.  Its record's room comes back when its segment is rewritten.
+ *
+ ****************************************************************************/
+
+static void store_drop(FAR struct store_s *store,
+                       FAR struct store_conv_s *conv,
+                       FAR struct store_msg_s *msg)
+{
+  FAR struct store_segment_s *seg;
+
+  if (store_is_unread(msg))
+    {
+      conv->unread--;
+    }
+
+  msg->flags |= STORE_DELETED;
+  conv->count--;
+  store_reason_set(store, msg->id, NULL);
+  seg = store_segment(conv, msg->segment, false);
+  if (seg != NULL)
+    {
+      seg->dead += msg->size;
+    }
+}
+
+/****************************************************************************
+ * Name: store_group_cap
+ *
+ * Description:
+ *   A group conversation past STORE_GROUP_MAX messages: its oldest go,
+ *   read or not, so that a busy channel cannot crowd the rest out.
+ *
+ * Returned Value:
+ *   Whether any went.
+ *
+ ****************************************************************************/
+
+static bool store_group_cap(FAR struct store_s *store,
+                            FAR struct store_conv_s *conv)
+{
+  bool dropped = false;
+  uint32_t i;
+
+  for (i = 0; conv->about.group && conv->count > STORE_GROUP_MAX &&
+       i < conv->nmsgs; i++)
+    {
+      if ((conv->msgs[i].flags & STORE_DELETED) == 0)
+        {
+          store_drop(store, conv, &conv->msgs[i]);
+          dropped = true;
+        }
+    }
+
+  return dropped;
+}
+
+/****************************************************************************
+ * Name: store_receipt_flags, store_receipt
+ *
+ * Description:
+ *   A receipt as the index keeps it, in a message's flags, and back.
+ *
+ ****************************************************************************/
+
+static uint8_t store_receipt_flags(int receipt)
+{
+  return receipt == PNUT_MESSAGES_MESSAGE_RECEIPT_ACKNOWLEDGED ?
+         STORE_ACKED :
+         receipt == PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED ?
+         STORE_REPEATED : 0;
+}
+
+static uint8_t store_receipt(FAR const struct store_msg_s *msg)
+{
+  return msg->flags & STORE_ACKED ?
+         PNUT_MESSAGES_MESSAGE_RECEIPT_ACKNOWLEDGED :
+         msg->flags & STORE_REPEATED ?
+         PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED :
+         PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT;
+}
+
+/****************************************************************************
  * Name: store_apply
  *
  * Description:
@@ -413,7 +487,6 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
                        FAR const pnut_messages_record_t *rec, bool loading)
 {
   FAR struct store_conv_s *conv;
-  FAR struct store_segment_s *seg;
   FAR struct store_msg_s *msg;
   uint32_t i;
   int idx;
@@ -454,7 +527,24 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
             }
         }
 
+      /* The whole of a long peer, from any head that has it: a firmware
+       * from before it may have rewritten another without.  What the
+       * conversation is, as its newest head or record says; a head that
+       * says nothing of it leaves it.
+       */
+
       conv = &store->convs[idx];
+      if (head->whole_peer[0] != '\0')
+        {
+          strlcpy(conv->peer, head->whole_peer, sizeof(conv->peer));
+        }
+
+      if (head->has_about)
+        {
+          conv->about     = head->about;
+          conv->described = true;
+        }
+
       return store_segment(conv, segment, true) != NULL ? OK : -ENOMEM;
     }
 
@@ -487,7 +577,8 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
           msg->offset  = offset;
           msg->size    = size;
           msg->status  = (uint8_t)m->status;
-          msg->flags   = m->out ? STORE_OUT : 0;
+          msg->flags   = (m->out ? STORE_OUT : 0) |
+                         store_receipt_flags(m->receipt);
 
           /* A message its transport had when the device reset is not
            * known to be sent (RFC 0029)
@@ -538,6 +629,8 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
           }
 
         msg->status = (uint8_t)rec->kind.status.status;
+        msg->flags &= (uint8_t)~(STORE_ACKED | STORE_REPEATED);
+        msg->flags |= store_receipt_flags(rec->kind.status.receipt);
         if (loading && (msg->flags & STORE_OUT) &&
             msg->status == PNUT_MESSAGES_MESSAGE_STATUS_SENDING)
           {
@@ -578,24 +671,16 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
             break;
           }
 
-        if (store_is_unread(msg))
-          {
-            conv->unread--;
-          }
-
-        msg->flags |= STORE_DELETED;
-        conv->count--;
-        store_reason_set(store, msg->id, NULL);
-        seg = store_segment(conv, msg->segment, false);
-        if (seg != NULL)
-          {
-            seg->dead += msg->size;
-          }
-
+        store_drop(store, conv, msg);
         if (msg->id == conv->newest)
           {
             store_newest(conv);
           }
+        break;
+
+      case PNUT_MESSAGES_RECORD_ABOUT_TAG:
+        conv->about     = rec->kind.about;
+        conv->described = true;
         break;
 
       default:
@@ -985,27 +1070,78 @@ static int store_frame_into(FAR struct store_write_s *w,
 }
 
 /****************************************************************************
+ * Name: store_fit
+ *
+ * Description:
+ *   A message's record kept within STORE_RECORD_MAX, which one with every
+ *   field at its longest could pass by a few bytes: its hops and signal go
+ *   then, and it always fits.
+ *
+ ****************************************************************************/
+
+static void store_fit(FAR pnut_messages_record_t *rec)
+{
+  size_t size;
+
+  if (rec->which_kind == PNUT_MESSAGES_RECORD_MESSAGE_TAG &&
+      pb_get_encoded_size(&size, PNUT_MESSAGES_RECORD_FIELDS, rec) &&
+      size > STORE_RECORD_MAX)
+    {
+      rec->kind.message.has_hops     = false;
+      rec->kind.message.has_rssi_dbm = false;
+      rec->kind.message.has_snr_cdb  = false;
+    }
+}
+
+/****************************************************************************
+ * Name: store_about_same
+ ****************************************************************************/
+
+static bool store_about_same(FAR const pnut_messages_about_t *a,
+                             FAR const pnut_messages_about_t *b)
+{
+  return a->group == b->group && a->public == b->public &&
+         a->closed == b->closed && strcmp(a->title, b->title) == 0;
+}
+
+/****************************************************************************
  * Name: store_plan_into
  *
  * Description:
  *   A record for a conversation, planned at the end of its last segment,
  *   or of a new one, with its head, when the last would pass its size.
+ *   about, when it is not NULL, is what the conversation now is, for the
+ *   records: in the new segment's head, or in one of its own before rec.
+ *   One of the two may be NULL.
  *
  ****************************************************************************/
 
 static int store_plan_into(FAR struct store_s *store,
                            FAR struct store_conv_s *conv,
+                           FAR const pnut_messages_about_t *about,
                            FAR const pnut_messages_record_t *rec,
                            FAR struct store_write_s *w)
 {
   FAR pnut_messages_record_t *head = &store->head;
   FAR struct store_segment_s *last;
   uint16_t len;
-  int ret;
+  int ret = OK;
 
   w->len = 0;
   w->conversation = conv->id;
-  ret = store_frame_into(w, rec);
+  if (about != NULL)
+    {
+      memset(head, 0, sizeof(*head));
+      head->which_kind = PNUT_MESSAGES_RECORD_ABOUT_TAG;
+      head->kind.about = *about;
+      ret = store_frame_into(w, head);
+    }
+
+  if (ret >= 0 && rec != NULL)
+    {
+      ret = store_frame_into(w, rec);
+    }
+
   if (ret < 0)
     {
       return ret;
@@ -1030,11 +1166,22 @@ static int store_plan_into(FAR struct store_s *store,
   head->kind.head.next         = store->next_msg;
   strlcpy(head->kind.head.transport, conv->transport,
           sizeof(head->kind.head.transport));
-  strlcpy(head->kind.head.peer, conv->peer, sizeof(head->kind.head.peer));
+  if (store_cut_text(head->kind.head.peer, conv->peer,
+                     sizeof(head->kind.head.peer)))
+    {
+      strlcpy(head->kind.head.whole_peer, conv->peer,
+              sizeof(head->kind.head.whole_peer));
+    }
+
+  head->kind.head.has_about = about != NULL || conv->described;
+  if (head->kind.head.has_about)
+    {
+      head->kind.head.about = about != NULL ? *about : conv->about;
+    }
 
   w->len = 0;
   ret = store_frame_into(w, head);
-  if (ret >= 0)
+  if (ret >= 0 && rec != NULL)
     {
       ret = store_frame_into(w, rec);
     }
@@ -1196,8 +1343,9 @@ static int store_plan_rewrite(FAR struct store_s *store, uint32_t idx,
         }
       else if (!goes)
         {
-          rw->kept[k].id     = msg->id;
-          rw->kept[k].status = msg->status;
+          rw->kept[k].id      = msg->id;
+          rw->kept[k].status  = msg->status;
+          rw->kept[k].receipt = store_receipt(msg);
           strlcpy(rw->kept[k].reason, store_reason(store, msg->id),
                   sizeof(rw->kept[k].reason));
           k++;
@@ -1399,6 +1547,15 @@ int store_load(FAR struct store_s *store)
       store_ids_write(path, store->next_msg, store->next_conv);
     }
 
+  /* A group's oldest past its most, gone as they went before: no record
+   * says so
+   */
+
+  for (i = 0; i < store->nconvs; i++)
+    {
+      store_group_cap(store, &store->convs[i]);
+    }
+
   /* A conversation whose newest was deleted: the text of the one before
    * it read now, on the worker, as store_latest() does on the loop
    */
@@ -1529,11 +1686,14 @@ FAR const char *store_reason(FAR struct store_s *store, uint64_t message)
 
 int store_plan_message(FAR struct store_s *store, FAR const char *transport,
                        FAR const char *peer,
+                       FAR const pnut_messages_about_t *about,
+                       FAR const char *sender,
                        FAR pnut_messages_message_record_t *msg,
                        FAR struct store_write_s *w)
 {
   FAR struct store_conv_s *conv;
   struct store_conv_s fresh;
+  pnut_messages_about_t now;
   FAR pnut_messages_record_t *rec;
   uint64_t key = store_hash(msg->key);
   uint32_t i;
@@ -1577,13 +1737,37 @@ int store_plan_message(FAR struct store_s *store, FAR const char *transport,
       conv = &fresh;
     }
 
+  /* What it is, only where it is said, and changed: an SMS's conversation
+   * keeps the records it always had
+   */
+
+  if (about != NULL)
+    {
+      now = *about;
+      if (now.title[0] == '\0')
+        {
+          strlcpy(now.title, conv->about.title, sizeof(now.title));
+        }
+
+      about = store_about_same(&now, &conv->about) ? NULL : &now;
+    }
+
   rec = &store->rec;
   msg->id = store->next_msg;
   memset(rec, 0, sizeof(*rec));
   rec->which_kind   = PNUT_MESSAGES_RECORD_MESSAGE_TAG;
   rec->kind.message = *msg;
+  if (sender != NULL &&
+      store_cut_text(rec->kind.message.sender, sender,
+                     sizeof(rec->kind.message.sender)))
+    {
+      strlcpy(rec->kind.message.whole_sender, sender,
+              sizeof(rec->kind.message.whole_sender));
+    }
+
+  store_fit(rec);
   w->message = msg->id;
-  ret = store_plan_into(store, conv, rec, w);
+  ret = store_plan_into(store, conv, about, rec, w);
   if (ret < 0)
     {
       return ret == -E2BIG ? -EINVAL : ret;
@@ -1592,9 +1776,47 @@ int store_plan_message(FAR struct store_s *store, FAR const char *transport,
   return OK;
 }
 
+int store_plan_about(FAR struct store_s *store, uint64_t conversation,
+                     FAR const pnut_messages_about_t *about,
+                     FAR struct store_write_s *w)
+{
+  FAR struct store_conv_s *conv = store_find(store, conversation);
+
+  if (conv == NULL)
+    {
+      return -ENOENT;
+    }
+
+  if (store_about_same(about, &conv->about))
+    {
+      return -EALREADY;
+    }
+
+  w->message = 0;
+  return store_plan_into(store, conv, about, NULL, w);
+}
+
+FAR struct store_conv_s *store_closed(FAR struct store_s *store,
+                                      FAR const char *transport,
+                                      bool closed)
+{
+  uint32_t i;
+
+  for (i = 0; i < store->nconvs; i++)
+    {
+      if (store->convs[i].about.closed == closed &&
+          strcmp(store->convs[i].transport, transport) == 0)
+        {
+          return &store->convs[i];
+        }
+    }
+
+  return NULL;
+}
+
 int store_plan_status(FAR struct store_s *store, uint64_t message,
-                      uint8_t status, FAR const char *reason,
-                      FAR struct store_write_s *w)
+                      uint8_t status, uint8_t receipt,
+                      FAR const char *reason, FAR struct store_write_s *w)
 {
   FAR pnut_messages_record_t *rec = &store->rec;
   FAR struct store_conv_s *conv;
@@ -1606,7 +1828,7 @@ int store_plan_status(FAR struct store_s *store, uint64_t message,
       return -ENOENT;
     }
 
-  if (msg->status == status &&
+  if (msg->status == status && store_receipt(msg) == receipt &&
       strcmp(store_reason(store, message), reason) == 0)
     {
       return -EALREADY;
@@ -1616,9 +1838,10 @@ int store_plan_status(FAR struct store_s *store, uint64_t message,
   rec->which_kind = PNUT_MESSAGES_RECORD_STATUS_TAG;
   rec->kind.status.id     = message;
   rec->kind.status.status = (pnut_messages_message_status_t)status;
+  rec->kind.status.receipt = (pnut_messages_message_receipt_t)receipt;
   strlcpy(rec->kind.status.reason, reason, sizeof(rec->kind.status.reason));
   w->message = message;
-  return store_plan_into(store, conv, rec, w);
+  return store_plan_into(store, conv, NULL, rec, w);
 }
 
 int store_plan_read(FAR struct store_s *store, uint64_t conversation,
@@ -1663,7 +1886,7 @@ int store_plan_read(FAR struct store_s *store, uint64_t conversation,
   rec->which_kind   = PNUT_MESSAGES_RECORD_READ_TAG;
   rec->kind.read.id = upto;
   w->message = rec->kind.read.id;
-  return store_plan_into(store, conv, rec, w);
+  return store_plan_into(store, conv, NULL, rec, w);
 }
 
 int store_plan_delete(FAR struct store_s *store, uint64_t conversation,
@@ -1684,7 +1907,7 @@ int store_plan_delete(FAR struct store_s *store, uint64_t conversation,
   rec->which_kind      = PNUT_MESSAGES_RECORD_DELETED_TAG;
   rec->kind.deleted.id = message;
   w->message = message;
-  return store_plan_into(store, conv, rec, w);
+  return store_plan_into(store, conv, NULL, rec, w);
 }
 
 void store_write_run(FAR struct store_write_s *w)
@@ -1820,11 +2043,17 @@ int store_commit(FAR struct store_s *store,
     }
 
   seg->size = w->offset + w->len;
+  if (store_group_cap(store, &store->convs[idx]))
+    {
+      store->dropped = true;
+    }
+
   store_place(store, (uint32_t)idx);
   return ret;
 }
 
 int store_conversations(FAR struct store_s *store, uint64_t after,
+                        store_wanted_t wanted, FAR void *arg,
                         FAR pnut_messages_conversations_t *out)
 {
   FAR pnut_messages_conversation_t *c;
@@ -1847,7 +2076,8 @@ int store_conversations(FAR struct store_s *store, uint64_t after,
   for (; i < store->nconvs; i++)
     {
       conv = &store->convs[i];
-      if (conv->count == 0)
+      if (conv->count == 0 ||
+          (wanted != NULL && !wanted(conv->transport, arg)))
         {
           continue;
         }
@@ -1863,6 +2093,10 @@ int store_conversations(FAR struct store_s *store, uint64_t after,
       c->count  = conv->count;
       c->unread = conv->unread;
       c->stored = conv->stored;
+      c->group  = conv->about.group;
+      c->public = conv->about.public;
+      c->read_only = conv->about.closed;
+      strlcpy(c->title, conv->about.title, sizeof(c->title));
       strlcpy(c->transport, conv->transport, sizeof(c->transport));
       strlcpy(c->peer, conv->peer, sizeof(c->peer));
       strlcpy(c->latest, conv->latest, sizeof(c->latest));
@@ -2083,8 +2317,16 @@ int store_page(FAR struct store_s *store, FAR const struct store_read_s *r,
       o->stored = m->stored;
       o->sent   = m->sent;
       o->status = (pnut_messages_message_status_t)msg->status;
+      o->receipt = (pnut_messages_message_receipt_t)store_receipt(msg);
+      o->has_hops     = m->has_hops;
+      o->hops         = m->hops;
+      o->has_rssi_dbm = m->has_rssi_dbm;
+      o->rssi_dbm     = m->rssi_dbm;
+      o->has_snr_cdb  = m->has_snr_cdb;
+      o->snr_cdb      = m->snr_cdb;
       strlcpy(o->text, m->text, sizeof(o->text));
-      strlcpy(o->sender, m->sender, sizeof(o->sender));
+      strlcpy(o->sender, m->whole_sender[0] != '\0' ? m->whole_sender :
+              m->sender, sizeof(o->sender));
       strlcpy(o->reason, store_reason(store, m->id), sizeof(o->reason));
     }
 
@@ -2315,6 +2557,8 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
   size_t pos;
   size_t olen = 0;
   size_t last_read = SIZE_MAX;
+  pnut_messages_about_t about;
+  bool described = false;
   bool body = false;
   uint64_t id;
   int fd;
@@ -2346,7 +2590,9 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
       goto done;
     }
 
-  /* The segment's whole records, and its last read */
+  /* The segment's whole records, its last read, and what its conversation
+   * was at its end, which its head says from now on
+   */
 
   for (pos = 0; pos < len; pos += (size_t)n)
     {
@@ -2360,7 +2606,18 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
         {
           last_read = pos;
         }
+      else if (rec->which_kind == PNUT_MESSAGES_RECORD_ABOUT_TAG)
+        {
+          about     = rec->kind.about;
+          described = true;
+        }
     }
+
+  /* Said nowhere else perhaps: the segment stays for it, while the
+   * conversation has messages in others
+   */
+
+  body = described && rw->nlive > 0;
 
   len = pos;                      /* A cut tail is no part of it */
   for (pos = 0; pos < len; pos += (size_t)n)
@@ -2380,6 +2637,12 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
                 if (rec->kind.head.next < rw->next)
                   {
                     rec->kind.head.next = rw->next;
+                  }
+
+                if (described)
+                  {
+                    rec->kind.head.has_about = true;
+                    rec->kind.head.about     = about;
                   }
 
                 n = store_frame(rec, out + olen, cap - olen);
@@ -2402,8 +2665,11 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
               {
                 rec->kind.message.status =
                   (pnut_messages_message_status_t)kept->status;
+                rec->kind.message.receipt =
+                  (pnut_messages_message_receipt_t)kept->receipt;
                 strlcpy(rec->kind.message.reason, kept->reason,
                         sizeof(rec->kind.message.reason));
+                store_fit(rec);
                 kept->offset = (uint32_t)olen;
                 n = store_frame(rec, out + olen, cap - olen);
                 if (n < 0)
@@ -2698,4 +2964,23 @@ int store_unframe(FAR const uint8_t *buf, size_t len,
     }
 
   return (int)(n + 6);
+}
+
+bool store_cut_text(FAR char *out, FAR const char *text, size_t size)
+{
+  size_t n = strlen(text);
+  bool cut = n >= size;
+
+  if (cut)
+    {
+      n = size - 1;
+      while (n > 0 && ((uint8_t)text[n] & 0xc0) == 0x80)
+        {
+          n--;
+        }
+    }
+
+  memcpy(out, text, n);
+  out[n] = '\0';
+  return cut;
 }

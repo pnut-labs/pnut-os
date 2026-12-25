@@ -40,9 +40,23 @@
 
 #define MESSAGES_APP       "org.pnut.messages"
 
-#define MESSAGES_SMS       "sms"       /* SMS's transport, and its program */
-#define MESSAGES_SMS_OWNER "telephony"
-#define MESSAGES_TRANSPORTS 4          /* Transports registered at once */
+/* The permissions a program has in the programs' table (messages.proto),
+ * the first and the last before a transport's name
+ */
+
+#define MESSAGES_MAY_CARRY "messages.carry."
+#define MESSAGES_MAY_READ  "messages.read"
+#define MESSAGES_MAY_SEND  "messages.send."
+
+#define MESSAGES_TRANSPORTS 8          /* Transports registered at once */
+#define MESSAGES_TAG_MAX   3           /* A transport's tag, in letters */
+
+/* The reasons Messages fails a message with by itself (messages.proto) */
+
+#define MESSAGES_TOO_LONG  "too-long"
+#define MESSAGES_REMOVED   "transport removed"
+#define MESSAGES_UNREAD    "the message cannot be read"
+
 #define MESSAGES_ASKS      4           /* Callers waiting to be told apart */
 #define MESSAGES_QUEUE     8           /* Jobs waiting for the store */
 #define MESSAGES_ASIDE_TRIES 3         /* Loads failed before a segment that
@@ -82,9 +96,16 @@ enum messages_kind_e
   MESSAGES_REQUEUE,               /* One that could not be handed over,
                                    * queued again, or failed if unread */
   MESSAGES_REPORT,                /* A status, from its transport */
-  MESSAGES_UNCONFIRM              /* A message a transport had taken,
+  MESSAGES_UNCONFIRM,             /* A message a transport had taken,
                                    * when its Take closed: not known to
                                    * be sent */
+  MESSAGES_AGAIN,                 /* One that failed, sent again by hand */
+  MESSAGES_DESCRIBE,              /* What a conversation is, from its
+                                   * transport */
+  MESSAGES_FAIL,                  /* A queued message, failed: its
+                                   * transport went quiet, or for good */
+  MESSAGES_CLOSE                  /* A conversation closed, its transport
+                                   * gone for good; or open again */
 };
 
 /* The work a worker has: which part of the union is in use */
@@ -136,8 +157,12 @@ struct messages_job_s
   bool answer;                    /* A caller waits for it */
   struct pnut_request_s req;
   char transport[65];             /* DELIVER's, HAND's, REPORT's */
+  char program[64];               /* A transport's program, which sees its
+                                   * own conversations alone; empty: all */
   bool at_once;                   /* SEND's: stored as sending, handed
                                    * over once written */
+  bool refused;                   /* SEND's, AGAIN's: stored as failed, its
+                                   * transport quiet */
   union
     {
       pnut_messages_page_request_t list;
@@ -148,27 +173,57 @@ struct messages_job_s
       pnut_messages_register_request_t reg;
       pnut_messages_deliver_request_t deliver;
       pnut_messages_report_request_t report;
+      pnut_messages_again_request_t again;
+      pnut_messages_describe_request_t describe;
       uint64_t conversation;      /* LATEST and EMPTY */
       struct
         {
           uint64_t conversation;
           uint64_t message;
           uint8_t status;         /* REQUEUE's */
+          char reason[65];        /* Its, for a failure */
         } hand;                   /* HAND and REQUEUE */
     } in;
 };
 
-/* A transport, and the connection it registered on */
+/* Conversations to close, or to open again, one at a time */
+
+enum messages_closing_e
+{
+  MESSAGES_CLOSING_NONE = 0,
+  MESSAGES_CLOSING,
+  MESSAGES_OPENING
+};
+
+/* A transport, as it described itself, and the connection it registered
+ * on, which may carry others
+ */
 
 struct messages_transport_s
 {
   bool used;
-  char name[65];
+  bool removed;                   /* Gone for good: here until its queued
+                                   * messages failed and its conversations
+                                   * are closed */
+  char program[64];               /* Its program's name */
+
+  /* As it described itself, with its state as it told it */
+
+  pnut_messages_transport_t about;
   struct pnut_endpoint_s from;
   FAR struct messages_s *messages;
   struct pnut_stream_s stream;    /* Its Take, while open */
   bool unconfirm;                 /* What it had taken is to be marked
                                    * not known to be sent */
+
+  /* It went quiet, or for good: the messages queued then, before this id,
+   * are to fail for this reason, whatever its state is meanwhile
+   */
+
+  bool failing;
+  uint64_t fail_below;
+  char fail_reason[65];
+  uint8_t closing;                /* enum messages_closing_e */
 };
 
 /* The store's files read at start, on a worker */
@@ -224,8 +279,11 @@ struct messages_s
   bool requeue;                   /* A status to put right: */
   bool requeue_held;              /* or one whose writing failed, again
                                    * with hand_later; hand-overs wait */
+  bool fail_held;                 /* A failing whose write failed: again
+                                   * with hand_later */
   uint64_t requeue_msg;           /* the message's */
   uint8_t requeue_status;         /* QUEUED again, or FAILED */
+  char requeue_reason[65];
   bool pushing;                   /* handing waits for room to go */
   char pushing_to[65];            /* to this transport */
   FAR struct pnut_timer_s *push;  /* Until it tries again */
@@ -302,10 +360,12 @@ struct messages_s
     {
       pnut_messages_page_t page;
       pnut_messages_conversations_t conversations;
+      pnut_messages_transports_t transports;
     } answer;
   struct pnut_messages_server_s server;
   bool serving;
   FAR struct pnut_publisher_s *changes;
+  pnut_messages_change_t change;  /* Too large for the loop's stack */
   uint32_t seq;
 };
 
@@ -336,10 +396,21 @@ void messages_init(FAR struct messages_s *messages,
 void messages_deinit(FAR struct messages_s *messages);
 
 /* Whether a caller, named by Service states (its service's name, or a
- * developer's shell), may read, send and delete: the system UI, the
- * Messages app, the developer's shell (RFC 0029, RFC 0037)
+ * developer's shell), may read, send and delete in every conversation: the
+ * system UI, the Messages app, the developer's shell (RFC 0029, RFC 0037)
  */
 
 bool messages_caller(FAR const char *name, bool shell);
+
+/****************************************************************************
+ * Name: messages_over
+ *
+ * Description:
+ *   Whether a text is longer than a transport takes, counted as it says.
+ *
+ ****************************************************************************/
+
+bool messages_over(FAR const pnut_messages_texts_t *texts,
+                   FAR const char *text);
 
 #endif /* __PNUT_OS_DATA_MESSAGES_H */

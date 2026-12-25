@@ -85,6 +85,7 @@ enum transport_what_e
 
 static void tr_next(FAR struct transport_s *tr);
 static void tr_register(FAR struct transport_s *tr);
+static bool tr_network(FAR struct transport_s *tr);
 
 /****************************************************************************
  * Private Functions
@@ -1090,6 +1091,54 @@ static void tr_take(FAR struct transport_s *tr)
 }
 
 /****************************************************************************
+ * Name: tr_tell, tr_told
+ *
+ * Description:
+ *   Messages told that sms is ready, or waits for the network, where it
+ *   changed: what is queued meanwhile stays so, and is not handed over.
+ *
+ ****************************************************************************/
+
+static void tr_told(FAR struct pnut_messages_client_s *client, int status,
+                    FAR const pnut_messages_reply_t *out,
+                    FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct transport_s *tr = arg;
+
+  tr->telling = false;
+  if (status != PNUT_STATUS_OK)
+    {
+      pnut_log(&tr->tel->module, PNUT_LOG_INFO,
+               "Messages did not take sms's state: %d", status);
+      tr->ready = !tr->ready;     /* Told again with the next thing done */
+      return;
+    }
+
+  tr_next(tr);                    /* Changed again meanwhile, perhaps */
+}
+
+static void tr_tell(FAR struct transport_s *tr)
+{
+  pnut_messages_state_request_t in;
+  bool ready = tr_network(tr);
+
+  if (!tr->registered || tr->telling || ready == tr->ready)
+    {
+      return;
+    }
+
+  memset(&in, 0, sizeof(in));
+  in.state = ready ? PNUT_MESSAGES_TRANSPORT_STATE_READY :
+                     PNUT_MESSAGES_TRANSPORT_STATE_WAITING;
+  if (pnut_messages_set_state(&tr->messages, &in, TR_REGISTER_MS, tr_told,
+                              tr) == 0)
+    {
+      tr->telling = true;
+      tr->ready   = ready;
+    }
+}
+
+/****************************************************************************
  * Name: tr_next
  *
  * Description:
@@ -1105,6 +1154,7 @@ static void tr_next(FAR struct transport_s *tr)
   bool sim;
   int slot;
 
+  tr_tell(tr);
   if (tr->busy || !tr->modem || tr->paused || tr->later != NULL)
     {
       return;
@@ -1237,8 +1287,9 @@ static void tr_next(FAR struct transport_s *tr)
  * Name: tr_register
  *
  * Description:
- *   sms registered on Messages' connection; tried again at the tick if it
- *   cannot be sent.
+ *   sms registered on Messages' connection, described: as many parts as
+ *   one message may have, more than Messages' longest text takes, and no
+ *   receipts asked for; tried again at the tick if it cannot be sent.
  *
  ****************************************************************************/
 
@@ -1251,7 +1302,17 @@ static void tr_register(FAR struct transport_s *tr)
   pnut_messages_register_request_t in;
 
   memset(&in, 0, sizeof(in));
-  strlcpy(in.transport, TRANSPORT_NAME, sizeof(in.transport));
+  in.has_transport = true;
+  strlcpy(in.transport.name, TRANSPORT_NAME, sizeof(in.transport.name));
+  strlcpy(in.transport.label, TRANSPORT_LABEL, sizeof(in.transport.label));
+  strlcpy(in.transport.icon, TRANSPORT_ICON, sizeof(in.transport.icon));
+  strlcpy(in.transport.tag, TRANSPORT_LABEL, sizeof(in.transport.tag));
+  in.transport.has_direct  = true;
+  in.transport.direct.max  = SMS_PARTS_MAX;
+  in.transport.direct.unit = PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS;
+  tr->ready = tr_network(tr);
+  in.transport.state = tr->ready ? PNUT_MESSAGES_TRANSPORT_STATE_READY :
+                       PNUT_MESSAGES_TRANSPORT_STATE_WAITING;
   tr->registering = true;
   if (pnut_messages_register_transport(&tr->messages, &in, TR_REGISTER_MS,
                                        tr_registered, tr) < 0)
@@ -1355,6 +1416,7 @@ static void tr_state(FAR struct pnut_messages_client_s *client,
 
   tr->connected  = connected;
   tr->registered = false;
+  tr->telling    = false;
   tr->taking     = false;
   tr->take_out   = false;
   tr->credited   = false;

@@ -154,6 +154,14 @@ struct tel_test_s
   int expect_cmgs;                /* Then the run ends */
   uint64_t cmgs_at;
   bool cmgs_fail;                 /* Every part refused */
+  struct pnut_messages_change_reader_s ways;
+  char states[16];                /* The sms transport's, as they came on
+                                   * the messages topic: w waiting, r
+                                   * ready */
+
+  /* As it described itself */
+
+  pnut_messages_transport_t sms_way;
   bool texting;                   /* After the prompt, the PDU comes */
 
   /* Mobile data: channel 2 dials, PPP's bytes go both ways, and the
@@ -2465,6 +2473,31 @@ static void tel_test_stop(FAR struct pnut_loop_s *loop,
   pnut_loop_stop(loop, -ETIMEDOUT);
 }
 
+/* The sms transport on the messages topic */
+
+static void tel_test_ways(FAR struct pnut_messages_change_reader_s *reader,
+                          FAR const pnut_messages_change_t *msg,
+                          FAR void *arg)
+{
+  FAR struct tel_test_s *t = arg;
+  size_t n = strlen(t->states);
+  char state;
+
+  if (msg->transports_count == 0)
+    {
+      return;
+    }
+
+  assert_string_equal(msg->transports[0].transport, "sms");
+  t->sms_way = t->messages.transports[0].about;
+  state = msg->transports[0].state == PNUT_MESSAGES_TRANSPORT_STATE_READY ?
+          'r' : 'w';
+  if (n + 1 < sizeof(t->states) && (n == 0 || t->states[n - 1] != state))
+    {
+      t->states[n] = state;
+    }
+}
+
 static int tel_test_start(FAR struct pnut_module_s *module,
                           FAR struct pnut_loop_s *loop)
 {
@@ -2475,6 +2508,12 @@ static int tel_test_start(FAR struct pnut_module_s *module,
                                                  &t->infos), 0);
   assert_int_equal(pnut_network_time_subscribe(loop, tel_test_time, t,
                                                &t->times), 0);
+  if (t->sms)
+    {
+      assert_int_equal(pnut_messages_change_subscribe(loop, tel_test_ways, t,
+                                                      &t->ways), 0);
+    }
+
   assert_int_equal(pnut_timer_start(loop, 20, 20, tel_test_tick, t, NULL),
                    0);
   if (t->airplane)
@@ -2535,6 +2574,11 @@ static void tel_test_stop_module(FAR struct pnut_module_s *module,
 
   pnut_telephony_info_unsubscribe(&t->infos);
   pnut_network_time_unsubscribe(&t->times);
+  if (t->sms)
+    {
+      pnut_messages_change_unsubscribe(&t->ways);
+    }
+
   if (t->calls)
     {
       pnut_telephony_call_unsubscribe(&t->callr);
@@ -3286,7 +3330,8 @@ static void tel_test_queue(FAR struct tel_test_s *t, FAR const char *peer,
   m->out    = true;
   m->status = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
   strlcpy(m->text, text, sizeof(m->text));
-  assert_int_equal(store_plan_message(&store, "sms", peer, m, w), 0);
+  assert_int_equal(store_plan_message(&store, "sms", peer, NULL, NULL, m,
+                                      w), 0);
   store_write_run(w);
   assert_int_equal(w->ret, 0);
   assert_int_equal(store_commit(&store, w), 0);
@@ -3301,7 +3346,9 @@ static void tel_test_queue(FAR struct tel_test_s *t, FAR const char *peer,
  * Description:
  *   Messages' queue taken once the modem has the network: a message of
  *   one part and one of two sent, each part after the modem's prompt,
- *   and both reported sent.
+ *   and both reported sent.  Messages told so: sms waits until the network
+ *   is there, then is ready; described with its limit in parts, which
+ *   refuses no text Messages takes.
  *
  ****************************************************************************/
 
@@ -3309,6 +3356,7 @@ static void test_telephony_sms_send(void **state)
 {
   FAR struct tel_test_s *t = tel_test_new();
   FAR pnut_messages_page_t *page = calloc(1, sizeof(*page));
+  char worst[STORE_TEXT_MAX + 1];
   char longer[201];
   struct store_s store;
 
@@ -3324,6 +3372,15 @@ static void test_telephony_sms_send(void **state)
   assert_int_equal(tel_test_run(t), 0);
   assert_int_equal(t->cmgs, 3);
   assert_non_null(strstr(t->commands, "AT+CMGS="));
+  assert_int_equal(strncmp(t->states, "wr", 2), 0);
+  assert_string_equal(t->sms_way.label, "SMS");
+  assert_true(t->sms_way.has_direct);
+  assert_false(t->sms_way.has_group);
+  assert_int_equal(t->sms_way.direct.unit,
+                   PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS);
+  memset(worst, 'y', 1528);
+  strcpy(worst + 1528, "\xc4\x85");
+  assert_false(messages_over(&t->sms_way.direct, worst));
 
   store_init(&store, t->store, 64 * 1024, STORE_SEGMENT_MAX);
   assert_int_equal(store_load(&store), 0);

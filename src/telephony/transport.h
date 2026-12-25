@@ -30,6 +30,8 @@
  ****************************************************************************/
 
 #define TRANSPORT_NAME    "sms"     /* Messages' name for it (RFC 0029) */
+#define TRANSPORT_LABEL   "SMS"
+#define TRANSPORT_ICON    "messages"
 #define TRANSPORT_QUEUE   32        /* Slots announced, waiting */
 #define TRANSPORT_SLOTS   1024      /* Slots told apart once read */
 #define TRANSPORT_TICK    600000    /* ms between looks at what waits */
@@ -60,6 +62,9 @@ struct transport_s
   bool connected;
   bool registering;               /* RegisterTransport out */
   bool registered;                /* sms carried on this connection */
+  bool telling;                   /* SetState out */
+  bool ready;                     /* The network there, as Messages was
+                                   * told: ready, not waiting */
 
   /* The modem, and where the work is */
 

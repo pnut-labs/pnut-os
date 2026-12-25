@@ -6,13 +6,16 @@
 # level is a setting it owns (tests/tools checks).
 # A word with "+" before it is a permission the program has: a service
 # that asks for one, as Radio does for radio.lora (RFC 0034), lets no
-# other program in.
+# other program in.  Messages' (RFC 0029, proto/pnut/messages.proto):
+# messages.carry.<transport>, the one program that carries that transport;
+# messages.read, to read every conversation; messages.send.<transport>, to
+# send over a transport of another's.
 # A program or a service not running yet is harmless here.
 #
 # program     services, +permissions
 
 system        states settings power time alarms notifications log board alarms-post
-telephony     telephony
+telephony     telephony +messages.carry.sms
 radios        radio bluetooth nfc
 network       wifi network
 sensors       location motion sensors health
@@ -37,7 +40,9 @@ org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
 
 # The mesh providers (RFC 0039), which the LoRa radio goes to: the one the
-# owner chose
+# owner chose.  Their transports in Messages are the mesh layer's, a program
+# of its own, and never theirs: a provider does not call Messages.
 
+mesh                mesh +messages.carry.org.pnut.mesh.mc +messages.carry.org.pnut.mesh.mt
 org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora
 org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora

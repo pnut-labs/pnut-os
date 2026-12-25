@@ -3,8 +3,28 @@
 
 // Messages (RFC 0029): the device's one store of text messages, in the
 // data program.  Transports deliver into it and take what is to be sent:
-// Telephony is `sms`, an app is its own id.  The system UI reads the
-// conversations and sends; the messages topic says what changed.
+// Telephony is `sms`, the mesh layer one for each mesh, named by its
+// provider's id, an app its own id.  The system UI reads the
+// conversations and sends; the messages topic says what changed, and how
+// each transport is.
+//
+// Who may do what.  The system UI, the Messages app and a command typed in
+// a developer's shell: all of it, but to be a transport.  A transport's
+// program: read, send into, mark read and delete its own transports'
+// conversations, as well as deliver, take and report on the connection it
+// registered on.  Any other program needs a permission of the programs'
+// table (etc/pnut/programs):
+//
+//   messages.carry.<transport>    be that transport (RegisterTransport)
+//   messages.read                 read every conversation, SMS among them
+//   messages.send.<transport>     send over that transport: SMS costs money
+//
+// Without messages.read, a transport's program sees its own conversations
+// alone; another's is not found.
+//
+// Messages never sends a message over another transport than the one it was
+// sent with, nor again after it failed: sending it again (SendAgain), or
+// over another (Send), is a person's choice, by hand.
 
 syntax = "proto3";
 
@@ -20,11 +40,13 @@ service Messages {
   // time
   rpc Conversations (MessagesPageRequest) returns (MessagesConversations) {
     option (pnut.method) = 1;
+    option (pnut.permission) = "messages.read";
   }
 
   // A conversation's messages, newest first, a page at a time
   rpc Read (MessagesReadRequest) returns (MessagesPage) {
     option (pnut.method) = 2;
+    option (pnut.permission) = "messages.read";
   }
 
   // Mark a conversation read, up to the newest message shown
@@ -38,23 +60,33 @@ service Messages {
   }
 
   // Send a text to a peer over a transport: answered once it is stored,
-  // queued, without waiting for the network
+  // without waiting for the network, with its status then: queued, or
+  // sending; or failed, with the reason, when the transport is quiet.  A
+  // text over the transport's limit for that kind of conversation is
+  // refused, TOO_LONG, and nothing stored: Transports says the limits.  A
+  // transport not registered yet is waited for.
   rpc Send (MessagesSendRequest) returns (MessagesSent) {
     option (pnut.method) = 5;
+    option (pnut.permission) = "messages.send.*";
   }
 
-  // A transport's own: this connection carries the transport from now
-  // on.  `sms` is the telephony program's alone (RFC 0029).
+  // A transport's own: this connection carries the transport from now on,
+  // in place of any before it.  Up to 8 are registered at once; one
+  // connection may carry several.  Registered again on the same
+  // connection, it describes itself anew: another limit, as when a mesh
+  // channel's text has the owner's name before it and the name changed.
   rpc RegisterTransport (MessagesRegisterRequest) returns (MessagesReply) {
     option (pnut.method) = 6;
+    option (pnut.permission) = "messages.carry.*";
   }
 
   // A transport hands over a message it received, on the connection it
-  // registered on: answered once it is on flash, so that the transport
-  // may let go of it then.  Its text may be empty (a binary SMS); its key
-  // may not.  A message whose key is stored already, even deleted since
-  // (until a compaction drops it), is not stored again.  With no room
-  // left, it is refused, and the transport keeps it.
+  // registered on: answered once it is on flash, so that the transport may
+  // let go of it then, or send its receipt.  Its text may be empty (a
+  // binary SMS); its key may not.  A message whose key is stored already,
+  // even deleted since (until a compaction drops it), is not stored again.
+  // With no room left, it is refused, and the transport keeps it, if it
+  // can.
   //
   // For the transport: deliver once RegisterTransport is answered, and
   // register again at each connection (Messages' program may start
@@ -73,10 +105,50 @@ service Messages {
     option (pnut.method) = 8;
   }
 
-  // A message's status, as its transport learns it: sent, delivered, or
-  // failed with the network's reason.  A deleted message is not found.
+  // A message's status, as its transport learns it: sent, delivered and
+  // how, or failed with the network's reason.  A deleted message is not
+  // found.
   rpc Report (MessagesReportRequest) returns (MessagesReply) {
     option (pnut.method) = 9;
+  }
+
+  // The transports registered, each as it described itself, with its state
+  // now: for the limit of a text before it is sent, and for a label.  For
+  // every caller.
+  rpc Transports (MessagesTransportsRequest) returns (MessagesTransports) {
+    option (pnut.method) = 10;
+  }
+
+  // A transport's state, as it changes, on the connection it registered
+  // on.  Going quiet, the messages still queued for it fail, each with the
+  // state's reason, soon after this is answered; so one that does not know
+  // yet whether it may send, as at start, is waiting, not quiet.
+  rpc SetState (MessagesStateRequest) returns (MessagesReply) {
+    option (pnut.method) = 11;
+  }
+
+  // What a conversation of the transport's is: a channel renamed, or one
+  // the owner wrote to first.  A delivery says the same as it comes.  Not
+  // found while the peer has no conversation.
+  rpc Describe (MessagesDescribeRequest) returns (MessagesReply) {
+    option (pnut.method) = 12;
+  }
+
+  // The transport is no more: its app, or its provider, was removed.  Its
+  // queued messages fail with "transport removed", and its conversations
+  // stay, to be read and deleted only, until a transport of its name
+  // registers again.  Not for a program that only stops: what is queued
+  // waits for it.
+  rpc RemoveTransport (MessagesRemoveRequest) returns (MessagesReply) {
+    option (pnut.method) = 13;
+  }
+
+  // A message that failed, or is not known to be sent, sent again over its
+  // own transport, in its place in the conversation: queued, or failed
+  // again at once when the transport is quiet.  Only on a person's own
+  // key, never on an event (RFC 0037).
+  rpc SendAgain (MessagesAgainRequest) returns (MessagesSent) {
+    option (pnut.method) = 14;
   }
 }
 
@@ -91,7 +163,8 @@ message MessagesError {
     DENIED = 5;                   // Not for this caller
     INVALID = 6;                  // An empty peer, transport, key, or
                                   // text to send
-    UNREGISTERED = 7;             // No transport on this connection
+    UNREGISTERED = 7;             // No such transport on this connection
+    READ_ONLY = 8;                // Its transport was removed
   }
 }
 
@@ -107,12 +180,19 @@ message MessagesPageRequest {
 message MessagesConversation {
   uint64 id = 1;
   string transport = 2 [(nanopb).max_size = 65];
-  string peer = 3 [(nanopb).max_size = 33];
+  string peer = 3 [(nanopb).max_size = 65];
   uint32 count = 4;               // Its messages
   uint32 unread = 5;
   string latest = 6 [(nanopb).max_size = 49];    // The start of the newest
                                                  // text
   int64 stored = 7;               // The newest's, by the device's clock
+  bool group = 8;                 // Several people's, such as a channel
+  string title = 9 [(nanopb).max_size = 65];     // As its transport says, a
+                                                 // channel's name; empty:
+                                                 // none, show the peer
+  bool public = 10;               // Anyone may read what is sent there
+  bool read_only = 11;            // Its transport was removed: nothing can
+                                  // be sent
 }
 
 message MessagesConversations {
@@ -141,15 +221,33 @@ message MessagesMessage {
                                   // to be sent
   }
 
+  // How a message is known to be delivered; also in the store's records
+  enum Receipt {
+    NO_RECEIPT = 0;               // Not said
+    ACKNOWLEDGED = 1;             // The other side's own receipt
+    REPEATED = 2;                 // Another node passed it on: no proof
+                                  // that anyone read it
+  }
+
   uint64 id = 1;
   bool out = 2;
   string text = 3 [(nanopb).max_size = 1531];
-  string sender = 4 [(nanopb).max_size = 33];    // In a group, when not the
+  string sender = 4 [(nanopb).max_size = 65];    // In a group, when not the
                                                  // peer
   int64 stored = 5;               // By the device's clock
   int64 sent = 6;                 // When the network gives it; 0 none
   Status status = 7;
-  string reason = 8 [(nanopb).max_size = 65];    // A failure's
+  string reason = 8 [(nanopb).max_size = 65];    // A failure's, as its
+                                                 // transport gave it: words
+                                                 // (SMS's), or a code
+                                                 // (MessagesReportRequest)
+  Receipt receipt = 9;                           // Delivered: how
+
+  // One that came over a mesh, where its transport says
+  optional uint32 hops = 10;      // Nodes it passed through; 0: heard
+                                  // directly
+  optional sint32 rssi_dbm = 11;  // As the last node's signal was heard
+  optional sint32 snr_cdb = 12;   // Signal to noise, hundredths of a dB
 }
 
 message MessagesPage {
@@ -171,49 +269,163 @@ message MessagesDeleteRequest {
 
 message MessagesSendRequest {
   string transport = 1 [(nanopb).max_size = 65];
-  string peer = 2 [(nanopb).max_size = 33];
+  string peer = 2 [(nanopb).max_size = 65];
   string text = 3 [(nanopb).max_size = 1531];
 
   // Kept for a caller's key, so that a send tried again after a timeout
   // is stored once
   reserved 4;
+
+  bool group = 5;                 // The peer is a group, such as a channel:
+                                  // for its first message; a conversation
+                                  // there already is what it is
 }
 
 message MessagesSent {
   uint64 conversation = 1;
   uint64 message = 2;
+  MessagesMessage.Status status = 3;             // QUEUED, SENDING or FAILED
+  string reason = 4 [(nanopb).max_size = 65];    // FAILED's
+}
+
+message MessagesAgainRequest {
+  uint64 conversation = 1;
+  uint64 message = 2;
+}
+
+// A transport's texts of one kind: to a peer, or into a group
+message MessagesTexts {
+  enum Unit {
+    BYTES = 0;                    // Of UTF-8
+    SMS_PARTS = 1;                // As libpnut's pnut/sms.h counts them
+  }
+
+  uint32 max = 1;                 // The most one may hold.  1530 bytes, what
+                                  // Messages keeps, is the most in any
+                                  // case; 0: only that
+  Unit unit = 2;
+  MessagesMessage.Receipt receipt = 3;           // What a delivery there is
+                                                 // told by, if it ever is
+}
+
+// A transport, as it describes itself
+message MessagesTransport {
+  enum State {
+    READY = 0;                    // It takes messages
+    WAITING = 1;                  // Not yet (no network, or its program is
+                                  // not running): they wait, queued
+    QUIET = 2;                    // It does not send now, and says why: a
+                                  // message fails at once, and none waits
+  }
+
+  string name = 1 [(nanopb).max_size = 65];      // "sms", or an id
+  string label = 2 [(nanopb).max_size = 33];     // "SMS", "MeshCore"
+  string icon = 3 [(nanopb).max_size = 17];      // From the system's set;
+                                                 // empty: none
+  string tag = 4 [(nanopb).max_size = 13];       // Up to 3 letters, "MC";
+                                                 // empty: none
+
+  // The kinds it has; one left out it has not, and a message of that kind
+  // is refused
+  optional MessagesTexts direct = 5;
+  optional MessagesTexts group = 6;
+
+  // Its state as it registers, and its reason (MessagesStateRequest); in
+  // Transports' answer, now
+  State state = 7;
+  string reason = 8 [(nanopb).max_size = 65];
+}
+
+message MessagesTransportsRequest {
+}
+
+message MessagesTransports {
+  repeated MessagesTransport transports = 1 [(nanopb).max_count = 8];
 }
 
 message MessagesRegisterRequest {
+  reserved 1;                     // The name, before the description
+  MessagesTransport transport = 2;               // A label and a kind of
+                                                 // text at least
+}
+
+// In each request of a transport's below, its name, which may be left empty
+// by a connection that carries only one
+
+message MessagesStateRequest {
+  string transport = 1 [(nanopb).max_size = 65];
+  MessagesTransport.State state = 2;
+
+  // Why, for QUIET always: the reason each message fails with, so
+  // the same code as a report's ("switched Meshtastic").  Every program may
+  // read it on the topic: nothing private.
+  string reason = 3 [(nanopb).max_size = 65];
+}
+
+message MessagesDescribeRequest {
+  string transport = 1 [(nanopb).max_size = 65];
+  string peer = 2 [(nanopb).max_size = 65];
+  bool group = 3;
+  string title = 4 [(nanopb).max_size = 65];     // Empty: none
+  bool public = 5;
+}
+
+message MessagesRemoveRequest {
   string transport = 1 [(nanopb).max_size = 65];
 }
 
 message MessagesDeliverRequest {
-  string peer = 1 [(nanopb).max_size = 33];
-  string sender = 2 [(nanopb).max_size = 33];    // In a group, when not the
+  string peer = 1 [(nanopb).max_size = 65];      // Never a key, nor any
+                                                 // secret: it is kept as it
+                                                 // is
+  string sender = 2 [(nanopb).max_size = 65];    // In a group, when not the
                                                  // peer
   string text = 3 [(nanopb).max_size = 1531];
   int64 sent = 4;                 // When the network says it was sent; 0
   string key = 5 [(nanopb).max_size = 65];       // Names it on its network:
                                                  // stored once for each key
+  string transport = 6 [(nanopb).max_size = 65];
+
+  // What the conversation is, kept with it as each delivery says
+  bool group = 7;
+  string title = 8 [(nanopb).max_size = 65];     // Empty: as it was
+  bool public = 9;
+
+  // For one that came over a mesh
+  optional uint32 hops = 10;      // Nodes it passed through; 0: heard
+                                  // directly
+  optional sint32 rssi_dbm = 11;
+  optional sint32 snr_cdb = 12;   // Hundredths of a dB
 }
 
 message MessagesTakeRequest {
+  string transport = 1 [(nanopb).max_size = 65];
 }
 
 // A queued message, handed over to its transport
 message MessagesQueued {
   uint64 conversation = 1;
   uint64 message = 2;
-  string peer = 3 [(nanopb).max_size = 33];
+  string peer = 3 [(nanopb).max_size = 65];
   string text = 4 [(nanopb).max_size = 1531];
+  bool group = 5;
 }
 
 message MessagesReportRequest {
   uint64 conversation = 1;
   uint64 message = 2;
   MessagesMessage.Status status = 3;            // SENT, DELIVERED, FAILED
-  string reason = 4 [(nanopb).max_size = 65];   // A failure's
+
+  // A failure's: words for the owner, as SMS's are; or a short code the
+  // system UI words in the owner's language.  The codes (RFC 0029):
+  // "no-answer", no receipt after its tries; "radio-busy", the channel
+  // stayed busy; "air-time", the hour's sending time is used up; "switched"
+  // and a space and the name of the mesh or the program that has the radio,
+  // cut at a whole character to fit.  Messages' own: "too-long", queued
+  // before its transport told a shorter limit; "transport removed".
+  string reason = 4 [(nanopb).max_size = 65];
+  string transport = 5 [(nanopb).max_size = 65];
+  MessagesMessage.Receipt receipt = 6;          // DELIVERED's: how
 }
 
 message MessagesDelivered {
@@ -222,8 +434,17 @@ message MessagesDelivered {
   bool again = 3;                 // Its key was stored already
 }
 
-// That a conversation changed, on the messages topic: no text, no peer
-// (RFC 0005)
+// A transport on the messages topic: what a screen needs to say
+// "Meshtastic · off"
+message MessagesTransportBrief {
+  string transport = 1 [(nanopb).max_size = 65];
+  string label = 2 [(nanopb).max_size = 33];
+  MessagesTransport.State state = 3;
+  string reason = 4 [(nanopb).max_size = 65];
+}
+
+// That a conversation changed, or a transport, on the messages topic: no
+// text, no peer (RFC 0005)
 message MessagesChange {
   option (pnut.topic) = "messages";
   option (pnut.depth) = 4;
@@ -232,10 +453,24 @@ message MessagesChange {
   uint32 unread = 2;              // In all conversations
   bool full = 3;
   uint32 seq = 4;
+  bool states = 5;                // Only the transports changed, no
+                                  // conversation: one registered or
+                                  // removed, described anew, or in another
+                                  // state
+  repeated MessagesTransportBrief transports = 6 [(nanopb).max_count = 8];
 }
 
 // The store's records (RFC 0029): each conversation's log, in segments,
-// is these, each framed by its length and a checksum
+// is these, each framed by its length and a checksum.
+//
+// A firmware put back to one from before group conversations must still read
+// every file: it cuts a file at the first record it cannot decode, and what
+// follows is lost.  So a field never grows past what it was, a record is
+// never longer than the longest of then (STORE_RECORD_MAX, src/data), and
+// what is new is in fields and kinds of their own, which that firmware
+// passes over: it shows a peer or a sender over 32 bytes cut, no title, no
+// hops.  Should it rewrite a file, to make room, what it passed over is gone
+// from that file.
 
 message MessagesRecord {
   oneof kind {
@@ -244,7 +479,17 @@ message MessagesRecord {
     MessagesStatusRecord status = 3;
     MessagesReadRecord read = 4;
     MessagesDeletedRecord deleted = 5;
+    MessagesAbout about = 6;
   }
+}
+
+// What a conversation is beside its transport and peer: in a segment's head,
+// and a record of its own where it changes
+message MessagesAbout {
+  bool group = 1;
+  string title = 2 [(nanopb).max_size = 65];
+  bool public = 3;
+  bool closed = 4;                // Its transport was removed
 }
 
 // A segment's first record: the conversation it belongs to
@@ -252,30 +497,43 @@ message MessagesRecordHead {
   uint32 version = 1;             // The records' format, 1
   uint64 conversation = 2;
   string transport = 3 [(nanopb).max_size = 65];
-  string peer = 4 [(nanopb).max_size = 33];
+  string peer = 4 [(nanopb).max_size = 33];      // Its first 32 bytes, cut
+                                                 // at a whole character,
+                                                 // when it is longer
   uint64 next = 5;                // The next message's id when written: at
                                   // start, ids go on from the highest any
                                   // file holds, as a rewrite may drop the
                                   // newest message
+  string whole_peer = 6 [(nanopb).max_size = 65];       // A longer one's
+  optional MessagesAbout about = 7;              // Left out while nothing
+                                                 // was ever said of it, as
+                                                 // of SMS's
 }
 
 message MessagesMessageRecord {
   uint64 id = 1;
   bool out = 2;
   string text = 3 [(nanopb).max_size = 1531];
-  string sender = 4 [(nanopb).max_size = 33];
+  string sender = 4 [(nanopb).max_size = 33];    // As the head's peer: cut
+                                                 // when it is longer
   int64 stored = 5;
   int64 sent = 6;
   MessagesMessage.Status status = 7;
   string reason = 8 [(nanopb).max_size = 65];
   string key = 9 [(nanopb).max_size = 65];       // A delivered one's, on
                                                  // its network
+  string whole_sender = 10 [(nanopb).max_size = 65];    // A longer one's
+  MessagesMessage.Receipt receipt = 11;
+  optional uint32 hops = 12;
+  optional sint32 rssi_dbm = 13;
+  optional sint32 snr_cdb = 14;
 }
 
 message MessagesStatusRecord {
   uint64 id = 1;
   MessagesMessage.Status status = 2;
   string reason = 3 [(nanopb).max_size = 65];
+  MessagesMessage.Receipt receipt = 4;
 }
 
 // The conversation is read up to this message, and the ones before it

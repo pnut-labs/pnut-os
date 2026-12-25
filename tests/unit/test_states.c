@@ -820,6 +820,20 @@ static void test_states_programs(void **state)
                                "radio.lora"));
   assert_false(programs_permits(&programs, "org.pnut.messages",
                                 "radio.lora"));
+
+  /* Each transport's one program (RFC 0029): SMS Telephony's, a mesh's
+   * the mesh layer's, never its provider's
+   */
+
+  assert_true(programs_permits(&programs, "telephony",
+                               "messages.carry.sms"));
+  assert_true(programs_permits(&programs, "mesh",
+                               "messages.carry.org.pnut.mesh.mc"));
+  assert_true(programs_permits(&programs, "mesh",
+                               "messages.carry.org.pnut.mesh.mt"));
+  assert_false(programs_permits(&programs, "mesh", "messages.carry.sms"));
+  assert_false(programs_permits(&programs, "org.pnut.mesh.mc",
+                                "messages.carry.org.pnut.mesh.mc"));
 #endif
 
   /* A program and its service named by a reverse-DNS id of 63 bytes,

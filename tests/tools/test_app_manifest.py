@@ -147,14 +147,16 @@ class TestAppManifest(unittest.TestCase):
              "--decode=pnut.AppManifest", "pnut/manifest.proto"],
             input=encoded, capture_output=True, check=True).stdout.decode()
         blocks = text.split("channels {")[1:]
-        self.assertEqual(len(blocks), 3)
-        want = [("new", "New messages"), ("failed", "Couldn't send"),
-                ("full", "Storage full")]
-        for block, (cid, name) in zip(blocks, want):
+        self.assertEqual(len(blocks), 4)
+        want = [("new", "New messages", "NORMAL"),
+                ("groups", "LoRa channels", "QUIET"),
+                ("failed", "Couldn't send", "NORMAL"),
+                ("full", "Storage full", "NORMAL")]
+        for block, (cid, name, level) in zip(blocks, want):
             self.assertIn(f'id: "{cid}"', block)
             # protoc's text format escapes an apostrophe
             self.assertIn('name: "%s"' % name.replace("'", "\\'"), block)
-            self.assertIn("level: NOTIFICATION_LEVEL_NORMAL", block)
+            self.assertIn("level: NOTIFICATION_LEVEL_" + level, block)
 
 
 if __name__ == "__main__":
