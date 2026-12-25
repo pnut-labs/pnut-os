@@ -302,8 +302,9 @@
  * the internet's hosts (RFC 0015), or those there is room for and, on a
  * line of its own, how many more, then a list of all under a title of its
  * own; and while apps' connections are plain HTTP, that they are not
- * encrypted; how rough the location is (RFC 0035).  Polish: the reasons are infinitives after "aby:", French ones
- * after "pour :" (the app's own catalogue has them).
+ * encrypted; how rough the location is (RFC 0035).  Polish: the reasons are
+ * infinitives after "aby:", French ones after "pour :" (the app's own
+ * catalogue has them).
  */
 
 #define UI_T_PERMISSION_HEAD  _("PERMISSION")
