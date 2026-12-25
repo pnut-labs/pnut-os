@@ -258,6 +258,7 @@ static void messages_show_done(FAR struct pnut_messages_client_s *client,
 {
   FAR struct messages_cmd_s *cmd = arg;
   FAR const pnut_messages_message_t *m;
+  uint32_t snr;
   pb_size_t i;
 
   if (status != PNUT_STATUS_OK || out == NULL)
@@ -287,9 +288,10 @@ static void messages_show_done(FAR struct pnut_messages_client_s *client,
 
       if (m->has_snr_cdb)
         {
-          printf(", SNR %s%" PRId32 ".%02" PRId32 " dB",
-                 m->snr_cdb < 0 ? "-" : "", abs(m->snr_cdb) / 100,
-                 abs(m->snr_cdb) % 100);
+          snr = m->snr_cdb < 0 ? 0 - (uint32_t)m->snr_cdb :
+                                 (uint32_t)m->snr_cdb;
+          printf(", SNR %s%" PRIu32 ".%02" PRIu32 " dB",
+                 m->snr_cdb < 0 ? "-" : "", snr / 100, snr % 100);
         }
 
       printf("\n  %s\n", m->text);
