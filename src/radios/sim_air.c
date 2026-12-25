@@ -53,8 +53,8 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* The way between two radios without a rule: a few hundred metres of
- * houses, so that 14 dBm arrive as -96 dBm
+/* The way between two radios without a rule, a guess at some hundred metres
+ * of houses: 14 dBm arrive as -96 dBm
  */
 
 #define AIR_PATH_DB      110
