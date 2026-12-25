@@ -374,6 +374,11 @@ $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 
 $(BUILD)/test_crypto: crypto_vectors.h
 
+# The settings command, which includes NuttX's configuration
+
+$(BUILD)/test_settings_cmd: $(ROOT)/src/commands/settings.c
+$(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
+
 # Sealed key files: the system's calls that write a file fail for a test at
 # the step it asks for, as does the source of random bytes, and memory
 # given back is searched for keys (the test's own __wrap_ calls)
