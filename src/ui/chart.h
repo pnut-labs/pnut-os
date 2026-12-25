@@ -61,18 +61,21 @@ struct chart_scale_s
 };
 
 /* A chart of an app's Detail (UiChart, RFC 0037): as the app last gave it;
- * the window shown, from 0, the windows, the points each shows; the time
- * the points are counted from (chart_first()); its line's and its bars'
- * scale; the window's days as named, the source as shown; each place's
- * time, in minutes of its day, or its day of the month (daily); the place
- * at now, or -1; its parts: the block, the plot in it, and the notes under
- * that.
+ * another place's clock, where the app gives one (placed), else the
+ * owner's, the status's; the window shown, from 0, the windows, the points
+ * each shows; the time the points are counted from (chart_first()); its
+ * line's and its bars' scale; the window's days as named, the source as
+ * shown; each place's time, in minutes of its day, or its day of the month
+ * (daily); the place at now, or -1; its parts: the block, the plot in it,
+ * and the notes under that.
  */
 
 struct chart_s
 {
   pnut_ui_chart_t in;
   FAR const struct ui_status_s *status;
+  struct pnut_tz_s tz;
+  bool placed;
   uint8_t window;
   uint8_t windows;
   uint8_t per;
@@ -117,8 +120,8 @@ void chart_set(FAR struct chart_s *ch, FAR const pnut_ui_chart_t *in,
 
 bool chart_move(FAR struct chart_s *ch, int by);
 
-/* A minute passed, or the zone changed: drawn again only where the dot at
- * now, or the times, moved
+/* A minute passed, or the owner's zone changed: drawn again only where the
+ * dot at now, or the times, moved
  */
 
 void chart_tick(FAR struct chart_s *ch);
