@@ -822,6 +822,42 @@ static void test_sim_numbers(void **state)
   sim_radio_deinit(&a);
 }
 
+/* The air's file emptied or removed under a radio: it knows, and opened
+ * again it joins the new one, though that is as long by then
+ */
+
+static void test_sim_gone(void **state)
+{
+  static struct sim_radio_s sim;
+  struct radio_heard_s h;
+  int i;
+
+  for (i = 0; i < 2; i++)
+    {
+      joins(&sim);
+      add_packet(g_now, 1, "");
+      assert_int_equal(hears(&sim, g_now + 900, &h), 1);
+      assert_false(sim.gone);
+
+      assert_int_equal(i == 0 ? truncate(g_air, 0) : unlink(g_air), 0);
+      add("on\n");
+      assert_int_equal(hears(&sim, g_now + 100, &h), 0);
+      assert_true(sim.gone);
+
+      add_packet(g_now - 5000, 1, "");
+      add_packet(g_now - 5000, 1, "");
+      g_radio_sim.close(&sim);
+      assert_true(g_radio_sim.open(&sim, g_air) >= 0);
+      listens(&sim, 8);
+      assert_false(sim.gone);
+      assert_int_equal(sim.ear.number, 2);
+      add_packet(g_now, 2, "");
+      assert_int_equal(hears(&sim, g_now + 900, &h), 1);
+      leaves(&sim);
+      unlink(g_air);
+    }
+}
+
 /* Without a clock of the test's, both radios tell the time by the file,
  * the computer's: the first hears the second's packet once it has gone out
  */
@@ -1182,6 +1218,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_sim_damages, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_lines, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_numbers, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_sim_gone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_clock, setup, teardown),
     cmocka_unit_test_setup_teardown(test_sim_radio, setup, teardown),
   };

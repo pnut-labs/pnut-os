@@ -144,12 +144,14 @@ static int sim_write(FAR struct sim_radio_s *sim, FAR const char *line,
  *
  * Description:
  *   Take in the lines added to the air's file since.  One whose end is
- *   not there yet waits for it.
+ *   not there yet waits for it.  A file emptied or removed meanwhile has
+ *   no more of the others' lines for this radio.
  *
  ****************************************************************************/
 
 static void sim_read(FAR struct sim_radio_s *sim)
 {
+  struct stat st;
   FAR char *line;
   FAR char *end;
   off_t at;
@@ -166,6 +168,12 @@ static void sim_read(FAR struct sim_radio_s *sim)
       n = read(sim->fd, sim->buf, sizeof(sim->buf));
       if (n <= 0)
         {
+          if (fstat(sim->fd, &st) >= 0 &&
+              (st.st_size < sim->pos || st.st_nlink == 0))
+            {
+              sim->gone = true;
+            }
+
           return;
         }
 
@@ -229,7 +237,8 @@ static int sim_join(FAR struct sim_radio_s *sim, FAR const char *path)
 
   if (sim->fd >= 0)
     {
-      if (fstat(sim->fd, &before) >= 0 && fstat(fd, &st) >= 0 &&
+      if (!sim->gone &&
+          fstat(sim->fd, &before) >= 0 && fstat(fd, &st) >= 0 &&
           st.st_ino == before.st_ino && st.st_dev == before.st_dev &&
           st.st_size >= sim->pos)
         {
@@ -244,6 +253,8 @@ static int sim_join(FAR struct sim_radio_s *sim, FAR const char *path)
   sim->pos        = 0;
   sim->sent       = 0;
   sim->told       = false;
+  sim->gone       = false;
+  sim->gone_told  = false;
   sim->ear.number = 0;
   sim_air_init(&sim->air);
 
@@ -345,7 +356,8 @@ static int sim_setup(FAR void *arg, FAR const struct radio_lora_s *lora,
  *
  * Description:
  *   To the log, on the loop: the radio's number, which the air's rules
- *   name, and a line of the file that was not understood.
+ *   name, a line of the file that was not understood, and a file that is
+ *   gone.
  *
  ****************************************************************************/
 
@@ -365,8 +377,16 @@ static void sim_tell(FAR struct sim_radio_s *sim)
                "of the air's file that ends at byte %ld", (long)sim->odd);
     }
 
-  sim->told = true;
-  sim->odd  = 0;
+  if (sim->module != NULL && sim->gone && !sim->gone_told)
+    {
+      pnut_log(sim->module, PNUT_LOG_WARNING,
+               "The air's file was emptied or removed: nothing is heard "
+               "until the radio is opened again");
+    }
+
+  sim->told      = true;
+  sim->odd       = 0;
+  sim->gone_told = sim->gone;
 }
 
 /****************************************************************************

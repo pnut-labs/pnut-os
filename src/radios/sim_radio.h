@@ -52,6 +52,8 @@ struct sim_radio_s
   bool told;                      /* Its number, to the log */
   off_t odd;                      /* The end of a line not understood, 0
                                    * for none, for the log */
+  bool gone;                      /* The file was emptied or removed */
+  bool gone_told;                 /* That, to the log */
   int64_t ahead_ms;               /* The air's clock less the monotonic */
   uint32_t sent;
   struct sim_air_ear_s ear;
