@@ -317,7 +317,9 @@ static void app_save_favs(FAR struct netradio_app_s *d)
  * The internet, as the owner allowed it
  ****************************************************************************/
 
+static bool app_audio_plays(FAR struct netradio_app_s *d);
 static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg);
+static bool app_stop_send(FAR struct netradio_app_s *d, uint32_t handle);
 
 static bool app_allowed(FAR struct netradio_app_s *d)
 {
@@ -344,11 +346,18 @@ static void app_ask_internet(FAR struct netradio_app_s *d)
  * another program, needs the internet as one it asks for does: the owner
  * may have said Don't allow while the app was closed.  Refused, it stops
  * (app_permitted()).  Never asked behind another app, where no sheet can
- * come: that would stop it with nothing said.
+ * come: that would stop it with nothing said.  The stream that played as
+ * a station was refused is not asked about: its Stop is sent again, if
+ * Audio did not take it.
  */
 
 static void app_ask_stream(FAR struct netradio_app_s *d)
 {
+  if (d->over != 0 && !d->leaving)
+    {
+      app_stop_send(d, d->over);
+    }
+
   if (d->welcomed && !d->hidden && !d->leaving && !app_allowed(d) &&
       netradio_app_active(d))
     {
@@ -526,6 +535,14 @@ static bool app_audio_plays(FAR struct netradio_app_s *d)
           state == PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_BUFFERING);
 }
 
+/* Whether the stream that plays is that station's, by its handle */
+
+static bool app_own_plays(FAR struct netradio_app_s *d,
+                          FAR const struct netradio_last_s *last)
+{
+  return app_audio_plays(d) && last->handle == d->info.stream;
+}
+
 /* The lists' row marked playing follows the stream: its rows replaced on
  * the list on top, if they are loaded there
  */
@@ -673,7 +690,10 @@ static void app_stopped(FAR struct pnut_audio_client_s *client, int status,
       pnut_log(&d->module, PNUT_LOG_WARNING, "stop refused: %d", status);
       d->stopping = false;
       app_changed(d);
+      return;
     }
+
+  d->over = 0;
 }
 
 /* Stop asked of Audio for a stream, by its handle (0: none): whether it
@@ -806,6 +826,12 @@ static void app_play(FAR struct netradio_app_s *d,
     }
 
   copy = *st;                     /* It may be d->last's own */
+  if (app_own_plays(d, &d->last))
+    {
+      d->before = d->last;
+    }
+
+  d->unheard = false;
   memset(&d->last, 0, sizeof(d->last));
   d->last.station = copy;
   d->last.asked   = d->now(d->now_arg);
@@ -848,7 +874,8 @@ static void app_toggle(FAR struct netradio_app_s *d)
  * read.  Not allowed, or not answered: the lists and Playing say so, a
  * reading under way ends, and so does a stream that plays, the one before
  * the station that waited too, but not for a system UI that did not
- * answer: the owner took nothing back.
+ * answer: the owner took nothing back, and Playing goes back to the
+ * station that plays on.
  */
 
 static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
@@ -867,7 +894,11 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
   pnut_log(&d->module, PNUT_LOG_INFO, "internet %s",
            allowed ? "allowed" : "not allowed");
   d->play_owed = false;
-  if (!allowed)
+  if (allowed)
+    {
+      d->over = 0;
+    }
+  else
     {
       d->pending = 0;
       app_cancel(d);
@@ -892,19 +923,28 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
     {
       app_play_stream(d);
     }
+  else if (owed && !allowed && d->perm.failed &&
+           app_own_plays(d, &d->before))
+    {
+      d->last    = d->before;
+      d->waiting = false;
+      d->heard   = true;
+      app_save_last(d);
+    }
   else if (owed)
     {
       d->waiting = false;
       d->why     = allowed ? 0 : NETRADIO_WHY_DENIED;
 
       /* What played before that station was asked for, known by Audio's
-       * topic alone (app_play() forgot it): Playing goes on saying why the
-       * station does not play
+       * topic alone (it may be another program's): Playing goes on saying
+       * why the station does not play
        */
 
       if (!allowed && !d->perm.failed && app_audio_plays(d))
         {
-          app_stop_send(d, d->info.stream);
+          d->over = d->info.stream;
+          app_stop_send(d, d->over);
         }
     }
   else if (!allowed && !d->perm.failed && netradio_app_active(d))
@@ -1220,6 +1260,7 @@ static bool app_playing_now(FAR struct netradio_app_s *d)
       d->why       = 0;
       d->stopping  = false;
       d->stop_owed = false;
+      d->over      = 0;
     }
 
   d->last.handle = d->info.stream;
@@ -1252,6 +1293,7 @@ static void app_welcome(FAR struct netradio_app_s *d,
     {
       d->view = netradio_app_list(d, NETRADIO_VIEW_FAVOURITES)->count > 0 ?
                 NETRADIO_VIEW_FAVOURITES : NETRADIO_VIEW_POPULAR;
+      d->unheard = !d->info_known;
       netradio_app_go(d, app_playing_now(d) ? NETRADIO_SCR_PLAYING :
                                               d->view);
     }
@@ -1769,7 +1811,7 @@ static void app_ui_state(FAR struct pnut_ui_client_s *client,
 }
 
 /* Audio reached (again): a stream refused before a Stop could be sent is
- * asked about anew, and stopped then
+ * stopped now, one taken over asked about anew first
  */
 
 static void app_audio_state(FAR struct pnut_audio_client_s *client,
@@ -1815,6 +1857,12 @@ static void app_info(FAR struct pnut_audio_info_reader_s *reader,
 
   d->info = *msg;
   d->info_known = true;
+  if (d->unheard)
+    {
+      d->unheard = false;
+      app_playing_now(d);         /* The screen stays where the owner is */
+    }
+
   if (d->last.handle != 0 && msg->stream == d->last.handle)
     {
       d->heard = true;
@@ -1825,7 +1873,7 @@ static void app_info(FAR struct pnut_audio_info_reader_s *reader,
       app_changed(d);
     }
 
-  /* The app's own stream, first heard of after Welcome */
+  /* A stream of the app's, first heard of after Welcome */
 
   if (first)
     {
