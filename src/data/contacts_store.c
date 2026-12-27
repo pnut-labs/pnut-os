@@ -1653,6 +1653,7 @@ int cstore_plan_node(FAR const struct cstore_s *s,
           continue;
         }
 
+      w->rest = w->count == CSTORE_HOLDERS;
       for (n = w->count; n > 0 &&
            cstore_cmp(false, e->name, e->id, false, held[n - 1]->name,
                       held[n - 1]->id) < 0; n--)
@@ -1721,6 +1722,11 @@ void cstore_node_run(FAR struct cstore_node_s *w)
           w->match.id = w->ids[n];
           cstore_name(c, w->match.name, sizeof(w->match.name));
         }
+    }
+
+  if (w->ret == OK && w->rest && !w->match.more)
+    {
+      w->ret = -EOVERFLOW;
     }
 
   free(c);

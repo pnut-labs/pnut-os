@@ -137,8 +137,10 @@ struct cstore_node_s
   pnut_contacts_node_t node;      /* As kept: pnut_node_id() */
   uint32_t ids[CSTORE_HOLDERS];   /* By name */
   uint8_t count;
+  bool rest;                      /* More than those may hold it */
   pnut_contacts_match_t match;    /* Out */
-  int ret;                        /* A file that could not be read */
+  int ret;                        /* A file that could not be read; or the
+                                   * rest might say otherwise */
 };
 
 /* A page of MatchPart: planned from memory on the loop; the rows held by
@@ -270,7 +272,9 @@ void cstore_match(FAR const struct cstore_s *store, FAR const char *number,
  *   id on that mesh, whole; the first by name of several.  Planned from
  *   memory: with no contact that may hold it, or for an id that is not a
  *   whole one, match is nobody at once.  Else their files are read on a
- *   worker.
+ *   worker, CSTORE_HOLDERS of them at most: where they are not enough to
+ *   tell, since other nodes have the same key in memory, the run fails
+ *   with -EOVERFLOW, and says nobody of no one.
  *
  * Returned Value:
  *   plan: the files cstore_node_run() reads; zero, and match is the

@@ -1089,6 +1089,67 @@ static void test_cstore_nodes_more(void **state)
 }
 
 /****************************************************************************
+ * Name: test_cstore_nodes_many
+ *
+ * Description:
+ *   Nine contacts whose nodes have one key in memory, one more than are
+ *   read.  Eight others' before the holder by name: the match fails, and
+ *   does not say nobody.  One fewer, and the holder is found.  Nine that
+ *   all hold the node: the first by name, and that there are more.
+ *
+ ****************************************************************************/
+
+static void test_cstore_nodes_many(void **state)
+{
+  static pnut_contacts_contact_t c;
+  struct cstore_s s;
+  pnut_contacts_match_t m;
+  uint32_t ids[9];
+  uint32_t same;
+  char name[16];
+  int i;
+
+  cst_open(&s, "48", 1000);
+  for (i = 0; i < 9; i++)
+    {
+      snprintf(name, sizeof(name), "Ada %d", i);
+      cst_contact(&c, name, NULL, false);
+      cst_node(&c, MC, i == 8 ? KEY_ROWAN : KEY_ILSE);
+      assert_int_equal(cst_put(&s, &c, 1000), 0);
+      ids[i] = c.id;
+    }
+
+  same = cstore_find(&s, ids[8])->nodes[0];
+  for (i = 0; i < 8; i++)
+    {
+      ((FAR struct cstore_entry_s *)cstore_find(&s, ids[i]))->nodes[0] =
+        same;
+    }
+
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), -EOVERFLOW);
+  assert_int_equal(cst_delete(&s, ids[3]), 0);
+  assert_int_equal(cst_whose(&s, MC, KEY_ROWAN, &m), 8);
+  assert_int_equal(m.id, ids[8]);
+  assert_false(m.more);
+
+  cst_contact(&c, "Ada 3", NULL, false);
+  cst_node(&c, MC, KEY_ILSE);
+  assert_int_equal(cst_put(&s, &c, 1000), 0);
+  ids[3] = c.id;
+  same = cstore_find(&s, ids[3])->nodes[0];
+  for (i = 0; i < 9; i++)
+    {
+      ((FAR struct cstore_entry_s *)cstore_find(&s, ids[i]))->nodes[0] =
+        same;
+    }
+
+  assert_int_equal(cst_whose(&s, MC, KEY_ILSE, &m), 8);
+  assert_int_equal(m.id, ids[0]);
+  assert_true(m.more);
+  cstore_free(&s);
+}
+
+/****************************************************************************
  * Name: test_cstore_nodes_list
  *
  * Description:
@@ -1318,6 +1379,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_cstore_nodes, cst_setup,
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_nodes_more, cst_setup,
+                                    cst_teardown),
+    cmocka_unit_test_setup_teardown(test_cstore_nodes_many, cst_setup,
                                     cst_teardown),
     cmocka_unit_test_setup_teardown(test_cstore_nodes_list, cst_setup,
                                     cst_teardown),
