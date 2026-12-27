@@ -377,7 +377,7 @@ msgid "gusts %s at %s"
 msgstr "rafales %s à %s"
 
 #: src/apps/weather/weather_words.c
-msgid "Couldn't update at %02d:%02d"
+msgid "Couldn’t update at %02d:%02d"
 msgstr "Échec de mise à jour à %02d:%02d"
 
 #: src/apps/weather/weather_words.c
@@ -417,11 +417,11 @@ msgid "The weather service has a problem. Try again later."
 msgstr "Le service météo a un problème. Réessayez plus tard."
 
 #: src/apps/weather/weather_words.c
-msgid "The answer was not the weather service's. Does this Wi-Fi network ask you to sign in?"
+msgid "The answer was not the weather service’s. Does this Wi-Fi network ask you to sign in?"
 msgstr "Ce n’était pas la réponse du service météo. Ce réseau Wi-Fi demande-t-il de se connecter ?"
 
 #: src/apps/weather/weather_words.c
-msgid "The forecast is for another time. Check the phone's date and time."
+msgid "The forecast is for another time. Check the phone’s date and time."
 msgstr "La prévision est pour un autre moment. Vérifiez la date et l’heure du téléphone."
 
 #: src/apps/weather/weather_words.c
@@ -578,7 +578,7 @@ msgid "Rain, snow, heights"
 msgstr "Pluie, neige, altitudes"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "The phone's · %s"
+msgid "The phone’s · %s"
 msgstr "Comme le téléphone · %s"
 
 #: src/apps/weather/weatherapp_show.c
@@ -616,7 +616,7 @@ msgid "No satellites heard within a minute. By a window or outside works best."
 msgstr "Aucun satellite capté en une minute. Essayez près d’une fenêtre ou dehors."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "The phone's satellite receiver isn't working."
+msgid "The phone’s satellite receiver isn’t working."
 msgstr "Le récepteur satellite du téléphone ne marche pas."
 
 #: src/apps/weather/weatherapp_show.c
@@ -624,15 +624,15 @@ msgid "Other apps are using the position. Try again in a minute."
 msgstr "D’autres applis utilisent la position. Réessayez dans une minute."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "The phone's Location isn't answering. Try again."
+msgid "The phone’s Location isn’t answering. Try again."
 msgstr "La position du téléphone ne répond pas. Réessayez."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather can't use the internet"
+msgid "Weather can’t use the internet"
 msgstr "Météo n’a pas accès à Internet"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather can't use your location"
+msgid "Weather can’t use your location"
 msgstr "Météo n’a pas accès à votre position"
 
 #: src/apps/weather/weatherapp_show.c
@@ -778,7 +778,7 @@ msgid "Two letters at least."
 msgstr "Deux lettres au moins."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "The last search isn't over yet"
+msgid "The last search isn’t over yet"
 msgstr "La dernière recherche n’est pas finie"
 
 #: src/apps/weather/weatherapp_show.c
@@ -790,7 +790,7 @@ msgid "On a place you no longer need: Options, Remove."
 msgstr "Sur un lieu inutile : Options, Supprimer."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Here isn't a saved place"
+msgid "Here isn’t a saved place"
 msgstr "Ici n’est pas un lieu enregistré"
 
 #: src/apps/weather/weatherapp_show.c
@@ -802,7 +802,7 @@ msgid "Not saved"
 msgstr "Non enregistré"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "The phone's storage didn't take the change, so it's undone. Try again."
+msgid "The phone’s storage didn’t take the change, so it’s undone. Try again."
 msgstr "La mémoire du téléphone n’a pas accepté la modification : elle est annulée. Réessayez."
 
 #: src/apps/weather/weatherapp_show.c
@@ -814,7 +814,7 @@ msgid "OK"
 msgstr "OK"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "As the phone's"
+msgid "As the phone’s"
 msgstr "Comme le téléphone"
 
 #: src/apps/weather/weatherapp_show.c

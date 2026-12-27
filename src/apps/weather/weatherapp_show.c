@@ -159,7 +159,7 @@ static FAR char *show_unit(FAR struct weatherapp_s *d, int measure,
       return buf;
     }
 
-  snprintf(buf, size, _("The phone's \xc2\xb7 %s"),
+  snprintf(buf, size, _("The phone\xe2\x80\x99s \xc2\xb7 %s"),
            pnut_unit_name(measure == WEATHER_TEMPERATURE ?
                           phone->temperature :
                           measure == WEATHER_SPEED ? phone->speed :
@@ -216,10 +216,12 @@ static FAR const char *show_loc_text(uint8_t loc)
          _("No satellites heard within a minute. By a window or outside "
            "works best.") :
          loc == WEATHERAPP_LOC_NO_RECEIVER ?
-         _("The phone's satellite receiver isn't working.") :
+         _("The phone\xe2\x80\x99s satellite receiver "
+           "isn\xe2\x80\x99t working.") :
          loc == WEATHERAPP_LOC_BUSY ?
          _("Other apps are using the position. Try again in a minute.") :
-         _("The phone's Location isn't answering. Try again.");
+         _("The phone\xe2\x80\x99s Location isn\xe2\x80\x99t answering. "
+           "Try again.");
 }
 
 static bool show_loc_failed(FAR const struct weatherapp_s *d)
@@ -236,8 +238,9 @@ static bool show_refused(FAR const struct weatherapp_s *d, int kind)
 
 static FAR const char *show_off(int kind)
 {
-  return kind == APPPERM_INTERNET ? _("Weather can't use the internet") :
-                                    _("Weather can't use your location");
+  return kind == APPPERM_INTERNET ?
+         _("Weather can\xe2\x80\x99t use the internet") :
+         _("Weather can\xe2\x80\x99t use your location");
 }
 
 static FAR const char *show_allow(void)
@@ -746,7 +749,7 @@ static void show_note(FAR struct weatherapp_s *d)
         break;
 
       case WEATHERAPP_NOTE_WAIT:
-        question = _("The last search isn't over yet");
+        question = _("The last search isn\xe2\x80\x99t over yet");
         detail   = _("Try again in a moment.");
         break;
 
@@ -756,14 +759,15 @@ static void show_note(FAR struct weatherapp_s *d)
         break;
 
       case WEATHERAPP_NOTE_HERE:
-        question = _("Here isn't a saved place");
+        question = _("Here isn\xe2\x80\x99t a saved place");
         detail   = _("To turn it off: Settings, Here uses my location.");
         break;
 
       case WEATHERAPP_NOTE_SAVE:
         question = _("Not saved");
-        detail   = _("The phone's storage didn't take the change, so it's "
-                     "undone. Try again.");
+        detail   = _("The phone\xe2\x80\x99s storage didn\xe2\x80\x99t "
+                     "take the change, so it\xe2\x80\x99s undone. Try "
+                     "again.");
         break;
 
       default:
@@ -794,7 +798,7 @@ static void show_unit_sheet(FAR struct weatherapp_s *d)
   c->items_count = 1;
   c->items[0].id = WEATHER_UNIT_PHONE + 1;
   c->chosen = chosen + 1;
-  strlcpy(c->items[0].title, _("As the phone's"),
+  strlcpy(c->items[0].title, _("As the phone\xe2\x80\x99s"),
           sizeof(c->items[0].title));
   for (i = 0; unit[i] != PNUT_UNITS; i++)
     {

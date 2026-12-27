@@ -454,7 +454,7 @@ static void test_words_state(void **state)
   assert_string_equal(state_text(FIX_NOW, true, WEATHER_OK), "");
   assert_string_equal(state_text(FIX_NOW, false, WEATHER_OK), "");
   assert_string_equal(state_text(FIX_NOW, false, WEATHER_FAIL_NETWORK),
-                      "Couldn't update at 14:07");
+                      "Couldn\xe2\x80\x99t update at 14:07");
   assert_string_equal(state_text(SAT(14), true, WEATHER_OK),
                       "Old forecast");
   assert_string_equal(state_text(SAT(14), false, WEATHER_FAIL_NETWORK),

@@ -2350,7 +2350,7 @@ static void asks_internet(void)
 static void asks_none(void)
 {
   assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Weather can\xe2\x80\x99t use the internet"));
   assert_true(shows("Allow it in Settings: Notifications, then Weather."));
 }
 
@@ -2359,7 +2359,7 @@ static void asks_none(void)
 static void asks_anew(void)
 {
   assert_true(asks("the internet"));
-  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Weather can\xe2\x80\x99t use the internet"));
 }
 
 static void test_weather_asks(void **state)
@@ -2428,14 +2428,14 @@ static void search_asked(void)
 static void search_without(void)
 {
   assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Weather can\xe2\x80\x99t use the internet"));
   assert_true(shows("Allow it in Settings: Notifications, then Weather."));
   key(KEYMAP_ENTER, true);
 }
 
 static void search_kept(void)
 {
-  assert_false(shows("Weather can't use the internet"));
+  assert_false(shows("Weather can\xe2\x80\x99t use the internet"));
   assert_true(shows("ock"));
 }
 
@@ -2488,14 +2488,14 @@ static void without_note(void)
 {
   assert_int_equal(ui_top(&g_ui)->focus, 4);
   assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Weather can\xe2\x80\x99t use the internet"));
   assert_true(shows("Allow it in Settings: Notifications, then Weather."));
   key(KEYMAP_ENTER, true);
 }
 
 static void without_update(void)
 {
-  assert_false(shows("Weather can't use the internet"));
+  assert_false(shows("Weather can\xe2\x80\x99t use the internet"));
   press_update();
 }
 
@@ -2625,7 +2625,7 @@ static void place_settings(void)
 
 static void place_unit(void)
 {
-  assert_true(shows("As the phone's"));
+  assert_true(shows("As the phone\xe2\x80\x99s"));
   g_root = ui_top(&g_ui)->root;
   key('s', false);
   key('s', false);
@@ -2634,7 +2634,7 @@ static void place_unit(void)
 
 static void place_chosen(void)
 {
-  assert_false(shows("As the phone's"));
+  assert_false(shows("As the phone\xe2\x80\x99s"));
   assert_true(shows("\xc2\xb0" "F"));
   assert_ptr_equal(ui_top(&g_ui)->root, g_root);
   assert_int_equal(ui_top(&g_ui)->focus, 2);

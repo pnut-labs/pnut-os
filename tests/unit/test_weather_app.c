@@ -90,8 +90,8 @@
 
 /* What the app says goes without, and where to allow it */
 
-#define NO_INTERNET  "Weather can't use the internet"
-#define NO_POSITION  "Weather can't use your location"
+#define NO_INTERNET  "Weather can\xe2\x80\x99t use the internet"
+#define NO_POSITION  "Weather can\xe2\x80\x99t use your location"
 #define ALLOW_IT     "Allow it in Settings: Notifications, then Weather."
 #define ALLOW_NET    "Allow the internet in Settings"
 #define ALLOW_LOC    "Allow location in Settings"
@@ -2157,7 +2157,7 @@ static void no_position(void)
   static const struct fails_s fails[] =
   {
     { WHERE_NO_POSITION, "No satellites heard" },
-    { WHERE_NO_RECEIVER, "receiver isn't working" },
+    { WHERE_NO_RECEIVER, "receiver isn\xe2\x80\x99t working" },
     { WHERE_BUSY, "Other apps" }
   };
 
@@ -2199,7 +2199,7 @@ static void location_gone(void)
   uint64_t start = ms_now();
 
   AWAIT(empty("Finding your area\xe2\x80\xa6"));
-  AWAIT(empty("No position") && empty_says("isn't answering"));
+  AWAIT(empty("No position") && empty_says("isn\xe2\x80\x99t answering"));
   assert_true(ms_now() - start < 6500);
   option('p');
   AWAIT(on(PLACES));
@@ -2365,7 +2365,7 @@ static void moved_offline(void)
   g_now += 1801;
   option('u');
   AWAIT(g_locates == 2);
-  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:35"));
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn\xe2\x80\x99t update at 14:35"));
 }
 
 static void test_moved_offline(void **state)
@@ -2518,7 +2518,7 @@ static void service_fails(void)
   assert_int_equal(connects(), 3);
 
   option('u');
-  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:05"));
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn\xe2\x80\x99t update at 14:05"));
   settle();
   assert_int_equal(connects(), 4);
   assert_true(value(WEATHERAPP_ITEM_NOW, "4" DEG DOT "Rain from 16:00"));
@@ -3222,7 +3222,7 @@ static void places(void)
 
   g_focus = WEATHERAPP_ROW_PLACE(0);
   option('x');
-  AWAIT(note("Here isn't a saved place"));
+  AWAIT(note("Here isn\xe2\x80\x99t a saved place"));
   answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
   settle();
   g_focus = WEATHERAPP_ROW_ADD;
@@ -3341,7 +3341,7 @@ static void settings(void)
   assert_int_equal(g_glass.content.form.rows_count, 4);
   assert_true(g_glass.content.form.rows[0].value.on);
   assert_string_equal(g_glass.content.form.rows[1].value.text,
-                      "The phone's" DOT DEG "C");
+                      "The phone\xe2\x80\x99s" DOT DEG "C");
   settle();
   g_shows = 0;
 
@@ -4026,7 +4026,7 @@ static void other_zone(void)
   assert_true(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
   zone_says("As of 14:05");
   option('u');
-  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn't update at 14:05"));
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Couldn\xe2\x80\x99t update at 14:05"));
   zone_says("As of 14:05");
   link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
   g_now += 86400;
@@ -4190,7 +4190,7 @@ static void headline_hour(void)
   assert_int_equal(headline()->lines_count, 2);
 
   link_is(PNUT_NETWORK_INFO_LINK_WIFI);
-  AWAIT(line(0, "Couldn't update at 16:00"));
+  AWAIT(line(0, "Couldn\xe2\x80\x99t update at 16:00"));
   settle();
   assert_int_equal(headline()->lines_count, 3);
   assert_true(line(2, "Open-Meteo.com"));
@@ -4273,7 +4273,7 @@ static void headline_states(void)
   assert_true(line(1, "Open-Meteo.com"));
   assert_true(line(2, "Times in UTC+4"));
   option('u');
-  AWAIT(line(0, "Couldn't update at 14:05"));
+  AWAIT(line(0, "Couldn\xe2\x80\x99t update at 14:05"));
   assert_int_equal(headline()->lines_count, 3);
   assert_true(line(1, "Feels 1" DEG DOT "wind 5 m/s W"));
   assert_true(line(2, "Open-Meteo.com" DOT "UTC+4"));
@@ -4431,7 +4431,8 @@ static void chart_update(void)
   AWAIT(strcmp(g_glass.tag.text, "not updated") == 0);
   settle();
   assert_int_equal(g_updating, 2);          /* There, and under the chart */
-  assert_true(label(WEATHERAPP_ITEM_SOURCE, "Couldn't update at 14:05"));
+  assert_true(label(WEATHERAPP_ITEM_SOURCE,
+                    "Couldn\xe2\x80\x99t update at 14:05"));
   assert_int_equal(g_shows, 0);
   assert_int_equal(g_window, 2);
   assert_int_equal(g_focus, WEATHERAPP_ITEM_CHART);
@@ -4888,7 +4889,8 @@ static void test_chart_tag(void **state)
   d->force = false;
   d->spots[1].fail   = WEATHER_FAIL_SERVICE;
   d->spots[1].failed = g_now;
-  assert_true(tagged("not updated") && under("Couldn't update at 14:05"));
+  assert_true(tagged("not updated") &&
+              under("Couldn\xe2\x80\x99t update at 14:05"));
   d->tomorrow = true;
   assert_true(tagged("not updated"));
   d->tomorrow = false;
@@ -4921,7 +4923,8 @@ static void test_chart_tag(void **state)
   assert_true(noted(&d->show.content.detail.chart, "Old" DOT CREDIT,
                     CREDIT DOT "18 Dec 14:05", "UTC+4", "UTC+4"));
   g_now -= 20 * 3600;
-  assert_true(tagged("not updated") && under("Couldn't update at 14:05"));
+  assert_true(tagged("not updated") &&
+              under("Couldn\xe2\x80\x99t update at 14:05"));
   assert_true(noted(&d->show.content.detail.chart, CREDIT,
                     CREDIT DOT "14:05", "UTC+4", "UTC+4"));
   d->force = true;
@@ -5013,7 +5016,7 @@ static void test_headline_air(void **state)
   d->spots[1].failed = g_now;
   weatherapp_build(d);
   assert_int_equal(h->lines_count, 3);
-  assert_string_equal(h->lines[0], "Couldn't update at 14:05");
+  assert_string_equal(h->lines[0], "Couldn\xe2\x80\x99t update at 14:05");
   assert_string_equal(h->lines[1], "Open-Meteo.com");
   assert_string_equal(h->lines[2], "Times in UTC+4");
   free(g_app);

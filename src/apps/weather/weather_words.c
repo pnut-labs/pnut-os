@@ -902,7 +902,7 @@ FAR char *weather_state_text(FAR const struct weather_s *w, int64_t now,
     {
       if (fail != WEATHER_OK)
         {
-          words_add(buf, size, _("Couldn't update at %02d:%02d"),
+          words_add(buf, size, _("Couldn\xe2\x80\x99t update at %02d:%02d"),
                     (int)(failed / WEATHER_HOUR % 24),
                     (int)(failed / 60 % 60));
         }
@@ -953,12 +953,12 @@ FAR const char *weather_fail_text(int fail)
         return _("The weather service has a problem. Try again later.");
 
       case WEATHER_FAIL_ANSWER:
-        return _("The answer was not the weather service's. Does this Wi-Fi "
-                 "network ask you to sign in?");
+        return _("The answer was not the weather service\xe2\x80\x99s. "
+                 "Does this Wi-Fi network ask you to sign in?");
 
       case WEATHER_FAIL_TIME:
-        return _("The forecast is for another time. Check the phone's date "
-                 "and time.");
+        return _("The forecast is for another time. Check the "
+                 "phone\xe2\x80\x99s date and time.");
 
       case WEATHER_FAIL_HTTPS:
         return _("The weather service needs https: not yet.");
