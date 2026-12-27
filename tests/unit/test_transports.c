@@ -2017,7 +2017,9 @@ static void test_transports_between(void **state)
  *   for it, what it had taken not known to be sent.  Back, it takes what
  *   is queued, and not the other until it is sent again by hand; a late
  *   failure of the first try does not stop that one.  Quiet as it comes
- *   back, what waited for it fails.
+ *   back, what waited for it fails.  What it had taken not marked, the
+ *   flash failing: back, it takes nothing until that is, so that none it
+ *   takes since is marked instead.
  *
  ****************************************************************************/
 
@@ -2171,19 +2173,66 @@ static void gn_end(FAR struct tp_s *t)
   mesh_back(t);                   /* For the harness to close */
 }
 
+static void gn_no_flash(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, SENDING);
+  t->first = t->sent.message;
+  g_fails  = 1;
+  mesh_goes(t);
+}
+
+static void gn_since(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(g_fails, 0);
+  assert_int_equal(t->taken[0], 1);
+  as(t, "ui");
+  ask_send(t, MC, NODE, false, "since it is back");
+}
+
+static void gn_behind(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, QUEUED);
+  t->second = t->sent.message;
+  tp_long(t);
+}
+
+static void gn_marked(FAR struct tp_s *t)
+{
+  ask_read(t, t->sent.conversation);
+}
+
+static void gn_goes_on(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->first, UNCONFIRMED, "");
+  is_now(t, t->second, SENDING, "");
+  assert_int_equal(t->taken[0], 2);
+  assert_int_equal(t->items[0][1].message, t->second);
+  tp_next(t);
+}
+
 static void test_transports_gone(void **state)
 {
   static const tp_step_t steps[] =
   {
     on_one, gn_no_take, gn_waiting, gn_no_take, gn_end_take, gn_waiting,
     gn_send, gn_goes, gn_queued, gn_read, gn_back, on_one, on_take_one,
-    gn_took, gn_hold, gn_again, gn_late, gn_ready,
-    gn_took, gn_goes_again, gn_queued_again, gn_back_quiet, gn_quiet,
-    gn_took, gn_read_last, gn_quiet_gone, gn_still_quiet, gn_end, tp_next,
-    NULL
+    gn_took, gn_hold, gn_again, gn_late, gn_ready, gn_took, gn_goes_again,
+    gn_queued_again, gn_back_quiet, gn_quiet, gn_took, gn_read_last,
+    gn_quiet_gone, gn_still_quiet, gn_end, tp_next, NULL
+  };
+
+  static const tp_step_t held[] =
+  {
+    on_one, on_take_one, gn_send, gn_no_flash, mesh_back, on_one,
+    on_take_one, gn_since, gn_behind, gn_marked, gn_goes_on, NULL
   };
 
   tp_run(*state, steps);
+  tp_run(*state, held);
 }
 
 /****************************************************************************

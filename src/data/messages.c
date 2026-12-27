@@ -1271,7 +1271,8 @@ static bool msg_carries(FAR struct messages_s *m, FAR const char *program,
  *
  * Description:
  *   Whether a transport takes a message now: its Take open with credit,
- *   itself ready, and nothing queued before that is to fail; a message
+ *   itself ready, nothing queued before that is to fail, and nothing it had
+ *   taken before to be marked, which this one would be too; a message
  *   that could not be handed over, queued again or failed; a message
  *   written as sending, pushed to its transport (RFC 0029).
  *
@@ -1279,8 +1280,8 @@ static bool msg_carries(FAR struct messages_s *m, FAR const char *program,
 
 static bool msg_takes(FAR const struct messages_transport_s *t)
 {
-  return t->used && !t->removed && !t->failing && t->stream.open &&
-         t->stream.credit > 0 &&
+  return t->used && !t->removed && !t->failing && !t->unconfirm &&
+         t->stream.open && t->stream.credit > 0 &&
          t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_READY;
 }
 
