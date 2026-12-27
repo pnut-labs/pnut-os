@@ -103,14 +103,21 @@ static uint32_t sms_septets(uint32_t cp)
  *
  * Description:
  *   The next code point of UTF-8 text; an invalid byte counts as itself.
+ *   Invalid as for Telephony, which sends the text: overlong forms,
+ *   surrogates and what Unicode does not have too.
  *
  ****************************************************************************/
 
 static uint32_t sms_utf8(FAR const char **p)
 {
+  static const uint32_t least[4] =
+  {
+    0, 0x80, 0x800, 0x10000
+  };
+
   FAR const uint8_t *s = (FAR const uint8_t *)*p;
   uint32_t cp = s[0];
-  int n = cp < 0x80 ? 0 : cp >= 0xf0 ? 3 : cp >= 0xe0 ? 2 :
+  int n = cp < 0x80 || cp >= 0xf8 ? 0 : cp >= 0xf0 ? 3 : cp >= 0xe0 ? 2 :
           cp >= 0xc0 ? 1 : 0;
   int i;
 
@@ -124,6 +131,12 @@ static uint32_t sms_utf8(FAR const char **p)
         }
 
       cp = (cp << 6) | (s[i] & 0x3f);
+    }
+
+  if (cp < least[n] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+    {
+      *p += 1;
+      return s[0];
     }
 
   *p += n + 1;

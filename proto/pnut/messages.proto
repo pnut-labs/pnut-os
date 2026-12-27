@@ -104,13 +104,19 @@ service Messages {
   // the connection it registered on.  Each message is written as sending
   // before it is handed over, so none is handed over twice, even across a
   // reset.  A newer Take replaces the transport's stream.
+  //
+  // For the transport: a message handed over that it still works on, as
+  // after its connection was lost, was sent again by its owner.  Give up
+  // the older try and report the new one alone: a report names a message,
+  // not a try.
   rpc Take (MessagesTakeRequest) returns (stream MessagesQueued) {
     option (pnut.method) = 8;
   }
 
   // A message's status, as its transport learns it: sent, delivered and
   // how, or failed with the network's reason.  A deleted message is not
-  // found.
+  // found.  One delivered stays so: sent or failed told after that is
+  // answered OK, and changes nothing.
   rpc Report (MessagesReportRequest) returns (MessagesReply) {
     option (pnut.method) = 9;
   }

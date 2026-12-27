@@ -1007,6 +1007,28 @@ static void rg_no_reason(FAR struct tp_s *t)
   ask_register(t, &in);
 }
 
+static void rg_no_unit(FAR struct tp_s *t)
+{
+  pnut_messages_register_request_t in;
+
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_INVALID);
+  describe_one(&in, READY, "");
+  in.transport.direct.unit = (pnut_messages_texts_unit_t)
+    (PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS + 1);
+  ask_register(t, &in);
+}
+
+static void rg_no_receipt(FAR struct tp_s *t)
+{
+  pnut_messages_register_request_t in;
+
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_INVALID);
+  describe_one(&in, READY, "");
+  in.transport.group.receipt = (pnut_messages_message_receipt_t)
+    (PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED + 1);
+  ask_register(t, &in);
+}
+
 static void rg_good(FAR struct tp_s *t)
 {
   pnut_messages_register_request_t in;
@@ -1167,7 +1189,8 @@ static void test_transports_register(void **state)
   static const tp_step_t steps[] =
   {
     rg_provider, rg_telephony, rg_mesh_sms, rg_shell, rg_no_kind,
-    rg_no_label, rg_long_tag, rg_no_reason, rg_good, rg_ways, rg_asked,
+    rg_no_label, rg_long_tag, rg_no_reason, rg_no_unit, rg_no_receipt,
+    rg_good, rg_ways, rg_asked,
     rg_quiet, rg_second, rg_same, rg_two, rg_which, rg_not_here, rg_anew,
     rg_ways_again, rg_many, rg_ninth, rg_full, mesh_back, rg_ninth_again,
     rg_end, rg_told, NULL
@@ -1299,6 +1322,18 @@ static void ms_acked(FAR struct tp_s *t)
   assert_string_equal(t->items[0][1].peer, CHANNEL);
   assert_true(t->items[0][1].group);
   ask_report(t, MC, t->dm, t->first, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void ms_late_failed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_report(t, MC, t->dm, t->first, FAILED, NONE, "no-answer");
+}
+
+static void ms_late_sent(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_report(t, MC, t->dm, t->first, SENT, NONE, "");
 }
 
 static void ms_not_other(FAR struct tp_s *t)
@@ -1433,7 +1468,8 @@ static void test_transports_mesh(void **state)
   {
     on_one, on_two, on_take_one, on_take_two, ms_dm, ms_channel, ms_noted,
     ms_list, ms_read_channel, ms_read_dm, ms_answer, ms_answer_channel,
-    ms_handed, ms_acked, ms_not_other, ms_bad_receipt, ms_busy, ms_marks,
+    ms_handed, ms_acked, ms_late_failed, ms_late_sent, ms_not_other,
+    ms_bad_receipt, ms_busy, ms_marks,
     ms_marks_dm, ms_again_no, ms_later, ms_nothing_yet, ms_again,
     ms_repeated, ms_place, ms_rename, ms_unknown, ms_list_again, ms_end,
     NULL

@@ -434,6 +434,23 @@ static void test_sms_count(void **state)
     "a", "\xe2\x82\xac", "\xc4\x85", "\xf0\x9f\x98\x80", "\xc3\xa9"
   };
 
+  /* No characters: overlong forms, a surrogate, one past Unicode's last, a
+   * byte no character starts with, one cut short
+   */
+
+  static FAR const char *const bad[] =
+  {
+    "\xc0\x8a\xc4\x85", "\xe0\x80\x8a\xc4\x85",
+    "\xf0\x80\x80\x8a\xc4\x85", "\xed\xa0\x80\xc4\x85",
+    "\xf4\x90\x80\x80\xc4\x85", "\xf8\x88\x80\x80\x80\xc4\x85",
+    "\xc4\x85\xe2\x82"
+  };
+
+  static const int bad_used[] =   /* Each byte that is none counts one */
+  {
+    3, 4, 5, 4, 5, 6, 3
+  };
+
   struct pnut_sms_count_s count;
   char text[1600];
   uint32_t seed = 1;
@@ -450,6 +467,14 @@ static void test_sms_count(void **state)
   assert_int_equal(count.limit, 160);
   assert_int_equal(count.parts, 1);
   assert_false(count.ucs2);
+
+  for (i = 0; i < (int)(sizeof(bad) / sizeof(bad[0])); i++)
+    {
+      assert_int_equal(sms_parts(bad[i], &ucs2), -EINVAL);
+      pnut_sms_count(bad[i], &count);
+      assert_true(count.ucs2);
+      assert_int_equal(count.used, bad_used[i]);
+    }
 
   /* 159 letters and the character: two parts exactly when it takes more
    * than one septet, UTF-16 when it has none

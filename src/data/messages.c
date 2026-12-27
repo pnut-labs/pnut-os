@@ -2804,11 +2804,17 @@ static bool msg_start_job(FAR struct messages_s *m)
             }
 
           /* A failure of the time before, late: it was sent again since,
-           * and still waits to go
+           * and still waits to go.  And what was delivered stays so,
+           * whatever is told later of another try: its owner would send it
+           * once more.
            */
 
-          if (msg->status == PNUT_MESSAGES_MESSAGE_STATUS_QUEUED &&
-              job->in.report.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED)
+          if ((msg->status == PNUT_MESSAGES_MESSAGE_STATUS_QUEUED &&
+               job->in.report.status ==
+                 PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
+              (msg->status == PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED &&
+               job->in.report.status !=
+                 PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED))
             {
               pnut_messages_report_reply(&m->server, &job->req,
                                          PNUT_STATUS_OK, &reply);
@@ -3610,6 +3616,24 @@ static bool msg_state_good(int state, FAR const char *reason)
 }
 
 /****************************************************************************
+ * Name: msg_texts_good
+ *
+ * Description:
+ *   Whether what a transport says of its texts is known: a unit or a
+ *   receipt of a later interface is not taken for bytes, or for none.
+ *
+ ****************************************************************************/
+
+static bool msg_texts_good(bool has, FAR const pnut_messages_texts_t *texts)
+{
+  return !has ||
+         ((int)texts->unit >= PNUT_MESSAGES_TEXTS_UNIT_BYTES &&
+          (int)texts->unit <= PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS &&
+          (int)texts->receipt >= PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT &&
+          (int)texts->receipt <= PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED);
+}
+
+/****************************************************************************
  * Name: msg_register_transport, msg_transports, msg_set_state,
  *       msg_describe, msg_remove_transport, msg_deliver, msg_take,
  *       msg_report
@@ -3625,13 +3649,16 @@ static void msg_register_transport(FAR struct pnut_messages_server_s *server,
 
   if (!in->has_transport || t->name[0] == '\0' || t->label[0] == '\0' ||
       (!t->has_direct && !t->has_group) ||
+      !msg_texts_good(t->has_direct, &t->direct) ||
+      !msg_texts_good(t->has_group, &t->group) ||
       msg_letters(t->tag) > MESSAGES_TAG_MAX ||
       !msg_state_good(t->state, t->reason))
     {
       msg_fail(m, req, PNUT_STATUS_INVALID,
                PNUT_MESSAGES_ERROR_CODE_INVALID,
-               "a name, a label, a kind of text, a tag of 3 letters at "
-               "most, a reason when quiet");
+               "a name, a label, a kind of text with a unit and a receipt "
+               "of the interface's, a tag of 3 letters at most, a reason "
+               "when quiet");
       return;
     }
 
