@@ -305,6 +305,16 @@ static void tp_wait(FAR struct tp_s *t)
   assert_int_equal(pnut_timer_start(t->loop, 300, 0, tp_later, t, NULL), 0);
 }
 
+/* Until a push that found no room is tried again, with time to spare on a
+ * busy machine, and well before a write that failed is
+ */
+
+static void tp_push(FAR struct tp_s *t)
+{
+  assert_int_equal(pnut_timer_start(t->loop, MESSAGES_PUSH_MS + 800, 0,
+                                    tp_later, t, NULL), 0);
+}
+
 /* Until a write that failed is tried again */
 
 static void tp_long(FAR struct tp_s *t)
@@ -2688,6 +2698,12 @@ static void rv_not_ready(FAR struct tp_s *t)
   ask_state(t, MC, WAITING, "");
 }
 
+static void rv_queueing(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_push(t);
+}
+
 static void rv_remove(FAR struct tp_s *t)
 {
   assert_int_equal(g_fails, 0);
@@ -2742,8 +2758,8 @@ static void test_transports_removing(void **state)
 
   static const tp_step_t held[] =
   {
-    on_one, on_take_one, rv_no_room, rv_not_ready, rv_open, rv_remove,
-    rv_gone, rv_failed, NULL
+    on_one, on_take_one, rv_no_room, rv_not_ready, rv_queueing,
+    rv_remove, rv_gone, rv_failed, NULL
   };
 
   static const tp_step_t unread[] =
@@ -2882,7 +2898,7 @@ static void ro_goes(FAR struct tp_s *t)
   t->first  = t->sent.message;
   assert_true(t->messages.pushing);
   g_no_room = false;
-  tp_wait(t);
+  tp_push(t);
 }
 
 static void ro_send2(FAR struct tp_s *t)
@@ -2907,6 +2923,12 @@ static void ro_ready(FAR struct tp_s *t)
   tp_ok(t);
   g_no_room = false;
   ask_state(t, MC, READY, "");
+}
+
+static void ro_none(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_push(t);
 }
 
 static void ro_read(FAR struct tp_s *t)
@@ -2946,7 +2968,7 @@ static void test_transports_room(void **state)
   static const tp_step_t steps[] =
   {
     on_one, on_take_one, ro_send, ro_goes, ro_send2, ro_quiet, ro_ready,
-    qt_none, ro_read, ro_failed, ro_remove, ro_end, NULL
+    ro_none, ro_read, ro_failed, ro_remove, ro_end, NULL
   };
 
   tp_run(*state, steps);
