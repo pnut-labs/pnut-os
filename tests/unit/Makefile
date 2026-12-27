@@ -135,6 +135,10 @@ HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
+# test_ipc once more, with the smallest send buffer (its rule, below)
+
+TESTS   += $(BUILD)/test_ipc_small
+
 # test_uc8253 needs the nuttx submodule's driver (its rule, below): left
 # out here, before run and screens name TESTS, where it is not checked out
 
@@ -383,6 +387,15 @@ $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 $(BUILD)/test_background: TEST_CFLAGS := \
   -Wl,--wrap=pthread_setschedprio,--wrap=pthread_getschedparam
 
+# The clients' and the services' with a send buffer of one message, the
+# least there is (PNUT_LIB_SENDBUF), as qemu has it: test_ipc.c again, the
+# library compiled with it
+
+$(BUILD)/test_ipc_small: TEST_CFLAGS := -DCONFIG_PNUT_LIB_SENDBUF=4096
+$(BUILD)/test_ipc_small: test_ipc.c $(SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(SRCS) $(CLOCK_LIBS) $(LDLIBS)
+
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
 # pnut_http_init(), the linker's --wrap); the stream's test counts the
@@ -407,6 +420,11 @@ $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 # The cryptography's published vectors
 
 $(BUILD)/test_crypto: crypto_vectors.h
+
+# The settings command, which includes NuttX's configuration
+
+$(BUILD)/test_settings_cmd: $(ROOT)/src/commands/settings.c
+$(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
 
 # Sealed key files: the system's calls that write a file fail for a test at
 # the step it asks for, as does the source of random bytes, and memory

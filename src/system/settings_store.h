@@ -229,7 +229,9 @@ int settings_store_set(FAR struct settings_store_s *store,
  *
  * Description:
  *   One setting back to its default, or every one of the owner's when key
- *   is empty.
+ *   is empty; a secret is removed.  Those declared keep_on_reset stay as
+ *   they are: one of them asked for by its key is refused, with the code
+ *   KEPT.
  *
  ****************************************************************************/
 
