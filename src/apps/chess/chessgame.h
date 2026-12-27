@@ -226,16 +226,19 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
                     size_t size);
 size_t chess_game_saved_size(FAR const struct chess_game_s *g);
 
-/* What a saved game's header says: 0, or -EINVAL for bytes that are not a
- * whole game.  Its moves are not played, so that a list of many games needs
- * no room for one, and is quick: chess_game_load() may still refuse them.
+/* What a saved game's header says: 0; -EINVAL for bytes that are not a
+ * whole game; -ENOTSUP for one that a later version of Chess saved, of which
+ * no more can be told.  Its moves are not played, so that a list of many
+ * games needs no room for one, and is quick: chess_game_load() may still
+ * refuse them.
  */
 
 int chess_game_peek(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
                     size_t len);
 
-/* A game out of bytes, every move played again and checked: 0, or
- * -EINVAL for bytes that are not a game (the game is then a new one)
+/* A game out of bytes, every move played again and checked: 0; -EINVAL
+ * for bytes that are not a game, or -ENOTSUP for a later version's, as
+ * chess_game_peek() (the game is then a new one)
  */
 
 int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,

@@ -108,7 +108,8 @@ static void crc_fix(FAR uint8_t *p, size_t n)
 
 /* A game saved and loaded: the same game, the same bytes again; and
  * every corruption of its bytes refused or loaded as a game that saves
- * the same again.  Its size.
+ * the same again; a later version told apart, whatever else it holds.  Its
+ * size.
  */
 
 static int round_trip(FAR const struct chess_game_s *g)
@@ -118,6 +119,7 @@ static int round_trip(FAR const struct chess_game_s *g)
   size_t n;
   size_t i;
   size_t k;
+  int want;
 
   assert_true(saved > 0);
   n = saved;
@@ -161,8 +163,9 @@ static int round_trip(FAR const struct chess_game_s *g)
         {
           memcpy(g_bad, g_buf, n);
           g_bad[i] ^= flips[k];
-          assert_int_equal(chess_game_load(&g_back, g_bad, n), -EINVAL);
-          assert_int_equal(chess_game_peek(&peek, g_bad, n), -EINVAL);
+          want = i == 4 && g_bad[i] > 1 ? -ENOTSUP : -EINVAL;
+          assert_int_equal(chess_game_load(&g_back, g_bad, n), want);
+          assert_int_equal(chess_game_peek(&peek, g_bad, n), want);
           assert_int_equal(g_back.plies, 0);
           assert_int_equal(g_back.result, CHESS_ONGOING);
         }
@@ -172,6 +175,10 @@ static int round_trip(FAR const struct chess_game_s *g)
     {
       assert_int_equal(chess_game_load(&g_back, g_buf, i), -EINVAL);
       assert_int_equal(chess_game_peek(&peek, g_buf, i), -EINVAL);
+      memcpy(g_bad, g_buf, n);
+      g_bad[4] = 2;
+      assert_int_equal(chess_game_peek(&peek, g_bad, i),
+                       i > 4 ? -ENOTSUP : -EINVAL);
     }
 
   memcpy(g_bad, g_buf, n);

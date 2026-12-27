@@ -132,8 +132,10 @@ static bool store_look(FAR const char *dir, uint16_t number,
   struct chess_saved_s s;
   char path[STORE_PATH_MAX];
   char temp[STORE_PATH_MAX];
+  bool newer;
   bool whole;
   int len;
+  int ret;
 
   if (store_path(path, dir, number, false) < 0 ||
       store_path(temp, dir, number, true) < 0)
@@ -143,28 +145,31 @@ static bool store_look(FAR const char *dir, uint16_t number,
 
   /* A whole new file was written after the old: it is the newer.  Half of
    * one goes; one that could not be read or renamed stays, for the next
-   * time.
+   * time, and one of a later version of Chess's, for that one.
    */
 
   len   = store_read(temp, buf);
-  whole = len >= 0 && chess_game_peek(&s, buf, len) == 0;
+  ret   = len < 0 ? -EIO : chess_game_peek(&s, buf, len);
+  whole = ret == 0;
+  newer = ret == -ENOTSUP;
   if (whole)
     {
       rename(temp, path);
     }
-  else if (len >= 0)
+  else if (len >= 0 && !newer)
     {
       unlink(temp);
     }
 
   len = store_read(path, buf);
-  if (len == -ENOENT && !whole)
+  if (len == -ENOENT && !whole && !newer)
     {
       return false;
     }
 
-  if (len >= 0 && chess_game_peek(&s, buf, len) == 0 &&
-      s.meta.opponent == CHESS_VS_PHONE)
+  ret = len == -ENOENT && newer ? -ENOTSUP :
+        len < 0 ? -EIO : chess_game_peek(&s, buf, len);
+  if (ret == 0 && s.meta.opponent == CHESS_VS_PHONE)
     {
       store_describe(e, number, &s);
     }
@@ -172,7 +177,8 @@ static bool store_look(FAR const char *dir, uint16_t number,
     {
       memset(e, 0, sizeof(*e));
       e->number = number;
-      e->unread = true;
+      e->unread = ret == 0 || ret == -ENOTSUP ? CHESSSTORE_NEWER :
+                                                CHESSSTORE_DAMAGED;
     }
 
   return true;
@@ -249,7 +255,7 @@ int chessstore_compare(FAR const void *a, FAR const void *b)
 
   if (x->unread != y->unread)
     {
-      return x->unread ? 1 : -1;
+      return (int)x->unread - (int)y->unread;
     }
 
   if (x->last != y->last)

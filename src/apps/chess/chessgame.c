@@ -8,7 +8,7 @@
 
 /* A game of Chess (chessgame.h): its moves, repetitions, claims and
  * ends, and the game saved.  No input or output of its own: the app
- * writes the bytes to its file (2 s after a change, as Twofold does).
+ * writes the bytes to its file, at each move.
  */
 
 /****************************************************************************
@@ -254,7 +254,8 @@ static bool game_fits(FAR struct chess_game_s *g, uint8_t result,
 }
 
 /* A saved game's header: its sizes, values in range, the CRC; the bytes of
- * its start's FEN, after its peer's (0: the usual start)
+ * its start's FEN, after its peer's (0: the usual start).  -ENOTSUP for a
+ * later version's, whose layout, its CRC's place too, is not known.
  */
 
 static int game_head(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
@@ -262,6 +263,12 @@ static int game_head(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
 {
   FAR struct chess_meta_s *meta = &s->meta;
   uint8_t flags;
+
+  if (len > 4 && memcmp(buf, SAVED_MAGIC, 4) == 0 &&
+      buf[4] > SAVED_VERSION)
+    {
+      return -ENOTSUP;
+    }
 
   if (len < CHESS_SAVED_FIXED || memcmp(buf, SAVED_MAGIC, 4) != 0 ||
       buf[4] != SAVED_VERSION)
@@ -590,10 +597,12 @@ int chess_game_peek(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
   struct chess_pos_s start;
   FAR const uint8_t *p;
   size_t nfen;
+  int ret;
 
-  if (game_head(s, buf, len, &nfen) < 0)
+  ret = game_head(s, buf, len, &nfen);
+  if (ret < 0)
     {
-      return -EINVAL;
+      return ret;
     }
 
   s->side = CHESS_WHITE;
@@ -627,12 +636,16 @@ int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
   char again[CHESS_FEN_MAX];
   FAR const uint8_t *p;
   size_t nfen;
+  int ret;
   int i;
 
-  if (game_head(&s, buf, len, &nfen) < 0)
+  ret = game_head(&s, buf, len, &nfen);
+  if (ret < 0)
     {
       goto bad;
     }
+
+  ret = -EINVAL;
 
   p = buf + SAVED_PEER + s.meta.npeer;
 
@@ -700,5 +713,5 @@ int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
 
 bad:
   chess_game_new(g);
-  return -EINVAL;
+  return ret;
 }

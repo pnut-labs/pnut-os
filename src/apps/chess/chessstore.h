@@ -46,6 +46,18 @@
  * Public Types
  ****************************************************************************/
 
+/* Why a file gives no game: a later version of Chess wrote it, or it is
+ * one against a person, which this one has no opponent for; or it was not
+ * read, or holds no game
+ */
+
+enum chessstore_unread_e
+{
+  CHESSSTORE_READ = 0,
+  CHESSSTORE_NEWER,
+  CHESSSTORE_DAMAGED
+};
+
 /* A game as the Games list shows it */
 
 struct chessstore_game_s
@@ -57,7 +69,8 @@ struct chessstore_game_s
   uint8_t colour;               /* The owner's */
   uint8_t side;                 /* To move */
   uint8_t result;               /* chess_result_e */
-  bool unread;                  /* Its file was not read, or holds no game */
+  uint8_t unread;               /* chessstore_unread_e: only its number is
+                                 * known, unless it is READ */
 };
 
 /****************************************************************************
@@ -67,8 +80,9 @@ struct chessstore_game_s
 /* The games in the folder, the last changed first, those not read at the
  * end: how many, or a negated errno (a folder that is not there yet: 0).
  * A file whose replacing was cut short is put right on the way: the new
- * one, whole, takes the old one's place, and half of one goes.  buf holds
- * CHESSSTORE_BUF bytes, list CHESSSTORE_MAX games.
+ * one, whole, takes the old one's place, and half of one goes; one of a
+ * later Chess's stays, as this one cannot tell.  buf holds CHESSSTORE_BUF
+ * bytes, list CHESSSTORE_MAX games.
  */
 
 int chessstore_list(FAR const char *dir, FAR uint8_t *buf,

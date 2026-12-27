@@ -232,9 +232,9 @@ static void test_store_cut(void **state)
  *
  * Description:
  *   Files that hold no game: every length of one cut, a byte changed, one
- *   too long, one against a person, which this Chess cannot play: listed at
- *   the end, as unread, and kept.  Names that are none of Chess's are left
- *   alone.  One that cannot be opened is unread too, not deleted.
+ *   too long: listed at the end, as damaged, and kept.  Names that are none
+ *   of Chess's are left alone.  One that cannot be opened is damaged too,
+ *   not deleted.
  ****************************************************************************/
 
 static void test_store_damaged(void **state)
@@ -251,7 +251,7 @@ static void test_store_damaged(void **state)
       assert_int_equal(list(), 2);
       assert_int_equal(g_list[0].number, 7);
       assert_int_equal(g_list[1].number, 8);
-      assert_true(g_list[1].unread);
+      assert_int_equal(g_list[1].unread, CHESSSTORE_DAMAGED);
       assert_true(there("8.game"));
     }
 
@@ -265,13 +265,6 @@ static void test_store_damaged(void **state)
   assert_int_equal(list(), 2);
   assert_true(g_list[1].unread);
   assert_int_equal(chessstore_read(g_games, 8, g_buf), CHESSSTORE_BUF);
-
-  chess_game_new(&g_game);
-  g_game.meta.opponent = CHESS_VS_LORA;
-  i = chess_game_save(&g_game, buf, sizeof(buf));
-  put("8.game", buf, i);
-  assert_int_equal(list(), 2);
-  assert_true(g_list[1].unread);
 
   put("06.game", buf, 4);
   put("0.game", buf, 4);
@@ -295,11 +288,60 @@ static void test_store_damaged(void **state)
 }
 
 /****************************************************************************
+ * Name: test_store_newer
+ *
+ * Description:
+ *   A game a later version of Chess saved, and one against a person, which
+ *   this Chess has no opponent for: listed after the games, before a damaged
+ *   one, as a newer Chess's.  One such written beside its old file, or
+ *   alone, stays: whether it is whole only that Chess can tell; its number
+ *   is not free.
+ ****************************************************************************/
+
+static void test_store_newer(void **state)
+{
+  uint8_t buf[CHESSSTORE_BUF];
+  uint8_t later[CHESSSTORE_BUF];
+  size_t len = game(3, CHESS_WHITE, 4, 1000, buf);
+  int n;
+
+  memcpy(later, buf, len);
+  later[4]++;                     /* The version, after "pchs" */
+  put("1.game", buf, len);
+  put("1.game.new", later, len);
+  put("2.game", later, len);
+  put("3.game.new", later, len / 2);
+  put("5.game", buf, len / 2);
+  chess_game_new(&g_game);
+  g_game.meta.opponent = CHESS_VS_LORA;
+  n = chess_game_save(&g_game, buf, sizeof(buf));
+  assert_true(n > 0);
+  put("4.game", buf, n);
+
+  assert_int_equal(list(), 5);
+  assert_int_equal(g_list[0].number, 1);
+  assert_int_equal(g_list[0].unread, CHESSSTORE_READ);
+  assert_int_equal(g_list[1].number, 4);
+  assert_int_equal(g_list[2].number, 3);
+  assert_int_equal(g_list[3].number, 2);
+  for (n = 1; n < 4; n++)
+    {
+      assert_int_equal(g_list[n].unread, CHESSSTORE_NEWER);
+    }
+
+  assert_int_equal(g_list[4].number, 5);
+  assert_int_equal(g_list[4].unread, CHESSSTORE_DAMAGED);
+  assert_true(there("1.game.new") && there("3.game.new"));
+  assert_int_equal(chessstore_free(g_list, 5), 6);
+}
+
+/****************************************************************************
  * Name: test_store_full
  *
  * Description:
  *   As many games as Chess keeps, and more files than that: those it keeps
- *   are listed, none twice.
+ *   are listed, none twice.  Files whose names are none of Chess's ("0201")
+ *   take no game's place.
  ****************************************************************************/
 
 static void test_store_full(void **state)
@@ -326,6 +368,23 @@ static void test_store_full(void **state)
       assert_int_equal(g_list[i].last, g_list[i].number);
       assert_true(i == 0 || g_list[i].last < g_list[i - 1].last);
     }
+
+  /* As many as it keeps, and the others' among them, in whatever order the
+   * folder gives them
+   */
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  for (i = 1; i <= CHESSSTORE_MAX; i++)
+    {
+      len = game(3, CHESS_WHITE, 0, i, buf);
+      snprintf(name, sizeof(name), "%d.game", i);
+      put(name, buf, len);
+      snprintf(name, sizeof(name), "0%d.game", CHESSSTORE_MAX + i);
+      put(name, buf, len);
+    }
+
+  assert_int_equal(list(), CHESSSTORE_MAX);
 }
 
 /****************************************************************************
@@ -339,6 +398,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_store_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_store_cut, setup, teardown),
     cmocka_unit_test_setup_teardown(test_store_damaged, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_store_newer, setup, teardown),
     cmocka_unit_test_setup_teardown(test_store_full, setup, teardown),
   };
 
