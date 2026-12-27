@@ -63,7 +63,9 @@
 #endif
 
 /* Its screens: the games (a List), New game (a List whose rows open what
- * they choose), the board, the moves (a List); and the sheet over one
+ * they choose), the board, the moves (a List); and the sheets over one, each
+ * this and what it asks (enum chessapp_ask_e), so that an answer tells which
+ * it was given to
  */
 
 #define CHESSAPP_GAMES    1
@@ -139,6 +141,7 @@ enum chessapp_ask_e
 
   CHESSAPP_ASK_FULL,              /* As many games as Chess keeps */
   CHESSAPP_ASK_NOT_OPENED,
+  CHESSAPP_ASK_NEWER,             /* ... by this version of Chess */
   CHESSAPP_ASK_NOT_DELETED,
   CHESSAPP_ASK_NOT_SAVED
 };
@@ -237,13 +240,14 @@ struct chessapp_s
   uint16_t stream;
   int ret;                        /* The program's exit */
 
-  /* The folder of the games, the clock, the random numbers; the tests'
-   * own
+  /* The folder of the games, the clock, the random numbers, how long until
+   * a think that failed is tried again, ms; the tests' own
    */
 
   FAR const char *dir;
   CODE uint32_t (*now)(void);
   CODE uint32_t (*random)(void);
+  uint32_t again;
 
   /* The games kept, the last changed first; whether they could be read */
 
@@ -278,15 +282,19 @@ struct chessapp_s
   bool stale;                     /* The screen was not sent: no room */
   uint8_t shown_options;
   bool shown_board;
+  bool shown_off;
   char shown_middle[17];
   char shown_tag[17];
 
   /* The screen, and the sheet over it: what it asks, of which game, for
-   * which move, typed under which serial
+   * which move, typed under which serial; what is to be told once nothing
+   * asks, and whether the games were listed anew under a sheet
    */
 
   uint8_t screen;                 /* 0: none yet */
   uint8_t ask;                    /* enum chessapp_ask_e */
+  uint8_t tell;                   /* The same: what went wrong, or NONE */
+  bool renewed;
   uint16_t subject;
   uint8_t from;
   uint8_t to;
@@ -307,7 +315,8 @@ struct chessapp_s
   uint8_t think;                  /* enum chessapp_think_e: asked, or under
                                    * way */
   bool fresh;                     /* Another game than the last think's */
-  FAR struct pnut_timer_s *retry; /* No memory to think: again later */
+  FAR struct pnut_timer_s *retry; /* A think that failed: again later */
+  bool starved;                   /* ... for want of memory */
 
   struct chessapp_file_s file;
   struct chessapp_brain_s brain;
@@ -361,12 +370,13 @@ void chessapp_new_row(FAR struct chessapp_s *d, FAR pnut_ui_row_t *row,
                       uint32_t id);
 
 /* The board's parts, for an Update: its squares and its line, the middle
- * softkey's label, the header's tag; the options it has now, told apart by
- * a number, as only a Show changes them
+ * softkey's label and whether it is off, the header's tag; the options it
+ * has now, told apart by a number, as only a Show changes them
  */
 
 void chessapp_board(FAR struct chessapp_s *d, FAR pnut_ui_board_t *b);
 FAR const char *chessapp_middle(FAR struct chessapp_s *d);
+bool chessapp_middle_off(FAR struct chessapp_s *d);
 void chessapp_tag(FAR struct chessapp_s *d, FAR char *tag, size_t size);
 uint8_t chessapp_options(FAR struct chessapp_s *d);
 

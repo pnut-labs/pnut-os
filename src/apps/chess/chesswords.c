@@ -127,11 +127,19 @@ static FAR const char *words_end(FAR const struct chessapp_s *d)
     }
 }
 
+/* The engine at work, or what it waits for */
+
+static FAR const char *words_thinking(FAR const struct chessapp_s *d)
+{
+  return d->starved ? _("waiting for memory") :
+                      _("thinking\xe2\x80\xa6");
+}
+
 /* What the owner is told at the line's right while it is his turn */
 
 static FAR const char *words_turn(FAR struct chessapp_s *d)
 {
-  return chessapp_hinting(d) ? _("thinking\xe2\x80\xa6") :
+  return chessapp_hinting(d) ? words_thinking(d) :
          chess_in_check(&d->game.pos) ? _("Check") :
          d->game.meta.offer != 0 ? _("draw offered") : _("your move");
 }
@@ -287,7 +295,7 @@ static void words_line(FAR struct chessapp_s *d,
     }
 
   right = d->game.result != CHESS_ONGOING ? words_end(d) :
-          chessapp_turn(d) ? words_turn(d) : _("thinking\xe2\x80\xa6");
+          chessapp_turn(d) ? words_turn(d) : words_thinking(d);
   l->inverted = d->game.result == CHESS_ONGOING && !chessapp_turn(d);
 
   if (d->said != CHESSAPP_SAID_NONE)
@@ -458,7 +466,14 @@ static void words_describe(FAR const struct chessstore_game_s *e,
   bool white = e->colour == CHESS_WHITE;
   unsigned int n = e->moves;
 
-  if (e->unread)
+  if (e->unread == CHESSSTORE_NEWER)
+    {
+      strlcpy(title, _("Game of a newer Chess"), tsize);
+      strlcpy(detail, _("It can\xe2\x80\x99t be opened here"), dsize);
+      return;
+    }
+
+  if (e->unread != CHESSSTORE_READ)
     {
       strlcpy(title, _("Damaged game"), tsize);
       strlcpy(detail, _("It can\xe2\x80\x99t be read"), dsize);
@@ -544,6 +559,11 @@ static void words_failed(FAR struct chessapp_s *d,
 
       case CHESSAPP_ASK_NOT_OPENED:
         question = _("Couldn\xe2\x80\x99t open the game");
+        break;
+
+      case CHESSAPP_ASK_NEWER:
+        question = _("Couldn\xe2\x80\x99t open the game");
+        detail = _("A newer version of Chess made it.");
         break;
 
       case CHESSAPP_ASK_NOT_DELETED:
@@ -741,6 +761,14 @@ FAR const char *chessapp_middle(FAR struct chessapp_s *d)
          _("Move") : _("Moves");
 }
 
+/* Typed ahead on the phone's turn, a move cannot be played yet */
+
+bool chessapp_middle_off(FAR struct chessapp_s *d)
+{
+  return d->game.result == CHESS_ONGOING && !chessapp_turn(d) &&
+         d->typed[0] != '\0';
+}
+
 void chessapp_tag(FAR struct chessapp_s *d, FAR char *tag, size_t size)
 {
   snprintf(tag, size, d->game.meta.colour == CHESS_WHITE ?
@@ -771,6 +799,7 @@ void chessapp_build_board(FAR struct chessapp_s *d)
   in->screen = CHESSAPP_BOARD;
   strlcpy(in->title, _("You vs phone"), sizeof(in->title));
   strlcpy(in->middle, chessapp_middle(d), sizeof(in->middle));
+  in->middle_off = chessapp_middle_off(d);
   in->has_tag = true;
   chessapp_tag(d, in->tag.text, sizeof(in->tag.text));
 
@@ -909,7 +938,7 @@ void chessapp_build_ask(FAR struct chessapp_s *d)
   int type;
 
   memset(in, 0, sizeof(*in));
-  in->screen = CHESSAPP_SHEET;
+  in->screen = CHESSAPP_SHEET + d->ask;
   in->sheet  = true;
   switch (d->ask)
     {

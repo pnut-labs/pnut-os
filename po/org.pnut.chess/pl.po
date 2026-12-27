@@ -81,6 +81,10 @@ msgid "You lost"
 msgstr "Przegrywasz"
 
 #: src/apps/chess/chesswords.c
+msgid "waiting for memory"
+msgstr "czeka na pamięć"
+
+#: src/apps/chess/chesswords.c
 msgid "thinking…"
 msgstr "myśli…"
 
@@ -113,12 +117,12 @@ msgid "Which one?"
 msgstr "Która figura?"
 
 #: src/apps/chess/chesswords.c
-msgid "%s → %s?"
-msgstr "%s → %s?"
-
-#: src/apps/chess/chesswords.c
 msgid "Hint · %s"
 msgstr "Podpowiedź · %s"
+
+#: src/apps/chess/chesswords.c
+msgid "%s → %s?"
+msgstr "%s → %s?"
 
 #: src/apps/chess/chesswords.c
 msgid "Cursor · %s"
@@ -171,6 +175,14 @@ msgstr "Czarne"
 #: src/apps/chess/chesswords.c
 msgid "Random colour"
 msgstr "Losowy"
+
+#: src/apps/chess/chesswords.c
+msgid "Game of a newer Chess"
+msgstr "Partia z nowszych Szachów"
+
+#: src/apps/chess/chesswords.c
+msgid "It can’t be opened here"
+msgstr "Nie da się jej tu otworzyć"
 
 #: src/apps/chess/chesswords.c
 msgid "Damaged game"
@@ -244,6 +256,10 @@ msgstr "Szachy przechowują %d partii. Najpierw usuń jedną."
 #: src/apps/chess/chesswords.c
 msgid "Couldn’t open the game"
 msgstr "Nie udało się otworzyć partii"
+
+#: src/apps/chess/chesswords.c
+msgid "A newer version of Chess made it."
+msgstr "Zapisała ją nowsza wersja Szachów."
 
 #: src/apps/chess/chesswords.c
 msgid "Couldn’t delete the game"

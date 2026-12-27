@@ -934,7 +934,7 @@ static void test_langs_answers(void **state)
  *   in its own catalogues, with its pieces: the games, New game, the board's
  *   line at its longest (the cursor's words, two moves typed alike, the
  *   phone thinking, a draw), the options, what a pawn becomes, a game to be
- *   deleted.  In English: test_ui_chess.
+ *   deleted, one of a later version of Chess's.  In English: test_ui_chess.
  ****************************************************************************/
 
 /* A game to show, its moves as typed */
@@ -1026,6 +1026,15 @@ static void img_chess_lists(void)
   g_chess->subject = 2;
   g_chess->ask     = CHESSAPP_ASK_DELETE;
   chess_show(chessapp_build_ask, "chess-delete");
+
+  memset(&g_chess->games[1], 0, sizeof(g_chess->games[1]));
+  g_chess->games[1].number = 2;
+  g_chess->games[1].unread = CHESSSTORE_NEWER;
+  g_chess->ngames = 2;
+  g_chess->focus  = 2;
+  chess_show(chessapp_build_games, NULL);
+  g_chess->ask = CHESSAPP_ASK_NEWER;
+  chess_show(chessapp_build_ask, "chess-newer");
   chess_show(chessapp_build_new, "chess-new");
 }
 

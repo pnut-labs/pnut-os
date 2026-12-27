@@ -43,7 +43,7 @@
 #define CHESSAPP_CREDIT   16
 #define CHESSAPP_TIMEOUT  5000
 #define CHESSAPP_ASKS     7       /* The Board: catalogue level 7 */
-#define CHESSAPP_RETRY    5000    /* No memory to think: again after, ms */
+#define CHESSAPP_RETRY    5000    /* A think that failed: again after, ms */
 
 #ifndef CONFIG_PNUT_APP_CHESS_TABLE_KB
 #  define CONFIG_PNUT_APP_CHESS_TABLE_KB  256
@@ -198,8 +198,9 @@ static void chessapp_place(FAR struct chessapp_s *d)
 }
 
 /* A sheet over the screen: while it asks, what is done under it is none of
- * the owner's.  It ends an answer owed; one that is not shown asks nothing,
- * and leaves that answer to give.
+ * the owner's, and no other takes its place: what a job brings waits
+ * (chessapp_tell(), chessapp_pump()).  It ends an answer owed; one that is
+ * not shown asks nothing, and leaves that answer to give.
  */
 
 static void chessapp_not_asked(FAR struct chessapp_s *d)
@@ -221,6 +222,7 @@ static void chessapp_asked(FAR struct pnut_ui_client_s *client, int status,
   if (status != PNUT_STATUS_OK)
     {
       chessapp_not_asked(d);
+      chessapp_pump(d);           /* What waited for its answer */
     }
   else if (d->ask != CHESSAPP_ASK_NONE)
     {
@@ -245,12 +247,34 @@ static void chessapp_ask(FAR struct chessapp_s *d, uint8_t ask)
     }
 }
 
+/* What went wrong with a file told over the games, or New game: once
+ * nothing else asks there, and the games are not being read, to be shown
+ * anew, which would close the sheet
+ */
+
+static void chessapp_tell(FAR struct chessapp_s *d)
+{
+  uint8_t tell = d->tell;
+
+  if (tell != CHESSAPP_ASK_NONE && d->ask == CHESSAPP_ASK_NONE &&
+      (d->screen == CHESSAPP_GAMES || d->screen == CHESSAPP_NEW) &&
+      !d->hidden && !d->relist && d->busy != CHESSAPP_LISTING)
+    {
+      d->tell = CHESSAPP_ASK_NONE;
+      chessapp_ask(d, tell);
+    }
+}
+
 static void chessapp_show_games(FAR struct chessapp_s *d)
 {
-  d->screen = CHESSAPP_GAMES;
-  d->ask    = CHESSAPP_ASK_NONE;
+  d->screen  = CHESSAPP_GAMES;
+  d->ask     = CHESSAPP_ASK_NONE;
+  d->renewed = false;
   chessapp_build_games(d);
-  chessapp_show(d);
+  if (chessapp_show(d))
+    {
+      chessapp_tell(d);
+    }
 }
 
 static void chessapp_show_new(FAR struct chessapp_s *d)
@@ -294,6 +318,7 @@ static bool chessapp_show_board(FAR struct chessapp_s *d, uint32_t answers,
 
   d->shown_board   = true;
   d->shown_options = chessapp_options(d);
+  d->shown_off     = in->middle_off;
   strlcpy(d->shown_middle, in->middle, sizeof(d->shown_middle));
   strlcpy(d->shown_tag, in->tag.text, sizeof(d->shown_tag));
   return true;
@@ -307,10 +332,12 @@ static bool chessapp_update_board(FAR struct chessapp_s *d, uint32_t answers,
                                   bool clear)
 {
   FAR const char *middle = chessapp_middle(d);
+  bool off = chessapp_middle_off(d);
 
-  if (strcmp(d->shown_middle, middle) != 0)
+  if (strcmp(d->shown_middle, middle) != 0 || d->shown_off != off)
     {
       memset(&d->update, 0, sizeof(d->update));
+      d->update.change.middle.off = off;
       strlcpy(d->update.change.middle.label, middle,
               sizeof(d->update.change.middle.label));
       if (!chessapp_update(d, CHESSAPP_BOARD,
@@ -320,6 +347,7 @@ static bool chessapp_update_board(FAR struct chessapp_s *d, uint32_t answers,
         }
 
       strlcpy(d->shown_middle, middle, sizeof(d->shown_middle));
+      d->shown_off = off;
     }
 
   memset(&d->update, 0, sizeof(d->update));
@@ -698,7 +726,9 @@ static void chessapp_moves(FAR struct chessapp_s *d)
 }
 
 /* A draw claimed where one may be; else offered, for the phone to answer
- * with its next move
+ * with its next move.  Claimed on the phone's turn too: the owner's own move
+ * has just made that position, and the rules let a player claim with the
+ * move he is about to make.
  */
 
 static void chessapp_draw(FAR struct chessapp_s *d)
@@ -738,6 +768,7 @@ static void chessapp_resign(FAR struct chessapp_s *d)
 
 static void chessapp_new_game(FAR struct chessapp_s *d, uint8_t level)
 {
+  d->want = CHESSAPP_WANT_NONE;   /* Not a game he opened just before */
   if (d->ngames >= CHESSSTORE_MAX)
     {
       chessapp_ask(d, CHESSAPP_ASK_FULL);
@@ -800,16 +831,18 @@ static void chessapp_back(FAR struct chessapp_s *d)
   chessapp_halt(d);
   chessapp_afresh(d);
   d->focus = d->number;
-  chessapp_show_games(d);
-  chessapp_place(d);
   if (d->unsaved != 0)
     {
-      chessapp_ask(d, CHESSAPP_ASK_NOT_SAVED);
+      d->tell = CHESSAPP_ASK_NOT_SAVED;
     }
+
+  chessapp_show_games(d);
+  chessapp_place(d);
 }
 
 /* A game asked to be opened, or a new one to be started, once the one
- * before is written
+ * before is written, tried again though the last time failed: its last
+ * chance.  That one itself opened again loses nothing.
  */
 
 static void chessapp_want(FAR struct chessapp_s *d, uint8_t want,
@@ -817,7 +850,11 @@ static void chessapp_want(FAR struct chessapp_s *d, uint8_t want,
 {
   d->want        = want;
   d->want_number = number;
-  d->unsaved     = 0;             /* Its last chance */
+  if (want != CHESSAPP_WANT_OPEN || number != d->number)
+    {
+      d->unsaved = 0;
+    }
+
   chessapp_pump(d);
 }
 
@@ -902,16 +939,25 @@ static void chessapp_run_think(FAR void *arg)
   b->think(b->engine, &b->ask, &b->found);
 }
 
-/* A game read: on the board; or why not */
+/* A game read: on the board; or why not.  Nothing if the owner has gone on
+ * meanwhile: to another screen or game, or to a sheet, whose place this
+ * would take.
+ */
 
 static void chessapp_read_done(FAR struct chessapp_s *d)
 {
   FAR struct chessapp_file_s *f = &d->file;
 
-  if (d->stopping || d->finishing ||
+  if (d->want == CHESSAPP_WANT_OPEN && d->want_number == f->number)
+    {
+      d->want = CHESSAPP_WANT_NONE;       /* Its row opened twice */
+    }
+
+  if (d->stopping || d->finishing || d->ask != CHESSAPP_ASK_NONE ||
+      d->want != CHESSAPP_WANT_NONE ||
       (d->screen != 0 && d->screen != CHESSAPP_GAMES))
     {
-      return;                     /* The owner has gone on */
+      return;
     }
 
   if (f->ret >= 0)
@@ -932,7 +978,8 @@ static void chessapp_read_done(FAR struct chessapp_s *d)
   chessapp_show_games(d);
   d->subject = f->number;
   chessapp_ask(d, f->ret == -EINVAL ? CHESSAPP_ASK_DAMAGED :
-                                      CHESSAPP_ASK_NOT_OPENED);
+                  f->ret == -ENOTSUP ? CHESSAPP_ASK_NEWER :
+                                       CHESSAPP_ASK_NOT_OPENED);
 }
 
 static void chessapp_save_done(FAR struct chessapp_s *d)
@@ -946,20 +993,29 @@ static void chessapp_save_done(FAR struct chessapp_s *d)
           d->changed = true;
           d->unsaved = d->file.ret;
           chessapp_answer(d, 0, false);
-          if (d->screen == CHESSAPP_GAMES && d->ask == CHESSAPP_ASK_NONE)
+          if (d->screen == CHESSAPP_GAMES || d->screen == CHESSAPP_NEW)
             {
-              chessapp_ask(d, CHESSAPP_ASK_NOT_SAVED);
+              d->tell = CHESSAPP_ASK_NOT_SAVED;   /* No line to say it in */
             }
         }
     }
 }
 
-/* The games listed: shown, unless one is to be opened at once */
+/* The games listed: shown, unless one is to be opened at once and nothing
+ * is to be told before; under a sheet, once it is answered.  One deleted
+ * meanwhile may still be among them: listed again after it.
+ */
 
 static void chessapp_list_done(FAR struct chessapp_s *d)
 {
   int ret = d->file.ret;
   int i;
+
+  if (d->remove != 0)
+    {
+      d->relist = true;
+      return;
+    }
 
   d->listed = ret >= 0;
   d->ngames = ret >= 0 ? ret : 0;
@@ -978,10 +1034,18 @@ static void chessapp_list_done(FAR struct chessapp_s *d)
       d->want = CHESSAPP_WANT_NONE;       /* Gone since */
     }
 
-  if (d->want == CHESSAPP_WANT_NONE && !d->stopping && !d->finishing &&
+  if ((d->want == CHESSAPP_WANT_NONE || d->tell != CHESSAPP_ASK_NONE) &&
+      !d->stopping && !d->finishing &&
       (d->screen == 0 || d->screen == CHESSAPP_GAMES))
     {
-      chessapp_show_games(d);
+      if (d->ask != CHESSAPP_ASK_NONE)
+        {
+          d->renewed = true;
+        }
+      else
+        {
+          chessapp_show_games(d);
+        }
     }
 }
 
@@ -1012,17 +1076,36 @@ static void chessapp_file_done(FAR struct pnut_loop_s *loop, FAR void *arg)
           {
             pnut_log(&d->module, PNUT_LOG_WARNING, "game %u not deleted: %d",
                      d->file.number, d->file.ret);
-            d->relist = true;     /* It is still there */
-            if (d->screen == CHESSAPP_GAMES)
-              {
-                chessapp_ask(d, CHESSAPP_ASK_NOT_DELETED);
-              }
+            d->relist = true;     /* It is still there: said over it */
+            d->focus  = d->file.number;
+            d->tell   = CHESSAPP_ASK_NOT_DELETED;
           }
 
         break;
     }
 
+  chessapp_tell(d);
   chessapp_pump(d);
+}
+
+/* A think that could not start, or gave no move: again in a while */
+
+static void chessapp_retry(FAR struct pnut_loop_s *loop,
+                           FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct chessapp_s *d = arg;
+
+  d->retry = NULL;
+  chessapp_pump(d);
+}
+
+static void chessapp_later(FAR struct chessapp_s *d)
+{
+  if (pnut_timer_start(d->module.loop, d->again, 0, chessapp_retry, d,
+                       &d->retry) < 0)
+    {
+      d->retry = NULL;
+    }
 }
 
 /* What was thought of: the phone's move, or its answer to a draw offered;
@@ -1075,6 +1158,9 @@ static void chessapp_think_done(FAR struct pnut_loop_s *loop, FAR void *arg)
     {
       pnut_log(&d->module, PNUT_LOG_ERROR, "no move of the phone's: %d",
                ret);
+      chessapp_later(d);          /* The game waits for it */
+      chessapp_go_on(d);
+      return;
     }
 
   chessapp_put_down(d);
@@ -1083,16 +1169,7 @@ static void chessapp_think_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   chessapp_pump(d);
 }
 
-static void chessapp_retry(FAR struct pnut_loop_s *loop,
-                           FAR struct pnut_timer_s *timer, FAR void *arg)
-{
-  FAR struct chessapp_s *d = arg;
-
-  d->retry = NULL;
-  chessapp_pump(d);
-}
-
-/* The engine asked, or, when there is no memory for it, in a while */
+/* The engine asked: 0, or why it could not be */
 
 static int chessapp_start_think(FAR struct chessapp_s *d)
 {
@@ -1179,15 +1256,18 @@ static void chessapp_left(FAR struct pnut_ui_client_s *client, int status,
 
 /* The next job, once the worker is free: a game deleted before its number
  * is taken again, the game written before another is opened in its place,
- * and all of them before a think, which may take long.  Stopping, what is to
- * be written alone, then the app goes.
+ * and all of them before a think, which may take long.  A game to open or
+ * to start waits while a sheet asks: its board would close it.  Stopping,
+ * what is to be written alone, then the app goes.
  */
 
 static void chessapp_pump(FAR struct chessapp_s *d)
 {
   pnut_ui_leave_request_t leave;
   bool write = d->changed && d->unsaved == 0;
-  uint8_t want = d->want;
+  uint8_t want = d->ask == CHESSAPP_ASK_NONE ? d->want :
+                                               CHESSAPP_WANT_NONE;
+  int ret;
 
   if (d->busy != CHESSAPP_IDLE)
     {
@@ -1246,14 +1326,23 @@ static void chessapp_pump(FAR struct chessapp_s *d)
                               chessapp_run_read);
         }
     }
-  else if (d->think != CHESSAPP_THINK_NONE && d->retry == NULL &&
-           chessapp_start_think(d) < 0)
+  else if (d->think != CHESSAPP_THINK_NONE && d->retry == NULL)
     {
-      pnut_log(&d->module, PNUT_LOG_WARNING, "no memory to think");
-      if (pnut_timer_start(d->module.loop, CHESSAPP_RETRY, 0,
-                           chessapp_retry, d, &d->retry) < 0)
+      ret = chessapp_start_think(d);
+      if (ret < 0)
         {
-          d->retry = NULL;
+          chessapp_later(d);
+        }
+
+      if (d->starved != (ret < 0))
+        {
+          d->starved = ret < 0;   /* Logged, and said, once */
+          if (d->starved)
+            {
+              pnut_log(&d->module, PNUT_LOG_WARNING, "no think: %d", ret);
+            }
+
+          chessapp_answer(d, 0, false);
         }
     }
 }
@@ -1301,11 +1390,10 @@ static void chessapp_delete(FAR struct chessapp_s *d)
       d->number  = 0;
       d->changed = false;
       d->unsaved = 0;
-    }
-
-  if (d->want == CHESSAPP_WANT_OPEN && d->want_number == d->subject)
-    {
-      d->want = CHESSAPP_WANT_NONE;
+      if (d->tell == CHESSAPP_ASK_NOT_SAVED)
+        {
+          d->tell = CHESSAPP_ASK_NONE;
+        }
     }
 
   d->remove = d->subject;
@@ -1322,58 +1410,36 @@ static void chessapp_new_changed(FAR struct chessapp_s *d, uint32_t id)
   chessapp_update(d, CHESSAPP_NEW, PNUT_UI_UPDATE_REQUEST_ROW_TAG);
 }
 
-/* The sheet answered: it has closed */
+/* A Choice's item chosen */
 
-static void chessapp_answered(FAR struct chessapp_s *d,
-                              FAR const pnut_ui_input_t *in)
+static void chessapp_choice(FAR struct chessapp_s *d, uint8_t ask,
+                            uint32_t item)
 {
-  uint8_t ask = d->ask;
   uint16_t move;
-
-  d->ask = CHESSAPP_ASK_NONE;
-  if (in->action == PNUT_UI_INPUT_ACTION_CONFIRMED)
-    {
-      if (ask == CHESSAPP_ASK_RESIGN)
-        {
-          chessapp_resign(d);
-        }
-      else if (ask == CHESSAPP_ASK_DELETE || ask == CHESSAPP_ASK_DAMAGED)
-        {
-          chessapp_delete(d);
-        }
-
-      return;
-    }
-
-  if (in->action != PNUT_UI_INPUT_ACTION_CHOICE_MADE)
-    {
-      return;                     /* Cancelled: the screen as it was */
-    }
 
   switch (ask)
     {
       case CHESSAPP_ASK_LEVEL:
-        d->level = in->row;
+        d->level = item;
         chessapp_new_changed(d, CHESSAPP_ROW_LEVEL);
         break;
 
       case CHESSAPP_ASK_COLOUR:
-        d->colour = in->row;
+        d->colour = item;
         chessapp_new_changed(d, CHESSAPP_ROW_COLOUR);
         break;
 
       case CHESSAPP_ASK_RELEVEL:
-        if (d->game.meta.level != in->row)
+        if (d->game.meta.level != item)
           {
-            d->game.meta.level = in->row;
+            d->game.meta.level = item;
             chessapp_changed(d, false);
-            chessapp_pump(d);
           }
 
         break;
 
       case CHESSAPP_ASK_PROMOTE:
-        move = chess_find(&d->game.pos, d->from, d->to, in->row);
+        move = chess_find(&d->game.pos, d->from, d->to, item);
         if (move != CHESS_NOMOVE)
           {
             chessapp_play(d, move, d->serial, d->serial != 0);
@@ -1384,6 +1450,43 @@ static void chessapp_answered(FAR struct chessapp_s *d,
       default:
         break;
     }
+}
+
+/* The sheet answered: it has closed.  Cancelled, the screen is as it was;
+ * then what waited for the answer: the games listed anew, what went wrong
+ * meanwhile, a game to open.
+ */
+
+static void chessapp_answered(FAR struct chessapp_s *d,
+                              FAR const pnut_ui_input_t *in)
+{
+  uint8_t ask = d->ask;
+
+  d->ask = CHESSAPP_ASK_NONE;
+  if (in->action == PNUT_UI_INPUT_ACTION_CHOICE_MADE)
+    {
+      chessapp_choice(d, ask, in->row);
+    }
+  else if (in->action == PNUT_UI_INPUT_ACTION_CONFIRMED)
+    {
+      if (ask == CHESSAPP_ASK_RESIGN)
+        {
+          chessapp_resign(d);
+        }
+      else if (ask == CHESSAPP_ASK_DELETE || ask == CHESSAPP_ASK_DAMAGED)
+        {
+          chessapp_delete(d);
+        }
+    }
+
+  if (d->renewed && d->screen == CHESSAPP_GAMES &&
+      d->ask == CHESSAPP_ASK_NONE)
+    {
+      chessapp_show_games(d);
+    }
+
+  chessapp_tell(d);
+  chessapp_pump(d);
 }
 
 static void chessapp_option(FAR struct chessapp_s *d, uint32_t option)
@@ -1501,6 +1604,7 @@ static void chessapp_games_input(FAR struct chessapp_s *d,
         else if (in->option == CHESSAPP_OPT_DELETE &&
                  in->row != CHESSAPP_ROW_NEW)
           {
+            d->want    = CHESSAPP_WANT_NONE;
             d->subject = in->row;
             chessapp_ask(d, CHESSAPP_ASK_DELETE);
           }
@@ -1572,9 +1676,15 @@ static void chessapp_moves_input(FAR struct chessapp_s *d,
 static void chessapp_input(FAR struct chessapp_s *d,
                            FAR const pnut_ui_input_t *in)
 {
-  if (in->screen == CHESSAPP_SHEET)
+  /* An answer to a sheet that is gone since is none to the one up */
+
+  if (in->screen > CHESSAPP_SHEET)
     {
-      chessapp_answered(d, in);
+      if (in->screen == CHESSAPP_SHEET + d->ask)
+        {
+          chessapp_answered(d, in);
+        }
+
       return;
     }
 
@@ -1634,13 +1744,14 @@ static void chessapp_page(FAR struct chessapp_s *d, uint32_t first)
     }
 }
 
-/* On top again: the screen it was on, what was typed forgotten, as the
- * system UI's line is empty after Home; games that could not be read are
- * tried again
+/* On top again: the screen it was on, without the sheet it had, what was
+ * typed forgotten, as the system UI's line is empty after Home; games that
+ * could not be read are tried again
  */
 
 static void chessapp_again(FAR struct chessapp_s *d)
 {
+  d->ask = CHESSAPP_ASK_NONE;
   switch (d->screen)
     {
       case CHESSAPP_BOARD:
@@ -1750,6 +1861,8 @@ static void chessapp_event(FAR struct pnut_ui_client_s *client, int status,
       case PNUT_UI_EVENT_SHOWN_TAG:
         d->hidden = false;
         chessapp_again(d);
+        chessapp_tell(d);         /* What it, or a sheet now gone, held */
+        chessapp_pump(d);
         break;
 
       case PNUT_UI_EVENT_STOP_TAG:
@@ -1863,6 +1976,7 @@ void chessapp_init(FAR struct chessapp_s *d)
   d->dir           = CHESSAPP_DIR;
   d->now           = chessapp_now;
   d->random        = chessapp_random;
+  d->again         = CHESSAPP_RETRY;
   d->level         = CHESSAPP_LEVEL;
   d->colour        = CHESSAPP_RANDOM;
   d->file.app      = d;

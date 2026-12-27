@@ -394,6 +394,10 @@ $(BUILD)/test_stream: TEST_CFLAGS := \
   -Wl,--wrap=pnut_mp3_push,--wrap=pnut_http_init
 $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 
+# No memory for Chess's engine: the linker's --wrap of the call that makes it
+
+$(BUILD)/test_chessapp: LDLIBS += -Wl,--wrap=chess_engine_new
+
 # Chess's rules: a second move generator, the tests' own and made
 # another way, to count moves against
 

@@ -81,6 +81,10 @@ msgid "You lost"
 msgstr "Vous perdez"
 
 #: src/apps/chess/chesswords.c
+msgid "waiting for memory"
+msgstr "attend de la mémoire"
+
+#: src/apps/chess/chesswords.c
 msgid "thinking…"
 msgstr "réfléchit…"
 
@@ -113,12 +117,12 @@ msgid "Which one?"
 msgstr "Laquelle ?"
 
 #: src/apps/chess/chesswords.c
-msgid "%s → %s?"
-msgstr "%s → %s ?"
-
-#: src/apps/chess/chesswords.c
 msgid "Hint · %s"
 msgstr "Conseil · %s"
+
+#: src/apps/chess/chesswords.c
+msgid "%s → %s?"
+msgstr "%s → %s ?"
 
 #: src/apps/chess/chesswords.c
 msgid "Cursor · %s"
@@ -171,6 +175,14 @@ msgstr "Noirs"
 #: src/apps/chess/chesswords.c
 msgid "Random colour"
 msgstr "Au hasard"
+
+#: src/apps/chess/chesswords.c
+msgid "Game of a newer Chess"
+msgstr "Partie trop récente"
+
+#: src/apps/chess/chesswords.c
+msgid "It can’t be opened here"
+msgstr "Impossible de l’ouvrir ici"
 
 #: src/apps/chess/chesswords.c
 msgid "Damaged game"
@@ -241,6 +253,10 @@ msgstr "Échecs garde %d parties. Supprimez-en une d’abord."
 #: src/apps/chess/chesswords.c
 msgid "Couldn’t open the game"
 msgstr "Impossible d’ouvrir la partie"
+
+#: src/apps/chess/chesswords.c
+msgid "A newer version of Chess made it."
+msgstr "Une version plus récente d’Échecs l’a enregistrée."
 
 #: src/apps/chess/chesswords.c
 msgid "Couldn’t delete the game"
@@ -328,7 +344,7 @@ msgstr "Vous – téléphone"
 
 #: src/apps/chess/chesswords.c
 msgid "Undo"
-msgstr "Annuler"
+msgstr "Annuler le coup"
 
 #: src/apps/chess/chesswords.c
 msgid "Hint"

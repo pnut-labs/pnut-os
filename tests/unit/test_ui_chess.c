@@ -308,7 +308,8 @@ static int teardown(void **state)
  *   The games: the last changed first, each with the rook, the opponent and
  *   its level, whose move it is, when it last changed; one over; a damaged
  *   file's row; New game with its plus.  Delete asks, over them.  Without
- *   any game, New game alone.
+ *   any game, New game alone.  A game of a later version of Chess's: its
+ *   row, and why it cannot be opened.
  ****************************************************************************/
 
 static void img_games(void)
@@ -329,6 +330,19 @@ static void img_empty(void)
   save("chess-games-none");
 }
 
+static void newer_open(void)
+{
+  shows("Game of a newer Chess");
+  type("s");
+  enter();
+}
+
+static void img_newer(void)
+{
+  shows("Couldn\xe2\x80\x99t open the game");
+  save("chess-newer");
+}
+
 static void test_chess_games(void **state)
 {
   static const struct step_s steps[] =
@@ -346,6 +360,17 @@ static void test_chess_games(void **state)
     { 1600, NULL },
   };
 
+  static const struct step_s newer[] =
+  {
+    { 20, start },
+    { 1500, newer_open },
+    { 2300, img_newer },
+    { 2400, NULL },
+  };
+
+  uint8_t buf[CHESSSTORE_BUF];
+  int n;
+
   run(none, 3);
   keep(1, 3, CHESS_WHITE, NULL, ITALIAN, FAKE_NOW - 1800);
   keep(2, 5, CHESS_BLACK, NULL, "e4 e5 Nf3", FAKE_NOW - 86400);
@@ -357,6 +382,18 @@ static void test_chess_games(void **state)
                                     1), 0);
   chessapp_free(g_d);
   run(steps, 4);
+
+  n = chessstore_read(g_games, 1, buf);
+  assert_true(n > 0);
+  buf[4]++;                       /* The version, after "pchs" */
+  assert_int_equal(chessstore_write(g_games, 2, buf, n), 0);
+  for (n = 3; n <= 5; n++)
+    {
+      assert_int_equal(chessstore_delete(g_games, n), 0);
+    }
+
+  chessapp_free(g_d);
+  run(newer, 4);
 }
 
 /****************************************************************************

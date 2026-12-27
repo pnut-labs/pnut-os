@@ -12,7 +12,9 @@
  * is told to: the games' list, New game, moves typed, tapped, dragged and
  * made with the cursor, promotions, hints, moves taken back, draws, each
  * end's words, the moves' list; the games on flash, a restart in the middle
- * of one and of a think, a save that fails, a file that holds no game.
+ * of one and of a think, a save or a delete that fails, a file that holds no
+ * game, or one of a Chess to come; a sheet, which nothing but its answer
+ * takes away.
  */
 
 /****************************************************************************
@@ -20,6 +22,7 @@
  ****************************************************************************/
 
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -107,7 +110,16 @@ static int g_score;
 static int g_depth;
 static atomic_int g_thinks;
 static atomic_bool g_hold;        /* It thinks until this is off */
+static atomic_bool g_deaf;        /* ... though told to stop: a busy worker */
+static atomic_int g_blank;        /* Thinks that give no move, to come */
 static struct chess_think_s g_asked[THINKS_MAX];
+static int g_no_engine;           /* Engines there is no memory for */
+
+/* A game's file made slow, a FIFO, and what it holds in the end */
+
+static char g_slow[96];
+static uint8_t g_fed[CHESSSTORE_BUF];
+static int g_nfed;
 
 /****************************************************************************
  * Private Functions
@@ -123,6 +135,45 @@ static uint32_t fake_random(void)
   return g_random;
 }
 
+/* chess_engine_new(), as chessapp.c calls it (the linker's --wrap) */
+
+FAR struct chess_engine_s *__real_chess_engine_new(size_t table);
+
+FAR struct chess_engine_s *__wrap_chess_engine_new(size_t table)
+{
+  if (g_no_engine > 0)
+    {
+      g_no_engine--;
+      return NULL;
+    }
+
+  return __real_chess_engine_new(table);
+}
+
+/* The slow file, whose reader waits, if there is one; it gets its bytes */
+
+static void slow_start(void)
+{
+  assert_int_equal(unlink(g_slow), 0);
+  assert_int_equal(mkfifo(g_slow, 0600), 0);
+}
+
+static void slow_end(void)
+{
+  struct stat st;
+  int fd;
+
+  if (stat(g_slow, &st) == 0 && S_ISFIFO(st.st_mode))
+    {
+      fd = open(g_slow, O_WRONLY | O_NONBLOCK);
+      if (fd >= 0)
+        {
+          assert_int_equal(write(fd, g_fed, g_nfed), g_nfed);
+          close(fd);
+        }
+    }
+}
+
 static void fake_think(FAR struct chess_engine_s *e,
                        FAR const struct chess_think_s *t,
                        FAR struct chess_result_s *r)
@@ -136,9 +187,17 @@ static void fake_think(FAR struct chess_engine_s *e,
   assert_true(n < THINKS_MAX);
   g_asked[n] = *t;
   atomic_store(&g_thinks, n + 1);
-  while (atomic_load(&g_hold) && !atomic_load(t->cancel))
+  while (atomic_load(&g_hold) &&
+         (atomic_load(&g_deaf) || !atomic_load(t->cancel)))
     {
       usleep(500);
+    }
+
+  if (atomic_load(&g_blank) > 0)
+    {
+      atomic_fetch_sub(&g_blank, 1);
+      memset(r, 0, sizeof(*r));
+      return;
     }
 
   for (i = 0; g_replies != NULL && g_replies[i] != NULL; i++)
@@ -244,6 +303,7 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
   g_shows++;
   if (in->sheet)
     {
+      assert_false(g_sheet_up);   /* Never in the place of another */
       g_sheet    = *in;
       g_sheet_up = true;
     }
@@ -283,6 +343,7 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
 
       case PNUT_UI_UPDATE_REQUEST_MIDDLE_TAG:
         strcpy(g_screen.middle, in->change.middle.label);
+        g_screen.middle_off = in->change.middle.off;
         break;
 
       case PNUT_UI_UPDATE_REQUEST_TAG_TAG:
@@ -499,7 +560,13 @@ static void option(uint32_t id)
 static void sheet(int action, uint32_t row)
 {
   g_sheet_up = false;
-  input_on(CHESSAPP_SHEET, action, row, 0);
+  input_on(g_sheet.screen, action, row, 0);
+}
+
+static void asks(FAR const char *question)
+{
+  assert_true(g_sheet_up);
+  assert_string_equal(g_sheet.content.confirm.question, question);
 }
 
 static void back(void)
@@ -535,6 +602,8 @@ static void step_timer(FAR struct pnut_loop_s *loop,
 
 static void run_end(void)
 {
+  slow_end();
+  atomic_store(&g_deaf, false);
   atomic_store(&g_app->brain.cancel, true);
   pnut_ui_close(&g_ui);
   pnut_loop_destroy(g_loop);
@@ -670,6 +739,10 @@ static int setup(void **state)
   g_score   = 0;
   g_depth   = 1;
   atomic_store(&g_hold, false);
+  atomic_store(&g_deaf, false);
+  atomic_store(&g_blank, 0);
+  g_no_engine = 0;
+  g_slow[0] = '\0';
   g_refuse  = false;
   g_ntoken  = 0;
   g_reason  = PNUT_UI_WELCOME_REASON_OPENED;
@@ -1265,8 +1338,10 @@ static void test_chessapp_burst(void **state)
  *   another of the owner's in its place; a square it cannot go to: "No such
  *   move", still picked up; the move by two taps, told as one from the
  *   piece.  One that has no move: "It can't move".  A drag plays at once; a
- *   drag of the phone's piece, or onto one of the owner's, plays nothing.
- *   Every one of them answered by its serial, while the phone thinks too.
+ *   drag of the phone's piece, on its turn too, or onto one of the owner's,
+ *   plays nothing.  Every one of them answered by its serial, while the
+ *   phone thinks too.  A move typed ahead then: the middle key, which could
+ *   not play it, off until the phone has moved.
  ****************************************************************************/
 
 static void touch_pick(void)
@@ -1349,6 +1424,18 @@ static void touch_not_yet(void)
   assert_int_equal(g_answer, g_serial);
   assert_int_equal(marked(PICKED), 0);
   assert_true(board()->line.inverted);
+  moved("e7", "e5");
+}
+
+static void touch_not_his(void)
+{
+  /* The phone's move is not the owner's to make */
+
+  assert_int_equal(g_answer, g_serial);
+  assert_int_equal(piece("e7"), 'p');
+  assert_int_equal(piece("e5"), '.');
+  line_is("1. Nf3", THINKING);
+  assert_int_equal(kept(1)->plies, 1);
   typed("d4", true);
 }
 
@@ -1358,13 +1445,18 @@ static void touch_typed_ahead(void)
   assert_false(g_cleared);
   assert_int_equal(piece("d4"), '.');
   line_is("1. Nf3", THINKING);
+  assert_true(g_screen.middle_off);
   atomic_store(&g_hold, false);
 }
 
 static void touch_ahead_look(void)
 {
-  /* The phone has moved: what was typed ahead is read now */
+  /* The phone has moved: what was typed ahead is read now, and may be
+   * played
+   */
 
+  assert_string_equal(g_screen.middle, "Move");
+  assert_false(g_screen.middle_off);
   assert_int_equal(marks("d2"), DASHED);
   assert_int_equal(marks("d4"), BOX);
   line_is("pawn d2" ARROW "d4", "Enter");
@@ -1381,8 +1473,8 @@ static void test_chessapp_touch(void **state)
   {
     open_first, touch_pick, touch_again, touch_other, touch_instead,
     touch_wrong, touch_stuck, touch_stuck_look, touch_theirs, touch_drag,
-    touch_empty, touch_thinking, touch_not_yet, touch_typed_ahead,
-    touch_ahead_look
+    touch_empty, touch_thinking, touch_not_yet, touch_not_his,
+    touch_typed_ahead, touch_ahead_look
   };
 
   keep(1, 3, CHESS_WHITE, NULL, "");
@@ -1732,7 +1824,7 @@ static void undo_mated_typed(void)
 
 static void undo_mated_go(void)
 {
-  assert_string_equal(g_screen.middle, "Move");
+  assert_true(g_screen.middle_off);
   atomic_store(&g_hold, false);
 }
 
@@ -1740,6 +1832,7 @@ static void undo_mated(void)
 {
   line_is("2" DOTS " Qh4#", "Checkmate" DOT "you lost");
   assert_string_equal(g_screen.middle, "New");
+  assert_false(g_screen.middle_off);
   option(CHESSAPP_OPT_UNDO);
 }
 
@@ -1818,7 +1911,8 @@ static void test_chessapp_undo(void **state)
  *   move: declined where it does not stand clearly worse, and said once;
  *   agreed where it does, though not on a think that ended no half-move.
  *   Offered while it thinks, answered by that think.  Where one may be
- *   claimed, the option is Claim a draw, C, and ends the game.
+ *   claimed, the option is Claim a draw, C, and ends the game; so too at
+ *   once after the owner's own move that makes it so, the phone thinking.
  ****************************************************************************/
 
 static void draw_offer(void)
@@ -1890,6 +1984,27 @@ static void draw_claimed(void)
   assert_int_equal(kept(1)->end, CHESS_END_REPETITION);
 }
 
+static void draw_own(void)
+{
+  assert_true(option_there(CHESSAPP_OPT_DRAW, "o"));
+  atomic_store(&g_hold, true);
+  moved("b1", "b2");
+}
+
+static void draw_own_claim(void)
+{
+  line_is("90. Kb2", THINKING);
+  assert_true(option_there(CHESSAPP_OPT_DRAW, "c"));
+  option(CHESSAPP_OPT_DRAW);
+}
+
+static void draw_own_claimed(void)
+{
+  line_is("90. Kb2", "Draw" DOT "50 moves");
+  assert_int_equal(kept(1)->end, CHESS_END_FIFTY);
+  assert_int_equal(g_kept.plies, 1);
+}
+
 static void draw_becomes(void)
 {
   /* The phone's move makes the position the third of its kind: the board is
@@ -1935,6 +2050,11 @@ static void test_chessapp_draw(void **state)
     open_first, draw_becomes, draw_becomes_look
   };
 
+  static const step_t own[] =
+  {
+    open_first, draw_own, draw_own_claim, draw_own_claimed
+  };
+
   keep(1, 3, CHESS_WHITE, NULL, "e4 e5");
   g_replies = replies;
   RUN(steps);
@@ -1946,6 +2066,10 @@ static void test_chessapp_draw(void **state)
   g_replies = repeats;
   g_score = 0;
   RUN(becomes);
+
+  g_replies = NULL;
+  keep(1, 3, CHESS_WHITE, "7k/r7/8/8/8/8/8/1K1R4 w - - 99 90", "");
+  RUN(own);
 }
 
 /****************************************************************************
@@ -2759,6 +2883,809 @@ static void test_chessapp_unsaved(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chessapp_pending
+ *
+ * Description:
+ *   A change made while the phone thinks (the board turned) waits for the
+ *   worker.  It is written before the program ends, however that comes: the
+ *   loop told to stop (SIGTERM), or the system UI's Stop; and before another
+ *   game is opened in its place.
+ ****************************************************************************/
+
+static void pending_flip(void)
+{
+  assert_int_equal(atomic_load(&g_thinks), 1);
+  option(CHESSAPP_OPT_FLIP);
+}
+
+static void pending_waits(void)
+{
+  assert_string_equal(board()->row_labels, "12345678");
+  assert_false(kept(1)->meta.flipped);
+}
+
+static void pending_stop(void)
+{
+  pending_waits();
+  stop();
+}
+
+static void pending_back(void)
+{
+  pending_waits();
+  back();
+}
+
+/* The worker busy, with a think that goes on though told to stop: what is
+ * asked of the files waits
+ */
+
+static void busy_move(void)
+{
+  atomic_store(&g_hold, true);
+  atomic_store(&g_deaf, true);
+  moved("e2", "e4");
+}
+
+static void busy_done(void)
+{
+  atomic_store(&g_hold, false);
+}
+
+static void pending_other(void)
+{
+  assert_string_equal(g_screen.tag.text, "2" DOT "white");
+  assert_true(kept(1)->meta.flipped);
+}
+
+static void test_chessapp_pending(void **state)
+{
+  static const step_t ended[] =
+  {
+    open_first, restart_move, pending_flip, pending_waits
+  };
+
+  static const step_t stopped[] =
+  {
+    open_first, restart_move, pending_flip, pending_stop, nothing, nothing
+  };
+
+  static const step_t other[] =
+  {
+    open_first, busy_move, pending_flip, pending_back, left_other,
+    busy_done, pending_other
+  };
+
+  keep(1, 3, CHESS_WHITE, NULL, "");
+  RUN(ended);
+  assert_int_equal(kept(1)->plies, 1);
+  assert_true(g_kept.meta.flipped);
+
+  keep(1, 3, CHESS_WHITE, NULL, "");
+  RUN(stopped);
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(kept(1)->plies, 1);
+  assert_true(g_kept.meta.flipped);
+
+  keep(2, 8, CHESS_WHITE, NULL, "e4 e5");
+  make(3, CHESS_WHITE, NULL, "");
+  g_kept.meta.last = NOW;
+  keep_game(1);
+  RUN(other);
+}
+
+/****************************************************************************
+ * Name: test_chessapp_undeleted
+ *
+ * Description:
+ *   A game that cannot be deleted: its row is back and focused, and a sheet
+ *   says so, which stays until it is answered; deleted once the folder takes
+ *   it.  While the owner is asked about another game that question stays: he
+ *   is told after it, over the list as it is by then.  Another game opened
+ *   meanwhile: told first, then that game.  Another one deleted while the
+ *   games are read anew does not come back with them.  A folder that cannot
+ *   be read either: read again once the app is back on top.
+ ****************************************************************************/
+
+static bool there(uint16_t number)
+{
+  char path[128];
+
+  snprintf(path, sizeof(path), "%s/%u.game", g_games, number);
+  return access(path, F_OK) == 0;
+}
+
+static void undeleted_ask(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  input(PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1, CHESSAPP_OPT_DELETE);
+}
+
+static void undeleted_confirm(void)
+{
+  asks("Delete this game?");
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void undeleted_locked(void)
+{
+  assert_int_equal(chmod(g_games, 0500), 0);
+  undeleted_confirm();
+}
+
+static void undeleted_told(void)
+{
+  asks("Couldn\xe2\x80\x99t delete the game");
+  assert_int_equal(g_screen.content.list.count, 4);
+  assert_int_equal(g_screen.focus, 1);
+}
+
+static void undeleted_still(void)
+{
+  undeleted_told();
+  assert_int_equal(chmod(g_games, 0700), 0);
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  undeleted_ask();
+}
+
+static void undeleted_gone(void)
+{
+  assert_false(g_sheet_up);
+  assert_int_equal(g_screen.content.list.count, 3);
+  assert_false(there(1));
+}
+
+static void undeleted_other(void)
+{
+  input(PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 2, CHESSAPP_OPT_DELETE);
+}
+
+static void undeleted_same(void)
+{
+  asks("Delete this game?");
+  assert_int_equal(strncmp(g_sheet.content.confirm.detail,
+                           "Phone, level 4. ", 16), 0);
+  assert_true(there(1));
+  assert_int_equal(chmod(g_games, 0700), 0);
+}
+
+static void undeleted_cancel(void)
+{
+  undeleted_same();
+  sheet(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+}
+
+static void undeleted_second(void)
+{
+  undeleted_same();
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void undeleted_after(void)
+{
+  FAR const pnut_ui_list_t *l = &g_screen.content.list;
+
+  asks("Couldn\xe2\x80\x99t delete the game");
+  assert_int_equal(l->rows[0].id, 1);
+  assert_int_equal(l->rows[1].id, there(2) ? 2 : 3);
+  assert_int_equal(l->count, 2 + there(2) + there(3));
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void undeleted_quiet(void)
+{
+  assert_false(g_sheet_up);
+}
+
+static void undeleted_open(void)
+{
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 3, 0);
+}
+
+static void undeleted_first(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  undeleted_after();
+}
+
+static void undeleted_opened(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_BOARD);
+  assert_false(g_sheet_up);
+}
+
+/* The second's file is slow as the games are listed anew, and the third is
+ * deleted meanwhile
+ */
+
+static void undeleted_slow(void)
+{
+  slow_start();
+  undeleted_ask();
+}
+
+static void undeleted_third(void)
+{
+  assert_false(g_sheet_up);       /* It comes with the row */
+  assert_int_equal(chmod(g_games, 0700), 0);
+  input(PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 3, CHESSAPP_OPT_DELETE);
+}
+
+static void undeleted_listed(void)
+{
+  assert_false(g_sheet_up);
+  slow_end();
+  assert_int_equal(unlink(g_slow), 0);
+  assert_int_equal(chessstore_write(g_games, 2, g_fed, g_nfed), 0);
+}
+
+static void undeleted_both(void)
+{
+  assert_false(there(3));
+  undeleted_after();
+}
+
+/* The folder cannot be read either, until the app is on top again */
+
+static void undeleted_unreadable(void)
+{
+  assert_int_equal(chmod(g_games, 0), 0);
+  undeleted_confirm();
+}
+
+static void undeleted_home(void)
+{
+  asks("Couldn\xe2\x80\x99t delete the game");
+  assert_int_equal(g_screen.which_content, PNUT_UI_SHOW_REQUEST_EMPTY_TAG);
+  assert_int_equal(chmod(g_games, 0700), 0);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  g_sheet_up = false;
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void undeleted_home_look(void)
+{
+  assert_false(g_sheet_up);
+  assert_int_equal(g_screen.which_content, PNUT_UI_SHOW_REQUEST_LIST_TAG);
+  assert_int_equal(g_screen.content.list.count, 4);
+}
+
+static void undeleted_games(void)
+{
+  keep(3, 5, CHESS_WHITE, NULL, "");
+  keep(2, 4, CHESS_WHITE, NULL, "");
+  g_kept.meta.last++;
+  keep_game(2);
+  snprintf(g_slow, sizeof(g_slow), "%s/2.game", g_games);
+  g_nfed = chessstore_read(g_games, 2, g_fed);
+  make(3, CHESS_WHITE, NULL, "");
+  g_kept.meta.last = NOW;
+  keep_game(1);
+}
+
+static void test_chessapp_undeleted(void **state)
+{
+  static const step_t steps[] =
+  {
+    undeleted_ask, undeleted_locked, undeleted_told, undeleted_still,
+    undeleted_confirm, undeleted_gone
+  };
+
+  static const step_t cancelled[] =
+  {
+    open_first, busy_move, back, undeleted_ask, undeleted_locked,
+    undeleted_other, busy_done, undeleted_cancel, undeleted_after,
+    undeleted_quiet
+  };
+
+  static const step_t both[] =
+  {
+    open_first, busy_move, back, undeleted_ask, undeleted_locked,
+    undeleted_other, busy_done, undeleted_second, undeleted_after,
+    undeleted_quiet
+  };
+
+  static const step_t opened[] =
+  {
+    open_first, busy_move, back, undeleted_ask, undeleted_locked,
+    undeleted_open, busy_done, undeleted_first, undeleted_opened
+  };
+
+  static const step_t listing[] =
+  {
+    undeleted_slow, undeleted_locked, undeleted_third, undeleted_confirm,
+    undeleted_listed, undeleted_both, undeleted_quiet
+  };
+
+  static const step_t unreadable[] =
+  {
+    undeleted_ask, undeleted_unreadable, undeleted_home, undeleted_home_look
+  };
+
+  if (geteuid() == 0)
+    {
+      skip();
+    }
+
+  undeleted_games();
+  RUN(steps);
+  undeleted_games();
+  RUN(cancelled);
+  assert_true(there(1) && there(2) && there(3));
+  undeleted_games();
+  RUN(both);
+  assert_true(there(1) && !there(2) && there(3));
+  undeleted_games();
+  RUN(opened);
+  assert_int_equal(chmod(g_games, 0700), 0);
+  undeleted_games();
+  RUN(listing);
+  undeleted_games();
+  RUN(unreadable);
+}
+
+/****************************************************************************
+ * Name: test_chessapp_asked
+ *
+ * Description:
+ *   A sheet stays until it is answered, and what the owner did last is what
+ *   he gets.  A file is slow to open, and he asks to delete another game: he
+ *   is asked that and no more, whether the file turns out to be damaged or a
+ *   game, and the one he chose is deleted; asked while the worker is busy,
+ *   the file is not opened at all, nor if he goes to New game.  Another game
+ *   opened meanwhile: that one, and no word of the first; the same one
+ *   twice: once.  An answer to a sheet that is gone is none to the one up.
+ *   The game before cannot be written: said first, and the one he opened, or
+ *   started, comes once that is answered; not said of a game he deletes.
+ ****************************************************************************/
+
+static void asked_slow(void)
+{
+  slow_start();
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void asked_ask(void)
+{
+  input(PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, 1, CHESSAPP_OPT_DELETE);
+}
+
+static void asked_same(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  asks("Delete this game?");
+  assert_int_equal(strncmp(g_sheet.content.confirm.detail,
+                           "Phone, level 7. ", 16), 0);
+}
+
+static void asked_read(void)
+{
+  asked_same();
+  slow_end();
+}
+
+static void asked_confirm(void)
+{
+  asked_same();
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void asked_deleted(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  assert_false(g_sheet_up);
+  assert_int_equal(g_screen.content.list.count, 2);
+  assert_false(there(1));
+  assert_true(there(2));
+}
+
+static void asked_open(void)
+{
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void asked_cancel(void)
+{
+  asked_same();
+  sheet(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+}
+
+static void asked_list(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  assert_false(g_sheet_up);
+}
+
+static void asked_first(void)
+{
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void asked_board(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_BOARD);
+  assert_string_equal(g_screen.tag.text, "1" DOT "white");
+  assert_int_equal(g_shows, 2);   /* The games, the board, nothing else */
+}
+
+static void asked_again(void)
+{
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void asked_new_stays(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_NEW);
+}
+
+static void asked_late(void)
+{
+  asks("This game can\xe2\x80\x99t be read");
+  input_on(CHESSAPP_SHEET + CHESSAPP_ASK_DELETE,
+           PNUT_UI_INPUT_ACTION_CONFIRMED, 0, 0);
+}
+
+static void asked_not(void)
+{
+  asks("This game can\xe2\x80\x99t be read");
+  assert_true(there(1) && there(2));
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void asked_answered(void)
+{
+  assert_false(g_sheet_up);
+  assert_true(there(1) && !there(2));
+}
+
+static void asked_unwritable(void)
+{
+  assert_int_equal(chmod(g_games, 0500), 0);
+  option(CHESSAPP_OPT_FLIP);
+}
+
+static void asked_unsaved(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  asks("Couldn\xe2\x80\x99t save the game");
+}
+
+static void asked_unsaved_ok(void)
+{
+  asked_unsaved();
+  assert_int_equal(chmod(g_games, 0700), 0);
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void asked_gone(void)
+{
+  assert_int_equal(chmod(g_games, 0700), 0);
+  asked_confirm();
+}
+
+static void asked_opened(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_BOARD);
+  assert_false(g_sheet_up);
+  assert_string_equal(g_screen.tag.text, "2" DOT "white");
+}
+
+static void asked_new(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_NEW);
+  input(PNUT_UI_INPUT_ACTION_MIDDLE, CHESSAPP_ROW_LEVEL, 0);
+}
+
+static void asked_new_unsaved(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_NEW);
+  asks("Couldn\xe2\x80\x99t save the game");
+  assert_int_equal(chmod(g_games, 0700), 0);
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void asked_started(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_BOARD);
+  assert_false(g_sheet_up);
+  line_is("", "your move");
+  assert_int_equal(kept(3)->plies, 0);
+}
+
+/* Two games, the first at level 7, and what the second's file holds: a
+ * game, or not
+ */
+
+static void asked_games(bool damaged)
+{
+  assert_int_equal(chessstore_delete(g_games, 3), 0);
+  make(7, CHESS_WHITE, NULL, "");
+  g_kept.meta.last = NOW;
+  keep_game(1);
+  keep(2, 4, CHESS_WHITE, NULL, "e4 e5");
+  snprintf(g_slow, sizeof(g_slow), "%s/2.game", g_games);
+  g_nfed = chessstore_read(g_games, 2, g_fed);
+  assert_true(g_nfed > 0);
+  if (damaged)
+    {
+      g_nfed /= 2;
+      assert_int_equal(chessstore_write(g_games, 2, g_fed, g_nfed), 0);
+    }
+}
+
+static void test_chessapp_asked(void **state)
+{
+  static const step_t slow[] =
+  {
+    asked_slow, asked_ask, asked_read, asked_same, asked_confirm,
+    asked_deleted
+  };
+
+  static const step_t queued[] =
+  {
+    open_first, busy_move, back, asked_open, asked_ask, busy_done,
+    asked_cancel, asked_list
+  };
+
+  static const step_t another[] =
+  {
+    asked_slow, asked_first, slow_end, asked_board
+  };
+
+  static const step_t late[] =
+  {
+    asked_open, asked_late, asked_not, asked_answered
+  };
+
+  static const step_t unsaved[] =
+  {
+    open_first, busy_move, asked_unwritable, back, asked_open, busy_done,
+    asked_unsaved, asked_unsaved_ok, asked_opened
+  };
+
+  static const step_t started[] =
+  {
+    open_first, busy_move, asked_unwritable, back, black_new, asked_new,
+    busy_done, asked_new_unsaved, asked_started
+  };
+
+  static const step_t twice[] =
+  {
+    asked_slow, asked_open, slow_end, asked_opened
+  };
+
+  static const step_t instead[] =
+  {
+    open_first, busy_move, back, asked_again, black_new, busy_done,
+    asked_new_stays
+  };
+
+  static const step_t gone[] =
+  {
+    open_first, busy_move, asked_unwritable, back, asked_ask, busy_done,
+    asked_gone, asked_deleted
+  };
+
+  int i;
+
+  asked_games(false);
+  RUN(twice);
+  asked_games(false);
+  RUN(instead);
+  for (i = 0; i < 2; i++)
+    {
+      asked_games(i == 0);
+      RUN(slow);
+      asked_games(i == 0);
+      RUN(queued);
+      asked_games(i == 0);
+      g_shows = 0;
+      RUN(another);
+    }
+
+  asked_games(true);
+  RUN(late);
+  if (geteuid() != 0)             /* Root writes in a read-only folder */
+    {
+      asked_games(false);
+      RUN(unsaved);
+      asked_games(false);
+      RUN(started);
+      asked_games(false);
+      RUN(gone);
+    }
+}
+
+/****************************************************************************
+ * Name: test_chessapp_newer
+ *
+ * Description:
+ *   A game a later version of Chess saved, or one against a person, which
+ *   this Chess has no opponent for: a row of its own, not a damaged one's;
+ *   opened, the owner is told why it cannot be, and is not asked to delete
+ *   it.
+ ****************************************************************************/
+
+static void newer_look(void)
+{
+  FAR const pnut_ui_list_t *l = &g_screen.content.list;
+  int i;
+
+  assert_int_equal(l->count, 5);
+  assert_int_equal(l->rows[0].id, 1);
+  for (i = 1; i < 3; i++)
+    {
+      assert_string_equal(l->rows[i].title, "Game of a newer Chess");
+      assert_string_equal(l->rows[i].detail, "It can\xe2\x80\x99t be opened "
+                          "here");
+      assert_string_equal(l->rows[i].lead, "alert");
+      assert_int_equal(l->rows[i].which_value, 0);
+    }
+
+  assert_string_equal(l->rows[3].title, "Damaged game");
+}
+
+static void newer_open(void)
+{
+  newer_look();
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void newer_told(void)
+{
+  assert_int_equal(g_screen.screen, CHESSAPP_GAMES);
+  asks("Couldn\xe2\x80\x99t open the game");
+  assert_string_equal(g_sheet.content.confirm.detail,
+                      "A newer version of Chess made it.");
+  assert_string_equal(g_sheet.content.confirm.confirm, "OK");
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void newer_person(void)
+{
+  assert_true(there(2));
+  input(PNUT_UI_INPUT_ACTION_ROW_OPENED, 3, 0);
+}
+
+static void newer_kept(void)
+{
+  assert_true(there(2) && there(3));
+  newer_look();
+}
+
+static void test_chessapp_newer(void **state)
+{
+  static const step_t steps[] =
+  {
+    newer_open, newer_told, newer_person, newer_told, newer_kept
+  };
+
+  uint8_t buf[CHESSSTORE_BUF];
+  int n;
+
+  keep(1, 3, CHESS_WHITE, NULL, "e4 e5");
+  n = chessstore_read(g_games, 1, buf);
+  assert_true(n > 0);
+  assert_int_equal(chessstore_write(g_games, 4, buf, n / 2), 0);
+  buf[4]++;                       /* The version, after "pchs" */
+  assert_int_equal(chessstore_write(g_games, 2, buf, n), 0);
+
+  chess_game_new(&g_kept);
+  g_kept.meta.opponent = CHESS_VS_LORA;
+  keep_game(3);
+  RUN(steps);
+}
+
+/****************************************************************************
+ * Name: test_chessapp_retried
+ *
+ * Description:
+ *   A think that gives no move, and no memory for the engine: the phone
+ *   tries again in a while, and plays.  Without memory the line says what it
+ *   waits for, and Undo takes the owner's move back as ever.
+ ****************************************************************************/
+
+#define RETRY  200
+
+static void retried_blank(void)
+{
+  g_app->again = RETRY;
+  atomic_store(&g_blank, 1);
+  moved("e2", "e4");
+}
+
+static void retried_waits(void)
+{
+  line_is("1. e4", THINKING);
+  assert_int_equal(atomic_load(&g_thinks), 1);
+}
+
+static void retried_played(void)
+{
+  line_is("1" DOTS " c5", "your move");
+  assert_int_equal(atomic_load(&g_thinks), 2);
+  assert_int_equal(kept(1)->plies, 2);
+}
+
+static void retried_none(void)
+{
+  g_app->again = RETRY;
+  g_no_engine  = 2;
+  moved("e2", "e4");
+}
+
+static void retried_no_memory(void)
+{
+  assert_true(board()->line.inverted);
+  line_is("1. e4", "waiting for memory");
+  assert_int_equal(atomic_load(&g_thinks), 0);
+}
+
+static void retried_first(void)
+{
+  line_is("1" DOTS " c5", "your move");
+  assert_int_equal(atomic_load(&g_thinks), 1);
+}
+
+static void retried_undo(void)
+{
+  retried_no_memory();
+  option(CHESSAPP_OPT_UNDO);
+}
+
+static void retried_undone(void)
+{
+  line_is("", "your move");
+  moved("d2", "d4");
+}
+
+static void retried_after(void)
+{
+  line_is("1" DOTS " c5", "your move");
+  assert_int_equal(piece("d4"), 'P');
+}
+
+static void test_chessapp_retried(void **state)
+{
+  static FAR const char *const second[] =
+  {
+    "a6", "c5", NULL              /* The first think gives nothing */
+  };
+
+  static FAR const char *const replies[] =
+  {
+    "c5", NULL
+  };
+
+  static const step_t blank[] =
+  {
+    open_first, retried_blank, retried_waits, nothing, nothing,
+    retried_played
+  };
+
+  static const step_t memory[] =
+  {
+    open_first, retried_none, retried_no_memory, nothing, nothing,
+    retried_no_memory, nothing, nothing, retried_first
+  };
+
+  static const step_t undo[] =
+  {
+    open_first, retried_none, retried_undo, retried_undone, nothing,
+    nothing, nothing, retried_after
+  };
+
+  keep(1, 3, CHESS_WHITE, NULL, "");
+  g_replies = second;
+  RUN(blank);
+  keep(1, 3, CHESS_WHITE, NULL, "");
+  g_replies = replies;
+  RUN(memory);
+  keep(1, 3, CHESS_WHITE, NULL, "");
+  RUN(undo);
+}
+
+/****************************************************************************
  * Name: test_chessapp_moves
  *
  * Description:
@@ -3002,6 +3929,12 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chessapp_left, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_hidden, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_unsaved, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_pending, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_undeleted, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_asked, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_newer, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_retried, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_moves, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_unread, setup, teardown),
   };
