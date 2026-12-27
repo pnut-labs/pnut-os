@@ -1096,6 +1096,8 @@ static void tr_take(FAR struct transport_s *tr)
  * Description:
  *   Messages told that sms is ready, or waits for the network, where it
  *   changed: what is queued meanwhile stays so, and is not handed over.
+ *   Not taken, or its answer lost: told again, whatever the network does
+ *   meanwhile, as it is not known what Messages has.
  *
  ****************************************************************************/
 
@@ -1106,11 +1108,11 @@ static void tr_told(FAR struct pnut_messages_client_s *client, int status,
   FAR struct transport_s *tr = arg;
 
   tr->telling = false;
-  if (status != PNUT_STATUS_OK)
+  tr->unsure  = status != PNUT_STATUS_OK;
+  if (tr->unsure)
     {
       pnut_log(&tr->tel->module, PNUT_LOG_INFO,
                "Messages did not take sms's state: %d", status);
-      tr->ready = !tr->ready;     /* As it still has it: told again */
       if (tr->registered)
         {
           tr_later(tr, TR_LATER_MS);
@@ -1127,7 +1129,8 @@ static void tr_tell(FAR struct transport_s *tr)
   pnut_messages_state_request_t in;
   bool ready = tr_network(tr);
 
-  if (!tr->registered || tr->telling || ready == tr->ready)
+  if (!tr->registered || tr->telling ||
+      (ready == tr->ready && !tr->unsure))
     {
       return;
     }
@@ -1318,7 +1321,8 @@ static void tr_register(FAR struct transport_s *tr)
   in.transport.has_direct  = true;
   in.transport.direct.max  = SMS_PARTS_MAX;
   in.transport.direct.unit = PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS;
-  tr->ready = tr_network(tr);
+  tr->ready  = tr_network(tr);
+  tr->unsure = false;
   in.transport.state = tr->ready ? PNUT_MESSAGES_TRANSPORT_STATE_READY :
                        PNUT_MESSAGES_TRANSPORT_STATE_WAITING;
   tr->registering = true;

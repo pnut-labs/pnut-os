@@ -65,6 +65,8 @@ struct transport_s
   bool telling;                   /* SetState out */
   bool ready;                     /* The network there, as Messages was
                                    * told: ready, not waiting */
+  bool unsure;                    /* It gave no answer, or an error: it may
+                                   * have either */
 
   /* The modem, and where the work is */
 
