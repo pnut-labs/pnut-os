@@ -35,6 +35,8 @@
 #include "host.h"
 #include "input.h"
 #include "notif.h"
+#include "perm.h"
+#include "question.h"
 #include "ring.h"
 #include "status.h"
 
@@ -46,6 +48,10 @@
 
 #define UI_DEPTH    8
 #define UI_OPTIONS  8
+
+/* No option of a question's highlighted: until the owner moves to one */
+
+#define UI_OPTIONS_NONE  0xff
 
 /* Room on the stack past UI_DEPTH for the screens of layer 5 (RFC 0037):
  * a call's screen, the ringing screen under it, and the SIM PIN under
@@ -99,15 +105,10 @@
 
 #define UI_ARMED_UNDRAWN  UINT64_MAX
 
-/* The options' frame, over the screen above its softkeys, and an app's
- * Confirm's with answers: a row's height, what is under the frame; a
- * question's words, in from its sides, and between them
+/* An app's Confirm with answers, in the options' frame (question.h): its
+ * words, in from the sides, and between them
  */
 
-#define UI_OPTIONS_X      6
-#define UI_OPTIONS_W      (240 - 6 - 10)
-#define UI_OPTIONS_ROW    30
-#define UI_OPTIONS_FOOT   40
 #define UI_QUESTION_PAD   8
 #define UI_QUESTION_GAP   3
 #define UI_QUESTION_W     (UI_OPTIONS_W - 4 - 2 * UI_QUESTION_PAD)
@@ -222,6 +223,12 @@ struct ui_config_s
   FAR const char *notifications;
   uint32_t notif_gather;
 
+  /* The owner's answers to apps' permissions, the sheets' (perm.c): their
+   * file, or NULL: kept for the run
+   */
+
+  FAR const char *perms;
+
   /* Time's alarms' service (pnut/alarms.proto), whose topic rings the
    * ringing screen; NULL: none
    */
@@ -267,7 +274,7 @@ struct ui_options_s
   FAR lv_obj_t *rows[UI_OPTIONS];
   char letters[UI_OPTIONS];       /* An option's command letter, or 0 */
   uint8_t count;
-  uint8_t focus;
+  uint8_t focus;                  /* Or UI_OPTIONS_NONE, a question's */
 
   /* Told when they close with nothing chosen: the owner's Back (or a
    * softkey, or a tap outside), or not (a change of screen, other options)
@@ -275,6 +282,23 @@ struct ui_options_s
 
   CODE void (*closed)(FAR struct screen_s *s, bool back);
   uint64_t armed;                 /* A question's: no input before (ms) */
+
+  /* A question's own: that it is one; the options a person alone chooses,
+   * a bit each; the header's title covered while the frame reaches it; and
+   * what H lists, from the heap (NULL: nothing), its page over the
+   * question while it is open
+   */
+
+  bool question;
+  uint8_t by_hand;
+  FAR lv_obj_t *cover;
+  FAR char *list;
+  FAR const char *list_heading;
+  FAR const char *list_title;
+  FAR lv_obj_t *list_box;
+  FAR lv_obj_t *list_shadow;
+  uint8_t page;
+  uint8_t npages;
 };
 
 struct ui_s
@@ -321,6 +345,8 @@ struct ui_s
   struct host_s host;             /* Apps' connections */
   struct notif_s notif;           /* Notifications' banner, indicator */
   bool notif_open;
+  struct perm_s perm;             /* The permission sheets */
+  bool perm_open;
   struct ring_s ring;             /* Time's alarms, the ringing screen */
   bool ring_open;
   struct callscr_s calls;         /* Telephony's calls, the call screen */
@@ -523,21 +549,32 @@ int ui_options_lettered(FAR struct screen_s *s,
                                             int index));
 bool ui_options_open(FAR struct ui_s *ui);
 
-/* A question over the screen (Proto-Perm-Notif): the options, lettered,
- * under a heading in capitals, a title and a text; closed is told when
- * they close with nothing chosen
+/* A question over the screen (question.h): the options, lettered, under
+ * its words.  None is highlighted as it opens, and Enter, E and the middle
+ * softkey do nothing until one is: S comes to the first, W to the last.  A
+ * letter or a tap chooses at once.  A key from the developer's shell
+ * highlights none, and chooses none of the question's by_hand.  H lists
+ * what the words only count; Back returns from there, and the question is
+ * new again.  closed is told when they close with nothing chosen.
  */
 
-int ui_options_asked(FAR struct screen_s *s, FAR const char *heading,
-                     FAR const char *title, FAR const char *text,
+int ui_options_asked(FAR struct screen_s *s,
+                     FAR const struct ui_question_s *q,
                      FAR const char * const *items,
                      FAR const char *letters, uint8_t count,
                      CODE void (*chosen)(FAR struct screen_s *s, int index),
                      CODE void (*closed)(FAR struct screen_s *s, bool back));
 
-/* The parts of a question's frame (the options' box, an app's Confirm's
- * with answers, app.c), its border inside: the heading, as given, the title
- * and the text at its top, wrapped, and their height; an option's row at y,
+/* What kept the system's questions back went (options, a screen of layer
+ * 5, an app's own sheet or menu, its screen not up): those that wait,
+ * notifications' and the permissions', are asked a moment later
+ */
+
+void ui_ask_waiting(FAR struct ui_s *ui);
+
+/* The parts of a frame, its border inside: an app's Confirm's with answers
+ * (app.c), the heading, as given, the title and the text at its top,
+ * wrapped, and their height; and that one's and the options', a row at y,
  * with its letter (lowercase, 0 for none), and whether it is focused
  */
 
@@ -623,8 +660,8 @@ void ui_typing_line(FAR struct screen_s *s, bool line);
 
 /* ... a Board's line (RFC 0037): Alt and Backspace the same, Alt+N the
  * notification centre; filled: it holds text.  Empty, the owner is not
- * typing, though the keys are its own: a banner shows, and a full refresh
- * due comes, as with no field.
+ * typing, though the keys are its own: a banner shows, a permission's sheet
+ * and a full refresh due come, as with no field.
  */
 
 void ui_typing_board(FAR struct screen_s *s, bool typing, bool filled);

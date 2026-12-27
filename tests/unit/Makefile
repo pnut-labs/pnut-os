@@ -199,6 +199,8 @@ SCREEN_TESTS += $(BUILD)/test_ui_radio
 SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
+SCREEN_TESTS += $(BUILD)/test_ui_perm
+SCREEN_TESTS += $(BUILD)/test_ui_weather
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
 SCREEN_TESTS += $(BUILD)/test_ui_answers
@@ -224,6 +226,7 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
@@ -271,6 +274,41 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The built-in apps' own manifests, encoded as for the device
+# (tools/stage-etc.sh), in APPS_DIR: their permissions' sheets drawn
+
+$(BUILD)/test_ui_langs $(BUILD)/test_ui_radio: $(BUILD)/apps/.stamp
+$(BUILD)/test_ui_weather: $(BUILD)/apps/.stamp
+
+PYTHON ?= python3
+APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
+
+$(BUILD)/apps/.stamp: $(APP_MANIFESTS) $(ROOT)/tools/app-manifest \
+                      $(GEN)/.stamp
+	@mkdir -p $(@D)
+	@for m in $(APP_MANIFESTS); do \
+	  PYTHONPATH=$(GEN)/py $(PYTHON) $(ROOT)/tools/app-manifest \
+	    $(GEN)/descriptors.pb $$m $(@D) || exit 1; \
+	done
+	@touch $@
+
+# Settings' Notifications pages in the packs' languages, the same way
+
+$(BUILD)/test_ui_notif_set: fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The Weather app's screens in the packs' languages, the same way: its own
+# texts and the system UI's around them, each in its domain
+
+$(BUILD)/test_ui_weather: fake_gettext.c weather_fixture.c weather_fixture.h
+$(BUILD)/test_ui_weather: TEST_SRCS := fake_gettext.c weather_fixture.c
+$(BUILD)/test_ui_weather: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-weather\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # The language's plurals as a program translates them (#88): gettext on,
 # the tests' own, its slot a folder of the build
 
@@ -287,6 +325,14 @@ $(BUILD)/test_daynames: fake_gettext.c
 $(BUILD)/test_daynames: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The units' names (pnut/units.h), the same way
+
+$(BUILD)/test_units: fake_gettext.c
+$(BUILD)/test_units: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_units: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-units\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
 # The Board's pictures: made-up apps' sets, drawn in text in pictures/,
@@ -416,6 +462,44 @@ $(BUILD)/test_chessapp: LDLIBS += -Wl,--wrap=chess_engine_new
 
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
+# Weather's: a made-up forecast they share
+
+WEATHER_TESTS := $(BUILD)/test_weather_source $(BUILD)/test_weather_store
+WEATHER_TESTS += $(BUILD)/test_weather_rules
+
+$(WEATHER_TESTS): weather_fixture.c weather_fixture.h
+$(WEATHER_TESTS): TEST_SRCS := weather_fixture.c
+
+# ... and its texts, in the packs' languages, gettext on
+
+$(BUILD)/test_weather_words: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_words: fake_gettext.c
+$(BUILD)/test_weather_words: TEST_SRCS := weather_fixture.c fake_gettext.c
+$(BUILD)/test_weather_words: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-weather\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# ... and its fetches', as the fetch helper's; its file's job refused too
+
+$(BUILD)/test_weather_fetch: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_fetch: fake_server.c fake_server.h
+$(BUILD)/test_weather_fetch: TEST_SRCS := weather_fixture.c fake_server.c
+$(BUILD)/test_weather_fetch: TEST_CFLAGS := \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo,--wrap=fsync \
+  -Wl,--wrap=pnut_job_submit_drop
+
+# ... and the app's: the same server in the service's place; its fake system
+# UI takes a List as the system UI does (applist.c)
+
+$(BUILD)/test_weather_app: weather_fixture.c weather_fixture.h
+$(BUILD)/test_weather_app: fake_server.c fake_server.h
+$(BUILD)/test_weather_app: $(UI)/applist.c $(UI)/applist.h
+$(BUILD)/test_weather_app: TEST_SRCS := weather_fixture.c fake_server.c \
+  $(UI)/applist.c
+$(BUILD)/test_weather_app: TEST_CFLAGS := -I$(UI) \
+  -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
+  -Wl,--wrap=pnut_job_submit_drop,--wrap=pnut_ui_ask
 
 # The cryptography's published vectors
 

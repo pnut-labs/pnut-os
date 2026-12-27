@@ -182,6 +182,10 @@ static void show_why(uint16_t why, uint32_t http, FAR char *buf,
         text = _("Audio refused it");
         break;
 
+      case NETRADIO_WHY_DENIED:
+        text = _("Radio can\xe2\x80\x99t use the internet");
+        break;
+
       default:
         break;
     }
@@ -269,6 +273,16 @@ static void show_view(FAR struct netradio_app_s *d,
       strlcpy(in->content.busy.text, _("Asking radio-browser.info"),
               sizeof(in->content.busy.text));
       in->content.busy.cancel = true;
+      return;
+    }
+
+  if (l->state == NETRADIO_LIST_DENIED)
+    {
+      d->shown = NETRADIO_SHOWN_DENIED;
+      show_empty(in, _("Radio can\xe2\x80\x99t use the internet"),
+                 _("Allow it in Settings: Notifications, then Radio."),
+                 "netradio", NULL);
+      show_now(d, in);
       return;
     }
 

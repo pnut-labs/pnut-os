@@ -77,7 +77,8 @@ service Notifications {
 
   // The owner's answer for an app: its held notifications posted or
   // dropped, and on Don't allow every one it posted taken back, ongoing
-  // ones too; also from Settings, any time
+  // ones too; also from Settings, any time.  A command in the developer's
+  // shell may only refuse, or have the owner asked again (RFC 0027)
   rpc Answer (NotificationsAnswerRequest) returns (NotificationsReply) {
     option (pnut.method) = 9;
   }

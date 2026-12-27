@@ -36,6 +36,7 @@
 #define UI_ID_CALCULATOR  "org.pnut.calculator"
 #define UI_ID_NETRADIO  "org.pnut.netradio"
 #define UI_ID_TWOFOLD   "org.pnut.twofold"
+#define UI_ID_WEATHER   "org.pnut.weather"
 #define UI_ID_CHESS     "org.pnut.chess"
 
 /****************************************************************************
@@ -86,7 +87,7 @@ static const struct ui_app_s g_menu[] =
   { N_("Reminders"),  UI_ICON_REMINDERS,  NULL,   false, UI_ID_REMINDERS },
   { N_("Notes"),      UI_ICON_NOTES,      NULL,   false, UI_ID_NOTES },
   { N_("Maps"),       UI_ICON_MAPS,       NULL,        false },
-  { N_("Weather"),    UI_ICON_WEATHER,    NULL,        false },
+  { N_("Weather"),    UI_ICON_WEATHER,    NULL,   false, UI_ID_WEATHER },
   { N_("Reader"),     UI_ICON_READER,     NULL,        false },
   { N_("Read later"), UI_ICON_READ_LATER, NULL,        false },
   { N_("Settings"),   UI_ICON_SETTINGS,   NULL,        true },

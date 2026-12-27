@@ -162,6 +162,13 @@ static int g_start_fail_first;
 static struct pnut_request_s g_start_req;
 static FAR const char *g_manifest_name;
 
+/* The permissions' file (perm.c), or NULL: kept for the run; how long a
+ * question takes no input (0: UI_ARMED_MS)
+ */
+
+static FAR const char *g_perms;
+static uint32_t g_question_armed;
+
 /* A Start answered OK this many ms late (0: at once), its task started at
  * once, as when NxInit is slow to answer
  */
@@ -884,7 +891,7 @@ static void tap(int16_t x, int16_t y)
 
 static void save(FAR const char *name)
 {
-  char path[128];
+  char path[256];                 /* A long clone's path, and a long name */
   FILE *f;
   size_t i;
 
@@ -1157,6 +1164,8 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.notifications = g_notifications;
   uconfig.alarms   = g_alarms;
   uconfig.calls    = g_call_service;
+  uconfig.perms    = g_perms;
+  uconfig.armed    = g_question_armed;
   if (g_pack != NULL)
     {
       snprintf(g_pack_file, sizeof(g_pack_file), "%s/font", g_dir);
@@ -1218,6 +1227,8 @@ static int fake_setup(void **state)
   g_call_service = NULL;
   g_files = NULL;
   g_pack = NULL;
+  g_perms = NULL;
+  g_question_armed = 0;
   return 0;
 }
 

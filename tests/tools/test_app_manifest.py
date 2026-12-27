@@ -34,12 +34,15 @@ name = "Forecast"
 templates = ["ui_template_detail"]
 
 [internet]
-reason = "Fetches the forecast"
+reasons = ["fetching the forecast", "finding a place by name"]
 hosts = ["api.example.com", "example.org"]
 
 [location]
-approximate = "Forecasts for where you are"
-precise = "Forecasts for your height"
+approximate = ["the forecast where you are"]
+precise = ["the forecast at your height"]
+
+[notifications]
+reasons = ["storm warnings"]
 
 [schedule]
 every = 180
@@ -75,11 +78,13 @@ class TestAppManifest(unittest.TestCase):
     def test_networked(self):
         status, err, text = encode(NETWORKED)
         self.assertEqual(status, 0, err)
-        self.assertIn('reason: "Fetches the forecast"', text)
+        self.assertIn('reasons: "fetching the forecast"\n'
+                      '  reasons: "finding a place by name"', text)
         self.assertIn('hosts: "api.example.com"', text)
         self.assertIn('hosts: "example.org"', text)
-        self.assertIn('approximate: "Forecasts for where you are"', text)
-        self.assertIn('precise: "Forecasts for your height"', text)
+        self.assertIn('approximate: "the forecast where you are"', text)
+        self.assertIn('precise: "the forecast at your height"', text)
+        self.assertIn('reasons: "storm warnings"', text)
         self.assertIn("every: 180", text)
         self.assertIn("needs_link: true", text)
 
@@ -88,6 +93,28 @@ class TestAppManifest(unittest.TestCase):
             '["api.example.com", "example.org"]', '["any"]'))
         self.assertEqual(status, 0, err)
         self.assertIn('hosts: "any"', text)
+
+    def test_limits(self):
+        """Eight hosts, three reasons of 40 characters: as much as an app
+        may name."""
+        hosts = ", ".join(f'"{c * 3}.example.com"' for c in "abcdefgh")
+        reasons = ", ".join(f'"{c * 40}"' for c in "abc")
+        status, err, text = encode(NETWORKED.replace(
+            '"api.example.com", "example.org"', hosts).replace(
+            '"fetching the forecast", "finding a place by name"', reasons))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(text.count("hosts:"), 8)
+        self.assertEqual(text.count("reasons:"), 4)
+
+    def test_channels_without_reasons(self):
+        channel = ('[[channels]]\nid = "storms"\nname = "Storms"\n'
+                   'level = "notification_level_normal"\n')
+        status, err, _ = encode(NETWORKED + channel)
+        self.assertEqual(status, 0, err)
+        status, err, _ = encode(NETWORKED.replace(
+            '[notifications]\nreasons = ["storm warnings"]\n', "") + channel)
+        self.assertNotEqual(status, 0)
+        self.assertIn("notifications.reasons", err)
 
     def test_bad_entries(self):
         cases = [
@@ -114,13 +141,36 @@ class TestAppManifest(unittest.TestCase):
              '["example.org", "example.org"]', "internet.hosts[1]"),
             ('["api.example.com", "example.org"]',
              '["' + "a" * 64 + '.example"]', "internet.hosts[0]"),
-            ('reason = "Fetches the forecast"\n', "", "internet.reason"),
+            ('["api.example.com", "example.org"]',
+             '["a.example", "b.example", "c.example", "d.example", '
+             '"e.example", "f.example", "g.example", "h.example", '
+             '"i.example"]', "internet.hosts: more than 8"),
+            ('reasons = ["fetching the forecast", '
+             '"finding a place by name"]\n', "", "internet.reasons"),
+            ('["fetching the forecast", "finding a place by name"]',
+             '"fetching the forecast"', "internet.reasons"),
+            ('"finding a place by name"]', '"a", "b", "c"]',
+             "internet.reasons: more than 3"),
+            ('"finding a place by name"', '"Finding a place by name"',
+             "internet.reasons[1]: a small letter"),
+            ('"finding a place by name"', '"24 hours of weather"',
+             "internet.reasons[1]: a small letter"),
+            ('"finding a place by name"', '"finding a place by name."',
+             "internet.reasons[1]: no full stop"),
+            ('"finding a place by name"', '"finding a place\\nby name"',
+             "internet.reasons[1]: no line break"),
+            ('"finding a place by name"', '"' + "a" * 41 + '"',
+             "internet.reasons[1]: up to 40"),
+            ('"finding a place by name"', '"fetching the forecast"',
+             "internet.reasons[1]: given twice"),
+            ('"finding a place by name"', "7", "internet.reasons"),
+            ('["storm warnings"]', '[""]', "notifications.reasons[0]"),
             ("every = 180", "every = 14", "schedule.every"),
             ("every = 180", 'every = "180"', "schedule.every"),
             ('reason = "Keeps the forecast fresh"\n', "",
              "schedule.reason"),
-            ('approximate = "Forecasts for where you are"\n'
-             'precise = "Forecasts for your height"\n', "", "location"),
+            ('approximate = ["the forecast where you are"]\n'
+             'precise = ["the forecast at your height"]\n', "", "location"),
             ("needs_link = true", "needs_link = 1", "schedule.needs_link"),
         ]
         for old, new, where in cases:

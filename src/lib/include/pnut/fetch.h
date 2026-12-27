@@ -110,6 +110,18 @@ struct pnut_fetch_request_s
   FAR const char *const *hosts;
   size_t nhosts;                  /* PNUT_FETCH_HOSTS at most */
 
+  /* The owner's answer to the app's Internet permission, as the system
+   * UI's Ask gave it (pnut/ui.proto, RFC 0015): until it is true, the
+   * fetch is refused with -EACCES, before anything else is looked at.
+   * Asked before the app's first request, and never by the app's own
+   * prompt: an app takes it from appperm_allowed(), which asks and keeps
+   * the answer (src/apps/common/appperm.h).  For a native app this guards
+   * against a mistake (a request before the owner was asked), not against
+   * intent (RFC 0002).
+   */
+
+  bool allowed;
+
   uint32_t deadline_ms;           /* The whole fetch's, from its start,
                                    * queued time included; not zero.  The
                                    * worker keeps to it too, each wait
@@ -239,6 +251,8 @@ typedef CODE void
  * Returned Value:
  *   Zero (OK): done will be called, unless the fetch is cancelled.
  *   Otherwise a negated errno value, and done is never called:
+ *     -EACCES           the owner has not allowed the app the internet
+ *                       (allowed false): asked not yet, or refused
  *     -EINVAL           no loop, request, done or URL, another method, no
  *                       deadline or no cap, a loop whose workers' stacks
  *                       are smaller than PNUT_FETCH_STACK, a header

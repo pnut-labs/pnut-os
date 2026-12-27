@@ -36,8 +36,8 @@ screens, which apps describe in its templates.
 
 **Native apps** (RFC 0037), each a program of its own that the system UI
 starts: Messages, Phone (with Contacts), Calendar, Reminders, Notes,
-Clock, Files, Calculator, Radio (internet radio), Twofold and Chess, in
-`src/apps/`.
+Clock, Files, Calculator, Radio (internet radio), Weather, Twofold and
+Chess, in `src/apps/`.
 
 **The shell's commands** for developers, in `src/commands/` (RFC 0012).
 

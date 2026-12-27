@@ -361,6 +361,14 @@ msgstr "Impossible de lire les alarmes"
 msgid "Trying again in a moment."
 msgstr "Nouvel essai dans un instant."
 
+#: src/apps/clock/manifest.toml
+msgid "telling you about alarms you missed"
+msgstr "signaler les alarmes manquées"
+
+#: src/apps/clock/manifest.toml
+msgid "showing when a snooze ends"
+msgstr "montrer quand un report se termine"
+
 #: src/system/alarms_post.c
 msgid "Missed alarm"
 msgstr "Alarme manquée"
