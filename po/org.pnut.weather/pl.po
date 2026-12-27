@@ -4,6 +4,18 @@ msgstr ""
 "Language: pl\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+#: src/apps/weather/manifest.toml
+msgid "fetching the forecast"
+msgstr "pobierać prognozę"
+
+#: src/apps/weather/manifest.toml
+msgid "finding a place by name"
+msgstr "znajdować miejsca po nazwie"
+
+#: src/apps/weather/manifest.toml
+msgid "the forecast where you are"
+msgstr "pokazywać prognozę tam, gdzie jesteś"
+
 #: src/apps/weather/weather_words.c
 msgid "Sunny"
 msgstr "Słonecznie"
@@ -501,6 +513,18 @@ msgid "Forecast by"
 msgstr "Źródło prognozy"
 
 #: src/apps/weather/weatherapp_now.c
+msgid "Allow the internet in Settings"
+msgstr "Zgoda na internet: Ustawienia"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Allow location in Settings"
+msgstr "Zgoda na pozycję: Ustawienia"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Notifications, then Weather"
+msgstr "Powiadomienia, potem Weather"
+
+#: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
 msgid "Next 24 hours"
 msgstr "Najbliższe 24 godziny"
@@ -606,6 +630,18 @@ msgid "The phone's Location isn't answering. Try again."
 msgstr "Lokalizacja telefonu nie odpowiada. Spróbuj ponownie."
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Weather can't use the internet"
+msgstr "Pogoda nie ma zgody na internet"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather can't use your location"
+msgstr "Pogoda nie ma zgody na lokalizację"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Allow it in Settings: Notifications, then Weather."
+msgstr "Zezwól na to w Ustawieniach: Powiadomienia, potem Weather."
+
+#: src/apps/weather/weatherapp_show.c
 msgid "My area"
 msgstr "Okolica"
 
@@ -634,10 +670,6 @@ msgid "No position"
 msgstr "Brak pozycji"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use your location. To allow it: Settings, Notifications, Weather."
-msgstr "Pogoda nie ma zgody na lokalizację. Aby ją dać: Ustawienia, Powiadomienia, Weather."
-
-#: src/apps/weather/weatherapp_show.c
 msgid "The forecast for Here needs your rough location."
 msgstr "Prognoza dla okolicy wymaga przybliżonej lokalizacji."
 
@@ -652,14 +684,6 @@ msgstr "To może potrwać minutę. Najlepiej przy oknie lub na dworze."
 #: src/apps/weather/weatherapp_show.c
 msgid "No forecast yet"
 msgstr "Nie ma jeszcze prognozy"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use the internet. To allow it: Settings, Notifications, Weather."
-msgstr "Pogoda nie ma zgody na internet. Aby ją dać: Ustawienia, Powiadomienia, Weather."
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather gets its forecasts from the internet."
-msgstr "Pogoda pobiera prognozy z internetu."
 
 #: src/apps/weather/weatherapp_show.c
 msgid "It comes when the phone is online."
@@ -756,14 +780,6 @@ msgid "Two letters at least."
 msgstr "Co najmniej dwie litery."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use the internet"
-msgstr "Pogoda nie ma zgody na internet"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "To allow it: Settings, Notifications, Weather."
-msgstr "Aby ją dać: Ustawienia, Powiadomienia, Weather."
-
-#: src/apps/weather/weatherapp_show.c
 msgid "The last search isn't over yet"
 msgstr "Poprzednie szukanie jeszcze trwa"
 
@@ -828,6 +844,16 @@ msgid "Updating…"
 msgstr "Aktualizacja…"
 
 #: src/apps/weather/weatherapp_show.c
+msgctxt "inside"
+msgid "internet not allowed"
+msgstr "brak zgody na internet"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "inside"
+msgid "position not allowed"
+msgstr "brak zgody na pozycję"
+
+#: src/apps/weather/weatherapp_show.c
 msgid "For where you last were"
 msgstr "Dla poprzedniego miejsca"
 
@@ -859,13 +885,3 @@ msgstr "Usunąć %s?"
 #: src/apps/weather/weatherapp_show.c
 msgid "Its forecast goes with it."
 msgstr "Jego prognoza też zniknie."
-
-#~ msgctxt "inside"
-#~ msgid "freezing rain"
-#~ msgstr "gołoledź"
-
-#~ msgid "Heavy snow showers"
-#~ msgstr "Obfity przelotny śnieg"
-
-#~ msgid "What came back was no forecast. Does this Wi-Fi network ask you to sign in?"
-#~ msgstr "Odpowiedź nie była prognozą. Czy ta sieć Wi-Fi wymaga logowania?"

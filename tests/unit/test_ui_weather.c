@@ -11,12 +11,13 @@
  * (weather_fixture.h), sent by a fake app, drawn, and kept as
  * tests/screens/weather-*.  Each in English, Polish and French, the packs
  * the build makes, and in each every text looked at in pixels: none cut by
- * the end of its line or of its field, none over the softkeys.  Now and Next 24
- * hours in both their ways: with the headline and the chart, and as text,
- * for a system UI without them.  And the system's own permission sheets,
- * with what the app's manifest says.
+ * the end of its line or of its field, none over the softkeys.  Now and
+ * Next 24 hours in both their ways: with the headline and the chart, and as
+ * text, for a system UI without them.  And the system's own permission
+ * sheets, with what the app's manifest says.
  * Last, the app itself beside the system UI, by the owner's keys: the
- * sheets as they come over it, and what it changes in place.
+ * sheets as they come over it, what it says without, and what it changes in
+ * place.
  */
 
 /****************************************************************************
@@ -108,12 +109,6 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_CHOICE
 };
 
-/* What the manifest says to the owner (checked to be its words) */
-
-static const char g_net_reason[] =
-  "Gets forecasts, and finds places by name.";
-static const char g_loc_reason[] = "Shows the forecast for where you are.";
-
 static FAR struct weatherapp_s *g_d;
 static FAR const char *g_lang;    /* NULL: English */
 static uint32_t g_level;          /* The catalogue level Welcome gave */
@@ -161,30 +156,15 @@ static void slot(FAR const char *lang)
   assert_int_equal(pnut_language_choose(CONFIG_LIBC_LOCALE_PATH, lang), 0);
 }
 
-/* The manifest as the build makes it, with what the app asks for */
+/* The app's own manifest, as on the device, in place of the test's */
 
-static void asking_manifest(FAR pnut_app_manifest_t *m)
+static void own_manifest(void)
 {
-  size_t i;
+  char cmd[256];
 
-  memset(m, 0, sizeof(*m));
-  strcpy(m->icon, "weather");
-  strcpy(m->name, "Weather");
-  for (i = 0; i < sizeof(g_templates) / sizeof(g_templates[0]); i++)
-    {
-      m->templates[m->templates_count++] = g_templates[i];
-    }
-
-  m->has_internet = true;
-  strcpy(m->internet.reason, g_net_reason);
-  m->internet.hosts_count = weather_source()->nhosts;
-  for (i = 0; i < weather_source()->nhosts; i++)
-    {
-      strcpy(m->internet.hosts[i], weather_source()->hosts[i]);
-    }
-
-  m->has_location = true;
-  strcpy(m->location.approximate, g_loc_reason);
+  snprintf(cmd, sizeof(cmd), "cp %s/%s.manifest %s/", APPS_DIR,
+           WEATHER_APP_ID, g_apps);
+  assert_int_equal(system(cmd), 0);
 }
 
 /* The app's state **********************************************************/
@@ -526,6 +506,41 @@ static void st_now_no_internet(void)
   g_d->perms[0] = DENIED;
 }
 
+/* ... and so of yesterday, which is all there is until it is allowed */
+
+static void st_now_no_internet_old(void)
+{
+  st_now_old();
+  g_d->online   = true;
+  g_d->perms[0] = CLOSED;
+}
+
+static void st_now_not_allowed_old(void)
+{
+  st_now_old();
+  g_d->perms[1] = DENIED;
+}
+
+static void st_now_no_internet_days(void)
+{
+  st_now_days();
+  g_d->perms[0] = DENIED;
+}
+
+static void st_now_no_internet_note(void)
+{
+  st_now_no_internet();
+  g_d->sheet = WEATHERAPP_NOTE;
+  g_d->about = WEATHERAPP_NOTE_INTERNET;
+}
+
+static void st_now_not_allowed_note(void)
+{
+  st_now_not_allowed();
+  g_d->sheet = WEATHERAPP_NOTE;
+  g_d->about = WEATHERAPP_NOTE_POSITION;
+}
+
 static void st_now_zone(void)
 {
   begin();
@@ -614,6 +629,12 @@ static void st_hours_part(void)
   g_d->screen = WEATHERAPP_HOURS;
 }
 
+static void st_hours_no_internet(void)
+{
+  st_now_no_internet_old();
+  g_d->screen = WEATHERAPP_HOURS;
+}
+
 static void st_hours_failed(void)
 {
   st_now_failed();
@@ -672,6 +693,12 @@ static void st_days(void)
 static void st_days_old(void)
 {
   st_now_days();
+  g_d->screen = WEATHERAPP_DAYS;
+}
+
+static void st_days_no_internet(void)
+{
+  st_now_no_internet_days();
   g_d->screen = WEATHERAPP_DAYS;
 }
 
@@ -781,7 +808,7 @@ static void notes(int note)
 NOTES(note_nothing, WEATHERAPP_NOTE_NOTHING)
 NOTES(note_offline, WEATHERAPP_NOTE_OFFLINE)
 NOTES(note_short, WEATHERAPP_NOTE_SHORT)
-NOTES(note_denied, WEATHERAPP_NOTE_DENIED)
+NOTES(note_internet, WEATHERAPP_NOTE_INTERNET)
 NOTES(note_wait, WEATHERAPP_NOTE_WAIT)
 NOTES(note_answer, WEATHERAPP_NOTE_FAIL + WEATHER_FAIL_ANSWER)
 
@@ -1382,10 +1409,11 @@ static int teardown(void **state)
  *
  * Description:
  *   Now: as it is most days, its Options, its places; old and offline; its
- *   days alone left, as text; each line that says how it stands; a place
- *   whose clocks are its own, with that to say too; snow, far below zero;
- *   no rain, and less to say of the air; a place's name as long as the
- *   title takes, new and old; other units.
+ *   days alone left, as text; each line that says how it stands; what is
+ *   not allowed, and in its last item, and on the sheet that opens, where
+ *   to allow it; a place whose clocks are its own, with that to say too;
+ *   snow, far below zero; no rain, and less to say of the air; a place's
+ *   name as long as the title takes, new and old; other units.
  ****************************************************************************/
 
 static void test_weather_now(void **state)
@@ -1403,7 +1431,14 @@ static void test_weather_now(void **state)
     { "now-no-position", st_now_no_position, NULL, LOOKED },
     { "now-not-allowed", st_now_not_allowed, NULL, KEPT },
     { "now-loc-silent", st_now_loc_silent, NULL, LOOKED },
-    { "now-no-internet", st_now_no_internet, NULL, LOOKED },
+    { "now-no-internet", st_now_no_internet, NULL, KEPT },
+    { "now-no-internet-end", st_now_no_internet, k_end, EACH },
+    { "now-no-internet-old", st_now_no_internet_old, NULL, EACH },
+    { "now-no-internet-days", st_now_no_internet_days, k_end, LOOKED },
+    { "now-no-internet-note", st_now_no_internet_note, NULL, EACH },
+    { "now-not-allowed-end", st_now_not_allowed, k_end, LOOKED },
+    { "now-not-allowed-old", st_now_not_allowed_old, NULL, LOOKED },
+    { "now-not-allowed-note", st_now_not_allowed_note, NULL, LOOKED },
     { "now-zone", st_now_zone, NULL, KEPT },
     { "now-zone-old", st_now_zone_old, NULL, KEPT },
     { "now-snow", st_now_ridge, NULL, KEPT },
@@ -1442,6 +1477,8 @@ static void test_weather_hours(void **state)
     { "hours-updating", st_hours_updating, NULL, KEPT },
     { "hours-failed", st_hours_failed, NULL, EACH },
     { "hours-failed-end", st_hours_failed, k_end, KEPT },
+    { "hours-no-internet", st_hours_no_internet, NULL, LOOKED },
+    { "hours-no-internet-end", st_hours_no_internet, k_end, LOOKED },
     { "hours-elsewhere", st_hours_elsewhere, NULL, KEPT },
     { "hours-snow", st_hours_ridge, NULL, KEPT },
     { "hours-dry", st_hours_dry, NULL, KEPT },
@@ -1481,6 +1518,7 @@ static void test_weather_text(void **state)
     { "text-now-not-allowed", st_now_not_allowed, NULL, LOOKED },
     { "text-now-loc-silent", st_now_loc_silent, NULL, LOOKED },
     { "text-now-no-internet", st_now_no_internet, NULL, LOOKED },
+    { "text-now-no-internet-end", st_now_no_internet_old, k_end, KEPT },
     { "text-now-zone", st_now_zone, NULL, LOOKED },
     { "text-now-snow", st_now_ridge, NULL, LOOKED },
     { "text-hours", st_hours, NULL, KEPT },
@@ -1511,6 +1549,7 @@ static void test_weather_days(void **state)
     { "days", st_days, NULL, EACH },
     { "days-2", st_days, k_page, EACH },
     { "days-left", st_days_old, NULL, KEPT },
+    { "days-no-internet", st_days_no_internet, NULL, LOOKED },
     { "day", st_day, NULL, EACH },
     { "day-less-sure", st_day_less_sure, NULL, KEPT },
     { "day-zone", st_day_zone, NULL, LOOKED },
@@ -1548,7 +1587,7 @@ static void test_weather_places(void **state)
     { "none-found", st_note_nothing, NULL, KEPT },
     { "search-offline", st_note_offline, NULL, LOOKED },
     { "search-short", st_note_short, NULL, LOOKED },
-    { "search-denied", st_note_denied, NULL, LOOKED },
+    { "search-no-internet", st_note_internet, NULL, LOOKED },
     { "search-wait", st_note_wait, NULL, LOOKED },
     { "search-failed", st_note_answer, NULL, LOOKED }
   };
@@ -1580,7 +1619,7 @@ static void test_weather_none(void **state)
     { "no-time", st_no_time, NULL, KEPT },
     { "offline", st_offline, NULL, KEPT },
     { "getting", st_getting, NULL, KEPT },
-    { "internet-denied", st_net_denied, NULL, LOOKED },
+    { "internet-denied", st_net_denied, NULL, EACH },
     { "internet-closed", st_net_closed, NULL, LOOKED },
     { "fail-network", st_fail_network, NULL, LOOKED },
     { "fail-timeout", st_fail_timeout, NULL, LOOKED },
@@ -1832,7 +1871,7 @@ static void widest_states(void)
   {
     st_now, st_now_updating, st_now_failed, st_now_old, st_now_elsewhere,
     st_now_no_position, st_now_not_allowed, st_now_loc_silent,
-    st_now_no_internet
+    st_now_no_internet, st_now_no_internet_old, st_now_not_allowed_old
   };
 
   static const int32_t zones[] =
@@ -1991,58 +2030,64 @@ static void test_weather_widest(void **state)
  *   manifest's reasons and the service's hosts: whole, in each language.
  ****************************************************************************/
 
-static void sheet_text(int kind, FAR const char *reason)
+static void sheet_asked(int kind, FAR const char *const *reasons, int n)
 {
-  static pnut_app_manifest_t m;
-  char title[UI_TEXT_MAX];
-  char text[PERM_TEXT_MAX];
+  FAR const struct perm_words_s *w = &g_ui.perm.words;
   size_t i;
 
-  asking_manifest(&m);
-  assert_int_equal(perm_sheet_text(&m, kind, title, sizeof(title), text,
-                                   sizeof(text)), 0);
+  own_manifest();
+  assert_int_equal(perm_sheet(&g_ui.perm, ui_top(&g_ui), WEATHER_APP_ID,
+                              kind, NULL, NULL), 0);
 
-  /* Nothing of it given up for want of room */
+  /* Nothing of it given up for want of room, every reason in the language:
+   * the hosts are the service's, no more and no fewer
+   */
 
-  assert_non_null(strstr(text, reason));
-  for (i = 0; kind == PERM_INTERNET && i < weather_source()->nhosts; i++)
+  assert_int_equal(w->nreasons, n);
+  for (i = 0; i < (size_t)n; i++)
     {
-      assert_non_null(strstr(text, weather_source()->hosts[i]));
+      assert_null(strstr(w->reasons[i], "\xe2\x80\xa6"));
+      assert_int_equal(strcmp(w->reasons[i], reasons[i]) == 0,
+                       g_lang == NULL);
     }
 
-  assert_int_equal(ui_options_asked(ui_top(&g_ui), UI_T_PERMISSION_HEAD,
-                                    title, text, (FAR const char *[])
-                                    {
-                                      UI_T_ALLOW, UI_T_DONT_ALLOW
-                                    }, "yn", 2, NULL, NULL), 0);
+  assert_int_equal(w->more[0], '\0');
+  assert_int_equal(w->nhosts, kind == PERM_INTERNET ?
+                              weather_source()->nhosts : 0);
+  for (i = 0; i < w->nhosts; i++)
+    {
+      assert_non_null(strstr(w->text, weather_source()->hosts[i]));
+    }
 }
 
 static void sheet_internet(void)
 {
-  sheet_text(PERM_INTERNET, g_net_reason);
+  static FAR const char * const reasons[] =
+  {
+    "fetching the forecast", "finding a place by name"
+  };
+
+  sheet_asked(PERM_INTERNET, reasons, 2);
 }
 
 static void sheet_location(void)
 {
-  sheet_text(PERM_LOCATION, g_loc_reason);
+  static FAR const char * const reasons[] =
+  {
+    "the forecast where you are"
+  };
+
+  sheet_asked(PERM_LOCATION, reasons, 1);
 }
 
 static void test_weather_sheets(void **state)
 {
   static const struct scene_s scenes[] =
   {
-    { "ask-location", st_finding, sheet_location, KEPT },
-    { "ask-internet", st_getting, sheet_internet, KEPT }
+    { "ask-location", st_finding, sheet_location, EACH },
+    { "ask-internet", st_getting, sheet_internet, EACH }
   };
 
-  static char toml[4096];
-  FILE *f = fopen(ETC_DIR "/../src/apps/weather/manifest.toml", "r");
-
-  assert_non_null(f);
-  toml[fread(toml, 1, sizeof(toml) - 1, f)] = '\0';
-  fclose(f);
-  assert_non_null(strstr(toml, g_net_reason));
-  assert_non_null(strstr(toml, g_loc_reason));
   DRAW(scenes);
 }
 
@@ -2143,19 +2188,7 @@ static void play_start(void)
 
 static void played(FAR const struct step_s *steps, int n)
 {
-  static pnut_app_manifest_t m;
-  static uint8_t buf[PNUT_APP_MANIFEST_SIZE];
-  pb_ostream_t out = pb_ostream_from_buffer(buf, sizeof(buf));
-  char path[160];
-  FILE *f;
-
-  asking_manifest(&m);
-  assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
-  snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, WEATHER_APP_ID);
-  f = fopen(path, "wb");
-  assert_non_null(f);
-  assert_int_equal(fwrite(buf, 1, out.bytes_written, f), out.bytes_written);
-  fclose(f);
+  own_manifest();
   snprintf(g_perm_file, sizeof(g_perm_file), "%s/permissions", g_dir);
   g_perms          = g_perm_file;
   g_question_armed = 20;
@@ -2227,8 +2260,10 @@ static bool shows(FAR const char *part)
  *   Opened for the first time and My area chosen, by the keys: the
  *   system's sheet for the rough location over the app's screen; Allow,
  *   and Location is asked; with a link, the sheet for the internet, which
- *   Back closes and Try again brings back; Don't allow: the screen says
- *   where to change it, and the sheet does not come again.
+ *   Back closes: the screen says that Weather can't use it and where to
+ *   allow it, and Update does not bring the sheet back.  Home, then the app
+ *   opened again: it comes.  Don't allow: the screen says the same, and the
+ *   sheet comes no more, however often the app is opened.
  ****************************************************************************/
 
 static void asks_first(void)
@@ -2257,10 +2292,43 @@ static void press_back(void)
   key(KEYMAP_BACKSPACE, true);
 }
 
+static void press_update(void)
+{
+  key(KEYMAP_F1, true);
+  key('u', false);
+}
+
+/* Opened with a link up */
+
+static void play_online(void)
+{
+  play_start();
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+}
+
+static void press_home(void)
+{
+  ui_home(&g_ui);
+}
+
+/* From its tile in Menu, kept warm since */
+
+static void open_again(void)
+{
+  assert_int_equal(host_start(&g_ui.host, WEATHER_APP_ID), 0);
+}
+
+static bool asks(FAR const char *what)
+{
+  char title[64];
+
+  snprintf(title, sizeof(title), "Weather wants to use %s for:", what);
+  return ui_options_open(&g_ui) && strcmp(g_ui.perm.words.title, title) == 0;
+}
+
 static void asks_location(void)
 {
-  assert_true(ui_options_open(&g_ui));
-  assert_true(shows("Weather wants your rough location"));
+  assert_true(asks("your rough location"));
   assert_true(shows("Finding your area"));
   assert_int_equal(g_locates, 0);
 }
@@ -2275,30 +2343,23 @@ static void asks_link(void)
 
 static void asks_internet(void)
 {
-  assert_true(ui_options_open(&g_ui));
-  assert_true(shows("Weather wants the internet"));
+  assert_true(asks("the internet"));
   assert_true(shows("Getting the forecast"));
 }
 
-static void asks_closed(void)
+static void asks_none(void)
 {
   assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather gets its forecasts from the internet."));
-  key(KEYMAP_F2, true);
+  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Allow it in Settings: Notifications, then Weather."));
 }
 
-static void asks_refused(void)
-{
-  assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather may not use the internet."));
-  key(KEYMAP_F1, true);
-  key('u', false);                /* Update */
-}
+/* Over the screen as it was: what it said is so until they answer */
 
-static void asks_no_more(void)
+static void asks_anew(void)
 {
-  assert_false(ui_options_open(&g_ui));
-  assert_true(shows("Weather may not use the internet."));
+  assert_true(asks("the internet"));
+  assert_true(shows("Weather can't use the internet"));
 }
 
 static void test_weather_asks(void **state)
@@ -2312,16 +2373,147 @@ static void test_weather_asks(void **state)
     { 3400, asks_link },
     { 3700, asks_internet },
     { 6100, press_back },
-    { 6400, asks_closed },
-    { 6700, asks_internet },
-    { 9100, press_n },
-    { 9400, asks_refused },
-    { 9700, asks_no_more },
-    { 9750, NULL }
+    { 6400, asks_none },
+    { 6450, press_update },
+    { 6750, asks_none },
+    { 6800, press_home },
+    { 7000, open_again },
+    { 7400, asks_anew },
+    { 9800, press_n },
+    { 10100, asks_none },
+    { 10150, press_update },
+    { 10450, asks_none },
+    { 10500, press_home },
+    { 10700, open_again },
+    { 11100, asks_none },
+    { 11150, NULL }
   };
 
   snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
   played(steps, sizeof(steps) / sizeof(steps[0]));
+}
+
+/****************************************************************************
+ * Name: test_weather_search_asks
+ *
+ * Description:
+ *   A place's name typed and submitted before anything else: the text field
+ *   lets go of the keys, and the internet's sheet comes over the Form.
+ *   Back: a sheet of the app's says what it goes without; the name stays.
+ ****************************************************************************/
+
+static void search_form(void)
+{
+  assert_true(shows("No place yet"));
+  key(KEYMAP_F1, true);
+  key('n', false);
+}
+
+static void search_type(void)
+{
+  key(KEYMAP_ENTER, true);        /* The field given the keys */
+  key('m', false);
+  key('o', false);
+  key('c', false);
+  key('k', false);
+  key(KEYMAP_ENTER, true);
+}
+
+static void search_asked(void)
+{
+  assert_true(asks("the internet"));
+  assert_true(shows("ock"));
+}
+
+static void search_without(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Allow it in Settings: Notifications, then Weather."));
+  key(KEYMAP_ENTER, true);
+}
+
+static void search_kept(void)
+{
+  assert_false(shows("Weather can't use the internet"));
+  assert_true(shows("ock"));
+}
+
+static void test_weather_search_asks(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, play_online },
+    { 400, search_form },
+    { 700, search_type },
+    { 1100, search_asked },
+    { 3500, press_back },
+    { 3800, search_without },
+    { 4100, search_kept },
+    { 4150, NULL }
+  };
+
+  snprintf(g_data, sizeof(g_data), "%s/data", g_dir);
+  played(steps, sizeof(steps) / sizeof(steps[0]));
+}
+
+/****************************************************************************
+ * Name: test_weather_without
+ *
+ * Description:
+ *   A forecast of ten hours ago, and a link: the internet's sheet over it.
+ *   Back: the forecast stays, says that the internet is not allowed, and
+ *   its last item says where to allow it; opened, a sheet says all of it,
+ *   as Update does.
+ ****************************************************************************/
+
+static void without_asked(void)
+{
+  assert_true(asks("the internet"));
+  assert_true(shows("as of 04:05"));
+}
+
+static void without_said(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("as of 04:05"));
+  assert_true(shows("Internet not allowed"));
+  assert_true(shows("ALLOW THE INTERNET IN SETTINGS"));
+  assert_true(shows("Notifications, then Weather"));
+  k_end();
+  key(KEYMAP_ENTER, true);
+}
+
+static void without_note(void)
+{
+  assert_int_equal(ui_top(&g_ui)->focus, 4);
+  assert_false(ui_options_open(&g_ui));
+  assert_true(shows("Weather can't use the internet"));
+  assert_true(shows("Allow it in Settings: Notifications, then Weather."));
+  key(KEYMAP_ENTER, true);
+}
+
+static void without_update(void)
+{
+  assert_false(shows("Weather can't use the internet"));
+  press_update();
+}
+
+static void test_weather_without(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, play_online },
+    { 700, without_asked },
+    { 3100, press_back },
+    { 3400, without_said },
+    { 3700, without_note },
+    { 4000, without_update },
+    { 4300, without_note },
+    { 4600, NULL }
+  };
+
+  played_kept(steps, sizeof(steps) / sizeof(steps[0]));
 }
 
 /****************************************************************************
@@ -2584,6 +2776,9 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_weather_widest, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_sheets, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_asks, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_weather_search_asks, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_weather_without, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_in_place, setup, teardown),
     cmocka_unit_test_setup_teardown(test_weather_window, setup, teardown)
   };

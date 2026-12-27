@@ -90,7 +90,7 @@ static void now_tag(FAR struct weatherapp_s *d, bool chart)
   uint8_t stands = weatherapp_stands(d);
   FAR const char *text = "";
 
-  if (d->force)
+  if (weatherapp_updating(d))
     {
       text = C_("tag", "updating\xe2\x80\xa6");
     }
@@ -107,7 +107,8 @@ static void now_tag(FAR struct weatherapp_s *d, bool chart)
     }
   else if (stands == WEATHERAPP_STANDS_REFUSED ||
            spot->fail != WEATHER_OK ||
-           (stands == WEATHERAPP_STANDS_OLD && !d->online))
+           (stands == WEATHERAPP_STANDS_OLD &&
+            (!d->online || weatherapp_off(d) != 0)))
     {
       text = C_("tag", "not updated");
     }
@@ -429,8 +430,9 @@ static void now_steps(FAR struct weatherapp_s *d,
  ****************************************************************************/
 
 /* The weather now, over tonight, tomorrow and the days after; in items,
- * the credit under them.  A forecast whose hours have passed has its days
- * alone: no headline.
+ * the credit under them; last, what the forecast goes without as the owner
+ * has not allowed it, and where to.  A forecast whose hours have passed has
+ * its days alone: no headline.
  */
 
 void weatherapp_build_now(FAR struct weatherapp_s *d)
@@ -477,6 +479,15 @@ void weatherapp_build_now(FAR struct weatherapp_s *d)
       weatherapp_item(d, WEATHERAPP_ITEM_DATA, _("Forecast by"),
                       weatherapp_credit(d, 0, text, sizeof(text)),
                       NOW_OPENS);
+    }
+
+  if (weatherapp_off(d) != 0)
+    {
+      weatherapp_item(d, WEATHERAPP_ITEM_ALLOW,
+                      weatherapp_off(d) == APPPERM_INTERNET ?
+                      _("Allow the internet in Settings") :
+                      _("Allow location in Settings"),
+                      _("Notifications, then Weather"), NOW_OPENS);
     }
 
   weatherapp_option(d, WEATHERAPP_OPT_HOURS);

@@ -4,6 +4,18 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: src/apps/weather/manifest.toml
+msgid "fetching the forecast"
+msgstr "récupérer les prévisions"
+
+#: src/apps/weather/manifest.toml
+msgid "finding a place by name"
+msgstr "trouver un lieu par son nom"
+
+#: src/apps/weather/manifest.toml
+msgid "the forecast where you are"
+msgstr "donner les prévisions là où vous êtes"
+
 #: src/apps/weather/weather_words.c
 msgid "Sunny"
 msgstr "Ensoleillé"
@@ -499,6 +511,18 @@ msgid "Forecast by"
 msgstr "Source de la prévision"
 
 #: src/apps/weather/weatherapp_now.c
+msgid "Allow the internet in Settings"
+msgstr "Internet : voir Réglages"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Allow location in Settings"
+msgstr "Position : voir Réglages"
+
+#: src/apps/weather/weatherapp_now.c
+msgid "Notifications, then Weather"
+msgstr "Notifications, puis Weather"
+
+#: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
 msgid "Next 24 hours"
 msgstr "Prochaines 24 heures"
@@ -604,6 +628,18 @@ msgid "The phone's Location isn't answering. Try again."
 msgstr "La position du téléphone ne répond pas. Réessayez."
 
 #: src/apps/weather/weatherapp_show.c
+msgid "Weather can't use the internet"
+msgstr "Météo n’a pas accès à Internet"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather can't use your location"
+msgstr "Météo n’a pas accès à votre position"
+
+#: src/apps/weather/weatherapp_show.c
+msgid "Allow it in Settings: Notifications, then Weather."
+msgstr "Autorisez-le dans Réglages : Notifications, puis Weather."
+
+#: src/apps/weather/weatherapp_show.c
 msgid "My area"
 msgstr "Ma zone"
 
@@ -632,10 +668,6 @@ msgid "No position"
 msgstr "Position inconnue"
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use your location. To allow it: Settings, Notifications, Weather."
-msgstr "Météo n’a pas accès à votre position. Pour l’autoriser : Réglages, Notifications, Weather."
-
-#: src/apps/weather/weatherapp_show.c
 msgid "The forecast for Here needs your rough location."
 msgstr "La prévision d’ici demande votre position approximative."
 
@@ -650,14 +682,6 @@ msgstr "Cela peut prendre une minute. Mieux près d’une fenêtre ou dehors."
 #: src/apps/weather/weatherapp_show.c
 msgid "No forecast yet"
 msgstr "Pas encore de prévision"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use the internet. To allow it: Settings, Notifications, Weather."
-msgstr "Météo n’a pas accès à Internet. Pour l’autoriser : Réglages, Notifications, Weather."
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather gets its forecasts from the internet."
-msgstr "Météo reçoit ses prévisions d’Internet."
 
 #: src/apps/weather/weatherapp_show.c
 msgid "It comes when the phone is online."
@@ -754,14 +778,6 @@ msgid "Two letters at least."
 msgstr "Deux lettres au moins."
 
 #: src/apps/weather/weatherapp_show.c
-msgid "Weather may not use the internet"
-msgstr "Météo n’a pas accès à Internet"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "To allow it: Settings, Notifications, Weather."
-msgstr "Pour l’autoriser : Réglages, Notifications, Weather."
-
-#: src/apps/weather/weatherapp_show.c
 msgid "The last search isn't over yet"
 msgstr "La dernière recherche n’est pas finie"
 
@@ -826,6 +842,16 @@ msgid "Updating…"
 msgstr "Mise à jour…"
 
 #: src/apps/weather/weatherapp_show.c
+msgctxt "inside"
+msgid "internet not allowed"
+msgstr "Internet refusé"
+
+#: src/apps/weather/weatherapp_show.c
+msgctxt "inside"
+msgid "position not allowed"
+msgstr "position refusée"
+
+#: src/apps/weather/weatherapp_show.c
 msgid "For where you last were"
 msgstr "Pour votre dernier lieu"
 
@@ -857,13 +883,3 @@ msgstr "Supprimer %s ?"
 #: src/apps/weather/weatherapp_show.c
 msgid "Its forecast goes with it."
 msgstr "Sa prévision part avec."
-
-#~ msgctxt "inside"
-#~ msgid "freezing rain"
-#~ msgstr "verglas"
-
-#~ msgid "Heavy snow showers"
-#~ msgstr "Fortes averses de neige"
-
-#~ msgid "What came back was no forecast. Does this Wi-Fi network ask you to sign in?"
-#~ msgstr "La réponse n’était pas une prévision. Ce réseau Wi-Fi demande-t-il de se connecter ?"

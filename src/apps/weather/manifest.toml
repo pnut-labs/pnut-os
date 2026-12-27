@@ -1,7 +1,5 @@
 # The Weather app's manifest (RFC 0037), encoded by tools/app-manifest into
-# /etc/apps/org.pnut.weather.manifest.  Its hosts are the service's
-# (weather_source.h names the same: test_weather_app checks); its location is the
-# rough one alone, a few km, with no height.
+# /etc/apps/org.pnut.weather.manifest
 
 id = "org.pnut.weather"
 icon = "weather"
@@ -16,9 +14,16 @@ templates = [
   "ui_template_choice",
 ]
 
+# The internet, on the system's sheet: "Weather wants to use the internet
+# for:" (RFC 0015).  Its hosts are the ones the app reaches and no other:
+# the service's (weather_source.h names the same: test_weather_app checks),
+# forecasts from the first, a search for a place from the second.
+
 [internet]
-reason = "Gets forecasts, and finds places by name."
+reasons = ["fetching the forecast", "finding a place by name"]
 hosts = ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
 
+# The rough location alone, a few km, with no height (RFC 0035)
+
 [location]
-approximate = "Shows the forecast for where you are."
+approximate = ["the forecast where you are"]

@@ -88,6 +88,15 @@
 #define DASH         "\xe2\x80\x93"
 #define UPDATING     "updating\xe2\x80\xa6"
 
+/* What the app says goes without, and where to allow it */
+
+#define NO_INTERNET  "Weather can't use the internet"
+#define NO_POSITION  "Weather can't use your location"
+#define ALLOW_IT     "Allow it in Settings: Notifications, then Weather."
+#define ALLOW_NET    "Allow the internet in Settings"
+#define ALLOW_LOC    "Allow location in Settings"
+#define ALLOW_PAGE   "Notifications, then Weather"
+
 /* Here, in the open ocean: a point of Location's rough grid, and another
  * far from it
  */
@@ -160,8 +169,9 @@ static FAR char *g_stack;
 /* The fake system UI: Welcome's words; the glass (its screen, the sheet
  * over it, the row or item focused; the chart's window, and whether the
  * owner moved it); how many Shows and Updates made it;
- * the permissions, and the one whose sheet is up; when it was last asked
- * anything
+ * the permissions, the one whose sheet is up, and those whose sheet the
+ * owner closed with Back since they last opened the app; when it was last
+ * asked anything
  */
 
 static struct pnut_ui_server_s g_ui;
@@ -182,10 +192,11 @@ static int g_shows;
 static int g_updates;
 static int g_sheets;
 static int g_updating;            /* Times it said Updating... */
-static int g_refuse;              /* So many next Shows or Updates */
+static int g_refuse;              /* So many next Shows, Updates or Asks */
 static int g_answers[APPPERM_KINDS + 1];
 static int g_asks[APPPERM_KINDS + 1];
 static int g_asking;
+static bool g_away[APPPERM_KINDS + 1];
 static uint32_t g_ask_screen;     /* The screen it was asked over */
 static int g_leaves;
 static uint64_t g_last_ms;
@@ -734,19 +745,27 @@ static void ui_update(FAR struct pnut_ui_server_s *server,
   pnut_ui_update_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
+/* As the system UI: an answer given stands; else the sheet, but not in the
+ * visit in which the owner closed it
+ */
+
 static void ui_ask(FAR struct pnut_ui_server_s *server,
                    FAR const struct pnut_request_s *req,
                    FAR const pnut_ui_ask_request_t *in, FAR void *arg)
 {
   pnut_ui_ask_reply_t out;
 
-  g_last_ms = ms_now();
+  if (refused(req))
+    {
+      return;
+    }
+
   assert_int_equal(g_asking, 0);  /* One at a time */
   g_asks[in->kind]++;
   g_ask_screen = g_glass.screen;
   memset(&out, 0, sizeof(out));
   out.answer = g_answers[in->kind];
-  if (out.answer == ASK)
+  if (out.answer == ASK && !g_away[in->kind])
     {
       out.coming = true;
       g_asking = in->kind;
@@ -1022,13 +1041,16 @@ static void type(FAR const char *text, bool submitted)
   push(&ev);
 }
 
-/* The permission's sheet answered, or one changed in Settings */
+/* The permission's sheet answered (ASK: closed with Back), or one changed
+ * in Settings
+ */
 
 static void permit(int kind, int a)
 {
   pnut_ui_event_t ev;
 
   g_answers[kind] = a;
+  g_away[kind] = a == ASK;
   g_asking = g_asking == kind ? 0 : g_asking;
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = PNUT_UI_EVENT_PERMISSION_TAG;
@@ -1044,6 +1066,14 @@ static void event(pb_size_t kind)
   memset(&ev, 0, sizeof(ev));
   ev.which_kind = kind;
   push(&ev);
+}
+
+/* The app, kept warm, opened again by the owner */
+
+static void opened(void)
+{
+  memset(g_away, 0, sizeof(g_away));
+  event(PNUT_UI_EVENT_SHOWN_TAG);
 }
 
 /****************************************************************************
@@ -1159,6 +1189,14 @@ static bool note(FAR const char *question)
 {
   return sheet(WEATHERAPP_NOTE) &&
          strcmp(g_sheet.content.confirm.question, question) == 0;
+}
+
+/* The one that says what the app goes without: and where to allow it */
+
+static bool note_off(FAR const char *question)
+{
+  return note(question) &&
+         strcmp(g_sheet.content.confirm.detail, ALLOW_IT) == 0;
 }
 
 /* Nothing asked of the system UI for a while: the app has nothing more to
@@ -1443,6 +1481,7 @@ static int setup(void **state)
   memset(&g_sheet, 0, sizeof(g_sheet));
   memset(g_answers, 0, sizeof(g_answers));
   memset(g_asks, 0, sizeof(g_asks));
+  memset(g_away, 0, sizeof(g_away));
   g_updating = 0;
   g_shows = g_updates = g_sheets = g_refuse = g_asking = g_leaves = 0;
   g_no_location = false;
@@ -1700,44 +1739,74 @@ static void test_focus_hours(void **state)
  * Name: test_location_refused
  *
  * Description:
- *   The rough location refused: Here says so and where to change it, and
+ *   The rough location refused: Here says so and where to allow it, and
  *   nothing is asked of Location or the service; the saved places work.
- *   Closed with Back: it says what it is for, and asks again when the
- *   owner does what needs it, not by itself.  Allowed later in Settings:
- *   it goes on at once.  Refused there while Here is shown: its forecast
- *   stays, says why it is not renewed, and Update asks for nothing.
+ *   Its sheet closed with Back: the same, and it comes no more in this
+ *   visit, whatever the owner does; the app opened again, it does.  Allowed
+ *   later in Settings: it goes on at once.  Refused there while Here is
+ *   shown: its forecast stays, says why it is not renewed and where to
+ *   allow it, as Update does, which asks for nothing.
  ****************************************************************************/
 
 static void location_refused(void)
 {
+  int shows;
+
   AWAIT(empty("No place yet"));
   middle(0);
   AWAIT(g_asking == APPPERM_LOCATION);
   permit(APPPERM_LOCATION, ASK);
-  AWAIT(empty("No position"));
+  AWAIT(empty(NO_POSITION));
   settle();
-  assert_true(empty_says("needs your rough location"));
-  assert_string_equal(g_glass.middle, "My area");
+  assert_true(empty_says(ALLOW_IT));
+  assert_string_equal(g_glass.middle, "Places");
   assert_int_equal(g_asks[APPPERM_LOCATION], 1);
 
-  /* Behind and back: not asked by itself */
+  /* The same visit: no sheet, and nothing is drawn for it */
+
+  shows = g_shows;
+  g_updates = 0;
+  option('u');
+  AWAIT(g_asks[APPPERM_LOCATION] == 2);
+  settle();
+  assert_int_equal(g_asking, 0);
+  assert_int_equal(g_shows, shows);
+  assert_int_equal(g_updates + g_sheets, 0);
+
+  /* ... nor once something that covered it is gone */
 
   event(PNUT_UI_EVENT_HIDDEN_TAG);
   settle();
   event(PNUT_UI_EVENT_SHOWN_TAG);
-  AWAIT(empty("No position"));
+  AWAIT(g_asks[APPPERM_LOCATION] == 3);
   settle();
-  assert_int_equal(g_asks[APPPERM_LOCATION], 1);
+  assert_int_equal(g_asking, 0);
+  assert_int_equal(g_shows, shows + 1);
+  assert_int_equal(g_updates + g_sheets, 0);
+  assert_true(empty(NO_POSITION));
 
-  middle(0);
-  AWAIT(g_asks[APPPERM_LOCATION] == 2);
+  /* Opened again: asked again, over the screen as it was */
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  AWAIT(g_asking == APPPERM_LOCATION);
+  settle();
+  assert_int_equal(g_asks[APPPERM_LOCATION], 4);
+  assert_int_equal(g_shows, shows + 2);
+  assert_true(empty(NO_POSITION));
+
   permit(APPPERM_LOCATION, DENIED);
-  AWAIT(empty_says("Settings, Notifications, Weather"));
-  assert_true(empty("No position"));
+  settle();
+  assert_true(empty(NO_POSITION) && empty_says(ALLOW_IT));
   assert_string_equal(g_glass.middle, "Places");
   option('u');
   settle();
-  assert_int_equal(g_asks[APPPERM_LOCATION], 2);
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  settle();
+  assert_int_equal(g_asks[APPPERM_LOCATION], 4);
   assert_int_equal(g_locates + connects(), 0);
   assert_int_equal(g_asks[APPPERM_INTERNET], 0);
 
@@ -1754,13 +1823,22 @@ static void location_refused(void)
   settle();
   assert_int_equal(g_locates, 1);
   assert_int_equal(connects(), 1);
+  assert_int_equal(item(WEATHERAPP_ITEM_ALLOW)->id, 0);
 
   permit(APPPERM_LOCATION, DENIED);
   AWAIT(label(WEATHERAPP_ITEM_NOW, "No position" DOT "not allowed"));
   assert_true(detail(NOW));
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_LOC));
+  assert_true(value(WEATHERAPP_ITEM_ALLOW, ALLOW_PAGE));
+  settle();
+  assert_int_equal(g_sheets, 0);
+  g_updating = 0;
   option('u');
+  AWAIT(note_off(NO_POSITION));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
   settle();
   assert_true(label(WEATHERAPP_ITEM_NOW, "No position" DOT "not allowed"));
+  assert_int_equal(g_updating, 0);
   assert_int_equal(g_locates, 1);
   assert_int_equal(connects(), 1);
 }
@@ -1774,7 +1852,8 @@ static void test_location_refused(void **state)
 }
 
 /* The area kept from the last time is the owner's position too: with the
- * rough location refused since, it is not sent
+ * rough location refused since, it is not sent.  A saved place goes without
+ * nothing: it says nothing of it, and is updated.
  */
 
 static void area_not_sent(void)
@@ -1784,14 +1863,29 @@ static void area_not_sent(void)
   assert_true(label(WEATHERAPP_ITEM_AIR, "As of 12:05"));
   assert_int_equal(g_asks[APPPERM_LOCATION], 1);
   assert_int_equal(g_locates + connects(), 0);
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_LOC));
+
+  view(2);
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 13:55"));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_NOW, "Now"));
+  assert_int_equal(item(WEATHERAPP_ITEM_ALLOW)->id, 0);
+  option('u');
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_int_equal(connects(), 1);
+  assert_int_equal(g_locates + g_sheets, 0);
 }
 
 static void test_area_not_sent(void **state)
 {
   g_answers[APPPERM_LOCATION] = DENIED;
   g_answers[APPPERM_INTERNET] = ALLOWED;
-  keep_places(true, 0);
+  keep_places(true, 1);
   keep_forecast(WEATHER_HERE, -1205, 7200);
+  keep_forecast(1, FIX_LAT, 600);
+  serve(1);
+  serve_forecast(0);
+  serving();
   run(area_not_sent);
 }
 
@@ -1799,40 +1893,71 @@ static void test_area_not_sent(void **state)
  * Name: test_internet_refused
  *
  * Description:
- *   The internet refused, or its sheet closed: no connection is made, the
- *   screen says why, Try again asks where the owner may still be asked; a
- *   search says so too.  Refused in Settings with a forecast on its way:
- *   it ends there, and the one kept stays.
+ *   The internet refused, or its sheet closed with Back: no connection is
+ *   made, the screen says so and where to allow it; a search says so too.
+ *   Closed, the sheet comes no more in this visit, not for Update nor a
+ *   search; the app opened again, it does.  Refused in Settings with a
+ *   forecast on its way: it ends there, and the one kept stays.
  ****************************************************************************/
 
 static void internet_refused(void)
 {
+  int shows;
+
   AWAIT(g_asking == APPPERM_INTERNET);
   permit(APPPERM_INTERNET, ASK);
-  AWAIT(empty_says("from the internet"));
+  AWAIT(empty(NO_INTERNET));
   settle();
+  assert_true(empty_says(ALLOW_IT));
   assert_int_equal(g_asks[APPPERM_INTERNET], 1);
-  assert_string_equal(g_glass.middle, "Try again");
-  middle(0);
-  AWAIT(g_asks[APPPERM_INTERNET] == 2);
-  permit(APPPERM_INTERNET, DENIED);
-  AWAIT(empty_says("may not use the internet"));
   assert_string_equal(g_glass.middle, "Places");
+
+  shows = g_shows;
+  g_updates = 0;
+  option('u');
+  AWAIT(g_asks[APPPERM_INTERNET] == 2);
   settle();
-  assert_int_equal(connects(), 0);
+  assert_int_equal(g_asking, 0);
+  assert_int_equal(g_shows, shows);
+  assert_int_equal(g_updates + g_sheets, 0);
+
+  /* A search in the same visit: asked for, and said to go without */
 
   option('p');
   AWAIT(on(PLACES));
   option('n');
   AWAIT(on(ADD));
   type("Mockhaven", true);
-  AWAIT(note("Weather may not use the internet"));
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_asks[APPPERM_INTERNET], 3);
+  assert_int_equal(g_asking, 0);
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  assert_true(on(ADD));
+
+  /* Opened again: the sheet comes, here for the forecast */
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  AWAIT(g_asking == APPPERM_INTERNET);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 4);
+  permit(APPPERM_INTERNET, DENIED);
+  settle();
+  type("Mockhaven", true);
+  AWAIT(note_off(NO_INTERNET));
   answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
   settle();
   assert_true(on(ADD));
   assert_string_equal(g_glass.content.form.rows[0].value.text, "Mockhaven");
+  back();
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(empty(NO_INTERNET));
+  assert_string_equal(g_glass.middle, "Places");
+  settle();
   assert_int_equal(connects(), 0);
-  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 4);
 }
 
 static void test_internet_refused(void **state)
@@ -1852,6 +1977,20 @@ static void internet_withdrawn(void)
   settle();
   assert_true(label(WEATHERAPP_ITEM_AIR, "As of 12:05"));
   assert_int_equal(connects(), 1);
+  assert_int_equal(g_sheets, 0);
+
+  /* Its last item says where to allow it, and all of it once opened */
+
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_NET));
+  assert_true(value(WEATHERAPP_ITEM_ALLOW, ALLOW_PAGE));
+  assert_int_equal(g_glass.content.detail.items[
+                   g_glass.content.detail.items_count - 1].id,
+                   WEATHERAPP_ITEM_ALLOW);
+  open_row(WEATHERAPP_ITEM_ALLOW);
+  AWAIT(note_off(NO_INTERNET));
+  answer(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+  settle();
+  assert_true(detail(NOW));
 }
 
 static void test_internet_withdrawn(void **state)
@@ -1862,6 +2001,145 @@ static void test_internet_withdrawn(void **state)
   gated_forecast(1);
   serving();
   run(internet_withdrawn);
+}
+
+/****************************************************************************
+ * Name: test_closed_kept
+ *
+ * Description:
+ *   The internet's sheet closed with Back over the last forecast: that
+ *   stays, says that the internet is not allowed and where to allow it.
+ *   Update asks again, and is told at once: no sheet comes, it never says
+ *   that it is updating, and a note says why; so it does when the system UI
+ *   does not answer.  Opened again, the sheet comes; allowed, the forecast
+ *   does.  Refused later, that grows old saying so, with a link or none.
+ ****************************************************************************/
+
+static void closed_kept(void)
+{
+  AWAIT(g_asking == APPPERM_INTERNET);
+  assert_true(detail(NOW));
+  settle();
+  assert_int_equal(g_shows, 1);
+  permit(APPPERM_INTERNET, ASK);
+  AWAIT(line(0, "Internet not allowed"));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_NET));
+  assert_true(value(WEATHERAPP_ITEM_ALLOW, ALLOW_PAGE));
+  assert_string_equal(g_glass.tag.text, "as of");
+  assert_int_equal(g_sheets, 0);
+
+  g_updating = 0;
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  assert_int_equal(g_asking, 0);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  assert_int_equal(g_updating, 0);
+  assert_int_equal(g_sheets, 1);
+  assert_true(line(0, "Internet not allowed"));
+
+  /* From another screen; and with no answer from the system UI */
+
+  option('h');
+  AWAIT(detail(HOURS));
+  assert_string_equal(g_glass.tag.text, "not updated");
+  g_refuse = 1;
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_refuse, 0);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  back();
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(connects(), 0);
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  AWAIT(g_asking == APPPERM_INTERNET);
+  assert_true(line(0, "Internet not allowed"));
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(g_glass.tag.at == FIX_NOW);
+  settle();
+  assert_int_equal(connects(), 1);
+  assert_int_equal(g_glass.content.detail.headline.lines_count, 2);
+  assert_int_equal(item(WEATHERAPP_ITEM_ALLOW)->id, 0);
+
+  /* Refused in Settings, and old after 13 hours, with a link or none */
+
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(line(0, "Internet not allowed"));
+  g_now += 13 * 3600;
+  time_is(g_source);
+  AWAIT(line(0, "Old" DOT "internet not allowed"));
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  settle();
+  assert_true(line(0, "Old" DOT "internet not allowed"));
+  option('h');
+  AWAIT(detail(HOURS));
+  assert_string_equal(g_glass.tag.text, "not updated");
+  assert_true(label(WEATHERAPP_ITEM_SOURCE,
+                    "Old" DOT "internet not allowed"));
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+  settle();
+  assert_string_equal(g_glass.tag.text, "not updated");
+  assert_int_equal(connects(), 1);
+}
+
+static void test_closed_kept(void **state)
+{
+  g_ui_level = 6;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(closed_kept);
+}
+
+/****************************************************************************
+ * Name: test_withdrawn_busy
+ *
+ * Description:
+ *   The internet refused in Settings with an Update by hand under way, and
+ *   the owner at a question of the app's by then: that stays, no note takes
+ *   its place, nor comes over Places.  Now says it, once they are there.
+ ****************************************************************************/
+
+static void withdrawn_busy(void)
+{
+  AWAIT(detail(NOW));
+  option('u');
+  AWAIT(weather_fetch_busy(&g_app->fetch) && connects() == 1);
+  option('p');
+  AWAIT(on(PLACES));
+  g_focus = WEATHERAPP_ROW_PLACE(1);
+  option('x');
+  AWAIT(sheet(WEATHERAPP_REMOVE));
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(!weather_fetch_busy(&g_app->fetch));
+  settle();
+  assert_true(sheet(WEATHERAPP_REMOVE));
+  assert_int_equal(g_sheets, 1);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  assert_int_equal(g_sheets, 1);
+  back();
+  AWAIT(detail(NOW));
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_NET));
+  fake_server_open(g_server);
+}
+
+static void test_withdrawn_busy(void **state)
+{
+  allowed();
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 600);
+  gated_forecast(1);
+  serving();
+  run(withdrawn_busy);
 }
 
 /****************************************************************************
@@ -3441,6 +3719,47 @@ static void test_not_saved_unknown(void **state)
   run(not_saved_unknown);
 }
 
+/* A change not taken while the owner is asked again, the app opened anew:
+ * told after their answer, as a sheet of the app's would close theirs
+ */
+
+static void not_saved_again(void)
+{
+  uint64_t start;
+
+  AWAIT(empty("No place yet"));
+  middle(0);
+  AWAIT(g_asking == APPPERM_LOCATION);
+  permit(APPPERM_LOCATION, ASK);
+  AWAIT(empty(NO_POSITION));
+  settle();
+  option('p');
+  AWAIT(on(PLACES));
+  back();
+  AWAIT(on(NOW));
+  option('g');
+  AWAIT(on(SETTINGS));
+  disk_full(true);
+  open_row(WEATHERAPP_ROW_UNIT(WEATHER_SPEED));
+  AWAIT(sheet(WEATHERAPP_UNIT));
+  g_sheets = 0;
+  answer(PNUT_UI_INPUT_ACTION_CHOICE_MADE, 1 + WEATHER_UNIT(PNUT_UNIT_KN));
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  opened();
+  AWAIT(g_asking == APPPERM_LOCATION);
+  start = ms_now();
+  AWAIT(ms_now() - start > 2500);
+  assert_int_equal(g_sheets, 0);
+  assert_int_equal(g_asking, APPPERM_LOCATION);
+  permit(APPPERM_LOCATION, DENIED);
+  AWAIT(note("Not saved"));
+}
+
+static void test_not_saved_again(void **state)
+{
+  run(not_saved_again);
+}
+
 /* Chosen, and not taken while the owner is asked for the location: told
  * after their answer, and the location is not used.  Behind when it is
  * not taken: told once the app is back.
@@ -4848,6 +5167,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_internet_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_internet_withdrawn, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_closed_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_withdrawn_busy, setup, teardown),
     cmocka_unit_test_setup_teardown(test_no_position, setup, teardown),
     cmocka_unit_test_setup_teardown(test_location_gone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_last_area, setup, teardown),
@@ -4882,6 +5203,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_not_saved_unknown, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_not_saved_asking, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_not_saved_again, setup, teardown),
     cmocka_unit_test_setup_teardown(test_not_saved_left, setup, teardown),
     cmocka_unit_test_setup_teardown(test_resumed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_refused_show, setup, teardown),

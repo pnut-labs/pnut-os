@@ -229,9 +229,20 @@ static bool show_loc_failed(FAR const struct weatherapp_s *d)
 
 static bool show_refused(FAR const struct weatherapp_s *d, int kind)
 {
-  uint8_t perm = weatherapp_perm(d, kind);
+  return weatherapp_perm(d, kind) >= WEATHERAPP_PERM_DENIED;
+}
 
-  return perm == WEATHERAPP_PERM_DENIED || perm == WEATHERAPP_PERM_CLOSED;
+/* What the app may not use, and where the owner allows it */
+
+static FAR const char *show_off(int kind)
+{
+  return kind == APPPERM_INTERNET ? _("Weather can't use the internet") :
+                                    _("Weather can't use your location");
+}
+
+static FAR const char *show_allow(void)
+{
+  return _("Allow it in Settings: Notifications, then Weather.");
 }
 
 /* Here's forecast is of an area far from where the phone is now */
@@ -293,19 +304,18 @@ static void show_none(FAR struct weatherapp_s *d)
       return;
     }
 
+  if (weatherapp_off(d) != 0)
+    {
+      show_empty(d, weatherapp_off(d) == APPPERM_LOCATION ? "pin" :
+                                                            "weather",
+                 show_off(weatherapp_off(d)), show_allow(),
+                 WEATHERAPP_MIDDLE_PLACES);
+      return;
+    }
+
   if (d->place == WEATHER_HERE)
     {
-      if (weatherapp_perm(d, APPPERM_LOCATION) == WEATHERAPP_PERM_DENIED)
-        {
-          show_empty(d, "pin", _("No position"),
-                     _("Weather may not use your location. To allow it: "
-                       "Settings, Notifications, Weather."),
-                     WEATHERAPP_MIDDLE_PLACES);
-          return;
-        }
-
-      if (d->held ||
-          weatherapp_perm(d, APPPERM_LOCATION) == WEATHERAPP_PERM_CLOSED)
+      if (d->held)
         {
           show_empty(d, "pin", _("No position"),
                      _("The forecast for Here needs your rough location."),
@@ -329,20 +339,7 @@ static void show_none(FAR struct weatherapp_s *d)
         }
     }
 
-  if (weatherapp_perm(d, APPPERM_INTERNET) == WEATHERAPP_PERM_DENIED)
-    {
-      show_empty(d, "weather", _("No forecast yet"),
-                 _("Weather may not use the internet. To allow it: "
-                   "Settings, Notifications, Weather."),
-                 WEATHERAPP_MIDDLE_PLACES);
-    }
-  else if (weatherapp_perm(d, APPPERM_INTERNET) == WEATHERAPP_PERM_CLOSED)
-    {
-      show_empty(d, "weather", _("No forecast yet"),
-                 _("Weather gets its forecasts from the internet."),
-                 WEATHERAPP_MIDDLE_AGAIN);
-    }
-  else if (!d->online)
+  if (!d->online)
     {
       show_empty(d, "weather", _("No forecast yet"),
                  _("It comes when the phone is online."),
@@ -738,9 +735,14 @@ static void show_note(FAR struct weatherapp_s *d)
         detail   = _("Two letters at least.");
         break;
 
-      case WEATHERAPP_NOTE_DENIED:
-        question = _("Weather may not use the internet");
-        detail   = _("To allow it: Settings, Notifications, Weather.");
+      case WEATHERAPP_NOTE_INTERNET:
+        question = show_off(APPPERM_INTERNET);
+        detail   = show_allow();
+        break;
+
+      case WEATHERAPP_NOTE_POSITION:
+        question = show_off(APPPERM_LOCATION);
+        detail   = show_allow();
         break;
 
       case WEATHERAPP_NOTE_WAIT:
@@ -984,6 +986,18 @@ uint8_t weatherapp_perm(FAR const struct weatherapp_s *d, int kind)
   return d->perms[kind - APPPERM_INTERNET];
 }
 
+int weatherapp_off(FAR const struct weatherapp_s *d)
+{
+  return d->place == WEATHER_HERE && show_refused(d, APPPERM_LOCATION) ?
+         APPPERM_LOCATION :
+         show_refused(d, APPPERM_INTERNET) ? APPPERM_INTERNET : 0;
+}
+
+bool weatherapp_updating(FAR const struct weatherapp_s *d)
+{
+  return d->force && weatherapp_off(d) == 0;
+}
+
 bool weatherapp_hours(FAR struct weatherapp_s *d, bool tomorrow)
 {
   FAR const struct weather_s *w = &weatherapp_spot(d)->w;
@@ -1052,12 +1066,25 @@ FAR char *weatherapp_state(FAR struct weatherapp_s *d, bool busy,
                            FAR char *buf, size_t size)
 {
   FAR const struct weatherapp_spot_s *spot = weatherapp_spot(d);
+  int age = weatherapp_age(d);
   struct tm tm;
   int32_t offset = 0;
 
-  if (busy && d->force)
+  if (busy && weatherapp_updating(d))
     {
       strlcpy(buf, _("Updating\xe2\x80\xa6"), size);
+      return buf;
+    }
+
+  /* An old one gets no newer until that is allowed, with a link or none */
+
+  if ((age == WEATHER_AGE_OLD || age == WEATHER_AGE_DAYS) &&
+      weatherapp_off(d) != 0)
+    {
+      snprintf(buf, size, _("Old \xc2\xb7 %s"),
+               weatherapp_off(d) == APPPERM_INTERNET ?
+               C_("inside", "internet not allowed") :
+               C_("inside", "position not allowed"));
       return buf;
     }
 
@@ -1151,7 +1178,7 @@ void weatherapp_data(FAR struct weatherapp_s *d, int64_t at, uint32_t id)
       strlcat(text, SHOW_DOT, sizeof(text));
       strlcat(text, stamp, sizeof(text));
     }
-  else if (!d->force)
+  else if (!weatherapp_updating(d))
     {
       /* The zone fills the credit's line: the time goes in this one, with
        * that the forecast is old; whatever else there is to say, Now does

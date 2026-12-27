@@ -97,6 +97,7 @@ static void app_refresh(FAR struct weatherapp_s *d);
 static void app_search(FAR struct weatherapp_s *d);
 static void app_save_start(FAR struct weatherapp_s *d);
 static void app_locate_stop(FAR struct weatherapp_s *d);
+static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg);
 
 /****************************************************************************
  * Private Functions
@@ -344,7 +345,8 @@ static bool app_tells(FAR const struct weatherapp_s *d)
 
   for (i = 0; i < APPPERM_KINDS; i++)
     {
-      if (d->perms[i] == WEATHERAPP_PERM_ASKED)
+      if (d->perms[i] == WEATHERAPP_PERM_ASKED ||
+          d->perms[i] == WEATHERAPP_PERM_AGAIN)
         {
           return false;
         }
@@ -777,22 +779,69 @@ static void app_set_perm(FAR struct weatherapp_s *d, int kind, uint8_t perm)
   d->perms[kind - APPPERM_INTERNET] = perm;
 }
 
-/* A permission asked, if it can be now: not again while its sheet is up,
- * nor what the owner has refused, for which an update waits no longer
+/* What the owner did not answer may be asked again at the next need: they
+ * came back to the app, or did by hand what needs it.  In the visit in
+ * which they closed the sheet the system UI brings none, and says so at
+ * once (RFC 0037).
+ */
+
+static void app_ask_again(FAR struct weatherapp_s *d)
+{
+  int i;
+
+  for (i = 0; i < APPPERM_KINDS; i++)
+    {
+      if (d->perms[i] == WEATHERAPP_PERM_CLOSED)
+        {
+          d->perms[i] = WEATHERAPP_PERM_DUE;
+        }
+    }
+}
+
+/* What the place shown needs is not allowed: an update waits for it no
+ * longer.  The owner is told why the one they asked for does not come, on a
+ * sheet over the forecast there is, unless they are at something else by
+ * now; with none, the screen itself says it.  Whether a sheet says it.
+ */
+
+static bool app_without(FAR struct weatherapp_s *d, int kind)
+{
+  bool tell;
+
+  if (weatherapp_off(d) != kind)
+    {
+      return false;
+    }
+
+  tell = d->force && d->sheet == 0 && d->screen <= WEATHERAPP_DAY &&
+         weatherapp_age(d) != WEATHER_AGE_NONE;
+  d->force = false;
+  if (tell)
+    {
+      app_note(d, kind == APPPERM_INTERNET ? WEATHERAPP_NOTE_INTERNET :
+                                             WEATHERAPP_NOTE_POSITION);
+    }
+
+  return tell;
+}
+
+/* A permission asked, if it can be now: not again while its answer is to
+ * come, nor what the owner has refused, or closed the sheet of
  */
 
 static void app_ask(FAR struct weatherapp_s *d, int kind)
 {
+  uint8_t perm = weatherapp_perm(d, kind);
   int ret;
 
-  if (weatherapp_perm(d, kind) != WEATHERAPP_PERM_UNKNOWN)
+  if (perm == WEATHERAPP_PERM_DENIED || perm == WEATHERAPP_PERM_CLOSED)
     {
-      if (weatherapp_perm(d, kind) == WEATHERAPP_PERM_DENIED ||
-          weatherapp_perm(d, kind) == WEATHERAPP_PERM_CLOSED)
-        {
-          d->force = false;
-        }
+      app_without(d, kind);
+      return;
+    }
 
+  if (perm != WEATHERAPP_PERM_UNKNOWN && perm != WEATHERAPP_PERM_DUE)
+    {
       return;
     }
 
@@ -800,15 +849,15 @@ static void app_ask(FAR struct weatherapp_s *d, int kind)
    * the system UI would then draw once more
    */
 
-  app_set_perm(d, kind, WEATHERAPP_PERM_ASKED);
+  app_set_perm(d, kind, perm == WEATHERAPP_PERM_DUE ?
+                        WEATHERAPP_PERM_AGAIN : WEATHERAPP_PERM_ASKED);
   app_sync(d);
   ret = appperm_ask(&d->perm, kind);
   if (ret < 0)
     {
       pnut_log(&d->module, PNUT_LOG_WARNING, "permission %d not asked: %d",
                kind, ret);
-      app_set_perm(d, kind, WEATHERAPP_PERM_CLOSED);
-      d->force = false;
+      app_permitted(kind, PNUT_UI_ANSWER_UI_ANSWER_ASK, d);
     }
 }
 
@@ -838,7 +887,6 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
       return;
     }
 
-  d->force = false;
   if (kind == APPPERM_LOCATION)
     {
       app_locate_stop(d);
@@ -856,15 +904,13 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
     {
       weather_fetch_cancel(&d->fetch);
       d->find  = WEATHERAPP_FIND_NONE;
-      d->sheet = 0;
-      if (perm == WEATHERAPP_PERM_DENIED)
-        {
-          app_note(d, WEATHERAPP_NOTE_DENIED);
-          return;
-        }
+      d->force = false;
+      app_note(d, WEATHERAPP_NOTE_INTERNET);
     }
-
-  app_sync(d);
+  else if (!app_without(d, kind))
+    {
+      app_sync(d);
+    }
 }
 
 /****************************************************************************
@@ -1107,21 +1153,17 @@ static void app_refresh(FAR struct weatherapp_s *d)
 }
 
 /* The owner came to the place shown, or asked for more of it: what
- * app_go_on() then asks for.  By hand, a permission's sheet they closed
- * may come again; force, a forecast is asked for however new the last is.
+ * app_go_on() then asks for.  By hand, a permission they did not answer is
+ * asked for again; force, a forecast is asked for however new the last is.
  */
 
 static void app_need(FAR struct weatherapp_s *d, bool force, bool by_hand)
 {
   int64_t now = weatherapp_clock(d);
-  int i;
 
-  for (i = 0; by_hand && i < APPPERM_KINDS; i++)
+  if (by_hand)
     {
-      if (d->perms[i] == WEATHERAPP_PERM_CLOSED)
-        {
-          d->perms[i] = WEATHERAPP_PERM_UNKNOWN;
-        }
+      app_ask_again(d);
     }
 
   if (by_hand && d->place == WEATHER_HERE)
@@ -1201,15 +1243,11 @@ static void app_search(FAR struct weatherapp_s *d)
     {
       if (weatherapp_perm(d, APPPERM_INTERNET) == WEATHERAPP_PERM_DENIED)
         {
-          app_note(d, WEATHERAPP_NOTE_DENIED);
+          app_note(d, WEATHERAPP_NOTE_INTERNET);
           return;
         }
 
-      if (weatherapp_perm(d, APPPERM_INTERNET) == WEATHERAPP_PERM_CLOSED)
-        {
-          app_set_perm(d, APPPERM_INTERNET, WEATHERAPP_PERM_UNKNOWN);
-        }
-
+      app_ask_again(d);
       d->find = WEATHERAPP_FIND_ASKING;
       app_ask(d, APPPERM_INTERNET);
       return;
@@ -1786,6 +1824,11 @@ static void app_open_row(FAR struct weatherapp_s *d, uint32_t row)
           {
             app_about(d);
           }
+        else if (row == WEATHERAPP_ITEM_ALLOW)
+          {
+            app_note(d, weatherapp_off(d) == APPPERM_LOCATION ?
+                        WEATHERAPP_NOTE_POSITION : WEATHERAPP_NOTE_INTERNET);
+          }
         else
           {
             app_hours(d, row == WEATHERAPP_ITEM_TOMORROW);
@@ -2085,12 +2128,14 @@ static void app_event(FAR struct pnut_ui_client_s *client, int status,
       case PNUT_UI_EVENT_SHOWN_TAG:
 
         /* On top again: its screen, as it is now; a search still under way
-         * has its sheet again
+         * has its sheet again.  The owner may have opened it anew: what they
+         * did not answer is asked again.
          */
 
         d->hidden   = false;
         d->drawn    = false;
         d->sheet_up = 0;
+        app_ask_again(d);
         app_need(d, false, false);
         app_sync(d);              /* The screen, then what it asks */
         app_go_on(d);

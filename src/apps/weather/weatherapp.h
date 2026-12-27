@@ -106,6 +106,7 @@
 #define WEATHERAPP_ITEM_TOMORROW 4
 #define WEATHERAPP_ITEM_DAYS     5
 #define WEATHERAPP_ITEM_DATA     6
+#define WEATHERAPP_ITEM_ALLOW    7
 
 /* Next 24 hours': the chart, or three notes and eight steps of three hours;
  * and where the data comes from
@@ -146,7 +147,9 @@
  * Public Types
  ****************************************************************************/
 
-/* A permission, as far as the app has it from the owner in this run */
+/* A permission, as far as the app has it from the owner in this run: from
+ * DENIED on the app does without, and its screens say so
+ */
 
 enum weatherapp_perm_e
 {
@@ -154,9 +157,15 @@ enum weatherapp_perm_e
   WEATHERAPP_PERM_ASKED,          /* Its answer to come */
   WEATHERAPP_PERM_ALLOWED,
   WEATHERAPP_PERM_DENIED,         /* Settings alone changes it */
-  WEATHERAPP_PERM_CLOSED          /* The sheet closed with Back: asked
-                                   * again when the owner next does what
-                                   * needs it */
+  WEATHERAPP_PERM_CLOSED,         /* Not answered: the sheet closed with
+                                   * Back, now or earlier in this visit */
+  WEATHERAPP_PERM_DUE,            /* ... to be asked again at the next need:
+                                   * the owner came back to the app, or did
+                                   * by hand what needs it; whether the
+                                   * sheet comes is the system UI's to say */
+  WEATHERAPP_PERM_AGAIN           /* ... asked again, its answer to come:
+                                   * the screens stay as they are, as no
+                                   * sheet may come */
 };
 
 /* Location, asked for Here's rough position */
@@ -190,7 +199,8 @@ enum weatherapp_note_e
   WEATHERAPP_NOTE_NOTHING = 0,    /* No place of that name */
   WEATHERAPP_NOTE_OFFLINE,
   WEATHERAPP_NOTE_SHORT,          /* Fewer letters than a search takes */
-  WEATHERAPP_NOTE_DENIED,         /* No internet for Weather */
+  WEATHERAPP_NOTE_INTERNET,       /* Not allowed: where to allow it */
+  WEATHERAPP_NOTE_POSITION,       /* ... the rough location */
   WEATHERAPP_NOTE_WAIT,           /* The last search not over yet */
   WEATHERAPP_NOTE_FULL,           /* WEATHER_PLACES saved */
   WEATHERAPP_NOTE_HERE,           /* Here is not removed */
@@ -448,6 +458,18 @@ int weatherapp_age(FAR struct weatherapp_s *d);
 /* A permission, enum weatherapp_perm_e */
 
 uint8_t weatherapp_perm(FAR const struct weatherapp_s *d, int kind);
+
+/* The permission the forecast of the place shown goes without, by appperm's
+ * kind: the rough location for Here, first, or the internet; 0 for none
+ */
+
+int weatherapp_off(FAR const struct weatherapp_s *d);
+
+/* Whether an Update by hand is under way, with all it needs allowed or yet
+ * to be asked
+ */
+
+bool weatherapp_updating(FAR const struct weatherapp_s *d);
 
 /* Whether Next 24 hours has any hour to show, from now or tomorrow's */
 

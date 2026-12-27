@@ -276,6 +276,7 @@ $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
 # (tools/stage-etc.sh), in APPS_DIR: their permissions' sheets drawn
 
 $(BUILD)/test_ui_langs $(BUILD)/test_ui_radio: $(BUILD)/apps/.stamp
+$(BUILD)/test_ui_weather: $(BUILD)/apps/.stamp
 
 PYTHON ?= python3
 APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
