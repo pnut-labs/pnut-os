@@ -330,7 +330,7 @@ int32_t question_list(FAR const char *heading, FAR const char *title,
 {
   FAR const char *end;
   char item[UI_TEXT_MAX + 8];     /* With its line feeds */
-  char number[24];
+  char number[32];
   int32_t top = question_head(head, heading, title) + QUESTION_GAP_ITEM;
   int32_t bottom = top;
   int32_t y = top;
@@ -370,14 +370,17 @@ int32_t question_list(FAR const char *heading, FAR const char *title,
       y += h;
     }
 
-  /* More than a page: each as tall, and which one it is */
+  /* More than a page: each as tall, which one it is, and beside that the
+   * letters that turn them, as the hints of other sheets have them
+   */
 
   if (n > 0)
     {
       bottom = QUESTION_LIST_H;
       if (head != NULL)
         {
-          snprintf(number, sizeof(number), "%d/%d", page + 1, n + 1);
+          snprintf(number, sizeof(number), "W / S \xc2\xb7 %d/%d", page + 1,
+                   n + 1);
           question_right(head, number, LV_ALIGN_TOP_RIGHT, QUESTION_Y);
         }
     }
