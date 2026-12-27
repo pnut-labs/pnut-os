@@ -2138,6 +2138,7 @@ static void long_first(void)
 static void long_second(void)
 {
   save("perm-hosts-pages");
+  assert_true(listed("W / S \xc2\xb7 2/3"));
   assert_true(lv_obj_get_y(g_ui.options.list_box) >= 30);
   key('w', false);
   assert_int_equal(g_ui.options.page, 0);
