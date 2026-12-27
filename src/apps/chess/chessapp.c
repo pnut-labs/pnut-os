@@ -373,10 +373,20 @@ static bool chessapp_update_board(FAR struct chessapp_s *d, uint32_t answers,
                          PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
 }
 
+/* Whether the board needs a Show: it has not been shown yet, or its options
+ * changed, the game over or a draw to claim, which an Update cannot do
+ */
+
+static bool chessapp_anew(FAR struct chessapp_s *d)
+{
+  return !d->shown_board || d->shown_options != chessapp_options(d);
+}
+
 /* The board as the game stands: what was told under a serial answered, or
  * of the app's own accord (0).  An answer that could not be sent goes with
- * the next board: the system UI waits for it.  Its options change with a
- * Show alone: the game over, or a draw that may be claimed.
+ * the next board: the system UI waits for it.  Under a sheet it is an Update
+ * in any case, as a Show would close it: the Show comes once it is answered
+ * (chessapp_answered()).
  */
 
 static void chessapp_answer(FAR struct chessapp_s *d, uint32_t answers,
@@ -395,7 +405,7 @@ static void chessapp_answer(FAR struct chessapp_s *d, uint32_t answers,
       return;
     }
 
-  sent = !d->shown_board || d->shown_options != chessapp_options(d) ?
+  sent = d->ask == CHESSAPP_ASK_NONE && chessapp_anew(d) ?
          chessapp_show_board(d, d->owed, d->owed_clear) :
          chessapp_update_board(d, d->owed, d->owed_clear);
   if (sent)
@@ -1430,7 +1440,8 @@ static void chessapp_choice(FAR struct chessapp_s *d, uint8_t ask,
         break;
 
       case CHESSAPP_ASK_RELEVEL:
-        if (d->game.meta.level != item)
+        if (d->game.meta.level != item &&
+            d->game.result == CHESS_ONGOING)
           {
             d->game.meta.level = item;
             chessapp_changed(d, false);
@@ -1453,8 +1464,8 @@ static void chessapp_choice(FAR struct chessapp_s *d, uint8_t ask,
 }
 
 /* The sheet answered: it has closed.  Cancelled, the screen is as it was;
- * then what waited for the answer: the games listed anew, what went wrong
- * meanwhile, a game to open.
+ * then what waited for the answer: the board's options, or the games listed
+ * anew; what went wrong meanwhile; a game to open.
  */
 
 static void chessapp_answered(FAR struct chessapp_s *d,
@@ -1483,6 +1494,10 @@ static void chessapp_answered(FAR struct chessapp_s *d,
       d->ask == CHESSAPP_ASK_NONE)
     {
       chessapp_show_games(d);
+    }
+  else if (d->screen == CHESSAPP_BOARD && chessapp_anew(d))
+    {
+      chessapp_answer(d, 0, false);
     }
 
   chessapp_tell(d);

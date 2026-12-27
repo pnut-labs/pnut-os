@@ -3497,6 +3497,121 @@ static void test_chessapp_asked(void **state)
 }
 
 /****************************************************************************
+ * Name: test_chessapp_under
+ *
+ * Description:
+ *   The phone's move that ends the game, or makes a draw one to claim, comes
+ *   while a sheet asks: the board under it is as it stands, and the sheet
+ *   stays.  Resign confirmed then resigns nothing, and the level chosen is
+ *   not that game's any more; the options are the board's once it is
+ *   answered.
+ ****************************************************************************/
+
+static void under_mate(void)
+{
+  atomic_store(&g_hold, true);
+  moved("g2", "g4");
+}
+
+static void under_level_up(void)
+{
+  assert_true(g_sheet_up);
+  assert_string_equal(g_sheet.title, "Level");
+}
+
+static void under_mated(void)
+{
+  assert_true(g_sheet_up);
+  line_is("2" DOTS " Qh4#", "Checkmate" DOT "you lost");
+}
+
+static void under_confirm(void)
+{
+  under_mated();
+  asks("Resign this game?");
+  sheet(PNUT_UI_INPUT_ACTION_CONFIRMED, 0);
+}
+
+static void under_choose(void)
+{
+  under_mated();
+  under_level_up();
+  sheet(PNUT_UI_INPUT_ACTION_CHOICE_MADE, 8);
+}
+
+static void under_over(void)
+{
+  assert_false(g_sheet_up);
+  line_is("2" DOTS " Qh4#", "Checkmate" DOT "you lost");
+  assert_true(option_there(CHESSAPP_OPT_NEW, "n"));
+  assert_false(option_there(CHESSAPP_OPT_RESIGN, "r"));
+  assert_int_equal(kept(1)->end, CHESS_END_MATE);
+  assert_int_equal(g_kept.meta.level, 3);
+}
+
+static void under_repeat(void)
+{
+  atomic_store(&g_hold, true);
+  moved("f3", "g1");
+}
+
+static void under_level(void)
+{
+  option(CHESSAPP_OPT_LEVEL);
+}
+
+static void under_cancel(void)
+{
+  under_level_up();
+  line_is("4" DOTS " Ng8", "your move");
+  sheet(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+}
+
+static void under_claimable(void)
+{
+  assert_false(g_sheet_up);
+  assert_true(option_there(CHESSAPP_OPT_DRAW, "c"));
+}
+
+static void test_chessapp_under(void **state)
+{
+  static FAR const char *const mate[] =
+  {
+    "Qh4#", NULL
+  };
+
+  static FAR const char *const repeat[] =
+  {
+    "Ng8", NULL
+  };
+
+  static const step_t resign[] =
+  {
+    open_first, under_mate, resign_ask, busy_done, under_confirm, under_over
+  };
+
+  static const step_t level[] =
+  {
+    open_first, under_mate, under_level, busy_done, under_choose, under_over
+  };
+
+  static const step_t claim[] =
+  {
+    open_first, under_repeat, under_level, busy_done, under_cancel,
+    under_claimable
+  };
+
+  g_replies = mate;
+  keep(1, 3, CHESS_WHITE, NULL, "f3 e5");
+  RUN(resign);
+  keep(1, 3, CHESS_WHITE, NULL, "f3 e5");
+  RUN(level);
+  g_replies = repeat;
+  keep(1, 3, CHESS_WHITE, NULL, "Nf3 Nf6 Ng1 Ng8 Nf3 Nf6");
+  RUN(claim);
+}
+
+/****************************************************************************
  * Name: test_chessapp_newer
  *
  * Description:
@@ -3933,6 +4048,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_chessapp_undeleted, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_asked, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_chessapp_under, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_newer, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_retried, setup, teardown),
     cmocka_unit_test_setup_teardown(test_chessapp_moves, setup, teardown),
