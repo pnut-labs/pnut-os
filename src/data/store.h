@@ -494,6 +494,10 @@ int store_oldest_status(FAR struct store_s *store, FAR const char *transport,
                         uint8_t status, FAR uint64_t *conversation,
                         FAR uint64_t *message);
 
+/* A message queued in a closed conversation; -ENOENT for none */
+
+int store_stray(FAR struct store_s *store, FAR uint64_t *message);
+
 /****************************************************************************
  * Name: store_plan_latest, store_latest
  *

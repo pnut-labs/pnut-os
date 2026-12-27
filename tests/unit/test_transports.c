@@ -63,11 +63,14 @@
 #define DELIVERED   PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED
 #define FAILED      PNUT_MESSAGES_MESSAGE_STATUS_FAILED
 #define UNCONFIRMED PNUT_MESSAGES_MESSAGE_STATUS_UNCONFIRMED
+#define UNREAD      PNUT_MESSAGES_MESSAGE_STATUS_UNREAD
 
 #define NONE          PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT
 #define ACKNOWLEDGED  PNUT_MESSAGES_MESSAGE_RECEIPT_ACKNOWLEDGED
 #define REPEATED      PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED
 
+#define TP_LATER  3000            /* ms before a failed write is tried again */
+#define TP_REMOVE 20000           /* A removal's call: a write for each */
 #define TP_ITEMS  16
 #define TP_POSTS  64
 
@@ -178,6 +181,10 @@ static sem_t g_held;
 static sem_t g_let_go;
 static int g_fails;
 
+/* No room on a connection for what Messages pushes */
+
+static bool g_no_room;
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -202,6 +209,17 @@ void __wrap_store_write_run(FAR struct store_write_s *w)
     }
 
   __real_store_write_run(w);
+}
+
+int __real_pnut_stream_push(FAR struct pnut_stream_s *stream,
+                            FAR const void *payload, uint16_t len);
+int __wrap_pnut_stream_push(FAR struct pnut_stream_s *stream,
+                            FAR const void *payload, uint16_t len);
+
+int __wrap_pnut_stream_push(FAR struct pnut_stream_s *stream,
+                            FAR const void *payload, uint16_t len)
+{
+  return g_no_room ? -EBUSY : __real_pnut_stream_push(stream, payload, len);
 }
 
 static void tp_clean(FAR const char *dir)
@@ -285,6 +303,14 @@ static void tp_later(FAR struct pnut_loop_s *loop,
 static void tp_wait(FAR struct tp_s *t)
 {
   assert_int_equal(pnut_timer_start(t->loop, 300, 0, tp_later, t, NULL), 0);
+}
+
+/* Until a write that failed is tried again */
+
+static void tp_long(FAR struct tp_s *t)
+{
+  assert_int_equal(pnut_timer_start(t->loop, TP_LATER + 500, 0, tp_later, t,
+                                    NULL), 0);
 }
 
 /* Answers, kept */
@@ -441,6 +467,16 @@ static void ask_state(FAR struct tp_s *t, FAR const char *transport,
   in.state = (pnut_messages_transport_state_t)state;
   strcpy(in.reason, reason);
   assert_int_equal(pnut_messages_set_state(&t->mesh, &in, 0, done, t), 0);
+}
+
+static void ask_remove(FAR struct tp_s *t, FAR const char *transport)
+{
+  pnut_messages_remove_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strcpy(in.transport, transport);
+  assert_int_equal(pnut_messages_remove_transport(&t->mesh, &in, TP_REMOVE,
+                                                  done, t), 0);
 }
 
 static void deliver_dm(FAR struct tp_s *t, FAR const char *text,
@@ -790,6 +826,7 @@ static void tp_run(FAR struct tp_s *t, FAR const tp_step_t *steps)
   mconfig.dir           = t->store;
   mconfig.limit         = 256 * 1024;
   mconfig.segmax        = STORE_SEGMENT_MAX;
+  mconfig.later         = TP_LATER;
   mconfig.services      = "services";
   mconfig.notifications = "notifications";
   messages_init(&t->messages, &mconfig);
@@ -824,8 +861,9 @@ static int setup(void **state)
   assert_non_null(t);
   sem_init(&g_held, 0, 0);
   sem_init(&g_let_go, 0, 0);
-  g_hold  = false;
-  g_fails = 0;
+  g_hold    = false;
+  g_fails   = 0;
+  g_no_room = false;
   snprintf(t->dir, sizeof(t->dir), "/tmp/pnut-way-%d-%d", (int)getpid(),
            n++);
   tp_clean(t->dir);
@@ -1065,7 +1103,7 @@ static void rg_many(FAR struct tp_s *t)
     {
       assert_int_equal(t->ways.transports_count, 2);
       assert_int_equal(t->ways.transports[0].group.max, 140);
-      assert_int_equal(t->ways.transports[0].state, READY);
+      assert_int_equal(t->ways.transports[0].state, WAITING);
       assert_string_equal(t->ways.transports[0].reason, "");
       as(t, "many");
       t->k = -1;
@@ -1109,7 +1147,6 @@ static void rg_told(FAR struct tp_s *t)
 {
   assert_int_equal(t->change.transports_count, 8);
   assert_non_null(told(t, "t7"));
-  assert_int_equal(told(t, "t7")->state, READY);
   assert_null(told(t, MC));
   assert_int_equal(told(t, "t1")->state, WAITING);
   tp_next(t);
@@ -1801,7 +1838,8 @@ static void test_transports_quiet(void **state)
  *   not handed over, and fails, one to go at once and one to wait alike,
  *   though the transport is ready again before the write is done.  A
  *   failure that does not go to flash is written later, and its message
- *   goes to no one meanwhile; one sent since waits behind it, and goes.
+ *   goes to no one meanwhile; one that failed before is not sent again
+ *   then, and one sent since waits behind it, and goes.
  *
  ****************************************************************************/
 
@@ -1862,10 +1900,22 @@ static void bt_quiet_ready(FAR struct tp_s *t)
   ask_state(t, MC, READY, "");
 }
 
+static void bt_send_ready(FAR struct tp_s *t)
+{
+  /* Ready by now: this one is stored as sending, to go at once */
+
+  tp_ok(t);
+  is_now(t, t->first, FAILED, "switched Mesh Two");
+  t->k = 0;
+  bt_send(t);
+}
+
 static void bt_failed_too(FAR struct tp_s *t)
 {
   tp_ok(t);
   is_now(t, t->first, FAILED, "switched Mesh Two");
+  assert_int_equal(t->sent.status, SENDING);
+  t->third = t->first;
   ask_state(t, MC, WAITING, "");
 }
 
@@ -1901,10 +1951,18 @@ static void bt_later(FAR struct tp_s *t)
   ask_read(t, t->dm);
 }
 
-static void bt_not_yet(FAR struct tp_s *t)
+static void bt_again(FAR struct tp_s *t)
 {
+  /* Not while those queued are still to fail: it would with them */
+
   tp_ok(t);
   is_now(t, t->first, QUEUED, "");
+  ask_again(t, t->dm, t->third);
+}
+
+static void bt_not_yet(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INTERNAL, PNUT_MESSAGES_ERROR_CODE_STORE);
   ask_send(t, MC, NODE, false, "one since");
 }
 
@@ -1915,8 +1973,7 @@ static void bt_behind(FAR struct tp_s *t)
   tp_ok(t);
   assert_int_equal(t->sent.status, QUEUED);
   t->second = t->sent.message;
-  assert_int_equal(pnut_timer_start(t->loop, MESSAGES_HAND_MS + 500, 0,
-                                    tp_later, t, NULL), 0);
+  tp_long(t);
 }
 
 static void bt_reread(FAR struct tp_s *t)
@@ -1931,6 +1988,8 @@ static void bt_failed_later(FAR struct tp_s *t)
   is_now(t, t->second, SENDING, "");
   assert_int_equal(t->taken[0], 1);
   assert_int_equal(t->items[0][0].message, t->second);
+  assert_string_equal(store_reason(&t->messages.store, t->third),
+                      "switched Mesh Two");
   tp_next(t);
 }
 
@@ -1940,8 +1999,9 @@ static void test_transports_between(void **state)
   {
     on_one, on_take_one, bt_send, bt_quiet, bt_let_go, bt_written, bt_read,
     bt_failed, bt_send, bt_quiet_ready, bt_let_go, bt_written, bt_read,
+    bt_send_ready, bt_quiet_ready, bt_let_go, bt_written, bt_read,
     bt_failed_too, bt_queue, bt_no_flash, bt_ready, bt_ready_now, bt_later,
-    bt_not_yet, bt_behind, bt_reread, bt_failed_later, NULL
+    bt_again, bt_not_yet, bt_behind, bt_reread, bt_failed_later, NULL
   };
 
   tp_run(*state, steps);
@@ -1951,13 +2011,36 @@ static void test_transports_between(void **state)
  * Name: test_transports_gone
  *
  * Description:
- *   A transport whose program goes: it waits, on the topic too, and what is
- *   sent stays queued for it, what it had taken not known to be sent.  Back,
- *   it takes what is queued, and not the other until it is sent again by
- *   hand; a late failure of the first try does not stop that one.  Quiet as
- *   it comes back, what waited for it fails.
+ *   A ready transport is told as waiting while it has no Take open: before
+ *   its first, and once it ended it, its connection there still.  One whose
+ *   program goes: it waits, on the topic too, and what is sent stays queued
+ *   for it, what it had taken not known to be sent.  Back, it takes what
+ *   is queued, and not the other until it is sent again by hand; a late
+ *   failure of the first try does not stop that one.  Quiet as it comes
+ *   back, what waited for it fails.
  *
  ****************************************************************************/
+
+static void gn_no_take(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_wait(t);
+}
+
+static void gn_waiting(FAR struct tp_s *t)
+{
+  assert_int_equal(told(t, MC)->state, WAITING);
+  t->status = PNUT_STATUS_OK;
+  on_take_one(t);
+}
+
+static void gn_end_take(FAR struct tp_s *t)
+{
+  assert_int_equal(told(t, MC)->state, READY);
+  assert_true(t->change.states);
+  assert_int_equal(pnut_messages_take_cancel(&t->mesh, t->take[0]), 0);
+  tp_wait(t);
+}
 
 static void gn_send(FAR struct tp_s *t)
 {
@@ -2092,8 +2175,9 @@ static void test_transports_gone(void **state)
 {
   static const tp_step_t steps[] =
   {
-    on_one, on_take_one, gn_send, gn_goes, gn_queued, gn_read, gn_back,
-    on_one, on_take_one, gn_took, gn_hold, gn_again, gn_late, gn_ready,
+    on_one, gn_no_take, gn_waiting, gn_no_take, gn_end_take, gn_waiting,
+    gn_send, gn_goes, gn_queued, gn_read, gn_back, on_one, on_take_one,
+    gn_took, gn_hold, gn_again, gn_late, gn_ready,
     gn_took, gn_goes_again, gn_queued_again, gn_back_quiet, gn_quiet,
     gn_took, gn_read_last, gn_quiet_gone, gn_still_quiet, gn_end, tp_next,
     NULL
@@ -2108,9 +2192,10 @@ static void test_transports_gone(void **state)
  * Description:
  *   A transport removed: what was queued fails, what it had taken is not
  *   known to be sent; its conversations stay, to be read and deleted, and
- *   nothing more is sent into them, after a restart either.  Registered
- *   again, as its app installed again, they are open, after a restart too.
- *   The other transport's are never touched.
+ *   nothing more is sent into them, after a restart either; answered once
+ *   all of that is on flash.  Registered again, as its app installed again,
+ *   they are open, after a restart too.  The other transport's are never
+ *   touched.
  *
  ****************************************************************************/
 
@@ -2157,8 +2242,6 @@ static void rm_channel(FAR struct tp_s *t)
 
 static void rm_remove(FAR struct tp_s *t)
 {
-  pnut_messages_remove_request_t in;
-
   /* Two deliveries before it: the second still waits its turn as the
    * transport goes, and is kept, its conversation closed all the same
    */
@@ -2167,10 +2250,7 @@ static void rm_remove(FAR struct tp_s *t)
   t->channel = t->delivered.conversation;
   deliver_channel(t, "", "just before", "c7");
   deliver_channel(t, "", "and one more", "c8");
-  memset(&in, 0, sizeof(in));
-  strcpy(in.transport, MC);
-  assert_int_equal(pnut_messages_remove_transport(&t->mesh, &in, 0, done, t),
-                   0);
+  ask_remove(t, MC);
 }
 
 static void rm_answered(FAR struct tp_s *t)
@@ -2286,8 +2366,9 @@ static void rm_opened(FAR struct tp_s *t)
   ask_send(t, MC, NODE, false, "again");
 }
 
-/* The last of it, slowly: told to no one from the moment it is removed,
- * though its queued message has not failed yet
+/* The last of it, slowly: told to no one from the moment it is removed, its
+ * program with nothing more of it to see or to do; and answered once its
+ * queued message failed and its conversations are closed, on flash
  */
 
 static void rm_slow_queue(FAR struct tp_s *t)
@@ -2298,15 +2379,13 @@ static void rm_slow_queue(FAR struct tp_s *t)
 
 static void rm_slow(FAR struct tp_s *t)
 {
-  pnut_messages_remove_request_t in;
-
   tp_ok(t);
   assert_int_equal(t->sent.status, QUEUED);
   assert_non_null(told(t, MC));
+  t->second = t->sent.message;
   g_hold = true;
-  memset(&in, 0, sizeof(in));
-  assert_int_equal(pnut_messages_remove_transport(&t->mesh, &in, 0, done, t),
-                   0);
+  ask_remove(t, MC);
+  tp_wait(t);                     /* On, though it is not answered */
 }
 
 static void rm_slow_told(FAR struct tp_s *t)
@@ -2320,8 +2399,65 @@ static void rm_slow_ways(FAR struct tp_s *t)
 {
   tp_ok(t);
   assert_int_equal(t->ways.transports_count, 0);
-  sem_post(&g_let_go);
-  tp_wait(t);
+  as(t, "mesh");
+  ask_list(t);
+}
+
+static void rm_slow_list(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_DENIED, PNUT_MESSAGES_ERROR_CODE_DENIED);
+  ask_state(t, MC, READY, "");
+}
+
+static void rm_slow_state(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_BUSY, PNUT_MESSAGES_ERROR_CODE_UNREGISTERED);
+  ask_remove(t, "");              /* Asked again too soon */
+}
+
+static void rm_slow_busy(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_BUSY, PNUT_MESSAGES_ERROR_CODE_UNREGISTERED);
+  sem_post(&g_let_go);            /* The removal's answer is the next step */
+}
+
+/* The store as a restart now would read it */
+
+static void rm_on_flash(FAR struct tp_s *t, uint64_t message, int status,
+                        FAR const char *reason)
+{
+  FAR struct store_s *store = calloc(1, sizeof(*store));
+  FAR struct store_msg_s *msg = NULL;
+  uint32_t i;
+
+  assert_non_null(store);
+  store_init(store, t->store, 256 * 1024, STORE_SEGMENT_MAX);
+  assert_int_equal(store_load(store), 0);
+  assert_null(store_closed(store, MC, false));
+  assert_non_null(store_closed(store, MC, true));
+  for (i = 0; i < store->nconvs && msg == NULL; i++)
+    {
+      msg = store_msg(&store->convs[i], message);
+    }
+
+  assert_non_null(msg);
+  assert_int_equal(msg->status, status);
+  assert_string_equal(store_reason(store, message), reason);
+  store_free(store);
+  free(store);
+}
+
+static void rm_slow_done(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  rm_on_flash(t, t->second, FAILED, "transport removed");
+  ask_remove(t, MC);
+}
+
+static void rm_slow_end(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_DENIED, PNUT_MESSAGES_ERROR_CODE_UNREGISTERED);
+  tp_next(t);
 }
 
 static void test_transports_removed(void **state)
@@ -2346,8 +2482,9 @@ static void test_transports_removed(void **state)
 
   static const tp_step_t slowly[] =
   {
-    on_one, rm_wait, rm_slow_queue, rm_slow, rm_open, rm_slow_told,
-    rm_slow_ways, tp_next, NULL
+    on_one, rm_wait, rm_slow_queue, rm_slow, rm_slow_told, rm_slow_ways,
+    rm_slow_list, rm_slow_state, rm_slow_busy, rm_slow_done, rm_slow_end,
+    NULL
   };
 
   FAR struct tp_s *t = *state;
@@ -2356,6 +2493,414 @@ static void test_transports_removed(void **state)
   tp_run(t, again);
   tp_run(t, after);
   tp_run(t, slowly);
+}
+
+/****************************************************************************
+ * Name: test_transports_removing
+ *
+ * Description:
+ *   A removal while the flash fails: each mark that did not go is tried
+ *   again in a while, and the removal answered after the last.  What the
+ *   transport delivered just before is kept, and closed, though it had no
+ *   conversation until then.  Registered again before the answer: the
+ *   removal is refused, and the conversations open.  A message on its way,
+ *   whose queueing again was not written then, fails too.  Refused while the
+ *   store cannot be read.
+ *
+ ****************************************************************************/
+
+static void rv_sent(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, SENDING);
+  t->dm    = t->sent.conversation;
+  t->first = t->sent.message;
+  g_fails  = 1;                   /* What it had taken, not marked */
+  ask_remove(t, MC);
+  tp_wait(t);
+}
+
+static void rv_held(FAR struct tp_s *t)
+{
+  assert_int_equal(g_fails, 0);
+  assert_int_equal(store_msg(store_find(&t->messages.store, t->dm),
+                             t->first)->status, SENDING);
+}
+
+static void rv_marked(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  rm_on_flash(t, t->first, UNCONFIRMED, "");
+  on_one(t);
+}
+
+static void rv_open(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_wait(t);
+}
+
+static void rv_no_close(FAR struct tp_s *t)
+{
+  assert_non_null(store_closed(&t->messages.store, MC, false));
+  g_fails = 1;                    /* Its conversation, not closed */
+  ask_remove(t, MC);
+}
+
+static void rv_closed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(g_fails, 0);
+  rm_on_flash(t, t->first, UNCONFIRMED, "");
+  on_one(t);
+}
+
+static void rv_over(FAR struct tp_s *t)
+{
+  g_hold = true;
+  ask_remove(t, MC);
+  tp_wait(t);
+}
+
+static void rv_register(FAR struct tp_s *t)
+{
+  assert_int_equal(sem_trywait(&g_held), 0);
+  on_one(t);
+}
+
+static void rv_refused(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_UNAVAILABLE, 0);
+}
+
+static void rv_registered(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  sem_post(&g_let_go);
+  tp_wait(t);
+}
+
+static void rv_delete(FAR struct tp_s *t)
+{
+  assert_null(store_closed(&t->messages.store, MC, true));
+  as(t, "ui");
+  ask_delete(t, t->dm, 0);
+}
+
+static void rv_last(FAR struct tp_s *t)
+{
+  pnut_messages_deliver_request_t in;
+
+  /* The other's delivery is being written, and this one's waits */
+
+  tp_ok(t);
+  assert_int_equal(t->messages.store.nconvs, 0);
+  memset(&in, 0, sizeof(in));
+  strcpy(in.transport, MT);
+  strcpy(in.peer, NODE);
+  strcpy(in.key, "t1");
+  assert_int_equal(pnut_messages_deliver(&t->mesh, &in, 0, delivered_done,
+                                         t), 0);
+  deliver_dm(t, "its first and last", "n1");
+  ask_remove(t, MC);
+}
+
+static void rv_one(FAR struct tp_s *t)
+{
+  tp_ok(t);                       /* The next answer is the next step */
+}
+
+static void rv_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  rm_on_flash(t, t->delivered.message, UNREAD, "");
+  assert_non_null(store_closed(&t->messages.store, MT, false));
+  tp_next(t);
+}
+
+/* A message on its way, to be queued again, but that not written; the
+ * transport removed before it is
+ */
+
+static void rv_no_room(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  g_no_room = true;
+  ask_send(t, MC, NODE, false, "neither gone nor queued");
+}
+
+static void rv_not_ready(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_true(t->messages.pushing);
+  t->first = t->sent.message;
+  g_fails  = 1;
+  ask_state(t, MC, WAITING, "");
+}
+
+static void rv_remove(FAR struct tp_s *t)
+{
+  assert_int_equal(g_fails, 0);
+  assert_true(t->messages.requeue_held);
+  g_no_room = false;
+  ask_remove(t, MC);
+}
+
+static void rv_gone(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_true(t->messages.requeue_held);
+  tp_long(t);
+}
+
+static void rv_failed(FAR struct tp_s *t)
+{
+  rm_on_flash(t, t->first, FAILED, "transport removed");
+  tp_next(t);
+}
+
+/* With a store that cannot be read, nothing is removed */
+
+static void rv_unread(FAR struct tp_s *t)
+{
+  assert_true(t->messages.failed);
+  on_one(t);
+}
+
+static void rv_try(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_remove(t, MC);
+}
+
+static void rv_not_removed(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INTERNAL, PNUT_MESSAGES_ERROR_CODE_STORE);
+  assert_false(t->messages.transports[0].removed);
+  tp_next(t);
+}
+
+static void test_transports_removing(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, on_two, on_take_one, rm_taken, rv_sent, rv_held, rv_marked,
+    rv_open, rv_no_close, rv_closed, rv_open, rv_over, rv_register,
+    rv_refused, rv_registered, rv_delete, rv_last, rv_one, rv_one, rv_end,
+    NULL
+  };
+
+  static const tp_step_t held[] =
+  {
+    on_one, on_take_one, rv_no_room, rv_not_ready, rv_open, rv_remove,
+    rv_gone, rv_failed, NULL
+  };
+
+  static const tp_step_t unread[] =
+  {
+    rv_unread, rv_try, rv_not_removed, NULL
+  };
+
+  FAR struct tp_s *t = *state;
+  char path[STORE_PATH_MAX + 32];
+
+  tp_run(t, steps);
+  tp_run(t, held);
+
+  /* A directory where a segment's file would be */
+
+  snprintf(path, sizeof(path), "%s/%016x-%08x.log", t->store, 99, 1);
+  assert_int_equal(mkdir(path, 0700), 0);
+  tp_run(t, unread);
+  assert_int_equal(rmdir(path), 0);
+}
+
+/****************************************************************************
+ * Name: test_transports_stray
+ *
+ * Description:
+ *   A message queued in a closed conversation, as the firmware before,
+ *   which knows no closed ones, leaves it: failed at the next start, and
+ *   sent by no one, though the transport is back.
+ *
+ ****************************************************************************/
+
+static void sy_deliver(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  deliver_dm(t, "a node's", "n1");
+}
+
+static void sy_remove(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->dm = t->delivered.conversation;
+  ask_remove(t, MC);
+}
+
+static void sy_queue(FAR struct tp_s *t)
+{
+  static pnut_messages_message_record_t rec;
+  static struct store_write_s w;
+  static struct store_s store;
+
+  memset(&rec, 0, sizeof(rec));
+  rec.out    = true;
+  rec.status = QUEUED;
+  strcpy(rec.text, "written there");
+  store_init(&store, t->store, 256 * 1024, STORE_SEGMENT_MAX);
+  assert_int_equal(store_load(&store), 0);
+  assert_int_equal(store_plan_message(&store, MC, NODE, NULL, NULL, &rec,
+                                      &w), 0);
+  store_write_run(&w);
+  assert_int_equal(w.ret, 0);
+  assert_int_equal(w.conversation, t->dm);
+  t->first = w.message;
+  store_free(&store);
+}
+
+static void sy_read(FAR struct tp_s *t)
+{
+  ask_read(t, t->dm);
+}
+
+static void sy_failed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->first, FAILED, "transport removed");
+  assert_non_null(posted(t, "failed-", t->dm));
+  on_one(t);
+}
+
+static void sy_none(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_wait(t);
+}
+
+static void sy_end(FAR struct tp_s *t)
+{
+  assert_int_equal(t->taken[0], 0);
+  assert_null(store_closed(&t->messages.store, MC, true));
+  tp_next(t);
+}
+
+static void test_transports_stray(void **state)
+{
+  static const tp_step_t before[] =
+  {
+    on_one, sy_deliver, sy_remove, rm_end, NULL
+  };
+
+  static const tp_step_t after[] =
+  {
+    sy_read, sy_failed, on_take_one, sy_none, sy_end, NULL
+  };
+
+  FAR struct tp_s *t = *state;
+
+  tp_run(t, before);
+  sy_queue(t);
+  tp_run(t, after);
+}
+
+/****************************************************************************
+ * Name: test_transports_room
+ *
+ * Description:
+ *   A message that found no room on its transport's connection, and waits a
+ *   moment for it: the transport gone quiet meanwhile, it fails with that
+ *   reason, though the transport is ready again before the moment is over,
+ *   and is not handed over; the transport removed, it fails too.  With
+ *   room again and nothing else, it goes.
+ *
+ ****************************************************************************/
+
+static void ro_send(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  g_no_room = true;
+  ask_send(t, MC, NODE, false, "no room for it");
+}
+
+static void ro_goes(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, SENDING);
+  t->dm     = t->sent.conversation;
+  t->first  = t->sent.message;
+  assert_true(t->messages.pushing);
+  g_no_room = false;
+  tp_wait(t);
+}
+
+static void ro_send2(FAR struct tp_s *t)
+{
+  assert_int_equal(t->taken[0], 1);
+  assert_int_equal(t->items[0][0].message, t->first);
+  g_no_room = true;
+  ask_send(t, MC, NODE, false, "nor for this");
+}
+
+static void ro_quiet(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, SENDING);
+  assert_true(t->messages.pushing);
+  t->second = t->sent.message;
+  ask_state(t, MC, QUIET, "switched Mesh Two");
+}
+
+static void ro_ready(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  g_no_room = false;
+  ask_state(t, MC, READY, "");
+}
+
+static void ro_read(FAR struct tp_s *t)
+{
+  assert_int_equal(t->taken[0], 1);
+  ask_read(t, t->dm);
+}
+
+static void ro_failed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->first, SENDING, "");
+  is_now(t, t->second, FAILED, "switched Mesh Two");
+  g_no_room = true;
+  ask_send(t, MC, NODE, false, "for one that goes");
+}
+
+static void ro_remove(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_true(t->messages.pushing);
+  t->second = t->sent.message;
+  ask_remove(t, MC);
+}
+
+static void ro_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  rm_on_flash(t, t->second, FAILED, "transport removed");
+  rm_on_flash(t, t->first, UNCONFIRMED, "");
+  g_no_room = false;
+  tp_next(t);
+}
+
+static void test_transports_room(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, on_take_one, ro_send, ro_goes, ro_send2, ro_quiet, ro_ready,
+    qt_none, ro_read, ro_failed, ro_remove, ro_end, NULL
+  };
+
+  tp_run(*state, steps);
 }
 
 /****************************************************************************
@@ -2610,6 +3155,10 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_transports_gone, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_removed, setup,
                                     teardown),
+    cmocka_unit_test_setup_teardown(test_transports_removing, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_transports_stray, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_transports_room, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_callers, setup,
                                     teardown),
   };

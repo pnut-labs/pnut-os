@@ -2311,6 +2311,29 @@ int store_oldest_status(FAR struct store_s *store, FAR const char *transport,
   return best == UINT64_MAX ? -ENOENT : OK;
 }
 
+int store_stray(FAR struct store_s *store, FAR uint64_t *message)
+{
+  FAR struct store_conv_s *conv;
+  uint32_t i;
+  uint32_t j;
+
+  for (i = 0; i < store->nconvs; i++)
+    {
+      conv = &store->convs[i];
+      for (j = 0; conv->about.closed && j < conv->nmsgs; j++)
+        {
+          if ((conv->msgs[j].flags & STORE_DELETED) == 0 &&
+              conv->msgs[j].status == PNUT_MESSAGES_MESSAGE_STATUS_QUEUED)
+            {
+              *message = conv->msgs[j].id;
+              return OK;
+            }
+        }
+    }
+
+  return -ENOENT;
+}
+
 void store_read_run(FAR struct store_read_s *r)
 {
   FAR uint8_t *buf = r->buf;

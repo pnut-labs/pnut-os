@@ -395,10 +395,11 @@ $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 
-# Messages' transports: the store's writes are held, or fail, as the test
-# asks, for what comes meanwhile
+# Messages' transports: the store's writes are held, or fail, and what is
+# pushed finds no room, as the test asks, for what comes meanwhile
 
-$(BUILD)/test_transports: TEST_CFLAGS := -Wl,--wrap=store_write_run
+$(BUILD)/test_transports: TEST_CFLAGS := \
+  -Wl,--wrap=store_write_run,--wrap=pnut_stream_push
 
 # The cryptography's published vectors
 

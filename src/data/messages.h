@@ -65,7 +65,8 @@
 #define MESSAGES_RETRY     30000       /* ms before the store is read again,
                                         * when it could not be */
 #define MESSAGES_PUSH_MS   200         /* A hand-over with no room, again */
-#define MESSAGES_HAND_MS   10000       /* One that could not be planned */
+#define MESSAGES_HAND_MS   10000       /* One that could not be planned, or
+                                        * a write that failed, again */
 #define MESSAGES_DUE       8           /* Notifications' calls waiting */
 #define MESSAGES_NOTICES   16          /* Notifications keeps an app's 16
                                         * at most (D8): the re-sync posts
@@ -105,8 +106,12 @@ enum messages_kind_e
                                    * transport */
   MESSAGES_FAIL,                  /* A queued message, failed: its
                                    * transport went quiet, or for good */
-  MESSAGES_CLOSE                  /* A conversation closed, its transport
+  MESSAGES_CLOSE,                 /* A conversation closed, its transport
                                    * gone for good; or open again */
+  MESSAGES_STRAY,                 /* A message queued in a closed
+                                   * conversation, failed */
+  MESSAGES_GONE                   /* A removed transport's place given
+                                   * back, its removal answered */
 };
 
 /* The work a worker has: which part of the union is in use */
@@ -205,7 +210,8 @@ struct messages_transport_s
   bool used;
   bool removed;                   /* Gone for good: here until its queued
                                    * messages failed and its conversations
-                                   * are closed */
+                                   * are closed, on flash */
+  struct pnut_request_s remove;   /* Answered then */
   char program[64];               /* Its program's name */
 
   /* As it described itself, with its state as it told it */
@@ -223,6 +229,8 @@ struct messages_transport_s
 
   bool failing;
   uint64_t fail_below;
+  uint64_t fail_also;             /* One that was on its way to it, stored
+                                   * as sending: it never left; 0 none */
   char fail_reason[65];
   uint8_t closing;                /* enum messages_closing_e */
 };
@@ -253,6 +261,8 @@ struct messages_config_s
                                    * let every caller in (tests) */
   uint32_t retry;                 /* ms before a broken store is read
                                    * again; 0 for MESSAGES_RETRY */
+  uint32_t later;                 /* ms before a write that failed is tried
+                                   * again; 0 for MESSAGES_HAND_MS */
   FAR const char *notifications;  /* Notifications' service, or NULL to
                                    * post none (tests) */
 };
@@ -280,8 +290,10 @@ struct messages_s
   bool requeue;                   /* A status to put right: */
   bool requeue_held;              /* or one whose writing failed, again
                                    * with hand_later; hand-overs wait */
-  bool fail_held;                 /* A failing whose write failed: again
+  bool upkeep_held;               /* msg_upkeep()'s write failed: again
                                    * with hand_later */
+  bool stray;                     /* A closed conversation may have a
+                                   * message queued */
   uint64_t requeue_msg;           /* the message's */
   uint8_t requeue_status;         /* QUEUED again, or FAILED */
   char requeue_reason[65];

@@ -1614,6 +1614,29 @@ static void test_store_about_kept(void **state)
   conv = store_find(&s->store, c);
   assert_int_equal(conv->nsegs, 2);
   assert_string_equal(conv->about.title, "#three");
+
+  /* One of which nothing was said, until a record in its second */
+
+  do
+    {
+      assert_int_equal(st_message(s, MESH, "a node", "a message to a node",
+                                  true, NULL), 0);
+    }
+  while (s->w.segment < 2);
+
+  c = s->w.conversation;
+  assert_true(s->w.create);
+  about.group = false;
+  strcpy(about.title, "Ada's node");
+  assert_int_equal(st_run(s, store_plan_delete(&s->store, c, s->w.message,
+                                               &s->w)), 0);
+  assert_int_equal(st_run(s, store_plan_about(&s->store, c, &about,
+                                              &s->w)), 0);
+  assert_int_equal(s->w.segment, 2);
+  st_compact(s, c, 2);
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_string_equal(conv->about.title, "Ada's node");
   st_free(s);
 }
 
@@ -1811,6 +1834,25 @@ static void test_store_group_late(void **state)
   assert_int_equal(conv->unread, STORE_GROUP_MAX);
   assert_true(store_msg(conv, first)->flags & STORE_DELETED);
   assert_false(store_msg(conv, last + 1)->flags & STORE_DELETED);
+
+  /* One with more than a group keeps, as the firmware before leaves it:
+   * one deleted takes no other with it, and the next message brings it
+   * down
+   */
+
+  conv->about.group = false;
+  for (i = 0; i < 5; i++)
+    {
+      assert_int_equal(st_message(s, MESH, "ch-1", "one more", true, NULL),
+                       0);
+    }
+
+  store_find(&s->store, c)->about.group = true;
+  assert_int_equal(st_run(s, store_plan_delete(&s->store, c, s->w.message,
+                                               &s->w)), 0);
+  assert_int_equal(store_find(&s->store, c)->count, STORE_GROUP_MAX + 4);
+  assert_int_equal(st_message(s, MESH, "ch-1", "one more", true, NULL), 0);
+  assert_int_equal(store_find(&s->store, c)->count, STORE_GROUP_MAX);
   st_free(s);
 }
 

@@ -37,13 +37,16 @@ service Messages {
   option (pnut.iface) = 6;
 
   // The conversations, the one with the newest message first, a page at a
-  // time
+  // time.  Without the permission: a transport's program, its own
+  // transports' alone; the system UI, the Messages app and a command of a
+  // developer's shell, all of them.
   rpc Conversations (MessagesPageRequest) returns (MessagesConversations) {
     option (pnut.method) = 1;
     option (pnut.permission) = "messages.read";
   }
 
-  // A conversation's messages, newest first, a page at a time
+  // A conversation's messages, newest first, a page at a time.  Without
+  // the permission, as Conversations.
   rpc Read (MessagesReadRequest) returns (MessagesPage) {
     option (pnut.method) = 2;
     option (pnut.permission) = "messages.read";
@@ -130,6 +133,10 @@ service Messages {
   // What a conversation of the transport's is: a channel renamed, or one
   // the owner wrote to first.  A delivery says the same as it comes.  Not
   // found while the peer has no conversation.
+  //
+  // For the transport: say it of each group at each registration.  It
+  // writes nothing where nothing changed; and a firmware put back to one
+  // from before groups, then forward, may have lost it (MessagesRecord).
   rpc Describe (MessagesDescribeRequest) returns (MessagesReply) {
     option (pnut.method) = 12;
   }
@@ -139,6 +146,11 @@ service Messages {
   // stay, to be read and deleted only, until a transport of its name
   // registers again.  Not for a program that only stops: what is queued
   // waits for it.
+  //
+  // Answered once all of it is on flash, a write for each conversation and
+  // each message queued: give the call a minute.  Without that answer it
+  // may be done in part, or, after a restart, not at all: register, and
+  // remove it again.  BUSY, asked again while it is at work.
   rpc RemoveTransport (MessagesRemoveRequest) returns (MessagesReply) {
     option (pnut.method) = 13;
   }
@@ -146,7 +158,8 @@ service Messages {
   // A message that failed, or is not known to be sent, sent again over its
   // own transport, in its place in the conversation: queued, or failed
   // again at once when the transport is quiet.  Only on a person's own
-  // key, never on an event (RFC 0037).
+  // key, never on an event (RFC 0037): Messages cannot tell, so the program
+  // that asks sees to it.
   rpc SendAgain (MessagesAgainRequest) returns (MessagesSent) {
     option (pnut.method) = 14;
   }
@@ -311,9 +324,11 @@ message MessagesTexts {
 // A transport, as it describes itself
 message MessagesTransport {
   enum State {
-    READY = 0;                    // It takes messages
-    WAITING = 1;                  // Not yet (no network, or its program is
-                                  // not running): they wait, queued
+    READY = 0;                    // It takes messages.  One that says so
+                                  // and has no Take open, as when its
+                                  // program is not running, is told as
+                                  // waiting
+    WAITING = 1;                  // Not yet (no network): they wait, queued
     QUIET = 2;                    // It does not send now, and says why: a
                                   // message fails at once, and none waits
   }
@@ -470,8 +485,15 @@ message MessagesChange {
 // never longer than the longest of then (STORE_RECORD_MAX, src/data), and
 // what is new is in fields and kinds of their own, which that firmware
 // passes over: it shows a peer or a sender over 32 bytes cut, no title, no
-// hops.  Should it rewrite a file, to make room, what it passed over is gone
-// from that file.
+// hops.
+//
+// Should it rewrite a file, to make room, what it passed over is gone from
+// that file, for the firmware brought forward again too.  A conversation
+// with no other file then comes back as one with a peer: a group is no
+// longer one, has no title and no longer keeps to its newest 300, and a
+// removed transport's is open again, until its transport says what it is
+// (Describe, or a delivery).  Senders stay cut; a peer cut is another peer,
+// whose next message starts a new conversation.
 
 message MessagesRecord {
   oneof kind {
