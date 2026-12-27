@@ -187,6 +187,12 @@ void input_typing(FAR struct input_s *in, bool typing);
 
 void input_line(FAR struct input_s *in, bool line);
 
+/* ... a Board's line, or no longer (RFC 0037): Alt and Backspace the same,
+ * Alt+N the notification centre.  Only while typing, the same.
+ */
+
+void input_board(FAR struct input_s *in, bool board);
+
 /* A screen on top takes holds (keymap.h's holding: the ringing screen),
  * or no longer
  */

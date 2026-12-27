@@ -743,6 +743,187 @@ static void test_langs_chart(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_board
+ *
+ * Description:
+ *   A Board that takes typed moves, one being typed: the right softkey's
+ *   Clear fits its place in Polish and in French; the app's words, made up
+ *   here, beside what is typed.
+ ****************************************************************************/
+
+static void img_board(void)
+{
+  FAR pnut_ui_board_t *b = &g_show.content.board;
+  bool polish = strcmp(g_lang, "pl") == 0;
+
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  strcpy(g_show.title, polish ? "Ty i Jarz\xc4\x99" "bina" :
+                                "Vous et Sorbier");
+  strcpy(g_show.middle, polish ? "Zagraj" : "Jouer");
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_BOARD_TAG;
+  b->rows    = 8;
+  b->columns = 8;
+  b->shade   = PNUT_UI_BOARD_SHADE_SHADED;
+  strcpy(b->row_labels, "87654321");
+  strcpy(b->column_labels, "abcdefgh");
+  strcpy(b->accept, "abcdefgh12345678");
+  b->has_line = true;
+  strcpy(b->line.left, polish ? "c3 czy e3? Wpisz c lub e" :
+                                "c3 ou e3 ? Tapez c ou e");
+  strcpy(b->line.right, polish ? "tw\xc3\xb3j ruch" : "\xc3\xa0 vous");
+  b->marks.size = 64;
+  b->marks.bytes[42] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[44] = PNUT_UI_BOARD_MARK_DASHED;
+  b->marks.bytes[35] = PNUT_UI_BOARD_MARK_BOX;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  key('d', false);
+  key('4', false);
+  save("board-typed");
+}
+
+static void test_langs_board(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_board },
+    { 1000, NULL },
+  };
+
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 3);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 3);
+  slot(NULL);
+}
+
+/****************************************************************************
+ * Name: test_langs_answers
+ *
+ * Description:
+ *   A Confirm with answers, of two made-up apps in their own languages, its
+ *   texts long: a question of two lines and a detail of four have room over
+ *   three answers, and the app's words after its name in the heading.
+ ****************************************************************************/
+
+static void answers_begin(FAR const char *app, FAR const char *heading)
+{
+  FAR struct host_app_s *host = &g_ui.host.slots[0];
+
+  host->state = HOST_OPEN;        /* The app, for its name alone */
+  strcpy(host->manifest.name, app);
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 2;
+  g_show.sheet  = true;
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  strcpy(g_show.content.confirm.heading, heading);
+}
+
+static void answers_add(FAR pnut_ui_confirm_t *c, FAR const char *label,
+                        FAR const char *letter)
+{
+  FAR pnut_ui_option_t *a = &c->answers[c->answers_count++];
+
+  a->id = c->answers_count;
+  strcpy(a->label, label);
+  strcpy(a->letter, letter);
+}
+
+static void img_answers_three(void)
+{
+  FAR pnut_ui_confirm_t *c = &g_show.content.confirm;
+
+  memset(&g_show, 0, sizeof(g_show));
+  g_show.screen = 1;
+  g_show.which_content = PNUT_UI_SHOW_REQUEST_EMPTY_TAG;
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      answers_begin("Warcaby", "Przez LoRa \xc2\xb7 2 skoki");
+      strcpy(c->question, "Schronisko na Przyk\xc5\x82" "adowej "
+                          "Prze\xc5\x82\xc4\x99" "czy zaprasza Ci\xc4\x99 "
+                          "do gry");
+      strcpy(c->detail, "Grasz czarnymi, bez limitu czasu. Zaproszenie "
+                        "czeka jeszcze 6 dni, potem wyga\xc5\x9bnie, a "
+                        "druga strona zobaczy \xe2\x80\x9e" "bez "
+                        "odpowiedzi\xe2\x80\x9d.");
+      answers_add(c, "Przyjmij", "p");
+      answers_add(c, "Odrzu\xc4\x87", "o");
+      answers_add(c, "Zdecyduj p\xc3\xb3\xc5\xbaniej", "z");
+    }
+  else
+    {
+      answers_begin("Dames", "Par LoRa \xc2\xb7 2 relais");
+      strcpy(c->question, "Le refuge du Col de l\xe2\x80\x99" "Exemple "
+                          "vous invite \xc3\xa0 une partie");
+      strcpy(c->detail, "Vous jouez les noirs, sans limite de temps. "
+                        "L\xe2\x80\x99invitation reste encore 6 jours, "
+                        "puis elle expire, et l\xe2\x80\x99" "autre verra "
+                        "\xc2\xab pas de r\xc3\xa9ponse \xc2\xbb.");
+      answers_add(c, "Accepter", "y");
+      answers_add(c, "Refuser", "n");
+      answers_add(c, "D\xc3\xa9" "cider plus tard", "l");
+    }
+
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("answers-three");
+}
+
+static void img_answers_one(void)
+{
+  FAR pnut_ui_confirm_t *c = &g_show.content.confirm;
+
+  if (strcmp(g_lang, "pl") == 0)
+    {
+      answers_begin("Spotkania", "pt. 25 wrz");
+      strcpy(c->question, "Pr\xc3\xb3" "ba ch\xc3\xb3ru jest "
+                          "odwo\xc5\x82" "ana");
+      strcpy(c->detail, "\xc5\x9awietlica jest w pi\xc4\x85tek "
+                        "zamkni\xc4\x99ta. Nast\xc4\x99pna pr\xc3\xb3" "ba "
+                        "odb\xc4\x99" "dzie si\xc4\x99 w "
+                        "\xc5\x9brod\xc4\x99 o 18:00, w tej samej sali.");
+      answers_add(c, "Usu\xc5\x84 z kalendarza", "u");
+    }
+  else
+    {
+      answers_begin("R\xc3\xa9unions", "ven. 25 sept.");
+      strcpy(c->question, "La r\xc3\xa9p\xc3\xa9tition de la chorale est "
+                          "annul\xc3\xa9" "e");
+      strcpy(c->detail, "La salle des f\xc3\xaates est ferm\xc3\xa9" "e "
+                        "vendredi. La prochaine r\xc3\xa9p\xc3\xa9tition "
+                        "aura lieu mercredi \xc3\xa0 18:00, au m\xc3\xaame "
+                        "endroit.");
+      answers_add(c, "Retirer du calendrier", "r");
+    }
+
+  assert_int_equal(app_show(&g_ui, &g_show), 0);
+  save("answers-one");
+  g_ui.host.slots[0].state = HOST_FREE;
+}
+
+static void test_langs_answers(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_answers_three },
+    { 1500, img_answers_one },
+    { 1600, NULL },
+  };
+
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 4);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 4);
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -851,6 +1032,8 @@ int main(void)
     cmocka_unit_test(test_langs_ring),
     cmocka_unit_test(test_langs_call),
     cmocka_unit_test(test_langs_chart),
+    cmocka_unit_test(test_langs_board),
+    cmocka_unit_test(test_langs_answers),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

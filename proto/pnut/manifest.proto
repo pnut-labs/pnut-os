@@ -4,7 +4,8 @@
 // An app's manifest (RFC 0008), as far as the system reads it so far
 // (RFC 0037): the app's icon and name, the templates it may show, its
 // notification channels (RFC 0020), the hosts it talks to (RFC 0015),
-// the location it asks for (RFC 0035) and its scheduled runs (RFC 0008).
+// the location it asks for (RFC 0035), its scheduled runs (RFC 0008) and
+// the pictures its Boards draw.
 // Until Packages exists (RFC 0009), a built-in app's manifest is the file
 // /etc/apps/<id>.manifest, this message encoded.
 
@@ -56,6 +57,24 @@ message AppSchedule {
   string reason = 3 [(nanopb).max_size = 81];
 }
 
+// A set of pictures for the app's Boards (ui.proto's UiBoard): one file, a
+// strip of square cells, a letter for each, their side in pixels.  Each
+// pixel is clear, paper or ink, so that a light piece can stand on a
+// shaded square.  tools/mkpictures.py makes the file from a drawing in
+// text; the system UI reads it from the app's folder, a built-in app's
+// being /usr/lib/apps/<id>.
+//
+// A picture is drawn in the middle of its square, whole pixels alone: 1,
+// 2 or 3 times as big, the largest that fits.  One 22 px wide leaves room
+// for the cursor on the first device's squares of 28.
+message AppPictures {
+  string name = 1 [(nanopb).max_size = 17];   // What a Board names: a to z,
+                                              // 0 to 9 and "-"
+  string file = 2 [(nanopb).max_size = 33];   // In the app's folder
+  uint32 size = 3;                            // Pixels, 2 to 64
+  string letters = 4 [(nanopb).max_size = 53];  // A to Z, a to z, each once
+}
+
 message AppManifest {
   string icon = 1 [(nanopb).max_size = 17];   // From the system's set
   string name = 2 [(nanopb).max_size = 33];
@@ -64,4 +83,5 @@ message AppManifest {
   AppInternet internet = 5;       // None: the app asks for no Internet
   AppLocation location = 6;       // None: no location
   AppSchedule schedule = 7;       // None: no scheduled runs
+  repeated AppPictures pictures = 8 [(nanopb).max_count = 4];
 }

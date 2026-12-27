@@ -460,7 +460,8 @@ void input_typing(FAR struct input_s *in, bool typing)
 {
   if (!typing)
     {
-      in->state.line = false;
+      in->state.line  = false;
+      in->state.board = false;
     }
 
   if (in->state.typing != typing)
@@ -477,6 +478,11 @@ void input_typing(FAR struct input_s *in, bool typing)
 void input_line(FAR struct input_s *in, bool line)
 {
   in->state.line = line && in->state.typing;
+}
+
+void input_board(FAR struct input_s *in, bool board)
+{
+  in->state.board = board && in->state.typing;
 }
 
 void input_holding(FAR struct input_s *in, bool holding)

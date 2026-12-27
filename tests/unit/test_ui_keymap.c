@@ -146,6 +146,91 @@ static void test_alt_n(void **state)
   hold(&s, KEYMAP_ALT, false);
 }
 
+/* The chord as the Q20's driver gives it, its Alt layer applied: Alt and
+ * what N has printed, a comma.  A comma without Alt, or on a keyboard whose
+ * keys' symbols are not known, is none.
+ */
+
+static void test_alt_n_printed(void **state)
+{
+  struct keymap_state_s s;
+
+  memset(&s, 0, sizeof(s));
+  s.layout = "blackberry-q20";
+  assert_int_equal(keymap_centre(s.layout), ',');
+  assert_int_equal(keymap_centre("other"), 0);
+  assert_int_equal(keymap_centre(NULL), 0);
+
+  press(&s, ',', false, UI_ACT_NONE, false);
+  hold(&s, KEYMAP_ALT, true);
+  press(&s, ',', false, UI_ACT_NOTIFS, false);
+  press(&s, '.', false, UI_ACT_NONE, false);
+  s.layout = "other";
+  press(&s, ',', false, UI_ACT_NONE, false);
+  press(&s, 'n', false, UI_ACT_NOTIFS, false);
+}
+
+/* In a Board's line (RFC 0037) the letters, digits and "-" come as the
+ * driver gives them, W, A, S, D, Q and E too; Alt+N is the notification
+ * centre; Space does not repeat; Enter and the middle softkey act as they
+ * are pressed, with no hold; Alt and Backspace tapped clears, held goes
+ * Home; Find steers.  Once the line no longer has the keys, all is as ever.
+ */
+
+static void test_board_line(void **state)
+{
+  const char *typed = "wasdqeNf3-0,";
+  struct keymap_state_s s;
+  struct keymap_result_s r;
+  int i;
+
+  memset(&s, 0, sizeof(s));
+  s.layout = "blackberry-q20";
+  s.typing = true;
+  s.board  = true;
+  for (i = 0; typed[i] != '\0'; i++)
+    {
+      keymap_key(&s, typed[i], false, true, &r);
+      assert_int_equal(r.action, UI_ACT_CHAR);
+      assert_int_equal(r.ch, typed[i]);
+      assert_false(r.repeats);
+    }
+
+  keymap_key(&s, ' ', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, ' ');
+  assert_false(r.repeats);
+
+  keymap_key(&s, KEYMAP_ENTER, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CONFIRM);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  keymap_key(&s, KEYMAP_F2, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_SOFT_MIDDLE);
+  assert_int_equal(r.hold, UI_ACT_NONE);
+  press(&s, KEYMAP_BACKSPACE, true, UI_ACT_DELETE, true);
+
+  hold(&s, KEYMAP_ALT, true);
+  press(&s, ',', false, UI_ACT_NOTIFS, false);
+  press(&s, 'n', false, UI_ACT_NOTIFS, false);
+  press(&s, KEYMAP_ENTER, true, UI_ACT_OPTIONS, false);
+  keymap_key(&s, '4', false, true, &r);
+  assert_int_equal(r.action, UI_ACT_CHAR);
+  assert_int_equal(r.ch, '4');
+  keymap_key(&s, KEYMAP_BACKSPACE, true, true, &r);
+  assert_int_equal(r.action, UI_ACT_CLEAR);
+  assert_int_equal(r.hold, UI_ACT_HOME);
+  assert_false(r.repeats);
+  hold(&s, KEYMAP_ALT, false);
+
+  hold(&s, KEYMAP_FIND, true);
+  press(&s, 'd', false, UI_ACT_RIGHT, true);
+  hold(&s, KEYMAP_FIND, false);
+
+  s.typing = false;
+  press(&s, 'd', false, UI_ACT_RIGHT, true);
+  press(&s, ' ', false, UI_ACT_PAGE_NEXT, true);
+}
+
 static void test_typing(void **state)
 {
   struct keymap_state_s s;
@@ -655,6 +740,8 @@ int main(void)
     cmocka_unit_test(test_repeat),
     cmocka_unit_test(test_home_chord),
     cmocka_unit_test(test_alt_n),
+    cmocka_unit_test(test_alt_n_printed),
+    cmocka_unit_test(test_board_line),
     cmocka_unit_test(test_holding),
   };
 
