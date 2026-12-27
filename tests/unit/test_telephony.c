@@ -159,6 +159,7 @@ struct tel_test_s
   bool lose_told;                 /* The network goes as Messages is told
                                    * ready, and is back as it is told
                                    * waiting, that answer lost */
+  bool refuse_told;               /* Messages refuses the first told */
   int tells;                      /* SetState, times answered; and
                                    * Telephony's own handler */
   pnut_messages_set_state_done_t told;
@@ -2483,11 +2484,12 @@ static void tel_test_stop(FAR struct pnut_loop_s *loop,
 }
 
 /* Telephony tells Messages its sms transport's state (the linker's
- * --wrap): the answer passed on, or lost on its way, when the test asks for
- * it, the network going and coming meanwhile
+ * --wrap): passed on, or, when a test asks for it, made one that Messages
+ * refuses, or its answer lost on its way, the network going and coming
+ * meanwhile
  */
 
-static FAR struct tel_test_s *g_lose_told;
+static FAR struct tel_test_s *g_told;
 
 int __real_pnut_messages_set_state(FAR struct pnut_messages_client_s *client,
                                    FAR const pnut_messages_state_request_t
@@ -2504,10 +2506,17 @@ static void tel_test_told(FAR struct pnut_messages_client_s *client,
                           int status, FAR const pnut_messages_reply_t *out,
                           FAR const pnut_error_t *err, FAR void *arg)
 {
-  FAR struct tel_test_s *t = g_lose_told;
+  FAR struct tel_test_s *t = g_told;
+
+  t->tells++;
+  if (t->refuse_told)
+    {
+      assert_int_equal(status == PNUT_STATUS_OK, t->tells > 1);
+      t->told(client, status, out, err, arg);
+      return;
+    }
 
   assert_int_equal(status, PNUT_STATUS_OK);
-  t->tells++;
   if (t->tells <= 2)
     {
       t->tel.state.registration = t->tells == 1 ?
@@ -2525,10 +2534,19 @@ int __wrap_pnut_messages_set_state(FAR struct pnut_messages_client_s *client,
                                    pnut_messages_set_state_done_t done,
                                    FAR void *arg)
 {
-  if (g_lose_told != NULL)
+  pnut_messages_state_request_t bad;
+
+  if (g_told != NULL && (g_told->lose_told || g_told->refuse_told))
     {
-      g_lose_told->told = done;
+      g_told->told = done;
       done = tel_test_told;
+      if (g_told->refuse_told && g_told->tells == 0)
+        {
+          bad = *in;
+          bad.state     = PNUT_MESSAGES_TRANSPORT_STATE_QUIET;
+          bad.reason[0] = '\0';   /* Quiet, and no reason: refused */
+          in = &bad;
+        }
     }
 
   return __real_pnut_messages_set_state(client, in, timeout, done, arg);
@@ -2735,7 +2753,7 @@ static FAR struct tel_test_s *tel_test_new(void)
   /* A directory of each test's own: one that fails leaves its own */
 
   assert_non_null(t);
-  g_lose_told  = NULL;
+  g_told       = NULL;
   t->uart      = -1;
   t->lines[0]  = -1;
   t->lines[1]  = -1;
@@ -3464,7 +3482,8 @@ static void test_telephony_sms_send(void **state)
  * Description:
  *   Messages takes that sms waits, but its answer is lost, and the network
  *   is back before Telephony tells it again: Telephony does not know what
- *   Messages has, and tells it anew, ready.
+ *   Messages has, and tells it anew, ready.  Messages does not take that
+ *   it is ready: told again, though nothing changed.
  *
  ****************************************************************************/
 
@@ -3474,10 +3493,20 @@ static void test_telephony_sms_told(void **state)
 
   t->sms           = true;
   t->sms_total     = 10;
+  t->lose_told     = true;
   t->expect_states = "wrwr";
-  g_lose_told      = t;
+  g_told           = t;
   assert_int_equal(tel_test_run(t), 0);
-  g_lose_told      = NULL;
+  tel_test_free(t);
+
+  t = tel_test_new();
+  t->sms           = true;
+  t->sms_total     = 10;
+  t->refuse_told   = true;
+  t->expect_states = "wr";
+  g_told           = t;
+  assert_int_equal(tel_test_run(t), 0);
+  g_told           = NULL;
   tel_test_free(t);
 }
 
