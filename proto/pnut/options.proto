@@ -36,7 +36,9 @@ extend google.protobuf.MethodOptions {
   // meaning (RFC 0005)
   optional uint32 version = 51001 [default = 1];
 
-  // The permission a caller needs (RFC 0009); none when empty
+  // The permission a caller needs (RFC 0009); none when empty.  One that
+  // ends in ".*" is a family, a permission for each thing the interface
+  // says (messages.send.* is messages.send.sms and others).
   optional string permission = 51002;
 }
 

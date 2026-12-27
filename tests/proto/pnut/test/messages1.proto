@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Messages' records as they were before group conversations (RFC 0029):
+// test_store writes a store with them, as a phone in use has one, and reads
+// with them what the store writes now, as a firmware put back would.  Never
+// changed.
+
+syntax = "proto3";
+
+package pnut.test;
+
+import "nanopb.proto";
+
+message Messages1Record {
+  oneof kind {
+    Messages1Head head = 1;
+    Messages1Message message = 2;
+    Messages1Status status = 3;
+    Messages1Read read = 4;
+    Messages1Deleted deleted = 5;
+  }
+}
+
+message Messages1Head {
+  uint32 version = 1;
+  uint64 conversation = 2;
+  string transport = 3 [(nanopb).max_size = 65];
+  string peer = 4 [(nanopb).max_size = 33];
+  uint64 next = 5;
+}
+
+message Messages1Message {
+  enum Status {
+    UNREAD = 0;
+    READ = 1;
+    QUEUED = 2;
+    SENDING = 3;
+    SENT = 4;
+    DELIVERED = 5;
+    FAILED = 6;
+    UNCONFIRMED = 7;
+  }
+
+  uint64 id = 1;
+  bool out = 2;
+  string text = 3 [(nanopb).max_size = 1531];
+  string sender = 4 [(nanopb).max_size = 33];
+  int64 stored = 5;
+  int64 sent = 6;
+  Status status = 7;
+  string reason = 8 [(nanopb).max_size = 65];
+  string key = 9 [(nanopb).max_size = 65];
+}
+
+message Messages1Status {
+  uint64 id = 1;
+  Messages1Message.Status status = 2;
+  string reason = 3 [(nanopb).max_size = 65];
+}
+
+message Messages1Read {
+  uint64 id = 1;
+}
+
+message Messages1Deleted {
+  uint64 id = 1;
+}

@@ -25,6 +25,8 @@
 
 #include <cmocka.h>
 
+#include <pnut/sms.h>
+
 #include "parse.h"
 #include "sms.h"
 
@@ -415,6 +417,130 @@ static void test_sms_long(void **state)
 }
 
 /****************************************************************************
+ * Name: test_sms_count
+ *
+ * Description:
+ *   libpnut's count of a text as SMS (pnut/sms.h), which Messages and its
+ *   app count by, agrees with what Telephony sends: for each character of
+ *   the first plane, and for texts of many lengths about a part's edge,
+ *   with characters of two septets, of two units, and outside GSM 7-bit.
+ *
+ ****************************************************************************/
+
+static void test_sms_count(void **state)
+{
+  static FAR const char *const pieces[] =
+  {
+    "a", "\xe2\x82\xac", "\xc4\x85", "\xf0\x9f\x98\x80", "\xc3\xa9"
+  };
+
+  /* No characters: overlong forms, a surrogate, one past Unicode's last, a
+   * byte no character starts with, one cut short
+   */
+
+  static FAR const char *const bad[] =
+  {
+    "\xc0\x8a\xc4\x85", "\xe0\x80\x8a\xc4\x85",
+    "\xf0\x80\x80\x8a\xc4\x85", "\xed\xa0\x80\xc4\x85",
+    "\xf4\x90\x80\x80\xc4\x85", "\xf8\x88\x80\x80\x80\xc4\x85",
+    "\xc4\x85\xe2\x82"
+  };
+
+  static const int bad_used[] =   /* Each byte that is none counts one */
+  {
+    3, 4, 5, 4, 5, 6, 3
+  };
+
+  struct pnut_sms_count_s count;
+  char text[1600];
+  uint32_t seed = 1;
+  uint32_t cp;
+  size_t len;
+  bool ucs2;
+  int kinds;
+  int parts;
+  int i;
+  int k;
+
+  pnut_sms_count("", &count);
+  assert_int_equal(count.used, 0);
+  assert_int_equal(count.limit, 160);
+  assert_int_equal(count.parts, 1);
+  assert_false(count.ucs2);
+
+  for (i = 0; i < (int)(sizeof(bad) / sizeof(bad[0])); i++)
+    {
+      assert_int_equal(sms_parts(bad[i], &ucs2), -EINVAL);
+      pnut_sms_count(bad[i], &count);
+      assert_true(count.ucs2);
+      assert_int_equal(count.used, bad_used[i]);
+    }
+
+  /* 159 letters and the character: two parts exactly when it takes more
+   * than one septet, UTF-16 when it has none
+   */
+
+  memset(text, 'a', 159);
+  for (cp = 1; cp < 0x10000; cp++)
+    {
+      if (cp >= 0xd800 && cp < 0xe000)
+        {
+          continue;               /* Surrogates: no characters */
+        }
+
+      i = 159;
+      if (cp < 0x80)
+        {
+          text[i++] = (char)cp;
+        }
+      else if (cp < 0x800)
+        {
+          text[i++] = (char)(0xc0 | (cp >> 6));
+          text[i++] = (char)(0x80 | (cp & 0x3f));
+        }
+      else
+        {
+          text[i++] = (char)(0xe0 | (cp >> 12));
+          text[i++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+          text[i++] = (char)(0x80 | (cp & 0x3f));
+        }
+
+      text[i] = '\0';
+      parts = sms_parts(text, &ucs2);
+      pnut_sms_count(text, &count);
+      assert_int_equal(count.parts, parts);
+      assert_true(count.ucs2 == ucs2);
+    }
+
+  /* Texts of the pieces, the first ones only, or more of them, in an order
+   * made up by a small generator
+   */
+
+  for (kinds = 1; kinds <= 5; kinds++)
+    {
+      for (k = 0; k < 400; k++)
+        {
+          text[0] = '\0';
+          len = 0;
+          for (i = 0; i < k; i++)
+            {
+              FAR const char *piece;
+
+              seed  = seed * 1103515245u + 12345u;
+              piece = pieces[(seed >> 16) % kinds];
+              memcpy(text + len, piece, strlen(piece) + 1);
+              len += strlen(piece);
+            }
+
+          pnut_sms_count(text, &count);
+          parts = k > 0 ? sms_parts(text, &ucs2) : 1;
+          assert_int_equal(count.parts, parts);
+          assert_true(count.used <= count.limit);
+        }
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -426,6 +552,7 @@ int main(void)
     cmocka_unit_test(test_sms_hostile),
     cmocka_unit_test(test_sms_submit),
     cmocka_unit_test(test_sms_long),
+    cmocka_unit_test(test_sms_count),
   };
 
   return cmocka_run_group_tests_name("sms", tests, NULL, NULL);

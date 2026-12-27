@@ -25,16 +25,16 @@
  * Name: programs_name
  *
  * Description:
- *   Whether a word is a good name.
+ *   Whether a word is a good name, of max letters at most.
  *
  ****************************************************************************/
 
-static bool programs_name(FAR const char *word)
+static bool programs_name(FAR const char *word, size_t max)
 {
   size_t len = strlen(word);
   size_t i;
 
-  if (len == 0 || len > PROGRAMS_NAME_MAX)
+  if (len == 0 || len > max)
     {
       return false;
     }
@@ -137,7 +137,9 @@ static int programs_line(FAR struct programs_s *programs, FAR char *line)
        word = strtok_r(NULL, " \t\r", &save))
     {
       permission = entry != NULL && *word == '+';
-      if (!programs_name(permission ? word + 1 : word))
+      if (!programs_name(permission ? word + 1 : word,
+                         permission ? PROGRAMS_PERMISSION_MAX :
+                         PROGRAMS_NAME_MAX))
         {
           return -EINVAL;
         }

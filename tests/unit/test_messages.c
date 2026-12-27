@@ -337,7 +337,10 @@ static void msgt_register(FAR struct msgt_s *t,
   pnut_messages_register_request_t in;
 
   memset(&in, 0, sizeof(in));
-  strlcpy(in.transport, name, sizeof(in.transport));
+  in.has_transport        = true;
+  in.transport.has_direct = true;
+  strlcpy(in.transport.name, name, sizeof(in.transport.name));
+  strlcpy(in.transport.label, "Test", sizeof(in.transport.label));
   assert_int_equal(pnut_messages_register_transport(client, &in, 0,
                                                     msgt_done, t), 0);
 }
@@ -1208,7 +1211,8 @@ static void msgt_put(FAR struct store_s *store, FAR struct store_write_s *w,
   m.status = status;
   memset(m.text, 'x', len);
   m.text[len] = '\0';
-  assert_int_equal(store_plan_message(store, "sms", "+1", &m, w), 0);
+  assert_int_equal(store_plan_message(store, "sms", "+1", NULL, NULL, &m,
+                                          w), 0);
   store_write_run(w);
   assert_int_equal(w->ret, 0);
   assert_int_equal(store_commit(store, w), 0);
@@ -3487,7 +3491,8 @@ static void test_messages_empty(void **state)
       m.out    = true;
       m.status = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
       strlcpy(m.text, "to be deleted", sizeof(m.text));
-      assert_int_equal(store_plan_message(&store, "sms", "+1", &m, w), 0);
+      assert_int_equal(store_plan_message(&store, "sms", "+1", NULL, NULL,
+                                          &m, w), 0);
       store_write_run(w);
       assert_int_equal(store_commit(&store, w), 0);
       ids[i] = w->message;
@@ -3518,7 +3523,8 @@ static void test_messages_empty(void **state)
  * Description:
  *   A conversation of deleted messages whose file cannot be removed (its
  *   directory read-only), and a store over its limit whose rewrite cannot
- *   be written (files limited to 512 bytes): Messages goes on answering,
+ *   be written (files limited to what the topic's last message takes, on
+ *   the computer): Messages goes on answering,
  *   without reading the store again and again.  As root the directory
  *   does not stop the removal, and the first case passes all the same.
  *
@@ -3552,14 +3558,15 @@ static void test_messages_stuck(void **state)
   store_init(&store, t->store, 64 * 1024, t->segmax);
   assert_int_equal(store_load(&store), 0);
   msgt_put(&store, w, PNUT_MESSAGES_MESSAGE_STATUS_SENT, 10, &id, &c);
-  msgt_put(&store, w, PNUT_MESSAGES_MESSAGE_STATUS_QUEUED, 1200, &id, &c);
+  msgt_put(&store, w, PNUT_MESSAGES_MESSAGE_STATUS_QUEUED, 1500, &id, &c);
   store_free(&store);
   free(w);
 
   signal(SIGXFSZ, SIG_IGN);
   assert_int_equal(getrlimit(RLIMIT_FSIZE, &rl), 0);
   was = rl.rlim_cur;
-  rl.rlim_cur = 512;
+  rl.rlim_cur = sizeof(pnut_messages_change_t);
+  assert_true(rl.rlim_cur < 1500);
   assert_int_equal(setrlimit(RLIMIT_FSIZE, &rl), 0);
   assert_int_equal(msgt_run(t, g_stuck), 0);
   rl.rlim_cur = was;

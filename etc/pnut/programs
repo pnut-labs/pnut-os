@@ -6,16 +6,19 @@
 # level is a setting it owns (tests/tools checks).
 # A word with "+" before it is a permission the program has: a service
 # that asks for one, as Radio does for radio.lora (RFC 0034), lets no
-# other program in.  Contacts asks for contacts.read to say who the
-# contacts are, and whose a number or a LoRa node is; for contacts.calls
-# to give the call history; for contacts.write to change either (RFC
-# 0038).
+# other program in.  Contacts' (RFC 0038): contacts.read, to say who the
+# contacts are, and whose a number or a LoRa node is; contacts.calls, to
+# give the call history; contacts.write, to change either.  Messages' (RFC
+# 0029, proto/pnut/messages.proto): messages.carry.<transport>, the one
+# program that carries that transport; messages.read, to read every
+# conversation; messages.send.<transport>, to send over a transport of
+# another's.
 # A program or a service not running yet is harmless here.
 #
 # program     services, +permissions
 
 system        states settings power time alarms notifications log board alarms-post
-telephony     telephony
+telephony     telephony +messages.carry.sms
 radios        radio bluetooth nfc
 network       wifi network
 sensors       location motion sensors health
@@ -39,10 +42,11 @@ org.pnut.calculator org.pnut.calculator
 org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
 
-# The mesh layer (RFC 0039), which asks Contacts whose a node is; and its
-# providers, which the LoRa radio goes to: the one the owner chose.  A
-# provider reads no contact.
+# The mesh layer (RFC 0039), which asks Contacts whose a node is, and
+# carries each mesh's messages; and its providers, which the LoRa radio
+# goes to: the one the owner chose.  A provider reads no contact, and does
+# not call Messages.
 
-mesh                mesh +contacts.read
+mesh                mesh +contacts.read +messages.carry.org.pnut.mesh.mc +messages.carry.org.pnut.mesh.mt
 org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora
 org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora
