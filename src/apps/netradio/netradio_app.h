@@ -264,6 +264,20 @@ struct netradio_app_s
   uint16_t why;
   char marked[NETRADIO_URL_MAX];
 
+  /* Around the owner's answer about the internet:
+   *
+   *   unheard   opened on its first view, the audio topic not heard yet:
+   *             the stream it first tells of is taken over, as at Welcome
+   *   over      the stream that played as a station was refused, to be
+   *             stopped: kept until Audio answers a Stop (0: none)
+   *   before    the station that played as another was asked for, shown
+   *             again if the system UI does not answer
+   */
+
+  bool unheard;
+  uint32_t over;
+  struct netradio_last_s before;
+
   FAR struct pnut_timer_s *tick;  /* Played's minute */
 
   /* Where its files are, the directory's names (at public addresses

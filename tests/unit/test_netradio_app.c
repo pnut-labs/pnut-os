@@ -119,6 +119,7 @@ static pnut_audio_stream_request_t g_streams[FAKE_STREAMS];
 static int g_nstreams;
 static uint32_t g_stops[FAKE_STREAMS];
 static int g_nstops;
+static int g_stop_status;                 /* Stop's status */
 static uint32_t g_handle;                 /* The next PlayStream's */
 static uint32_t g_given;                  /* The last PlayStream's */
 static pnut_audio_info_t g_info0;         /* Published before the app */
@@ -459,6 +460,12 @@ static void audio_stop(FAR struct pnut_audio_server_s *server,
 
   assert_true(g_nstops < FAKE_STREAMS);
   g_stops[g_nstops++] = in->handle;
+  if (g_stop_status != PNUT_STATUS_OK)
+    {
+      pnut_audio_fail(server, req, g_stop_status, 0, "not stopped");
+      return;
+    }
+
   memset(&out, 0, sizeof(out));
   pnut_audio_stop_reply(server, req, PNUT_STATUS_OK, &out);
   audio_publish(0, 0, 0, 0, 0);
@@ -735,6 +742,7 @@ static int setup(void **state)
   g_ask_coming = false;
   g_asks = 0;
   g_nstreams = g_nstops = 0;
+  g_stop_status = PNUT_STATUS_OK;
   g_handle = 7;
   g_given = 0;
   g_has_info0 = false;
@@ -3419,6 +3427,11 @@ static void test_app_internet_revoked(void **state)
  *   only after Welcome, and when Audio itself is reached only after the
  *   answer.  Behind another app nothing is asked, and it plays on until
  *   the app is on top again.
+ *
+ *   A stream of another handle told of only after Welcome is taken over as
+ *   one told of before it is, and stopped; but not by an app resumed where
+ *   the owner was, nor by one they picked a station in since, which goes
+ *   on showing that station.
  ****************************************************************************/
 
 static void one_last(void)
@@ -3449,6 +3462,27 @@ static void taken_heard(void)
   assert_int_equal(g_asks, 0);
   assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
   audio_publish(9, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0, 128);
+}
+
+static void taken_other(void)
+{
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  audio_publish(12, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0,
+                128);
+}
+
+static void favourite_picked(void)
+{
+  g_refuse = PNUT_STATUS_UNAVAILABLE;
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_ROW_OPENED, 1, 0);
+}
+
+static void picked_other(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  audio_publish(12, PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_PLAYING, 0, 0,
+                128);
 }
 
 static void taken_no_audio(void)
@@ -3484,6 +3518,24 @@ static void test_app_internet_taken(void **state)
   {
     { 400, taken_heard },
     { 700, NULL },
+  };
+
+  static const struct step_s other[] =
+  {
+    { 400, taken_other },
+    { 700, NULL },
+  };
+
+  static const struct step_s picked[] =
+  {
+    { 400, favourite_picked },
+    { 600, picked_other },
+    { 900, NULL },
+  };
+
+  static const uint8_t token[] =
+  {
+    1, NETRADIO_VIEW_FAVOURITES, NETRADIO_SCR_FAVOURITES, 0, 0, 0, 0, 0
   };
 
   static const struct step_s reached[] =
@@ -3553,6 +3605,38 @@ static void test_app_internet_taken(void **state)
   assert_int_equal(g_asks, 1);
   assert_int_equal(g_nstops, 1);
   assert_int_equal(g_stops[0], 9);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  one_last();
+  ask_denied();
+  run(other, sizeof(other) / sizeof(other[0]));
+  assert_int_equal(g_asks, 1);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  one_last();
+  ask_denied();
+  g_reason = PNUT_UI_WELCOME_REASON_RESUMED;
+  memcpy(g_token.bytes, token, sizeof(token));
+  g_token.size = sizeof(token);
+  run(other, sizeof(other) / sizeof(other[0]));
+  assert_int_equal(g_asks, 0);
+  assert_int_equal(g_nstops, 0);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  run(picked, sizeof(picked) / sizeof(picked[0]));
+  assert_int_equal(g_nstreams, 1);
+  assert_string_equal(g_show.title, "Kiwi Jazz Lounge");
+  assert_string_equal(item(&g_show, "Why"),
+                      "Audio isn\xe2\x80\x99t answering");
 }
 
 /****************************************************************************
@@ -3605,8 +3689,13 @@ static void test_app_internet_now(void **state)
  *   A station picked while another plays (taken over, its ask not answered
  *   by the system UI), then refused on the sheet: the one that played is
  *   stopped, by the handle Audio's topic names, and Playing says why the
- *   station picked does not play.  No answer this time either: it plays
- *   on.
+ *   station picked does not play.
+ *
+ *   Audio not reached as it is refused: that Stop is sent once it is, but
+ *   not if the owner allowed the internet meanwhile.  Audio failing the
+ *   Stop: sent again as the app is on top again, until Audio takes it, and
+ *   not after; or Now playing takes the stream over, and it is asked about
+ *   and stopped as any other, once.
  ****************************************************************************/
 
 static void over_pick(void)
@@ -3635,7 +3724,46 @@ static void over_refused(void)
   assert_int_equal(g_asks, 2);
   assert_int_equal(g_nstops, 0);
   assert_string_equal(item(&g_show, "Now"), "Connecting\xe2\x80\xa6");
+  ask_denied();
   permission(PNUT_UI_ANSWER_UI_ANSWER_DENIED);
+}
+
+static void over_audio_gone(void)
+{
+  pnut_audio_close(&g_audio);
+}
+
+static void over_audio_back(void)
+{
+  assert_int_equal(g_nstops, 0);
+  assert_int_equal(pnut_audio_serve(g_loop, NETRADIO_APP_AUDIO, 0,
+                                    &g_audio_handlers, NULL, &g_audio), 0);
+}
+
+static void over_failed(void)
+{
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  see_not_allowed();
+  g_stop_status = PNUT_STATUS_OK;
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void over_stopped(void)
+{
+  assert_int_equal(g_nstops, 2);
+  assert_int_equal(g_stops[1], 12);
+  see_not_allowed();
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  event(PNUT_UI_EVENT_SHOWN_TAG);
+}
+
+static void over_now(void)
+{
+  assert_int_equal(g_nstops, 1);
+  g_stop_status = PNUT_STATUS_OK;
+  now_on_favourites();
 }
 
 static void test_app_internet_over(void **state)
@@ -3648,11 +3776,45 @@ static void test_app_internet_over(void **state)
     { 1100, NULL },
   };
 
-  static const struct step_s unanswered[] =
+  static const struct step_s unreached[] =
   {
     { 400, over_pick },
-    { 600, over_play },
-    { 900, NULL },
+    { 600, over_sheet },
+    { 700, over_audio_gone },
+    { 800, over_refused },
+    { 1000, over_audio_back },
+    { 3500, NULL },
+  };
+
+  static const struct step_s allowed[] =
+  {
+    { 400, over_pick },
+    { 600, over_sheet },
+    { 700, over_audio_gone },
+    { 800, over_refused },
+    { 900, allow },
+    { 1000, over_audio_back },
+    { 3500, NULL },
+  };
+
+  static const struct step_s failing[] =
+  {
+    { 400, over_pick },
+    { 600, over_sheet },
+    { 800, over_refused },
+    { 1000, over_failed },
+    { 1200, over_stopped },
+    { 1400, NULL },
+  };
+
+  static const struct step_s taken[] =
+  {
+    { 400, over_pick },
+    { 600, over_sheet },
+    { 800, over_refused },
+    { 1000, back_to_list },
+    { 1200, over_now },
+    { 1500, NULL },
   };
 
   one_favourite();
@@ -3669,9 +3831,112 @@ static void test_app_internet_over(void **state)
   one_favourite();
   g_ask_status = PNUT_STATUS_UNAVAILABLE;
   stream_plays(12);
-  run(unanswered, sizeof(unanswered) / sizeof(unanswered[0]));
+  run(unreached, sizeof(unreached) / sizeof(unreached[0]));
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 12);
+  see_not_allowed();
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(12);
+  run(allowed, sizeof(allowed) / sizeof(allowed[0]));
+  assert_int_equal(g_nstops, 0);
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  g_stop_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(12);
+  run(failing, sizeof(failing) / sizeof(failing[0]));
+  assert_int_equal(g_nstops, 2);
+  see_not_allowed();
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  g_stop_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(12);
+  run(taken, sizeof(taken) / sizeof(taken[0]));
+  assert_int_equal(g_asks, 3);
+  assert_int_equal(g_nstops, 2);
+  assert_int_equal(g_stops[1], 12);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+}
+
+/****************************************************************************
+ * Name: test_app_internet_silent
+ *
+ * Description:
+ *   A station picked while another of the app's plays, and the system UI
+ *   does not answer: nothing was refused, so the one that plays goes on,
+ *   and Playing shows it again, where Stop stops it; it is the station
+ *   kept in the app's file too.  Nothing playing: Playing says why the
+ *   station picked does not play.
+ ****************************************************************************/
+
+static void silent_play(void)
+{
+  assert_int_equal(g_show.screen, NETRADIO_SCR_FAVOURITES);
+  input(NETRADIO_SCR_FAVOURITES, PNUT_UI_INPUT_ACTION_ROW_OPENED, 2, 0);
+}
+
+static void silent_playing(void)
+{
+  struct netradio_last_s last;
+
   assert_int_equal(g_asks, 2);
   assert_int_equal(g_nstops, 0);
+  assert_int_equal(g_show.screen, NETRADIO_SCR_PLAYING);
+  assert_string_equal(g_show.title, "Kiwi Jazz Lounge");
+  assert_string_equal(item(&g_show, "Now"), "Playing");
+  assert_null(item(&g_show, "Why"));
+  assert_string_equal(g_show.middle, "Stop");
+  assert_int_equal(netradio_store_read_last(g_last, &last), 0);
+  assert_int_equal(last.handle, 9);
+  assert_string_equal(last.station.name, "Kiwi Jazz Lounge");
+  enter_playing();
+}
+
+static void test_app_internet_silent(void **state)
+{
+  static const struct step_s plays[] =
+  {
+    { 400, over_pick },
+    { 600, silent_play },
+    { 900, silent_playing },
+    { 1200, NULL },
+  };
+
+  static const struct step_s nothing[] =
+  {
+    { 400, over_play },
+    { 700, NULL },
+  };
+
+  write_text(g_favs, "pnut-radio favourites 1\n"
+             "128\tZZ\tu1\thttp://kiwi.example:8000/jazz\tjazz\t"
+             "Kiwi Jazz Lounge\n"
+             "64\tYY\tu2\thttp://fjord.example/talk\ttalk\t"
+             "Fjord Talk\n");
+  one_last();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  stream_plays(9);
+  run(plays, sizeof(plays) / sizeof(plays[0]));
+  assert_int_equal(g_nstreams, 0);
+  assert_int_equal(g_nstops, 1);
+  assert_int_equal(g_stops[0], 9);
+  assert_string_equal(item(&g_show, "Now"), "Stopped");
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  one_favourite();
+  g_ask_status = PNUT_STATUS_UNAVAILABLE;
+  run(nothing, sizeof(nothing) / sizeof(nothing[0]));
+  assert_int_equal(g_asks, 1);
   see_not_allowed();
 }
 
@@ -3734,6 +3999,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_app_internet_now, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_app_internet_over, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_app_internet_silent, setup,
                                     teardown),
   };
 
