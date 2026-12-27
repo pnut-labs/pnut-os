@@ -489,11 +489,11 @@ message MessagesChange {
 //
 // Should it rewrite a file, to make room, what it passed over is gone from
 // that file, for the firmware brought forward again too.  A conversation
-// with no other file then comes back as one with a peer: a group is no
-// longer one, has no title and no longer keeps to its newest 300, and a
-// removed transport's is open again, until its transport says what it is
-// (Describe, or a delivery).  Senders stay cut; a peer cut is another peer,
-// whose next message starts a new conversation.
+// with no other file then comes back as one with a peer, and open.  A group
+// has no title and more than its newest 300, until its transport says what
+// it is (Describe, or a delivery); a removed transport's can be sent into,
+// and what is sent waits, until it is removed again.  Senders stay cut; a
+// peer cut is another peer, whose next message starts a new conversation.
 
 message MessagesRecord {
   oneof kind {
