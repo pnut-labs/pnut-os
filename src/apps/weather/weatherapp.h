@@ -312,9 +312,12 @@ struct weatherapp_s
   bool locate;
   bool unplaced;
 
-  /* The permissions, by appperm's kind less one */
+  /* The permissions, by appperm's kind less one; the kind of the one whose
+   * answer the owner is giving, on its sheet or in Settings, 0 for none
+   */
 
   uint8_t perms[APPPERM_KINDS];
+  uint8_t answering;
 
   /* The place shown, and its forecast's fetch: by hand (Update), whether
    * one was answered since the owner came to it, and the place of the

@@ -800,8 +800,9 @@ static void app_ask_again(FAR struct weatherapp_s *d)
 
 /* What the place shown needs is not allowed: an update waits for it no
  * longer.  The owner is told why the one they asked for does not come, on a
- * sheet over the forecast there is, unless they are at something else by
- * now; with none, the screen itself says it.  Whether a sheet says it.
+ * sheet over the forecast there is, unless they said so themselves just now
+ * or are at something else already; with no forecast, the screen itself says
+ * it.  Whether a sheet says it.
  */
 
 static bool app_without(FAR struct weatherapp_s *d, int kind)
@@ -813,7 +814,8 @@ static bool app_without(FAR struct weatherapp_s *d, int kind)
       return false;
     }
 
-  tell = d->force && d->sheet == 0 && d->screen <= WEATHERAPP_DAY &&
+  tell = d->force && d->answering != kind && d->sheet == 0 &&
+         d->screen <= WEATHERAPP_DAY &&
          weatherapp_age(d) != WEATHER_AGE_NONE;
   d->force = false;
   if (tell)
@@ -1099,8 +1101,9 @@ static void app_refresh(FAR struct weatherapp_s *d)
       app_ask(d, APPPERM_LOCATION);
       if (appperm_allowed(&d->perm, APPPERM_LOCATION))
         {
-          /* The receiver stays off while the internet is not allowed: no
-           * forecast would come of the position
+          /* The receiver stays off once the internet was refused, or its
+           * sheet closed: no forecast would come of the position.  Not asked
+           * for yet, it is with the position, when a forecast needs it.
            */
 
           if (weatherapp_off(d) == APPPERM_INTERNET)
@@ -1856,8 +1859,14 @@ static void app_open_row(FAR struct weatherapp_s *d, uint32_t row)
           }
         else if (row == WEATHERAPP_ITEM_ALLOW)
           {
-            app_note(d, weatherapp_off(d) == APPPERM_LOCATION ?
-                        WEATHERAPP_NOTE_POSITION : WEATHERAPP_NOTE_INTERNET);
+            /* Allowed just now, it is about to go: nothing to tell */
+
+            if (weatherapp_off(d) != 0)
+              {
+                app_note(d, weatherapp_off(d) == APPPERM_LOCATION ?
+                            WEATHERAPP_NOTE_POSITION :
+                            WEATHERAPP_NOTE_INTERNET);
+              }
           }
         else
           {
@@ -2140,7 +2149,10 @@ static void app_event(FAR struct pnut_ui_client_s *client, int status,
     }
 
   pnut_ui_open_credit(client, d->stream, 1);
+  d->answering = ev->which_kind == PNUT_UI_EVENT_PERMISSION_TAG ?
+                 ev->kind.permission.kind : 0;
   appperm_event(&d->perm, ev);
+  d->answering = 0;
   switch (ev->which_kind)
     {
       case PNUT_UI_EVENT_WELCOME_TAG:

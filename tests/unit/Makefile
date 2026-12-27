@@ -477,7 +477,7 @@ $(BUILD)/test_weather_app: TEST_SRCS := weather_fixture.c fake_server.c \
   $(UI)/applist.c
 $(BUILD)/test_weather_app: TEST_CFLAGS := -I$(UI) \
   -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=freeaddrinfo \
-  -Wl,--wrap=pnut_job_submit_drop
+  -Wl,--wrap=pnut_job_submit_drop,--wrap=pnut_ui_ask
 
 # The cryptography's published vectors
 

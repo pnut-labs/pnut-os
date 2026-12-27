@@ -233,6 +233,7 @@ static struct sockaddr_in g_sa;
 static int g_submit_fails;        /* So many next jobs refused */
 static bool g_block;              /* The worker held before the next job */
 static bool g_unkept;             /* The run's last write is to fail */
+static int g_ask_fails;           /* So many next Asks not even sent */
 
 /****************************************************************************
  * Public Function Prototypes
@@ -250,6 +251,14 @@ int __real_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
 int __wrap_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
                                 pnut_job_run_t run, pnut_job_done_t done,
                                 pnut_job_drop_t drop, FAR void *arg);
+int __real_pnut_ui_ask(FAR struct pnut_ui_client_s *client,
+                       FAR const pnut_ui_ask_request_t *in,
+                       uint32_t timeout_ms, pnut_ui_ask_done_t done,
+                       FAR void *arg);
+int __wrap_pnut_ui_ask(FAR struct pnut_ui_client_s *client,
+                       FAR const pnut_ui_ask_request_t *in,
+                       uint32_t timeout_ms, pnut_ui_ask_done_t done,
+                       FAR void *arg);
 
 /****************************************************************************
  * Private Functions
@@ -336,6 +345,20 @@ static void hold_worker(FAR void *arg)
     {
       assert_int_equal(read(g_hold[0], &c, 1), 1);
     }
+}
+
+int __wrap_pnut_ui_ask(FAR struct pnut_ui_client_s *client,
+                       FAR const pnut_ui_ask_request_t *in,
+                       uint32_t timeout_ms, pnut_ui_ask_done_t done,
+                       FAR void *arg)
+{
+  if (g_ask_fails > 0)
+    {
+      g_ask_fails--;
+      return -ENOMEM;
+    }
+
+  return __real_pnut_ui_ask(client, in, timeout_ms, done, arg);
 }
 
 int __wrap_pnut_job_submit_drop(FAR struct pnut_loop_s *loop,
@@ -1498,6 +1521,7 @@ static int setup(void **state)
   g_submit_fails = 0;
   g_block = false;
   g_unkept = false;
+  g_ask_fails = 0;
   assert_int_equal(pipe(g_hold), 0);
   return 0;
 }
@@ -1841,6 +1865,12 @@ static void location_refused(void)
   assert_int_equal(g_updating, 0);
   assert_int_equal(g_locates, 1);
   assert_int_equal(connects(), 1);
+
+  /* Old after 13 hours, and says why it gets no newer */
+
+  g_now += 13 * 3600;
+  time_is(g_source);
+  AWAIT(label(WEATHERAPP_ITEM_NOW, "Old" DOT "position not allowed"));
 }
 
 static void test_location_refused(void **state)
@@ -1849,6 +1879,33 @@ static void test_location_refused(void **state)
   serve_forecast(0);
   serving();
   run(location_refused);
+}
+
+/* Refused in Settings with a position looked for: Location is let go of at
+ * once, which turns the receiver off, and what it finds is not taken
+ */
+
+static void location_withdrawn(void)
+{
+  AWAIT(empty("No place yet"));
+  middle(0);
+  AWAIT(g_locates == 1);
+  AWAIT(empty("Finding your area\xe2\x80\xa6"));
+  assert_true(pnut_endpoint_open(&g_location_req.from));
+  permit(APPPERM_LOCATION, DENIED);
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+  AWAIT(empty(NO_POSITION));
+  settle();
+  assert_false(g_app->here_known);
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(g_asks[APPPERM_INTERNET] + connects(), 0);
+}
+
+static void test_location_withdrawn(void **state)
+{
+  allowed();
+  g_where = WHERE_SILENT;
+  run(location_withdrawn);
 }
 
 /* The area kept from the last time is the owner's position too: with the
@@ -2056,6 +2113,24 @@ static void closed_kept(void)
   settle();
   assert_int_equal(connects(), 0);
 
+  /* Not even asked, as with no memory for it: the same, and the next
+   * Update asks again
+   */
+
+  g_ask_fails = 1;
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_ask_fails, 0);
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  option('u');
+  AWAIT(g_asks[APPPERM_INTERNET] == 3);
+  AWAIT(note_off(NO_INTERNET));
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  assert_int_equal(g_sheets, 4);
+
   event(PNUT_UI_EVENT_HIDDEN_TAG);
   settle();
   opened();
@@ -2108,10 +2183,12 @@ static void test_closed_kept(void **state)
  * Name: test_closed_here
  *
  * Description:
- *   The same for Here, whose location is allowed: no position is looked
- *   for while the internet is not, as no forecast would come of it.  Update
- *   says so at once, offline too.  Opened again, the internet is asked for
- *   first; allowed, the position is looked for, then the forecast.
+ *   The same for Here, whose location is allowed: once the internet is
+ *   refused or its sheet closed, no position is looked for, as no forecast
+ *   would come of it.  Before that, one is, and the internet asked for with
+ *   it.  Update says so at once, offline too.  Opened again, the internet
+ *   is asked for first; allowed, the position is looked for, then the
+ *   forecast.
  ****************************************************************************/
 
 static void closed_here(void)
@@ -2167,6 +2244,171 @@ static void test_closed_here(void **state)
   serve_forecast(0);
   serving();
   run(closed_here);
+}
+
+/****************************************************************************
+ * Name: test_closed_fresh
+ *
+ * Description:
+ *   A forecast of the last hour, and Update by hand: the internet's sheet,
+ *   closed with Back.  No note after it, which would tell the owner what
+ *   they just did: the screen says that the internet is not allowed.  The
+ *   app opened again needs nothing yet, and asks for nothing (RFC 0019);
+ *   the next Update brings the sheet.  Don't allow: no note after that
+ *   either, but the next Update, which no sheet answers, has one.
+ ****************************************************************************/
+
+static void closed_fresh(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 0);
+  assert_int_equal(g_glass.content.detail.headline.lines_count, 2);
+  option('u');
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, ASK);
+  AWAIT(line(0, "Internet not allowed"));
+  settle();
+  assert_true(label(WEATHERAPP_ITEM_ALLOW, ALLOW_NET));
+  assert_int_equal(g_sheets, 0);
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 1);
+  assert_true(line(0, "Internet not allowed"));
+
+  option('u');
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, DENIED);
+  settle();
+  assert_true(line(0, "Internet not allowed"));
+  assert_int_equal(g_sheets, 0);
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  assert_int_equal(g_sheets, 1);
+  assert_int_equal(connects(), 0);
+}
+
+/* Refused in an earlier run: Update asks, no sheet comes, and a note says
+ * why
+ */
+
+static void closed_before(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  settle();
+  assert_int_equal(g_asks[APPPERM_INTERNET], 1);
+  assert_int_equal(g_sheets, 1);
+}
+
+static void test_closed_fresh(void **state)
+{
+  g_ui_level = 6;
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 600);
+  run(closed_fresh);
+
+  g_answers[APPPERM_INTERNET] = DENIED;
+  g_asks[APPPERM_INTERNET] = 0;
+  g_sheets = 0;
+  run(closed_before);
+}
+
+/* The internet refused in Settings, then Update for Here: the location's
+ * sheet, and Allow.  That is no answer about the internet: a note says why
+ * no forecast comes, and no position is looked for.
+ */
+
+static void closed_other(void)
+{
+  AWAIT(detail(NOW));
+  settle();
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(line(0, "Internet not allowed"));
+  option('u');
+  AWAIT(g_asking == APPPERM_LOCATION);
+  settle();
+  assert_int_equal(g_sheets, 0);
+  permit(APPPERM_LOCATION, ALLOWED);
+  AWAIT(note_off(NO_INTERNET));
+  settle();
+  assert_int_equal(g_sheets, 1);
+  assert_int_equal(g_asks[APPPERM_INTERNET] + g_locates, 0);
+}
+
+static void test_closed_other(void **state)
+{
+  g_ui_level = 6;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 600);
+  run(closed_other);
+}
+
+/****************************************************************************
+ * Name: test_closed_meanwhile
+ *
+ * Description:
+ *   What the owner did before the app had its answer.  Update, and at once
+ *   the item that says where to allow the internet: its note comes once.
+ *   Update, and at once Places: no note over them.  The sheet allowed, and
+ *   at once that item, which is not gone yet: no note, as it would not be
+ *   true any more.
+ ****************************************************************************/
+
+static void closed_meanwhile(void)
+{
+  AWAIT(g_asking == APPPERM_INTERNET);
+  permit(APPPERM_INTERNET, ASK);
+  AWAIT(label(WEATHERAPP_ITEM_ALLOW, ALLOW_NET));
+  settle();
+  option('u');
+  open_row(WEATHERAPP_ITEM_ALLOW);
+  AWAIT(g_asks[APPPERM_INTERNET] == 2);
+  AWAIT(note_off(NO_INTERNET));
+  settle();
+  assert_int_equal(g_sheets, 1);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+
+  option('u');
+  option('p');
+  AWAIT(g_asks[APPPERM_INTERNET] == 3);
+  AWAIT(on(PLACES));
+  settle();
+  assert_int_equal(g_sheets, 1);
+  back();
+  AWAIT(detail(NOW));
+  settle();
+  assert_int_equal(g_sheets, 1);
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  AWAIT(g_asking == APPPERM_INTERNET);
+  settle();
+  permit(APPPERM_INTERNET, ALLOWED);
+  open_row(WEATHERAPP_ITEM_ALLOW);
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  settle();
+  assert_int_equal(g_sheets, 1);
+  assert_int_equal(item(WEATHERAPP_ITEM_ALLOW)->id, 0);
+}
+
+static void test_closed_meanwhile(void **state)
+{
+  keep_places(false, 1);
+  keep_forecast(1, FIX_LAT, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(closed_meanwhile);
 }
 
 /****************************************************************************
@@ -5236,12 +5478,17 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_focus_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_focus_hours, setup, teardown),
     cmocka_unit_test_setup_teardown(test_location_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_location_withdrawn, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_area_not_sent, setup, teardown),
     cmocka_unit_test_setup_teardown(test_internet_refused, setup, teardown),
     cmocka_unit_test_setup_teardown(test_internet_withdrawn, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_closed_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_closed_here, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_closed_fresh, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_closed_other, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_closed_meanwhile, setup, teardown),
     cmocka_unit_test_setup_teardown(test_withdrawn_busy, setup, teardown),
     cmocka_unit_test_setup_teardown(test_no_position, setup, teardown),
     cmocka_unit_test_setup_teardown(test_location_gone, setup, teardown),
