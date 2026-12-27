@@ -104,7 +104,7 @@ def airtime_ms(p):
     div = 4 * (sf - 2 if slow else sf)
     blocks = (bits + div - 1) // div if bits > 0 else 0
     quarters = 4 * p["pre"] + (25 if low else 17) + 4 * (8 + blocks * p["cr"])
-    us = -(-quarters * (1000000 << sf) // (4 * bw))
+    us = min(-(-quarters * (1000000 << sf) // (4 * bw)), 0xffffffff)
     return -(-us // 1000)
 
 

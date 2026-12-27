@@ -78,6 +78,11 @@ class TestPacket(unittest.TestCase):
                 p = air.packet("868.1", khz, sf, size * "x", [])
                 self.assertEqual(air.airtime_ms(p), ms)
 
+        # Past 32 bits of microseconds, as much as Radio tells
+
+        p = air.packet("868.1", "7.8", "12", "x", ["pre=65535"])
+        self.assertEqual(air.airtime_ms(p), 4294968)
+
 
 class TestRule(unittest.TestCase):
     def test_line(self):
