@@ -218,6 +218,20 @@ static uint32_t radio_choice(FAR struct radio_s *radio,
 }
 
 /****************************************************************************
+ * Name: radio_same
+ *
+ * Description:
+ *   Whether two callers are one program: a shell's commands count as one.
+ *
+ ****************************************************************************/
+
+static bool radio_same(FAR const struct radio_who_s *a,
+                       FAR const struct radio_who_s *b)
+{
+  return a->shell == b->shell && strcmp(a->program, b->program) == 0;
+}
+
+/****************************************************************************
  * Name: radio_refuse
  *
  * Description:
@@ -1181,7 +1195,8 @@ static bool radio_check(FAR struct radio_s *radio,
  *   goes to it if the owner's choice says so and nobody has it.  It is set
  *   up on the worker, answered once it listens (or failed with why); in
  *   airplane mode at once, set up when it ends.  While the worker is busy
- *   with what came before, the program is told to ask again.
+ *   with what came before, an Open of the program's own too, the program is
+ *   told to ask again.
  *
  ****************************************************************************/
 
@@ -1203,6 +1218,15 @@ static void radio_open(FAR struct radio_s *radio,
                "Not opened for %s (%d): the owner chose %s for LoRa",
                who->shell ? "the shell" : who->program, (int)req->pid,
                radio->settings.values.lora_app);
+    }
+  else if (radio->opening && radio_same(&radio->opener, who))
+    {
+      /* Its own Open before, still under way: cancelled since, as a rule.
+       * The radio is given back once the caller hears that it opened.
+       */
+
+      code   = PNUT_RADIO_ERROR_CODE_NOT_YET;
+      wait_s = RADIO_NOT_YET_S;
     }
   else if (radio->held || radio->opening)
     {

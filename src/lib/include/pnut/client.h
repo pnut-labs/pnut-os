@@ -200,8 +200,9 @@ int pnut_stream_call(FAR struct pnut_client_s *client, uint16_t iface,
  *   the service is told it is over once that answer comes.  Until then, or
  *   until the connection is lost, the stream holds one of the client's
  *   calls, with no time limit.  The service may still be opening it: one
- *   that serves a single caller at a time, as Radio does, then answers a
- *   new stream busy, to the same client too.  Ask again a little later.
+ *   that serves a single caller at a time, as Radio does, then refuses a
+ *   new stream, to the same client too.  Ask again a little later: after
+ *   pnut.Error's wait_s seconds, where the service says so, as Radio does.
  *
  * Returned Value:
  *   Zero (OK); -ENOENT for no stream of that number; -ENOTCONN; -EBUSY,
