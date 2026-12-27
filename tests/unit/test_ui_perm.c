@@ -2198,8 +2198,9 @@ static void test_perm_hosts_long(void **state)
  *   in Settings not answered; Back keeps the old answer in the file, and it
  *   still does not stand.  An update that drops one, or names one under a
  *   domain allowed, asks nothing; nor does any after Don't allow.  "any" is
- *   covered by "any" alone.  An Allow is for the hosts its sheet had, an
- *   update meanwhile or not.
+ *   covered by "any" alone.  A file whose hosts are not all hosts, or "any"
+ *   beside others, says nothing of them: asked again.  An Allow is for the
+ *   hosts its sheet had, an update meanwhile or not.
  ****************************************************************************/
 
 static void update_sheet(void)
@@ -2286,6 +2287,14 @@ static void any_sheet(void)
   assert_true(shown_in(g_ui.options.box, "Any site on the internet."));
 }
 
+static void bad_sheet(void)
+{
+  assert_int_equal(g_ask_answer, ASK);
+  assert_true(sheet(NET_TITLE));
+  assert_true(shown_in(g_ui.options.box,
+                       "Only sync.example.com,\nfiles.example.org."));
+}
+
 static void test_perm_update(void **state)
 {
   static const struct step_s steps[] =
@@ -2358,10 +2367,32 @@ static void test_perm_update(void **state)
     { 3600, NULL },
   };
 
+  static const struct step_s bad[] =
+  {
+    { 20, connect_app },
+    { 40, open_app },
+    { 80, show_inbox },
+    { 300, ask_internet },
+    { 600, bad_sheet },
+    { 700, NULL },
+  };
+
   static FAR const char * const any[1] =
   {
     "any"
   };
+
+  static FAR const char * const lines[] =
+  {
+    NOTES " y- any,other.example.com\n",
+    NOTES " y- sync.example.com,files.example.org,any\n",
+    NOTES " y- sync.example.com,files.example.org,Bad_Host\n",
+    NOTES " y- sync.example.com,,files.example.org\n",
+    NOTES " y- sync.example.com,files.example.org,\n",
+    NOTES " y- \n"
+  };
+
+  size_t i;
 
   /* One host more */
 
@@ -2377,6 +2408,14 @@ static void test_perm_update(void **state)
   run(STEPS(kept));
   rewrite_file(NOTES " y- any\n");
   run(STEPS(kept));
+
+  /* Hosts that are none: not known what was allowed */
+
+  for (i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+    {
+      rewrite_file(lines[i]);
+      run(STEPS(bad));
+    }
 
   /* Refused: the new host with the rest */
 
