@@ -145,7 +145,8 @@ static int sim_write(FAR struct sim_radio_s *sim, FAR const char *line,
  * Description:
  *   Take in the lines added to the air's file since.  One whose end is
  *   not there yet waits for it.  A file emptied or removed meanwhile has
- *   no more of the others' lines for this radio.
+ *   nothing more for this radio, though it grows again: the radios count
+ *   themselves anew in it, and another may have this one's number.
  *
  ****************************************************************************/
 
@@ -160,7 +161,7 @@ static void sim_read(FAR struct sim_radio_s *sim)
 
   for (; ; )
     {
-      if (lseek(sim->fd, sim->pos, SEEK_SET) < 0)
+      if (sim->gone || lseek(sim->fd, sim->pos, SEEK_SET) < 0)
         {
           return;
         }

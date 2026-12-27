@@ -822,8 +822,9 @@ static void test_sim_numbers(void **state)
   sim_radio_deinit(&a);
 }
 
-/* The air's file emptied or removed under a radio: it knows, and opened
- * again it joins the new one, though that is as long by then
+/* The air's file emptied or removed under a radio: it knows, hears nothing
+ * more, and opened again it joins the new one, though that is as long by
+ * then
  */
 
 static void test_sim_gone(void **state)
@@ -844,8 +845,13 @@ static void test_sim_gone(void **state)
       assert_int_equal(hears(&sim, g_now + 100, &h), 0);
       assert_true(sim.gone);
 
+      /* Longer than it was, it has nothing for this radio all the same */
+
       add_packet(g_now - 5000, 1, "");
       add_packet(g_now - 5000, 1, "");
+      add_packet(g_now, 1, "");
+      assert_int_equal(hears(&sim, g_now + 900, &h), 0);
+
       g_radio_sim.close(&sim);
       assert_true(g_radio_sim.open(&sim, g_air) >= 0);
       listens(&sim, 8);
