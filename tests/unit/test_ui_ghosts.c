@@ -9,9 +9,10 @@
 /* Ghosts cleared on a screen changed in place (RFC 0019, Clearing ghosts
  * on e-paper), through the templates and the host: a full refresh due
  * comes with the redraw that answers the owner's move, option or value
- * submitted, on a Grid, a Detail, a Readout, a Month, a Conversation and a
- * screen of the system UI's own; never with a step, a level, the app's own
- * change, nor while the owner types.  Each case makes a full refresh due,
+ * submitted, on a Grid, a Board, a Detail, a Readout, a Month, a
+ * Conversation and a screen of the system UI's own; never with a step, a
+ * level, a piece picked up, the app's own change, nor while the owner
+ * types.  Each case makes a full refresh due,
  * acts, has the fake app answer, and looks at what went to the glass.
  */
 
@@ -44,7 +45,7 @@
 #define ROW_FIRST     11          /* A Detail's items */
 #define ROW_LEVEL     12
 
-#define CASES         16
+#define CASES         17
 #define CASE_FIRST    1000        /* When the first case acts (ms) */
 #define CASE_MS       800         /* From a case to the next */
 #define CASE_ANSWER   60          /* The app's answer, after the act */
@@ -88,7 +89,8 @@ static const int g_templates[] =
   PNUT_UI_TEMPLATE_UI_TEMPLATE_DATE,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_TIME,
   PNUT_UI_TEMPLATE_UI_TEMPLATE_NUMBER,
-  PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY,
+  PNUT_UI_TEMPLATE_UI_TEMPLATE_BOARD
 };
 
 static FAR const struct case_s *g_cases;
@@ -729,6 +731,321 @@ static void close_own(void)
   ui_pop(&g_ui);
 }
 
+/* A Board: a piece picked up on a square (0: none), the last move's
+ * somewhere else each time; naming the serial of the square told, or none
+ */
+
+static uint32_t g_picked;
+static uint32_t g_words;          /* The line's, others each time; 0: none */
+
+static uint32_t square_told(void)
+{
+  return ((FAR struct app_scr_s *)ui_top(&g_ui)->state)->t.board.asked;
+}
+
+/* Whether it takes typed moves */
+
+static bool g_typed;
+
+static void board_typed(FAR pnut_ui_board_t *b)
+{
+  if (g_typed)
+    {
+      strcpy(b->accept, "abcdefgh12345678");
+    }
+}
+
+static void board(FAR pnut_ui_board_t *b, uint32_t answers)
+{
+  b->rows = 8;
+  b->columns = 8;
+  b->shade = PNUT_UI_BOARD_SHADE_SHADED;
+  b->marks.size = 64;
+  b->marks.bytes[8 + g_n % 50] = PNUT_UI_BOARD_MARK_BRACKETS;
+  if (g_picked != 0)
+    {
+      b->marks.bytes[g_picked - 1] |= PNUT_UI_BOARD_MARK_PICKED_UP;
+    }
+
+  if (g_words != 0)
+    {
+      b->has_line = true;
+      snprintf(b->line.left, sizeof(b->line.left),
+               "Nothing to play there, %u", (unsigned int)g_words);
+    }
+
+  b->answers = answers;
+  board_typed(b);
+}
+
+static void show_board(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+
+  g_picked = 0;
+  in->now = true;
+  board(&in->content.board, 0);
+  app_send_show(&g_app, in);
+}
+
+static void update_board(uint32_t picked, uint32_t answers)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+
+  g_picked = picked;
+  in->now = true;
+  board(&in->change.board, answers);
+  app_send_update(&g_app, in);
+}
+
+static void board_pick(void)
+{
+  update_board(20, square_told());
+}
+
+static void board_other_pick(void)
+{
+  update_board(22, square_told());
+}
+
+static void board_done(void)
+{
+  update_board(0, square_told());
+}
+
+static void board_own(void)
+{
+  update_board(g_picked, 0);
+}
+
+static void board_put_down(void)
+{
+  update_board(0, 0);
+}
+
+static void board_same(void)
+{
+  g_n--;
+  update_board(g_picked, square_told());
+}
+
+/* The same squares, and why nothing was played */
+
+static void board_words(void)
+{
+  g_n--;
+  g_words++;
+  update_board(g_picked, square_told());
+}
+
+/* The tag, then the board: the tag's Update answers nothing */
+
+static void board_tag(void)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_TAG_TAG);
+
+  in->now = true;
+  snprintf(in->change.tag.text, sizeof(in->change.tag.text), "%u", g_n);
+  app_send_update(&g_app, in);
+}
+
+static void board_tag_pick(void)
+{
+  board_tag();
+  board_pick();
+}
+
+static void board_quiet(void)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+
+  g_picked = 0;
+  in->quiet = true;
+  board(&in->change.board, square_told());
+  app_send_update(&g_app, in);
+}
+
+/* The same screen shown again, whole, as the answer */
+
+static void board_again(void)
+{
+  FAR pnut_ui_show_request_t *in;
+  uint32_t answers = square_told();
+
+  g_n++;
+  g_picked = 0;
+  in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+  board(&in->content.board, answers);
+  app_send_show(&g_app, in);
+}
+
+static void board_again_pick(void)
+{
+  FAR pnut_ui_show_request_t *in;
+  uint32_t answers = square_told();
+
+  g_n++;
+  g_picked = 20;
+  in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+  board(&in->content.board, answers);
+  app_send_show(&g_app, in);
+}
+
+static void board_again_words(void)
+{
+  g_n--;
+  g_words++;
+  board_again();
+}
+
+/* A square tapped, and two at once; a drag */
+
+static void tap_board(void)
+{
+  tap(140, 160);
+}
+
+static void tap_board_twice(void)
+{
+  tap(100, 160);
+  tap(140, 160);
+}
+
+static void drag_board(void)
+{
+  input_touch(&g_input, 100, 160, true);
+  input_touch(&g_input, 180, 160, true);
+  input_touch(&g_input, 180, 160, false);
+}
+
+static void key_middle(void)
+{
+  key(KEYMAP_F2, true);
+}
+
+/* The first of two answered at once, the second as the case answers */
+
+static void board_first(FAR struct pnut_loop_s *loop,
+                        FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  board_pick();
+}
+
+static void tap_board_answered(void)
+{
+  tap_board_twice();
+  assert_int_equal(pnut_timer_start(g_loop, 20, 0, board_first, NULL, NULL),
+                   0);
+}
+
+/* What is typed on a Board answered; played, it goes off the line */
+
+static void line_answer(bool clear)
+{
+  FAR pnut_ui_update_request_t *in =
+    update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+
+  g_picked = 0;
+  in->now = true;
+  board(&in->change.board, square_told());
+  in->change.board.clear = clear;
+  app_send_update(&g_app, in);
+}
+
+static void line_kept(void)
+{
+  line_answer(false);
+}
+
+static void line_played(void)
+{
+  line_answer(true);
+}
+
+/* The same, by the board shown again whole: a move played, or the squares
+ * as they were
+ */
+
+static void line_again(void)
+{
+  FAR pnut_ui_show_request_t *in;
+  uint32_t answers = square_told();
+
+  g_n++;
+  g_picked = 0;
+  in = show_begin(PNUT_UI_SHOW_REQUEST_BOARD_TAG);
+  board(&in->content.board, answers);
+  in->content.board.clear = true;
+  app_send_show(&g_app, in);
+}
+
+static void line_again_same(void)
+{
+  g_n--;
+  line_again();
+}
+
+/* What was typed picks a piece up: the tag first, then the board, the text
+ * taken off
+ */
+
+static void line_picks(void)
+{
+  FAR pnut_ui_update_request_t *in;
+  uint32_t told = square_told();
+
+  board_tag();
+  in = update_begin(PNUT_UI_UPDATE_REQUEST_BOARD_TAG);
+  g_picked = 20;
+  in->now = true;
+  board(&in->change.board, told);
+  in->change.board.clear = true;
+  app_send_update(&g_app, in);
+}
+
+/* The board as it was, but for what was typed */
+
+static void line_taken(void)
+{
+  g_n--;
+  line_answer(true);
+}
+
+static void show_line(void)
+{
+  show_board();
+}
+
+static void key_b(void)
+{
+  key('b', false);
+}
+
+static void key_delete(void)
+{
+  key(KEYMAP_BACKSPACE, true);
+}
+
+/* A letter and Enter, before the app answers the letter */
+
+static void line_first(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  line_kept();
+}
+
+static void key_b_enter(void)
+{
+  key_b();
+  key_enter();
+  assert_int_equal(pnut_timer_start(g_loop, 20, 0, line_first, NULL, NULL),
+                   0);
+}
+
 /* The cases, one after the other on one screen */
 
 static void case_act(void)
@@ -801,6 +1118,7 @@ static void cases_run(CODE void (*show)(void),
                  sizeof(g_templates) / sizeof(g_templates[0]), g_templates);
   g_cases = cases;
   g_case = 0;
+  g_typed = show == show_line;
   g_n = 1;
   run(steps, n);
   assert_int_equal(g_case, ncases);
@@ -860,7 +1178,8 @@ static void test_ghosts_grid(void **state)
  *   An app that answers late, or never: nothing drawn, or the options
  *   closed, in a partial refresh; the late answer's is partial too, and
  *   the full one comes with the next move answered in time.  A quiet
- *   change is no answer.
+ *   change is no answer to an option; a move's, which the app owes, is
+ *   drawn at once all the same.
  ****************************************************************************/
 
 static void test_ghosts_late(void **state)
@@ -872,12 +1191,13 @@ static void test_ghosts_late(void **state)
     { "the options opened", key_options, NULL, TOOK_PARTIAL },
     { "an option not answered", key_u, NULL, TOOK_PARTIAL },
     { "its answer, late", NULL, answer_grid, TOOK_PARTIAL },
-    { "a move with a quiet change", key_a, answer_grid_quiet,
+    { "an option with a quiet change", key_u, answer_grid_quiet,
       TOOK_PARTIAL },
+    { "a move, its answer quiet", key_a, answer_grid_quiet, TOOK_FULL },
     { "a move, answered", key_d, answer_grid, TOOK_FULL },
   };
 
-  cases_run(show_grid, cases, 7);
+  cases_run(show_grid, cases, 8);
 }
 
 /****************************************************************************
@@ -1121,6 +1441,208 @@ static void test_ghosts_shown_again(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ghosts_board
+ *
+ * Description:
+ *   On a Board the app's answer tells.  A piece picked up, changed for
+ *   another, put down with Back, a jump of a run after which the piece is
+ *   still picked up: partial.  The move, once none is left picked up, by a
+ *   tap or a drag, and a piece placed: full.  A square whose answer changes
+ *   nothing: no refresh, or a partial one for the cursor that went, or for
+ *   the words that say why; so is the cursor's step, and the app's own
+ *   change.  An option, the app's own action: full, as anywhere.
+ ****************************************************************************/
+
+static void test_ghosts_board(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "the cursor's step", key_d, NULL, TOOK_PARTIAL },
+    { "a step, its words", key_s, board_own, TOOK_PARTIAL },
+    { "a piece picked up", tap_board, board_pick, TOOK_PARTIAL },
+    { "changed for another", tap_board, board_other_pick, TOOK_PARTIAL },
+    { "a jump of a run", tap_board, board_pick, TOOK_PARTIAL },
+    { "its last", tap_board, board_done, TOOK_FULL },
+    { "nothing can be played", tap_board, board_same, TOOK_NONE },
+    { "a drag", drag_board, board_done, TOOK_FULL },
+    { "a piece placed", tap_board, board_done, TOOK_FULL },
+    { "picked up again", tap_board, board_tag_pick, TOOK_PARTIAL },
+    { "put down with Back", key_right, board_put_down, TOOK_PARTIAL },
+    { "the other side's move", NULL, board_own, TOOK_PARTIAL },
+    { "an option", key_u, board_own, TOOK_FULL },
+    { "the app's action", key_middle, board_own, TOOK_FULL },
+    { "the cursor shown", key_a, NULL, TOOK_PARTIAL },
+    { "nothing played, it hidden", tap_board, board_same, TOOK_PARTIAL },
+    { "nothing played, it says", tap_board, board_words, TOOK_PARTIAL },
+  };
+
+  g_words = 0;
+  cases_run(show_board, cases, 17);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_board_answers
+ *
+ * Description:
+ *   The board shown again whole, as the answer: full; partial if its words
+ *   alone are others, or a piece is picked up on it.  An answer that is
+ *   late: partial.  One the app marks quiet: full, since an answer owed is
+ *   drawn at once all the same.  Two taps, a piece and its square, the first
+ *   answered as it is picked up: the second's answer, in a time of its own,
+ *   brings the full one, in the same redraw.
+ ****************************************************************************/
+
+static void test_ghosts_board_answers(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "the cursor hidden", tap_board, board_same, TOOK_PARTIAL },
+    { "shown again, the answer", tap_board, board_again, TOOK_FULL },
+    { "shown again, its words", tap_board, board_again_words,
+      TOOK_PARTIAL },
+    { "shown again, a piece up", tap_board, board_again_pick,
+      TOOK_PARTIAL },
+    { "a square not answered", tap_board, NULL, TOOK_NONE },
+    { "its answer, late", NULL, board_done, TOOK_PARTIAL },
+    { "a quiet answer", tap_board, board_quiet, TOOK_FULL },
+    { "a piece and its square", tap_board_answered, board_done, TOOK_FULL },
+  };
+
+  g_words = 0;
+  cases_run(show_board, cases, 8);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_board_line
+ *
+ * Description:
+ *   On a Board that takes typed moves, never while anything is typed: not
+ *   with a key's answer, nor with one that empties the line; not with a
+ *   text submitted that is not played, nor with a move or an option made
+ *   while a text is left there, with the cursor too.  The text played, the
+ *   line empty: full, though Enter waited for the letter's answer, or
+ *   though nothing else changed; and with the line empty a square and an
+ *   option as on any Board.  The board opened, nothing typed yet, is a
+ *   change of screen as any.
+ ****************************************************************************/
+
+static void test_ghosts_board_line(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted, not played", key_enter, line_kept, TOOK_PARTIAL },
+    { "a square, a text there", tap_board, line_kept, TOOK_PARTIAL },
+    { "the cursor shown", key_space, NULL, TOOK_PARTIAL },
+    { "a square with it", key_enter, line_kept, TOOK_PARTIAL },
+    { "it hidden", key_space, NULL, TOOK_PARTIAL },
+    { "the app's action", key_options, NULL, TOOK_PARTIAL },
+    { "an option, a text there", key_u, board_own, TOOK_PARTIAL },
+    { "the text deleted", key_delete, line_kept, TOOK_PARTIAL },
+    { "a square, none there", tap_board, line_kept, TOOK_FULL },
+    { "a letter, Enter, played", key_b_enter, line_played, TOOK_FULL },
+    { "a letter again", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and taken", key_enter, line_taken, TOOK_FULL },
+    { "Enter, the app's action", key_enter, board_own, TOOK_FULL },
+    { "another screen", show_other, NULL, TOOK_FULL },
+    { "the board opened", show_board, NULL, TOOK_FULL },
+  };
+
+  cases_run(show_line, cases, 16);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_board_line_shown
+ *
+ * Description:
+ *   The same rules when the app answers with the board shown again: a key's
+ *   answer is never full, though it takes the letter off and moves a piece;
+ *   a text submitted and taken off is, though nothing else changed.
+ ****************************************************************************/
+
+static void test_ghosts_board_line_shown(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter, taken at once", key_b, line_again, TOOK_PARTIAL },
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and taken", key_enter, line_again_same, TOOK_FULL },
+    { "a letter again", key_b, line_kept, TOOK_PARTIAL },
+    { "submitted and played", key_enter, line_again, TOOK_FULL },
+  };
+
+  g_words = 0;
+  cases_run(show_line, cases, 5);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_board_picks
+ *
+ * Description:
+ *   A text submitted that picks a piece up is no move, whatever the app
+ *   changes first: partial, though the line is empty again.  The square
+ *   chosen then is.
+ ****************************************************************************/
+
+static void test_ghosts_board_picks(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "a letter typed", key_b, line_kept, TOOK_PARTIAL },
+    { "it picks a piece up", key_enter, line_picks, TOOK_PARTIAL },
+    { "its move", tap_board, line_kept, TOOK_FULL },
+  };
+
+  cases_run(show_line, cases, 3);
+}
+
+/****************************************************************************
+ * Name: test_ghosts_answers
+ *
+ * Description:
+ *   A Confirm's answer chosen is the owner's action, as a Confirm's yes is:
+ *   the app's answer to it brings the full refresh; a step among them does
+ *   not, nor the sheet cancelled.
+ ****************************************************************************/
+
+static void show_answers(void)
+{
+  FAR pnut_ui_show_request_t *in =
+    show_begin(PNUT_UI_SHOW_REQUEST_CONFIRM_TAG);
+
+  in->screen = SHEET;
+  in->sheet = true;
+  in->now = true;
+  in->options_count = 0;
+  strcpy(in->content.confirm.question, "Again?");
+  in->content.confirm.answers_count = 2;
+  in->content.confirm.answers[0].id = 1;
+  strcpy(in->content.confirm.answers[0].label, "Yes");
+  in->content.confirm.answers[1].id = 2;
+  strcpy(in->content.confirm.answers[1].label, "No");
+  app_send_show(&g_app, in);
+}
+
+static void test_ghosts_answers(void **state)
+{
+  static const struct case_s cases[] =
+  {
+    { "the first refreshes over", NULL, NULL, TOOK_NONE },
+    { "a sheet for an option", key_n, show_answers, TOOK_FULL },
+    { "it is new", NULL, NULL, TOOK_NONE },
+    { "it is no longer", NULL, NULL, TOOK_NONE },
+    { "a step in it", key_s, NULL, TOOK_PARTIAL },
+    { "an answer chosen", key_enter, answer_grid, TOOK_FULL },
+    { "a sheet again", key_n, show_answers, TOOK_FULL },
+    { "it is new", NULL, NULL, TOOK_NONE },
+    { "it is no longer", NULL, NULL, TOOK_NONE },
+    { "it is cancelled", key_right, answer_grid, TOOK_PARTIAL },
+  };
+
+  cases_run(show_grid, cases, 10);
+}
+
+/****************************************************************************
  * Name: test_ghosts_own
  *
  * Description:
@@ -1171,6 +1693,18 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ghosts_conversation, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_shown_again, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_answers, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_line, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_line_shown, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_board_picks, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ghosts_answers, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ghosts_own, fake_setup,
                                     fake_teardown),

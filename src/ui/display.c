@@ -349,13 +349,24 @@ void display_answer(FAR struct display_s *d)
     }
 }
 
+uint64_t display_answer_by(FAR const struct display_s *d)
+{
+  return redraw_answer_by(&d->redraw, glue_now());
+}
+
+void display_judge(FAR struct display_s *d, uint64_t by, bool counts)
+{
+  d->answers = counts && d->began < by;
+}
+
 void display_app(FAR struct display_s *d, int how, uint32_t gather,
                  uint32_t spacing)
 {
   /* A quiet change is no answer: the app asks no redraw for it */
 
+  d->began   = glue_now();
   d->answers = how != REDRAW_APP_QUIET &&
-               redraw_request(&d->redraw, glue_now());
+               redraw_request(&d->redraw, d->began);
   d->app     = true;
   d->how     = how;
   d->gather  = gather;

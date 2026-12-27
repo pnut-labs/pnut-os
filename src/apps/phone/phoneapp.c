@@ -42,9 +42,9 @@
 
 #define PHONEAPP_CREDIT   8
 #define PHONEAPP_TIMEOUT  5000
-#define PHONEAPP_LEVEL    6       /* Readout and the Editor are catalogue
+#define PHONEAPP_LEVEL    7       /* Readout and the Editor are catalogue
                                    * level 4; Edit's Form, which may have
-                                   * more than 12 rows, 6 */
+                                   * more than 12 rows, 7 */
 
 /* The resume token: its form's version, then the view, the screen, the
  * screen a contact goes back to, the contact's id and the call's (least

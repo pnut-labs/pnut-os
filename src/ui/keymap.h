@@ -82,10 +82,12 @@ enum ui_action_e
   UI_ACT_LEAVE_FIELD,             /* Find and Q: its text kept */
   UI_ACT_HOME,                    /* Alt and Backspace held outside a
                                    * text field (RFC 0037) */
-  UI_ACT_NOTIFS,                  /* Alt+N, outside a text field: the
-                                   * notification centre (Cat-Notify) */
+  UI_ACT_NOTIFS,                  /* Alt+N, outside a text field and in a
+                                   * Board's line: the notification centre
+                                   * (Cat-Notify) */
   UI_ACT_CLEAR,                   /* Alt and Backspace tapped, in a
-                                   * Readout's line: it is cleared */
+                                   * Readout's line or a Board's: it is
+                                   * cleared */
   UI_ACT_HOLD,                    /* Enter or the middle softkey held
                                    * KEYMAP_HOLD_MS, on a screen that
                                    * takes holds (an alarm's Stop) */
@@ -115,6 +117,10 @@ struct keymap_state_s
                                    * Backspace tapped clears it, held goes
                                    * Home; Enter or F2 held submits it
                                    * held */
+  bool board;                     /* Typing in a Board's line: Alt and
+                                   * Backspace as in a Readout's; Alt+N
+                                   * stays the notification centre's; Space
+                                   * once, however long held */
   bool holding;                   /* A screen takes holds: Enter and the
                                    * middle softkey held are UI_ACT_HOLD,
                                    * their press sent once let go */
@@ -167,6 +173,13 @@ uint32_t keymap_digit(FAR const char *layout, uint32_t ch);
  */
 
 uint32_t keymap_printed(FAR const char *layout, uint32_t ch);
+
+/* The character the chord of the notification centre types on a keyboard
+ * layout, which a Board's line never takes (RFC 0037): what is printed on
+ * N, the Q20's ","; 0 where that is not known
+ */
+
+uint32_t keymap_centre(FAR const char *layout);
 
 /* A key's repeat: pressed at now, released; whether it repeats at now.
  * A key with a hold action fires once, held KEYMAP_DELAY_MS, with action
