@@ -67,3 +67,12 @@ FAR const char *ui_trk(FAR const char *key)
 {
   return ui_trc(key, strchr(key, '\004') + 1);
 }
+
+FAR const char *ui_trd(FAR const char *app, FAR const char *s)
+{
+#ifdef CONFIG_LIBC_LOCALE_GETTEXT
+  return dgettext(app, s);
+#else
+  return s;
+#endif
+}

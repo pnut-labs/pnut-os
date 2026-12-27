@@ -240,12 +240,18 @@ static void test_manifest_network(void **state)
   strcpy(m.icon, "netradio");
   strcpy(m.name, "Forecast");
   m.has_internet = true;
-  strcpy(m.internet.reason, "Fetches the forecast");
+  m.internet.reasons_count = 2;
+  strcpy(m.internet.reasons[0], "fetching the forecast");
+  strcpy(m.internet.reasons[1], "finding a place by name");
   m.internet.hosts_count = 2;
   strcpy(m.internet.hosts[0], "api.example.com");
   strcpy(m.internet.hosts[1], "example.org");
   m.has_location = true;
-  strcpy(m.location.approximate, "Forecasts for where you are");
+  m.location.approximate_count = 1;
+  strcpy(m.location.approximate[0], "the forecast where you are");
+  m.has_notifications = true;
+  m.notifications.reasons_count = 1;
+  strcpy(m.notifications.reasons[0], "storm warnings");
   m.has_schedule = true;
   m.schedule.every = 180;
   m.schedule.needs_link = true;
@@ -254,14 +260,19 @@ static void test_manifest_network(void **state)
 
   assert_int_equal(manifest_decode(g_dir, "org.example.forecast", &in), 0);
   assert_true(in.has_internet);
-  assert_string_equal(in.internet.reason, "Fetches the forecast");
+  assert_int_equal(in.internet.reasons_count, 2);
+  assert_string_equal(in.internet.reasons[0], "fetching the forecast");
+  assert_string_equal(in.internet.reasons[1], "finding a place by name");
   assert_int_equal(in.internet.hosts_count, 2);
   assert_string_equal(in.internet.hosts[0], "api.example.com");
   assert_string_equal(in.internet.hosts[1], "example.org");
   assert_true(in.has_location);
-  assert_string_equal(in.location.approximate,
-                      "Forecasts for where you are");
-  assert_string_equal(in.location.precise, "");
+  assert_int_equal(in.location.approximate_count, 1);
+  assert_string_equal(in.location.approximate[0],
+                      "the forecast where you are");
+  assert_true(in.has_notifications);
+  assert_string_equal(in.notifications.reasons[0], "storm warnings");
+  assert_int_equal(in.location.precise_count, 0);
   assert_true(in.has_schedule);
   assert_int_equal(in.schedule.every, 180);
   assert_true(in.schedule.needs_link);
@@ -300,7 +311,7 @@ static void test_manifest_network(void **state)
     }
 
   m.has_internet = true;
-  fill(m.internet.reason, sizeof(m.internet.reason), 'r');
+  m.internet.reasons_count = 3;
   m.internet.hosts_count = 8;
   for (i = 0; i < 8; i++)
     {
@@ -308,8 +319,20 @@ static void test_manifest_network(void **state)
     }
 
   m.has_location = true;
-  fill(m.location.approximate, sizeof(m.location.approximate), 'a');
-  fill(m.location.precise, sizeof(m.location.precise), 'p');
+  m.location.approximate_count = 3;
+  m.location.precise_count = 3;
+  m.has_notifications = true;
+  m.notifications.reasons_count = 3;
+  for (i = 0; i < 3; i++)
+    {
+      fill(m.internet.reasons[i], sizeof(m.internet.reasons[i]), 'r');
+      fill(m.location.approximate[i], sizeof(m.location.approximate[i]),
+           'a');
+      fill(m.location.precise[i], sizeof(m.location.precise[i]), 'p');
+      fill(m.notifications.reasons[i], sizeof(m.notifications.reasons[i]),
+           'n');
+    }
+
   m.has_schedule = true;
   m.schedule.every = UINT32_MAX;
   m.schedule.needs_link = true;
@@ -355,6 +378,46 @@ static void test_manifest_good_id(void **state)
 }
 
 /****************************************************************************
+ * Name: test_manifest_good_host
+ *
+ * Description:
+ *   A host as tools/app-manifest takes one, up to the 63 bytes the message
+ *   has; nothing that would be a line, a name or an answer of its own in
+ *   the permissions' file, or on the sheet.
+ ****************************************************************************/
+
+static void test_manifest_good_host(void **state)
+{
+  static FAR const char * const bad[] =
+  {
+    "", ".", "a", "localhost", "any", ".a.b", "a.b.", "a..b", "-a.com",
+    "a-.com", "a.-com", "a.com-", "192.0.2.1", "a.1", "Api.example.com",
+    "a_b.example.com", "a.example.com:80", "http://a.example.com",
+    "a.example.com,any", "a.example.com,", ",a.example.com",
+    "a.example.com b.example.org", " a.example.com", "a.example.com ",
+    "a.example.com\norg.example.other yy any", "a.example.com\n",
+    "a\x01.example.com", "\xc3\xa0.example.com"
+  };
+
+  char host[65];
+  size_t i;
+
+  assert_true(manifest_good_host("example.com"));
+  assert_true(manifest_good_host("api.eu-west-1.example.com"));
+  assert_true(manifest_good_host("9.4a.example.c0"));
+  memset(host, 'a', sizeof(host));
+  strcpy(&host[59], ".com");
+  assert_true(manifest_good_host(host));
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    {
+      if (manifest_good_host(bad[i]))
+        {
+          fail_msg("taken for a host: %s", bad[i]);
+        }
+    }
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -369,6 +432,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_manifest_network, setup,
                                     teardown),
     cmocka_unit_test(test_manifest_good_id),
+    cmocka_unit_test(test_manifest_good_host),
   };
 
   return cmocka_run_group_tests_name("ui_manifest", tests, NULL, NULL);

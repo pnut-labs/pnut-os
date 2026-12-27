@@ -530,7 +530,8 @@ static void test_http_chunked_bad(void **state)
 
 /* The trailer's lines, all together, are held to what the headers are:
  * that many bytes with the empty line are read, one more is not HTTP, and
- * so are lines that never end, for a client with no deadline
+ * so are lines that never end, for a client with no deadline; a read
+ * after that error takes nothing more
  */
 
 static void test_http_trailer_limit(void **state)
@@ -541,6 +542,8 @@ static void test_http_trailer_limit(void **state)
   size_t n = sizeof(line) - 1;
   char where[128];
   char body[64];
+  uint16_t pos;
+  uint16_t len;
   size_t got;
   size_t at;
   int i;
@@ -584,6 +587,16 @@ static void test_http_trailer_limit(void **state)
       assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
                        -EPROTO);
       assert_string_equal(body, "ok");
+
+      /* Read again after it: refused, and not a byte more taken */
+
+      pos = g_http.pos;
+      len = g_http.len;
+      assert_int_equal(g_http.left, 0);
+      assert_int_equal(pnut_http_read(&g_http, body, sizeof(body)),
+                       -EPROTO);
+      assert_int_equal(g_http.pos, pos);
+      assert_int_equal(g_http.len, len);
     }
 
   /* The client gone, the server stops writing */

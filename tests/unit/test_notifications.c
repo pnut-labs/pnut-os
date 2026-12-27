@@ -127,11 +127,19 @@ static pnut_notification_opened_t g_opened;
  * Private Functions
  ****************************************************************************/
 
-/* Service states, faked: every caller is g_program */
+/* Service states, faked: every caller is g_program; NULL: a command typed
+ * in the developer's shell, a task of no program that the console started
+ */
 
 static int fake_who(FAR void *arg, pid_t pid, FAR const char **programp)
 {
   *programp = g_program;
+  return g_program != NULL ? OK : -ESRCH;
+}
+
+static int fake_origin(FAR void *arg, pid_t pid, FAR const char **programp)
+{
+  *programp = "console";
   return OK;
 }
 
@@ -339,16 +347,22 @@ static void post_ongoing(FAR const char *app, FAR const char *group)
                                            NULL), 0);
 }
 
-static void answer_as_ui(FAR const char *app, int answer)
+static void answer_as(FAR const char *program, FAR const char *app,
+                      int answer)
 {
   pnut_notifications_answer_request_t req;
 
   memset(&req, 0, sizeof(req));
   strcpy(req.app, app);
   req.answer = answer;
-  g_program = "ui";
+  g_program = program;
   assert_int_equal(pnut_notifications_answer(&g_client, &req, 0,
                                              reply_done, NULL), 0);
+}
+
+static void answer_as_ui(FAR const char *app, int answer)
+{
+  answer_as("ui", app, answer);
 }
 
 static void list_as_ui(void)
@@ -507,6 +521,8 @@ static void run(FAR const struct step_s *steps, int nsteps, bool fresh)
   nconfig.dir       = g_store;
   nconfig.apps      = g_apps;
   nconfig.who       = fake_who;
+  nconfig.origin    = fake_origin;
+  nconfig.shells    = "console adbd";
   nconfig.now       = fake_now;
   nconfig.clock_set = fake_clock;
   nconfig.gather_ms = 5000;
@@ -987,6 +1003,67 @@ static void test_notif_deny_never_asks_again(void **state)
   };
 
   run(steps, 5, true);
+  clean();
+}
+
+/* test_notif_shell_allows_nothing: a command typed in the developer's shell
+ * (notify answer) allows no app, quietly or not: refused, and the owner
+ * still asked.  It may refuse one, and have the owner asked again.
+ */
+
+static void shell_allow(void)
+{
+  assert_int_equal(g_info.asking, 1);
+  answer_as(NULL, CHAT, ALLOW);
+}
+
+static void shell_quietly(void)
+{
+  assert_int_equal(g_status, PNUT_STATUS_DENIED);
+  answer_as(NULL, CHAT, QUIETLY);
+}
+
+static void shell_deny(void)
+{
+  assert_int_equal(g_status, PNUT_STATUS_DENIED);
+  assert_int_equal(g_info.asking, 1);
+  assert_int_equal(g_info.count, 0);
+  answer_as(NULL, CHAT, DENY);
+}
+
+static void shell_denied(void)
+{
+  assert_int_equal(g_status, PNUT_STATUS_OK);
+  assert_int_equal(g_info.asking, 0);
+  answer_as(NULL, CHAT, ASK);
+}
+
+static void shell_asked(void)
+{
+  assert_int_equal(g_status, PNUT_STATUS_OK);
+  deny_post();
+}
+
+static void shell_still(void)
+{
+  assert_int_equal(g_info.asking, 1);
+}
+
+static void test_notif_shell_allows_nothing(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, deny_post },
+    { 500, shell_allow },
+    { 700, shell_quietly },
+    { 900, shell_deny },
+    { 1100, shell_denied },
+    { 1300, shell_asked },
+    { 1500, shell_still },
+    { 1600, NULL },
+  };
+
+  run(steps, 8, true);
   clean();
 }
 
@@ -3409,6 +3486,7 @@ int main(void)
     cmocka_unit_test(test_notif_ask_holds),
     cmocka_unit_test(test_notif_question_held),
     cmocka_unit_test(test_notif_deny_never_asks_again),
+    cmocka_unit_test(test_notif_shell_allows_nothing),
     cmocka_unit_test(test_notif_deny_removes),
     cmocka_unit_test(test_notif_deny_in_settings),
     cmocka_unit_test(test_notif_deny_at_start),

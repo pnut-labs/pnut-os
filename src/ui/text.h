@@ -294,12 +294,33 @@
 #define UI_T_CLEAR_HISTORY    _("Clear history")
 #define UI_T_CLEAR_HISTORY_YES  _("Yes, clear it")
 
-/* An app asked before it notifies (Proto-Perm-Notif) */
+/* The system's permission sheets (perm.c): what an app wants to use, the
+ * sentence that its own reasons end, a list under it ("Notes wants to use
+ * the internet for:").  A sentence each, whole, since a language may
+ * change the words around the permission's name.  Notifications without a
+ * reason: the app's manifest gives none.  Then the system's own words:
+ * the internet's hosts (RFC 0015), or those there is room for and, on a
+ * line of its own, how many more, then a list of all under a title of its
+ * own; and while apps' connections are plain HTTP, that they are not
+ * encrypted; how rough the location is (RFC 0035).  Polish: the reasons are
+ * infinitives after "aby:", French ones after "pour :" (the app's own
+ * catalogue has them).
+ */
 
 #define UI_T_PERMISSION_HEAD  _("PERMISSION")
-#define UI_T_PERM_WANTS       _("%s wants to notify you")
-#define UI_T_PERM_ABOUT       _("About %s.")
+#define UI_T_NET_FOR          _("%s wants to use the internet for:")
+#define UI_T_LOC_FOR          _("%s wants to use your rough location for:")
+#define UI_T_NOTIFY_FOR       _("%s wants to use notifications for:")
+#define UI_T_NOTIFY_WANTS     _("%s wants to use notifications")
 #define UI_T_PERM_LATER       _("You can change each kind later in Settings.")
+#define UI_T_NET_ONLY         _("Only %s.")
+#define UI_T_NET_SOME         _("Only %s")
+#define UI_T_NET_MORE(n)      NG_("and %u more", "and %u more", (n))
+#define UI_T_NET_THESE        _("Only these sites:")
+#define UI_T_NET_ANY          _("Any site on the internet.")
+#define UI_T_NET_PLAIN        _("Not encrypted: your network can see it.")
+#define UI_T_LOC_ROUGH        _("To a few km, with no height, only while " \
+                                "it is on screen.")
 #define UI_T_ALLOW            _("Allow")
 #define UI_T_ALLOW_QUIETLY    _("Allow quietly")
 #define UI_T_DONT_ALLOW       _("Don\xe2\x80\x99t allow")
@@ -315,6 +336,11 @@
 #define UI_T_ANSWER_QUIETLY   _("Allowed quietly")
 #define UI_T_ANSWER_QUIETLY_SHORT  C_("answer", "Quietly")
 #define UI_T_ANSWER_ASK       _("Not asked")
+#define UI_T_PERM_ALLOWED     C_("permission", "Allowed")
+#define UI_T_PERM_DENIED      C_("permission", "Not allowed")
+#define UI_T_PERM_NOT_KEPT    _("Not saved: holds until the phone restarts")
+#define UI_T_INTERNET         _("Internet")
+#define UI_T_LOCATION         _("Location")
 #define UI_T_RESET_LEVEL      _("Reset to the app\xe2\x80\x99s level")
 #define UI_T_FOCUS_MODES      _("Focus modes")
 #define UI_T_DND              _("Do not disturb")
@@ -415,5 +441,11 @@ FAR const char *ui_trn(FAR const char *s, FAR const char *p, uint32_t n)
 FAR const char *ui_trc(FAR const char *key, FAR const char *s)
   format_like(2);
 FAR const char *ui_trk(FAR const char *key);
+
+/* An app's own words, from its manifest, in its own catalogue (RFC 0017):
+ * the English where it has none
+ */
+
+FAR const char *ui_trd(FAR const char *app, FAR const char *s);
 
 #endif /* __PNUT_OS_UI_TEXT_H */

@@ -22,11 +22,14 @@ fields by name, an enum's value by its name in lowercase:
     templates = ["ui_template_list", "ui_template_conversation"]
 
     [internet]
-    reason = "Fetches the forecast"
+    reasons = ["fetching the forecast"]
     hosts = ["api.example.com"]
 
     [location]
-    approximate = "Forecasts for where you are"
+    approximate = ["the forecast where you are"]
+
+    [notifications]
+    reasons = ["storm warnings"]
 
     [schedule]
     every = 180
@@ -44,10 +47,14 @@ tools/mkpictures.py makes and prints most of the entry of:
 
 Every field is checked against the message and nanopb's sizes, as
 tools/board-description checks a target's description.  The Internet's
-hosts are domains, each covering the names under it, or "any" alone
-(RFC 0015); each permission and scheduled run has its reason; a
-scheduled run comes every 15 minutes at most (RFC 0008).  The pictures
-are checked against what the system UI takes (src/ui/pictures.c).
+hosts are domains, up to eight, each covering the names under it, or "any"
+alone (RFC 0015).  Each permission has its reasons, one to three, a list
+that ends the sentence on the system's sheet ("Notes wants to use the
+internet for:"): each at most 40 characters, starting with a small letter,
+with no full stop and no line break.  An app with notification channels
+gives its reasons for notifying.  Each scheduled run has its reason, and
+comes every 15 minutes at most (RFC 0008).  The pictures are checked
+against what the system UI takes (src/ui/pictures.c).
 """
 
 import importlib.machinery
@@ -120,9 +127,40 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
                   r"(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 LABEL_MAX = 63
 
+# A reason on the system's sheet (src/ui/perm.c): a line of its own, as a
+# rule.  How many reasons and hosts there may be, three and eight, is the
+# message's own limit.
+
+REASON_CHARS = 40
+
 # Scheduled runs, at most every 15 minutes (RFC 0008)
 
 EVERY_MIN = 15
+
+
+def check_reasons(where, value):
+    """A permission's reasons: one to three, short, each the end of the
+    system's sentence, so in a small letter and without a full stop."""
+    if not isinstance(value, list) or not value:
+        raise board.DescriptionError(f"{where}: a list of the reasons shown "
+                                     "when the owner is asked, one to three")
+    for i, reason in enumerate(value):
+        if not isinstance(reason, str) or not reason:
+            fault = "a string"
+        elif not reason.isprintable():
+            fault = "no line break, nor any other control character"
+        elif not reason[0].islower():
+            fault = ("a small letter first: it ends the sentence \"... "
+                     "wants to use ... for:\"")
+        elif reason.endswith(".") or reason != reason.rstrip():
+            fault = "no full stop, nor a space, at its end"
+        elif len(reason) > REASON_CHARS:
+            fault = f"up to {REASON_CHARS} characters"
+        elif reason in value[:i]:
+            fault = "given twice"
+        else:
+            continue
+        raise board.DescriptionError(f"{where}[{i}]: {fault}")
 
 
 def check(toml):
@@ -130,9 +168,7 @@ def check(toml):
     given, the schedule's interval."""
     internet = toml.get("internet")
     if isinstance(internet, dict):
-        if not internet.get("reason"):
-            raise board.DescriptionError("internet.reason: the reason "
-                                         "shown when the owner is asked")
+        check_reasons("internet.reasons", internet.get("reasons"))
         hosts = internet.get("hosts")
         if not isinstance(hosts, list) or not hosts:
             raise board.DescriptionError("internet.hosts: the hosts the "
@@ -154,10 +190,18 @@ def check(toml):
             if host in hosts[:i]:
                 raise board.DescriptionError(f"{where}: named twice")
     location = toml.get("location")
-    if isinstance(location, dict) and not location.get("approximate") and \
-            not location.get("precise"):
-        raise board.DescriptionError("location: approximate or precise, "
-                                     "with the reason")
+    if isinstance(location, dict):
+        if not location:
+            raise board.DescriptionError("location: approximate or precise, "
+                                         "with the reasons")
+        for name, value in location.items():
+            check_reasons(f"location.{name}", value)
+    notifications = toml.get("notifications")
+    if isinstance(notifications, dict):
+        check_reasons("notifications.reasons", notifications.get("reasons"))
+    elif toml.get("channels"):
+        raise board.DescriptionError("notifications.reasons: an app with "
+                                     "channels says what it notifies for")
     schedule = toml.get("schedule")
     if isinstance(schedule, dict):
         every = schedule.get("every")

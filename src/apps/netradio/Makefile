@@ -26,6 +26,15 @@ MODULE    = $(CONFIG_PNUT_APP_NETRADIO_UI)
 MAINSRC   = main.c
 CSRCS    += netradio_app.c netradio_show.c netradio_name.c netradio_store.c
 
+# The apps' common files (a permission asked), which have no program of
+# their own
+
+COMMON    = $(realpath $(APPDIR)/external)/apps/common
+VPATH    += :$(COMMON)
+DEPPATH  += --dep-path $(COMMON)
+CSRCS    += appperm.c
+CFLAGS   += ${INCDIR_PREFIX}$(COMMON)
+
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)
 CFLAGS   += ${INCDIR_PREFIX}$(APPDIR)/netutils/nanopb/nanopb

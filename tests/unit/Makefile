@@ -199,6 +199,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_radio
 SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
+SCREEN_TESTS += $(BUILD)/test_ui_perm
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
 SCREEN_TESTS += $(BUILD)/test_ui_answers
@@ -223,6 +224,7 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
@@ -267,6 +269,31 @@ $(BUILD)/test_ui_langs: fake_gettext.c
 $(BUILD)/test_ui_langs: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_langs: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-test\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The built-in apps' own manifests, encoded as for the device
+# (tools/stage-etc.sh), in APPS_DIR: their permissions' sheets drawn
+
+$(BUILD)/test_ui_langs $(BUILD)/test_ui_radio: $(BUILD)/apps/.stamp
+
+PYTHON ?= python3
+APP_MANIFESTS := $(wildcard $(APPS_SRC)/*/manifest.toml)
+
+$(BUILD)/apps/.stamp: $(APP_MANIFESTS) $(ROOT)/tools/app-manifest \
+                      $(GEN)/.stamp
+	@mkdir -p $(@D)
+	@for m in $(APP_MANIFESTS); do \
+	  PYTHONPATH=$(GEN)/py $(PYTHON) $(ROOT)/tools/app-manifest \
+	    $(GEN)/descriptors.pb $$m $(@D) || exit 1; \
+	done
+	@touch $@
+
+# Settings' Notifications pages in the packs' languages, the same way
+
+$(BUILD)/test_ui_notif_set: fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
 # The language's plurals as a program translates them (#88): gettext on,
