@@ -52,7 +52,8 @@
 #define STORE_SEGMENT_MAX   (128 * 1024)
 #define STORE_COMPACT_MIN   4096      /* A segment worth compacting */
 #define STORE_FRAME_MAX     (2 + PNUT_MESSAGES_RECORD_SIZE + 4)
-#define STORE_WRITE_MAX     (2 * STORE_FRAME_MAX)  /* A head and a record */
+#define STORE_WRITE_MAX     (2 * STORE_FRAME_MAX)  /* A head and a record, and
+                                                    * a group's oldest gone */
 #define STORE_PATH_MAX      96
 #define STORE_NAME_LEN      29        /* A segment's file name */
 #define STORE_TEMP          ".new"    /* A rewrite's file, renamed after */
@@ -111,6 +112,7 @@ struct store_conv_s
   char peer[65];
   pnut_messages_about_t about;    /* Direct, untitled until said */
   bool described;                 /* A record says about */
+  uint32_t said;                  /* The last segment to say it */
   char latest[STORE_LATEST_MAX + 1];
   bool stale;                     /* latest is not the newest's */
   FAR struct store_msg_s *msgs;   /* In the order stored */
@@ -247,6 +249,8 @@ struct store_rewrite_s
   FAR uint64_t *live;             /* The conversation's messages in its
                                    * other segments, sorted: records about
                                    * them stay */
+  bool says;                      /* The last to say what the conversation
+                                   * is */
   uint64_t next;                  /* The next message's id, for its head */
   uint64_t next_conv;
   char ids[STORE_PATH_MAX];       /* Written before a segment goes */
@@ -417,10 +421,9 @@ void store_write_run(FAR struct store_write_s *w);
  *
  * Description:
  *   On the loop, once written: the plan's records applied to the index.
- *   A group conversation past STORE_GROUP_MAX messages lets its oldest go,
- *   which store->dropped says: with no record of its own, as the count
- *   says the same at the next start, and their room comes back as a
- *   deleted message's does (store_plan_compact()).
+ *   Where a group conversation passed STORE_GROUP_MAX messages, the plan
+ *   says that its oldest went, and store->dropped that they did: their room
+ *   comes back as a deleted message's does (store_plan_compact()).
  *
  * Returned Value:
  *   Zero (OK); -ENOMEM when the index could not take them: the records

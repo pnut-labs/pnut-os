@@ -1090,6 +1090,30 @@ static void st_rewrite1(FAR struct st_s *s, uint64_t conversation,
   close(fd);
 }
 
+/* A segment compacted, though little of it is deleted */
+
+static void st_compact(FAR struct st_s *s, uint64_t conversation,
+                       uint32_t segment)
+{
+  struct store_rewrite_s rw;
+  FAR struct store_conv_s *conv = store_find(&s->store, conversation);
+  uint32_t i;
+
+  for (i = 0; i < conv->nsegs && conv->segs[i].number != segment; i++)
+    {
+    }
+
+  assert_true(i < conv->nsegs);
+  conv->segs[i].dead += 2 * STORE_COMPACT_MIN;
+  conv->segs[i].size += 2 * STORE_COMPACT_MIN;
+  s->store.bytes     += 2 * STORE_COMPACT_MIN;
+  assert_int_equal(store_plan_compact(&s->store, &rw), 0);
+  assert_int_equal(rw.segment, segment);
+  store_rewrite_run(&rw);
+  assert_int_equal(rw.ret, 0);
+  store_rewritten(&s->store, &rw);
+}
+
 /****************************************************************************
  * Name: test_store_older
  *
@@ -1514,13 +1538,94 @@ static void test_store_about(void **state)
 }
 
 /****************************************************************************
+ * Name: test_store_about_kept
+ *
+ * Description:
+ *   A segment rewritten with none of its messages left: it stays, its head
+ *   alone, only while it is the last to say what the conversation is, be
+ *   it by its head; another that said it before goes.
+ *
+ ****************************************************************************/
+
+static void test_store_about_kept(void **state)
+{
+  FAR struct st_s *s = st_new(S_LIMIT, 600);
+  pnut_messages_about_t about;
+  FAR struct store_conv_s *conv;
+  uint64_t c;
+  char key[16];
+  int i;
+
+  /* The first segment: the name changed by a record of its own */
+
+  memset(&about, 0, sizeof(about));
+  about.group = true;
+  strcpy(about.title, "#one");
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "hi", "k0"), 0);
+  c = s->w.conversation;
+  strcpy(about.title, "#two");
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "hi", "k1"), 0);
+  assert_int_equal(s->w.segment, 1);
+
+  /* On into the third, whose head says a new name */
+
+  for (i = 2; s->w.segment < 3; i++)
+    {
+      assert_true(i < 50);
+      snprintf(key, sizeof(key), "k%d", i);
+      conv = store_find(&s->store, c);
+      if (conv->nsegs == 2 && conv->segs[1].size > 520)
+        {
+          strcpy(about.title, "#three");
+        }
+
+      assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "a message in "
+                                  "a channel", key), 0);
+    }
+
+  assert_true(s->w.create);
+  assert_string_equal(store_find(&s->store, c)->about.title, "#three");
+  assert_int_equal(store_find(&s->store, c)->nsegs, 3);
+
+  /* Its only message deleted, by a record in it */
+
+  assert_int_equal(st_run(s, store_plan_delete(&s->store, c, s->w.message,
+                                               &s->w)), 0);
+  assert_int_equal(s->w.segment, 3);
+  st_compact(s, c, 3);
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_string_equal(conv->about.title, "#three");
+  assert_int_equal(conv->nsegs, 3);
+
+  /* The first's deleted: nothing in it is of use any more */
+
+  for (i = 0; i < (int)conv->nmsgs; i++)
+    {
+      if (conv->msgs[i].segment == 1)
+        {
+          conv->msgs[i].flags |= STORE_DELETED;
+        }
+    }
+
+  st_compact(s, c, 1);
+  assert_int_equal(store_find(&s->store, c)->nsegs, 2);
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_int_equal(conv->nsegs, 2);
+  assert_string_equal(conv->about.title, "#three");
+  st_free(s);
+}
+
+/****************************************************************************
  * Name: test_store_group
  *
  * Description:
  *   A group conversation keeps its newest 300 messages: past them its
- *   oldest go, read or not, queued too, with no record written for it; the
- *   same after a restart; a key gone so is still known; the room comes
- *   back by compaction.  A conversation with a peer is not cut so.
+ *   oldest go, read or not, queued too, said on flash in the same write:
+ *   none comes back at a restart, though others were deleted since; a key
+ *   gone so is still known; the room comes back by compaction.  A
+ *   conversation with a peer is not cut so.
  *
  ****************************************************************************/
 
@@ -1574,6 +1679,27 @@ static void test_store_group(void **state)
   assert_int_equal(conv->unread, STORE_GROUP_MAX);
   assert_true(store_msg(conv, first)->flags & STORE_DELETED);
 
+  /* Two deleted, then a restart: the ones that went stay gone */
+
+  assert_int_equal(st_run(s, store_plan_delete(&s->store, c, first + 200,
+                                               &s->w)), 0);
+  assert_int_equal(st_run(s, store_plan_delete(&s->store, c, first + 201,
+                                               &s->w)), 0);
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_int_equal(conv->count, STORE_GROUP_MAX - 2);
+  assert_int_equal(conv->unread, STORE_GROUP_MAX - 2);
+  assert_true(store_msg(conv, first)->flags & STORE_DELETED);
+  assert_false(store_msg(conv, first + 1)->flags & STORE_DELETED);
+
+  /* Room for two again: none goes for them */
+
+  s->store.dropped = false;
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "again", "m1"), 0);
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "again", "m2"), 0);
+  assert_false(s->store.dropped);
+  assert_int_equal(store_find(&s->store, c)->count, STORE_GROUP_MAX);
+
   /* Mostly messages that went: rewritten without them */
 
   for (i = 0; i < STORE_GROUP_MAX + 10; i++)
@@ -1603,6 +1729,88 @@ static void test_store_group(void **state)
 
   assert_int_equal(store_find(&s->store, s->w.conversation)->count,
                    STORE_GROUP_MAX + 5);
+  st_free(s);
+}
+
+/****************************************************************************
+ * Name: test_store_group_late
+ *
+ * Description:
+ *   A conversation said to be a group once it has more than a group keeps:
+ *   all those past it go at once, in that write, and stay gone, read by the
+ *   firmware from before it as one deleted; also once the segment with the
+ *   last of them, then the one that says so, are rewritten.
+ *
+ ****************************************************************************/
+
+static void test_store_group_late(void **state)
+{
+  FAR struct st_s *s = st_new(1024 * 1024, 2000);
+  pnut_messages_about_t about;
+  pnut_test_messages1_record_t rec;
+  static uint8_t buf[32 * 1024];
+  char path[STORE_PATH_MAX];
+  FAR struct store_conv_s *conv;
+  uint64_t first;
+  uint64_t last;
+  uint64_t c;
+  uint64_t deleted = 0;
+  uint32_t says;
+  uint32_t with;
+  size_t len;
+  size_t pos;
+  int n;
+  int i;
+
+  for (i = 0; i < STORE_GROUP_MAX + 40; i++)
+    {
+      assert_int_equal(st_message(s, MESH, "ch-1", "before it is known to "
+                                  "be a channel's", false, NULL), 0);
+    }
+
+  c     = s->w.conversation;
+  first = s->w.message - STORE_GROUP_MAX - 40 + 1;
+  last  = first + 40 - 1;
+  memset(&about, 0, sizeof(about));
+  about.group = true;
+  assert_int_equal(st_run(s, store_plan_about(&s->store, c, &about,
+                                              &s->w)), 0);
+  says = s->w.segment;
+  conv = store_find(&s->store, c);
+  assert_int_equal(conv->count, STORE_GROUP_MAX);
+  assert_int_equal(conv->unread, STORE_GROUP_MAX);
+  with = store_msg(conv, last)->segment;
+  assert_true(store_msg(conv, first)->segment < with && with < says);
+
+  len = st_file(s, c, says, buf, sizeof(buf), path);
+  for (pos = 0; pos < len; pos += (size_t)n)
+    {
+      n = st_unframe1(buf + pos, len - pos, &rec);
+      assert_true(n > 0);
+      if (rec.which_kind == PNUT_TEST_MESSAGES1_RECORD_DELETED_TAG)
+        {
+          deleted = rec.kind.deleted.id;
+        }
+    }
+
+  assert_int_equal(deleted, last);
+
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_int_equal(conv->count, STORE_GROUP_MAX);
+  assert_true(store_msg(conv, first)->flags & STORE_DELETED);
+
+  st_compact(s, c, with);
+  assert_null(store_msg(store_find(&s->store, c), last));
+  assert_non_null(store_msg(store_find(&s->store, c), first));
+  st_compact(s, c, says);
+  st_reload(s);
+  conv = store_find(&s->store, c);
+  assert_int_equal(s->store.cut, 0);
+  assert_int_equal(conv->count, STORE_GROUP_MAX);
+  assert_int_equal(conv->unread, STORE_GROUP_MAX);
+  assert_true(store_msg(conv, first)->flags & STORE_DELETED);
+  assert_false(store_msg(conv, last + 1)->flags & STORE_DELETED);
   st_free(s);
 }
 
@@ -1698,7 +1906,9 @@ int main(void)
     cmocka_unit_test(test_store_older),
     cmocka_unit_test(test_store_put_back),
     cmocka_unit_test(test_store_about),
+    cmocka_unit_test(test_store_about_kept),
     cmocka_unit_test(test_store_group),
+    cmocka_unit_test(test_store_group_late),
     cmocka_unit_test(test_store_receipts),
   };
 

@@ -544,4 +544,6 @@ message MessagesReadRecord {
 
 message MessagesDeletedRecord {
   uint64 id = 1;
+  bool older = 2;                 // And every one before it: a group's oldest,
+                                  // past the most it keeps
 }

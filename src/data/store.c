@@ -417,34 +417,63 @@ static void store_drop(FAR struct store_s *store,
 }
 
 /****************************************************************************
- * Name: store_group_cap
+ * Name: store_group_over
  *
  * Description:
- *   A group conversation past STORE_GROUP_MAX messages: its oldest go,
- *   read or not, so that a busy channel cannot crowd the rest out.
+ *   A group conversation past STORE_GROUP_MAX messages, once it has more of
+ *   them: its oldest are to go, read or not, so that a busy channel cannot
+ *   crowd the rest out.
  *
  * Returned Value:
- *   Whether any went.
+ *   The newest of those to go, every one before it with it; 0 for none.
  *
  ****************************************************************************/
 
-static bool store_group_cap(FAR struct store_s *store,
-                            FAR struct store_conv_s *conv)
+static uint64_t store_group_over(FAR const struct store_conv_s *conv,
+                                 uint32_t more)
 {
-  bool dropped = false;
+  uint32_t left = conv->count + more;
+  uint64_t upto = 0;
   uint32_t i;
 
-  for (i = 0; conv->about.group && conv->count > STORE_GROUP_MAX &&
-       i < conv->nmsgs; i++)
+  for (i = 0; left > STORE_GROUP_MAX && i < conv->nmsgs; i++)
+    {
+      if ((conv->msgs[i].flags & STORE_DELETED) == 0)
+        {
+          upto = conv->msgs[i].id;
+          left--;
+        }
+    }
+
+  return upto;
+}
+
+/****************************************************************************
+ * Name: store_drop_older
+ *
+ * Description:
+ *   A message and every one before it no longer of their conversation: a
+ *   group's, past its most.
+ *
+ ****************************************************************************/
+
+static void store_drop_older(FAR struct store_s *store,
+                             FAR struct store_conv_s *conv, uint64_t upto)
+{
+  uint32_t i;
+
+  for (i = 0; i < conv->nmsgs && conv->msgs[i].id <= upto; i++)
     {
       if ((conv->msgs[i].flags & STORE_DELETED) == 0)
         {
           store_drop(store, conv, &conv->msgs[i]);
-          dropped = true;
         }
     }
 
-  return dropped;
+  if (conv->newest <= upto)
+    {
+      store_newest(conv);
+    }
 }
 
 /****************************************************************************
@@ -543,6 +572,7 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
         {
           conv->about     = head->about;
           conv->described = true;
+          conv->said      = segment;
         }
 
       return store_segment(conv, segment, true) != NULL ? OK : -ENOMEM;
@@ -665,6 +695,13 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
         break;
 
       case PNUT_MESSAGES_RECORD_DELETED_TAG:
+        if (rec->kind.deleted.older)
+          {
+            store_drop_older(store, conv, rec->kind.deleted.id);
+            store->dropped = !loading || store->dropped;
+            break;
+          }
+
         msg = store_msg(conv, rec->kind.deleted.id);
         if (msg == NULL || (msg->flags & STORE_DELETED))
           {
@@ -681,6 +718,7 @@ static int store_apply(FAR struct store_s *store, uint64_t conversation,
       case PNUT_MESSAGES_RECORD_ABOUT_TAG:
         conv->about     = rec->kind.about;
         conv->described = true;
+        conv->said      = segment;
         break;
 
       default:
@@ -1105,6 +1143,41 @@ static bool store_about_same(FAR const pnut_messages_about_t *a,
 }
 
 /****************************************************************************
+ * Name: store_frame_after
+ *
+ * Description:
+ *   What follows a segment's head, or what the conversation is, in a plan:
+ *   the record, if any, and that a group's oldest went, up to gone, if
+ *   any did.
+ *
+ ****************************************************************************/
+
+static int store_frame_after(FAR struct store_s *store,
+                             FAR struct store_write_s *w,
+                             FAR const pnut_messages_record_t *rec,
+                             uint64_t gone)
+{
+  FAR pnut_messages_record_t *older = &store->head;
+  int ret = OK;
+
+  if (rec != NULL)
+    {
+      ret = store_frame_into(w, rec);
+    }
+
+  if (ret >= 0 && gone != 0)
+    {
+      memset(older, 0, sizeof(*older));
+      older->which_kind = PNUT_MESSAGES_RECORD_DELETED_TAG;
+      older->kind.deleted.id    = gone;
+      older->kind.deleted.older = true;
+      ret = store_frame_into(w, older);
+    }
+
+  return ret;
+}
+
+/****************************************************************************
  * Name: store_plan_into
  *
  * Description:
@@ -1112,7 +1185,8 @@ static bool store_about_same(FAR const pnut_messages_about_t *a,
  *   or of a new one, with its head, when the last would pass its size.
  *   about, when it is not NULL, is what the conversation now is, for the
  *   records: in the new segment's head, or in one of its own before rec.
- *   One of the two may be NULL.
+ *   One of the two may be NULL.  A group that a new message, or what it now
+ *   is, takes past its most lets its oldest go in the same write.
  *
  ****************************************************************************/
 
@@ -1124,8 +1198,17 @@ static int store_plan_into(FAR struct store_s *store,
 {
   FAR pnut_messages_record_t *head = &store->head;
   FAR struct store_segment_s *last;
+  uint64_t gone = 0;
+  uint32_t more;
   uint16_t len;
   int ret = OK;
+
+  more = rec != NULL && rec->which_kind == PNUT_MESSAGES_RECORD_MESSAGE_TAG;
+  if ((about != NULL || more > 0) &&
+      (about != NULL ? about : &conv->about)->group)
+    {
+      gone = store_group_over(conv, more);
+    }
 
   w->len = 0;
   w->conversation = conv->id;
@@ -1137,9 +1220,9 @@ static int store_plan_into(FAR struct store_s *store,
       ret = store_frame_into(w, head);
     }
 
-  if (ret >= 0 && rec != NULL)
+  if (ret >= 0)
     {
-      ret = store_frame_into(w, rec);
+      ret = store_frame_after(store, w, rec, gone);
     }
 
   if (ret < 0)
@@ -1181,9 +1264,9 @@ static int store_plan_into(FAR struct store_s *store,
 
   w->len = 0;
   ret = store_frame_into(w, head);
-  if (ret >= 0 && rec != NULL)
+  if (ret >= 0)
     {
-      ret = store_frame_into(w, rec);
+      ret = store_frame_after(store, w, rec, gone);
     }
 
   if (ret < 0)
@@ -1295,6 +1378,7 @@ static int store_plan_rewrite(FAR struct store_s *store, uint32_t idx,
   memset(rw, 0, sizeof(*rw));
   rw->conversation = conv->id;
   rw->segment      = segment;
+  rw->says         = conv->described && conv->said == segment;
   rw->next         = store->next_msg;
   rw->next_conv    = store->next_conv;
   snprintf(rw->ids, sizeof(rw->ids), "%s/" STORE_IDS, store->dir);
@@ -1545,15 +1629,6 @@ int store_load(FAR struct store_s *store)
       store->next_msg += (uint64_t)asides * store->segmax;
       snprintf(path, sizeof(path), "%s/" STORE_IDS, store->dir);
       store_ids_write(path, store->next_msg, store->next_conv);
-    }
-
-  /* A group's oldest past its most, gone as they went before: no record
-   * says so
-   */
-
-  for (i = 0; i < store->nconvs; i++)
-    {
-      store_group_cap(store, &store->convs[i]);
     }
 
   /* A conversation whose newest was deleted: the text of the one before
@@ -2043,11 +2118,6 @@ int store_commit(FAR struct store_s *store,
     }
 
   seg->size = w->offset + w->len;
-  if (store_group_cap(store, &store->convs[idx]))
-    {
-      store->dropped = true;
-    }
-
   store_place(store, (uint32_t)idx);
   return ret;
 }
@@ -2557,6 +2627,7 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
   size_t pos;
   size_t olen = 0;
   size_t last_read = SIZE_MAX;
+  size_t last_older = SIZE_MAX;
   pnut_messages_about_t about;
   bool described = false;
   bool body = false;
@@ -2590,8 +2661,9 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
       goto done;
     }
 
-  /* The segment's whole records, its last read, and what its conversation
-   * was at its end, which its head says from now on
+  /* The segment's whole records, its last read, its last of a group's
+   * oldest gone, and what its conversation was at its end, which its head
+   * says from now on
    */
 
   for (pos = 0; pos < len; pos += (size_t)n)
@@ -2606,6 +2678,11 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
         {
           last_read = pos;
         }
+      else if (rec->which_kind == PNUT_MESSAGES_RECORD_DELETED_TAG &&
+               rec->kind.deleted.older)
+        {
+          last_older = pos;
+        }
       else if (rec->which_kind == PNUT_MESSAGES_RECORD_ABOUT_TAG)
         {
           about     = rec->kind.about;
@@ -2613,11 +2690,11 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
         }
     }
 
-  /* Said nowhere else perhaps: the segment stays for it, while the
-   * conversation has messages in others
+  /* The last to say what the conversation is: the segment stays for it,
+   * its head alone perhaps, while the conversation has messages in others
    */
 
-  body = described && rw->nlive > 0;
+  body = rw->says && rw->nlive > 0;
 
   len = pos;                      /* A cut tail is no part of it */
   for (pos = 0; pos < len; pos += (size_t)n)
@@ -2687,7 +2764,8 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
             break;
 
           /* About a message: folded into it here, or gone with it, or of
-           * use while it is in another segment
+           * use while it is in another segment; the last about a group's
+           * oldest, while one before it is
            */
 
           case PNUT_MESSAGES_RECORD_STATUS_TAG:
@@ -2695,7 +2773,9 @@ void store_rewrite_run(FAR struct store_rewrite_s *rw)
             id = rec->which_kind == PNUT_MESSAGES_RECORD_STATUS_TAG ?
                  rec->kind.status.id : rec->kind.deleted.id;
             keep = store_find_id(rw->live, rw->nlive, sizeof(*rw->live),
-                                 id) != NULL;
+                                 id) != NULL ||
+                   (pos == last_older && rw->nlive > 0 &&
+                    rw->live[0] <= id);
             break;
 
           /* The last read record, while a message it covers is in
