@@ -861,6 +861,22 @@ static void app_ask(FAR struct weatherapp_s *d, int kind)
     }
 }
 
+/* The internet, not allowed so far: asked for again if it may be, but not
+ * with no link, when nothing needs it yet
+ */
+
+static void app_ask_internet(FAR struct weatherapp_s *d)
+{
+  if (d->online)
+    {
+      app_ask(d, APPPERM_INTERNET);
+    }
+  else
+    {
+      app_without(d, APPPERM_INTERNET);
+    }
+}
+
 /* The owner's answer, on the sheet or in Settings: what waited for it goes
  * on, or says why it does not
  */
@@ -1083,6 +1099,16 @@ static void app_refresh(FAR struct weatherapp_s *d)
       app_ask(d, APPPERM_LOCATION);
       if (appperm_allowed(&d->perm, APPPERM_LOCATION))
         {
+          /* The receiver stays off while the internet is not allowed: no
+           * forecast would come of the position
+           */
+
+          if (weatherapp_off(d) == APPPERM_INTERNET)
+            {
+              app_ask_internet(d);
+              return;
+            }
+
           app_locate(d);
         }
     }
@@ -1106,7 +1132,11 @@ static void app_refresh(FAR struct weatherapp_s *d)
 
   if (!d->online)
     {
-      if (d->force)
+      if (weatherapp_off(d) == APPPERM_INTERNET)
+        {
+          app_ask_internet(d);
+        }
+      else if (d->force)
         {
           spot->fail   = WEATHER_FAIL_NETWORK;
           spot->failed = now;

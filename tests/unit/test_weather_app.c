@@ -2012,7 +2012,8 @@ static void test_internet_withdrawn(void **state)
  *   Update asks again, and is told at once: no sheet comes, it never says
  *   that it is updating, and a note says why; so it does when the system UI
  *   does not answer.  Opened again, the sheet comes; allowed, the forecast
- *   does.  Refused later, that grows old saying so, with a link or none.
+ *   does.  Refused later, that grows old saying so, with a link or none,
+ *   and so does Update.
  ****************************************************************************/
 
 static void closed_kept(void)
@@ -2077,6 +2078,10 @@ static void closed_kept(void)
   link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
   settle();
   assert_true(line(0, "Old" DOT "internet not allowed"));
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
   option('h');
   AWAIT(detail(HOURS));
   assert_string_equal(g_glass.tag.text, "not updated");
@@ -2097,6 +2102,71 @@ static void test_closed_kept(void **state)
   serve_forecast(0);
   serving();
   run(closed_kept);
+}
+
+/****************************************************************************
+ * Name: test_closed_here
+ *
+ * Description:
+ *   The same for Here, whose location is allowed: no position is looked
+ *   for while the internet is not, as no forecast would come of it.  Update
+ *   says so at once, offline too.  Opened again, the internet is asked for
+ *   first; allowed, the position is looked for, then the forecast.
+ ****************************************************************************/
+
+static void closed_here(void)
+{
+  AWAIT(g_asking == APPPERM_INTERNET);
+  assert_int_equal(g_locates, 1);
+  permit(APPPERM_INTERNET, ASK);
+  AWAIT(line(0, "Internet not allowed"));
+  settle();
+
+  g_where = WHERE_SILENT;
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+
+  link_is(PNUT_NETWORK_INFO_LINK_NO_LINK);
+  AWAIT(!g_app->online);
+  option('u');
+  AWAIT(note_off(NO_INTERNET));
+  assert_int_equal(g_asks[APPPERM_INTERNET], 2);
+  answer(PNUT_UI_INPUT_ACTION_CANCELLED, 0);
+  settle();
+  link_is(PNUT_NETWORK_INFO_LINK_WIFI);
+  settle();
+  assert_int_equal(g_sheets, 2);
+  assert_int_equal(g_locates, 1);
+
+  event(PNUT_UI_EVENT_HIDDEN_TAG);
+  settle();
+  opened();
+  AWAIT(g_asking == APPPERM_INTERNET);
+  settle();
+  assert_int_equal(g_locates, 1);
+  assert_int_equal(connects(), 0);
+  g_where = WHERE_OK;
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(g_glass.tag.at == FIX_NOW);
+  settle();
+  assert_int_equal(g_locates, 2);
+  assert_int_equal(connects(), 1);
+  assert_int_equal(item(WEATHERAPP_ITEM_ALLOW)->id, 0);
+}
+
+static void test_closed_here(void **state)
+{
+  g_ui_level = 6;
+  g_answers[APPPERM_LOCATION] = ALLOWED;
+  keep_places(true, 0);
+  keep_forecast(WEATHER_HERE, -1205, 7200);
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(closed_here);
 }
 
 /****************************************************************************
@@ -5171,6 +5241,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_internet_withdrawn, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_closed_kept, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_closed_here, setup, teardown),
     cmocka_unit_test_setup_teardown(test_withdrawn_busy, setup, teardown),
     cmocka_unit_test_setup_teardown(test_no_position, setup, teardown),
     cmocka_unit_test_setup_teardown(test_location_gone, setup, teardown),
