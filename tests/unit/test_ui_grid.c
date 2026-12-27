@@ -886,6 +886,184 @@ static void test_grid_held_answered(void **state)
 }
 
 /****************************************************************************
+ * Name: test_grid_owed
+ *
+ * Description:
+ *   A move the app does not answer, another made meanwhile: after the time
+ *   an answer may take, "Waiting for" over the board, and the one that
+ *   waits is dropped.  The app's grid takes it off, and nothing more is
+ *   told.  A move answered in time, the next is owed one of its own; Back
+ *   too, which no grid answers.  A cell tapped is owed none.
+ ****************************************************************************/
+
+static bool waiting_up(void)
+{
+  return ui_top(&g_ui)->cls == &g_scr_opening;
+}
+
+static void owed_moves(void)
+{
+  mark();
+  key('w', false);
+  key('a', false);
+}
+
+static void owed_look(void)
+{
+  g_seen[0] = waiting_up();
+  answer();
+}
+
+static void owed_gone(void)
+{
+  int dir;
+
+  g_seen[1] = !waiting_up() && moved(&dir) == 1 && !grid()->asked &&
+              grid()->pending == 0;
+  owed_moves();
+}
+
+/* 300 ms on, of the 500 there are: the next has 500 of its own */
+
+static void owed_answered(void)
+{
+  answer();
+}
+
+static void owed_afresh(void)
+{
+  int dir;
+
+  g_seen[2] = !waiting_up() && moved(&dir) == 2 &&
+              dir == PNUT_UI_INPUT_DIRECTION_LEFT;
+  answer();
+}
+
+static void owed_cell(void)
+{
+  int16_t x;
+  int16_t y;
+
+  cell_at(6, &x, &y);
+  tap(x, y);
+}
+
+static void owed_back(void)
+{
+  FAR const pnut_ui_input_t *in;
+
+  g_seen[3] = !waiting_up() &&
+              app_inputs(&g_app, g_from, PNUT_UI_INPUT_ACTION_CELL_CHOSEN,
+                         &in) == 1;
+  key('w', false);
+  key(KEYMAP_F3, true);
+}
+
+static void owed_back_look(void)
+{
+  g_seen[4] = waiting_up();
+}
+
+static void test_grid_owed(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_grid },
+    { 300, owed_moves },
+    { 1000, owed_look },
+    { 1100, owed_gone },
+    { 1400, owed_answered },
+    { 1800, owed_afresh },
+    { 1850, owed_cell },
+    { 2500, owed_back },
+    { 2600, owed_answered },
+    { 3300, owed_back_look },
+    { 3400, NULL },
+  };
+
+  int i;
+
+  ui_times_default(&g_times);
+  g_times.busy = 500;
+  write_manifest(FAKE_NOTES, "calendar", 1, g_templates);
+  run(steps, 13);
+  for (i = 0; i < 5; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
+ * Name: test_grid_sheet
+ *
+ * Description:
+ *   The app asks something in place of its answer (no move left): the
+ *   answer owed is over and the move that waited dropped.  The sheet
+ *   closed, the next move is told at once.
+ ****************************************************************************/
+
+static void sheet_open(void)
+{
+  static pnut_ui_show_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = GRID + 1;
+  in.sheet = true;
+  in.which_content = PNUT_UI_SHOW_REQUEST_CONFIRM_TAG;
+  strcpy(in.content.confirm.question, "No moves left. Play again?");
+  app_send_show(&g_app, &in);
+}
+
+static void sheet_look(void)
+{
+  g_seen[0] = !waiting_up() && !grid()->asked && grid()->pending == 0;
+  key(KEYMAP_F3, true);
+}
+
+static void sheet_closed(void)
+{
+  mark();
+  key('d', false);
+}
+
+static void sheet_told(void)
+{
+  int dir;
+
+  g_seen[1] = moved(&dir) == 1 && dir == PNUT_UI_INPUT_DIRECTION_RIGHT;
+}
+
+static void test_grid_sheet(void **state)
+{
+  static const int templates[] =
+  {
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_GRID, PNUT_UI_TEMPLATE_UI_TEMPLATE_CONFIRM
+  };
+
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_grid },
+    { 300, owed_moves },
+    { 400, sheet_open },
+    { 1100, sheet_look },
+    { 1200, sheet_closed },
+    { 1300, sheet_told },
+    { 1400, NULL },
+  };
+
+  ui_times_default(&g_times);
+  g_times.busy = 500;
+  write_manifest(FAKE_NOTES, "calendar", 2, templates);
+  run(steps, 9);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_grid_invalid
  *
  * Description:
@@ -1029,6 +1207,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_grid_held, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_held_answered, setup,
                                     fake_teardown),
+    cmocka_unit_test_setup_teardown(test_grid_owed, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_grid_sheet, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_grid_invalid, setup,
                                     fake_teardown),
   };

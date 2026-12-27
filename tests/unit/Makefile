@@ -135,6 +135,10 @@ HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
 TESTS   := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
 
+# test_ipc once more, with the smallest send buffer (its rule, below)
+
+TESTS   += $(BUILD)/test_ipc_small
+
 # test_uc8253 needs the nuttx submodule's driver (its rule, below): left
 # out here, before run and screens name TESTS, where it is not checked out
 
@@ -156,7 +160,7 @@ UIGEN   := $(ROOT)/build/ui
 UI_SRCS := $(filter-out %/main.c %/fb.c %/input_dev.c,$(wildcard $(UI)/*.c))
 UI_SRCS += $(wildcard $(UIGEN)/*.c)
 UI_HDRS := $(wildcard $(UI)/*.h $(UIGEN)/*.h) lv_conf.h fake_app.h
-UI_HDRS += fake_charts.h
+UI_HDRS += fake_charts.h fake_games.h fake_board.h
 
 LVGL_CFLAGS := -std=gnu11 -O1 -g -DLV_CONF_INCLUDE_SIMPLE -I$(CURDIR)
 LVGL_CFLAGS += -I$(LVGL) -I$(BUILD)/inc
@@ -196,6 +200,8 @@ SCREEN_TESTS += $(BUILD)/test_ui_grid $(BUILD)/test_ui_level
 SCREEN_TESTS += $(BUILD)/test_ui_twofold
 SCREEN_TESTS += $(BUILD)/test_ui_boot
 SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
+SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
+SCREEN_TESTS += $(BUILD)/test_ui_answers
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -217,6 +223,7 @@ screens: $(SCREEN_TESTS)
 # objects it links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
+UI_CFLAGS += -DPICTURES_DIR=\"$(BUILD)/pictures\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
@@ -280,6 +287,28 @@ $(BUILD)/test_daynames: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-daynames\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The Board's pictures: made-up apps' sets, drawn in text in pictures/,
+# their files made as a built-in app's are (tools/mkpictures.py)
+
+PYTHON   ?= python3
+PICTURES := $(patsubst pictures/%.txt,$(BUILD)/pictures/%.pic, \
+              $(wildcard pictures/*.txt))
+
+$(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
+                                      $(ROOT)/tools/mkpictures.py
+	@mkdir -p $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py $< $@ > /dev/null
+
+$(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
+$(BUILD)/test_ui_pictures: $(PICTURES)
+
+# Memory that runs out, and what is freed: the linker's --wrap of malloc()
+# and free(), for the link alone, so that these tests share the objects
+
+$(BUILD)/test_ui_board: LDLIBS += -Wl,--wrap=malloc
+$(BUILD)/test_ui_answers $(BUILD)/test_ui_pictures: \
+  LDLIBS += -Wl,--wrap=malloc,--wrap=free
+
 # The T-Deck Max's e-paper driver, the nuttx fork's own: its file, with
 # the kernel's parts it needs faked (fake_nuttx) and NuttX's own headers
 # for the rest, after the computer's.  Only where the nuttx submodule is
@@ -340,6 +369,15 @@ $(BUILD)/test_netradio_app: TEST_CFLAGS := -I$(UI) -Wl,--wrap=getaddrinfo
 $(BUILD)/test_background: TEST_CFLAGS := \
   -Wl,--wrap=pthread_setschedprio,--wrap=pthread_getschedparam
 
+# The clients' and the services' with a send buffer of one message, the
+# least there is (PNUT_LIB_SENDBUF), as qemu has it: test_ipc.c again, the
+# library compiled with it
+
+$(BUILD)/test_ipc_small: TEST_CFLAGS := -DCONFIG_PNUT_LIB_SENDBUF=4096
+$(BUILD)/test_ipc_small: test_ipc.c $(SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(TEST_CFLAGS) -o $@ $< $(SRCS) $(CLOCK_LIBS) $(LDLIBS)
+
 # Audio's stream: the same server, serving MP3, which the stream's HTTP
 # client, public addresses only, is let reach (the tests' own
 # pnut_http_init(), the linker's --wrap); the stream's test counts the
@@ -365,6 +403,11 @@ $(BUILD)/test_transports: TEST_CFLAGS := -Wl,--wrap=store_write_run
 # The cryptography's published vectors
 
 $(BUILD)/test_crypto: crypto_vectors.h
+
+# The settings command, which includes NuttX's configuration
+
+$(BUILD)/test_settings_cmd: $(ROOT)/src/commands/settings.c
+$(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
 
 # Sealed key files: the system's calls that write a file fail for a test at
 # the step it asks for, as does the source of random bytes, and memory

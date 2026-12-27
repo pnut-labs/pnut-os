@@ -95,6 +95,7 @@ struct display_s
   uint8_t how;                    /* A redraw_app_e */
   uint32_t gather;                /* ... gathered this long */
   uint32_t spacing;               /* ... the app's screen spaced so */
+  uint64_t began;                 /* ... since when */
   bool answers;                   /* ... in time after the owner's action:
                                    * its answer */
   struct display_hooks_s hooks;
@@ -135,6 +136,15 @@ void display_typing(FAR struct display_s *d, bool typing);
 
 void display_action(FAR struct display_s *d);
 void display_answer(FAR struct display_s *d);
+
+/* An action whose answer tells whether it counts (redraw_answer_by()):
+ * until when that is in time, asked as it is told the app; and, between
+ * display_app() and its end, that answer: whether it counts, if in time.
+ * It alone decides for that request.
+ */
+
+uint64_t display_answer_by(FAR const struct display_s *d);
+void display_judge(FAR struct display_s *d, uint64_t by, bool counts);
 
 /* What changes between display_app() and display_app_end() is an app's,
  * nobody's key's: drawn as how says (redraw_app(), RFC 0037 E-paper),
