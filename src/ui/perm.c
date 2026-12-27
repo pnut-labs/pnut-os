@@ -133,6 +133,43 @@ static uint8_t perm_unletter(char c)
   return c == 'y' ? PERM_ALLOWED : c == 'n' ? PERM_DENIED : PERM_ASK;
 }
 
+/* Whether a line's hosts are what perm_save() writes: each a domain, or
+ * "any", alone.  In a file damaged, or written by hand, "any" beside others
+ * would allow every site.
+ */
+
+static bool perm_hosts_kept(FAR const char *hosts)
+{
+  char one[PERM_HOST_MAX];
+  size_t len;
+
+  if (strcmp(hosts, PERM_ANY) == 0)
+    {
+      return true;
+    }
+
+  for (; ; hosts += len + 1)
+    {
+      len = strcspn(hosts, ",");
+      if (len >= sizeof(one))
+        {
+          return false;
+        }
+
+      memcpy(one, hosts, len);
+      one[len] = '\0';
+      if (!manifest_good_host(one))
+        {
+          return false;
+        }
+
+      if (hosts[len] == '\0')
+        {
+          return true;
+        }
+    }
+}
+
 static void perm_line(FAR struct perm_s *p, FAR char *line, FAR int *n)
 {
   FAR struct perm_app_s *a;
@@ -167,9 +204,11 @@ static void perm_line(FAR struct perm_s *p, FAR char *line, FAR int *n)
                                         PERM_ASK;
     }
 
-  /* No memory for the hosts: none known, and it is asked about again */
+  /* No memory for the hosts, or not hosts: none known, and it is asked
+   * about again
+   */
 
-  if (*hosts == ' ')
+  if (*hosts == ' ' && perm_hosts_kept(hosts + 1))
     {
       a->hosts = strdup(hosts + 1);
     }
