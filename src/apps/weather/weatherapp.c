@@ -905,12 +905,11 @@ static void app_permitted(int kind, pnut_ui_answer_t answer, FAR void *arg)
       return;
     }
 
-  if (kind == APPPERM_LOCATION)
-    {
-      app_locate_stop(d);
-    }
+  /* What is under way ends: a position looked for, of no use without
+   * either; a forecast; and for the internet a search
+   */
 
-  /* What is under way ends: a forecast, and for the internet a search */
+  app_locate_stop(d);
 
   if (d->fetching != WEATHERAPP_NO_FETCH &&
       (kind == APPPERM_INTERNET || d->fetching == WEATHER_HERE))
