@@ -1908,6 +1908,42 @@ static void test_location_withdrawn(void **state)
   run(location_withdrawn);
 }
 
+/* The internet refused meanwhile, in Settings or on the sheet of a search:
+ * let go of too, as no forecast would come of the position.  Allowed again,
+ * it is looked for anew.
+ */
+
+static void location_useless(void)
+{
+  AWAIT(empty("No place yet"));
+  middle(0);
+  AWAIT(g_locates == 1);
+  AWAIT(empty("Finding your area\xe2\x80\xa6"));
+  assert_true(pnut_endpoint_open(&g_location_req.from));
+  permit(APPPERM_INTERNET, DENIED);
+  AWAIT(!pnut_endpoint_open(&g_location_req.from));
+  AWAIT(empty(NO_INTERNET));
+  settle();
+  assert_false(g_app->here_known);
+  assert_int_equal(g_locates, 1);
+
+  g_where = WHERE_OK;
+  permit(APPPERM_INTERNET, ALLOWED);
+  AWAIT(label(WEATHERAPP_ITEM_AIR, "As of 14:05"));
+  assert_int_equal(g_locates, 2);
+  assert_int_equal(connects(), 1);
+}
+
+static void test_location_useless(void **state)
+{
+  allowed();
+  g_where = WHERE_SILENT;
+  serve(1);
+  serve_forecast(0);
+  serving();
+  run(location_useless);
+}
+
 /* The area kept from the last time is the owner's position too: with the
  * rough location refused since, it is not sent.  A saved place goes without
  * nothing: it says nothing of it, and is updated.
@@ -5478,6 +5514,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_focus_kept, setup, teardown),
     cmocka_unit_test_setup_teardown(test_focus_hours, setup, teardown),
     cmocka_unit_test_setup_teardown(test_location_refused, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_location_useless, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_location_withdrawn, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_area_not_sent, setup, teardown),
