@@ -208,6 +208,7 @@ struct chessapp_file_s
   uint8_t buf[CHESSSTORE_BUF];
   struct chess_game_s game;
   struct chessstore_game_s list[CHESSSTORE_MAX];
+  uint8_t taken[CHESSSTORE_TAKEN];
 };
 
 /* A think, the worker's while it runs, but for cancel, which the loop sets
@@ -249,9 +250,12 @@ struct chessapp_s
   CODE uint32_t (*random)(void);
   uint32_t again;
 
-  /* The games kept, the last changed first; whether they could be read */
+  /* The games kept, the last changed first, and the numbers of all files;
+   * whether they could be read
+   */
 
   struct chessstore_game_s games[CHESSSTORE_MAX];
+  uint8_t taken[CHESSSTORE_TAKEN];
   int ngames;
   bool listed;
 

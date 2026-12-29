@@ -40,6 +40,7 @@ static char g_games[80];
 static struct chess_game_s g_game;
 static uint8_t g_buf[CHESSSTORE_BUF];
 static struct chessstore_game_s g_list[CHESSSTORE_MAX];
+static uint8_t g_taken[CHESSSTORE_TAKEN];
 
 /****************************************************************************
  * Private Functions
@@ -98,7 +99,7 @@ static bool there(FAR const char *name)
 
 static int list(void)
 {
-  return chessstore_list(g_games, g_buf, g_list);
+  return chessstore_list(g_games, g_buf, g_list, g_taken);
 }
 
 static int setup(void **state)
@@ -165,8 +166,10 @@ static void test_store_kept(void **state)
   assert_int_equal(g_list[1].moves, 2);
   assert_int_equal(g_list[2].number, 1);
   assert_int_equal(g_list[2].moves, 1);
-  assert_int_equal(chessstore_free(g_list, 3), 3);
-  assert_int_equal(chessstore_free(g_list, 0), 1);
+  assert_int_equal(chessstore_free(g_list, 3, g_taken), 3);
+  assert_int_equal(chessstore_free(g_list, 0, g_taken), 3);
+  chessstore_gone(g_taken, 1);
+  assert_int_equal(chessstore_free(g_list, 0, g_taken), 1);
 
   /* The open game's row is the one its file gives */
 
@@ -332,7 +335,7 @@ static void test_store_newer(void **state)
   assert_int_equal(g_list[4].number, 5);
   assert_int_equal(g_list[4].unread, CHESSSTORE_DAMAGED);
   assert_true(there("1.game.new") && there("3.game.new"));
-  assert_int_equal(chessstore_free(g_list, 5), 6);
+  assert_int_equal(chessstore_free(g_list, 5, g_taken), 6);
 }
 
 /****************************************************************************
@@ -368,6 +371,30 @@ static void test_store_full(void **state)
       assert_int_equal(g_list[i].last, g_list[i].number);
       assert_true(i == 0 || g_list[i].last < g_list[i - 1].last);
     }
+
+  /* The oldest are those left out, whatever order the folder gives */
+
+  assert_int_equal(g_list[CHESSSTORE_MAX - 1].number, 6);
+
+  /* ... and no new game takes their numbers */
+
+  assert_int_equal(chessstore_free(g_list, CHESSSTORE_MAX - 1, g_taken),
+                   CHESSSTORE_MAX + 6);
+
+  /* Halves of files that never were take no game's place */
+
+  assert_int_equal(teardown(state), 0);
+  assert_int_equal(setup(state), 0);
+  for (i = 1; i <= CHESSSTORE_MAX; i++)
+    {
+      len = game(3, CHESS_WHITE, 0, i, buf);
+      snprintf(name, sizeof(name), "%d.game", i);
+      put(name, buf, len);
+      snprintf(name, sizeof(name), "%d.game.new", CHESSSTORE_MAX + i);
+      put(name, buf, len / 2);
+    }
+
+  assert_int_equal(list(), CHESSSTORE_MAX);
 
   /* As many as it keeps, and the others' among them, in whatever order the
    * folder gives them

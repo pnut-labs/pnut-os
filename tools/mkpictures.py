@@ -36,11 +36,12 @@ round every picture's shape, so that a dark piece stands off the shade too:
 the pictures are then two pixels wider and higher than drawn.
 
 The first form writes one file and prints what the app's manifest.toml says
-of it, but for its name, and keep_colours = true for a set whose colours
-have a meaning, White's pieces and Black's (RFC 0037); the second makes every set a built-in app's
-manifest lists, each from <file>.txt beside the manifest (file = "men.pic":
-men.txt), into <outdir>/<the app's id>/, once it has checked that they
-agree.  The app's Boards then name the set (UiBoard's pictures).
+of it, but for its name.  For a set whose colours have a meaning, White's
+pieces and Black's, add keep_colours = true there (RFC 0037).  The second
+makes every set a built-in app's manifest lists, each from <file>.txt beside
+the manifest (file = "men.pic": men.txt), into <outdir>/<the app's id>/,
+once it has checked that they agree.  The app's Boards then name the set
+(UiBoard's pictures).
 
 The file: "PIC1", the pictures' side, how many there are, two zeros; then
 each picture's rows, 4 pixels a byte, the first in the top bits: 0 clear, 1

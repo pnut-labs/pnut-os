@@ -68,6 +68,11 @@ static uint16_t store_number(FAR const char *name)
          strcmp(p, STORE_NAME PNUT_FILE_NEW) == 0 ? number : 0;
 }
 
+static bool store_taken(FAR const uint8_t *taken, uint16_t number)
+{
+  return (taken[number / 8] & (1 << (number % 8))) != 0;
+}
+
 /* A file read, up to CHESSSTORE_BUF bytes: its length, or an error */
 
 static int store_read(FAR const char *path, FAR uint8_t *buf)
@@ -189,15 +194,17 @@ static bool store_look(FAR const char *dir, uint16_t number,
  ****************************************************************************/
 
 int chessstore_list(FAR const char *dir, FAR uint8_t *buf,
-                    FAR struct chessstore_game_s *list)
+                    FAR struct chessstore_game_s *list, FAR uint8_t *taken)
 {
+  struct chessstore_game_s e;
   FAR struct dirent *entry;
   FAR DIR *d;
   uint16_t number;
   int count = 0;
-  int found;
+  int last;
   int i;
 
+  memset(taken, 0, CHESSSTORE_TAKEN);
   d = opendir(dir);
   if (d == NULL)
     {
@@ -206,27 +213,46 @@ int chessstore_list(FAR const char *dir, FAR uint8_t *buf,
 
   /* The numbers first: files are renamed only once the folder is closed */
 
-  while ((entry = readdir(d)) != NULL && count < CHESSSTORE_MAX)
+  while ((entry = readdir(d)) != NULL)
     {
       number = store_number(entry->d_name);
-      for (i = 0; i < count && list[i].number != number; i++)
+      if (number != 0)
         {
-        }
-
-      if (number != 0 && i == count)
-        {
-          list[count++].number = number;
+          taken[number / 8] |= 1 << (number % 8);
         }
     }
 
   closedir(d);
-  found = count;
-  count = 0;
-  for (i = 0; i < found; i++)
+  for (number = 1; number <= CHESSSTORE_NUMBERS; number++)
     {
-      if (store_look(dir, list[i].number, buf, &list[count]))
+      if (!store_taken(taken, number))
         {
-          count++;
+          continue;
+        }
+
+      if (!store_look(dir, number, buf, &e))
+        {
+          chessstore_gone(taken, number);
+          continue;
+        }
+
+      if (count < CHESSSTORE_MAX)
+        {
+          list[count++] = e;
+          continue;
+        }
+
+      for (last = 0, i = 1; i < count; i++)
+        {
+          if (chessstore_compare(&list[i], &list[last]) > 0)
+            {
+              last = i;
+            }
+        }
+
+      if (chessstore_compare(&e, &list[last]) < 0)
+        {
+          list[last] = e;
         }
     }
 
@@ -266,7 +292,8 @@ int chessstore_compare(FAR const void *a, FAR const void *b)
   return (int)y->number - (int)x->number;
 }
 
-uint16_t chessstore_free(FAR const struct chessstore_game_s *list, int count)
+uint16_t chessstore_free(FAR const struct chessstore_game_s *list, int count,
+                         FAR const uint8_t *taken)
 {
   uint16_t number;
   int i;
@@ -277,11 +304,17 @@ uint16_t chessstore_free(FAR const struct chessstore_game_s *list, int count)
         {
         }
 
-      if (i == count)
+      if (i == count && (number > CHESSSTORE_NUMBERS ||
+                         !store_taken(taken, number)))
         {
           return number;
         }
     }
+}
+
+void chessstore_gone(FAR uint8_t *taken, uint16_t number)
+{
+  taken[number / 8] &= ~(1 << (number % 8));
 }
 
 int chessstore_read(FAR const char *dir, uint16_t number, FAR uint8_t *buf)

@@ -42,6 +42,10 @@
 
 #define CHESSSTORE_BUF      (CHESS_SAVED_MAX + 1)
 
+/* The numbers taken, a bit each */
+
+#define CHESSSTORE_TAKEN    (CHESSSTORE_NUMBERS / 8 + 1)
+
 /****************************************************************************
  * Public Types
  ****************************************************************************/
@@ -79,6 +83,9 @@ struct chessstore_game_s
 
 /* The games in the folder, the last changed first, those not read at the
  * end: how many, or a negated errno (a folder that is not there yet: 0).
+ * Of more than CHESSSTORE_MAX, the first so many in that order.  taken
+ * (CHESSSTORE_TAKEN bytes) says which numbers have a file, those left out
+ * too.
  * A file whose replacing was cut short is put right on the way: the new
  * one, whole, takes the old one's place, and half of one goes; one of a
  * later Chess's stays, as this one cannot tell.  buf holds CHESSSTORE_BUF
@@ -86,7 +93,7 @@ struct chessstore_game_s
  */
 
 int chessstore_list(FAR const char *dir, FAR uint8_t *buf,
-                    FAR struct chessstore_game_s *list);
+                    FAR struct chessstore_game_s *list, FAR uint8_t *taken);
 
 /* A game as the list shows it */
 
@@ -97,10 +104,14 @@ void chessstore_of(FAR struct chessstore_game_s *e, uint16_t number,
 
 int chessstore_compare(FAR const void *a, FAR const void *b);
 
-/* A number no game of the list has */
+/* A number no game of the list has, nor a file when they were listed */
 
 uint16_t chessstore_free(FAR const struct chessstore_game_s *list,
-                         int count);
+                         int count, FAR const uint8_t *taken);
+
+/* A number free again, its file deleted */
+
+void chessstore_gone(FAR uint8_t *taken, uint16_t number);
 
 /* A game's file: read into buf (CHESSSTORE_BUF bytes), its length;
  * replaced; deleted (0 when it was gone already).  Or a negated errno.

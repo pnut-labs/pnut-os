@@ -896,7 +896,7 @@ static void chessapp_start_game(FAR struct chessapp_s *d)
                    d->colour == CHESSAPP_BLACK ? CHESS_BLACK :
                    (d->random() & 1) != 0 ? CHESS_BLACK : CHESS_WHITE;
   meta->started  = d->now();
-  d->number      = chessstore_free(d->games, d->ngames);
+  d->number      = chessstore_free(d->games, d->ngames, d->taken);
   d->fresh       = true;
   chessapp_changed(d, true);
   chessapp_opened(d);
@@ -908,7 +908,7 @@ static void chessapp_run_list(FAR void *arg)
 {
   FAR struct chessapp_file_s *f = arg;
 
-  f->ret = chessstore_list(f->dir, f->buf, f->list);
+  f->ret = chessstore_list(f->dir, f->buf, f->list, f->taken);
 }
 
 static void chessapp_run_read(FAR void *arg)
@@ -1035,6 +1035,7 @@ static void chessapp_list_done(FAR struct chessapp_s *d)
     }
 
   memcpy(d->games, d->file.list, d->ngames * sizeof(d->games[0]));
+  memcpy(d->taken, d->file.taken, sizeof(d->taken));
   for (i = 0; i < d->ngames && d->games[i].number != d->want_number; i++)
     {
     }
@@ -1089,6 +1090,10 @@ static void chessapp_file_done(FAR struct pnut_loop_s *loop, FAR void *arg)
             d->relist = true;     /* It is still there: said over it */
             d->focus  = d->file.number;
             d->tell   = CHESSAPP_ASK_NOT_DELETED;
+          }
+        else
+          {
+            chessstore_gone(d->taken, d->file.number);
           }
 
         break;
