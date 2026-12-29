@@ -372,7 +372,8 @@ static bool air_reaches(FAR const struct sim_air_packet_s *p,
 }
 
 /* Whether a packet is of a radio's own configuration: the chip follows a
- * sender up to a quarter of the bandwidth off
+ * sender up to a quarter of the bandwidth off, and reads the coding rate
+ * from the packet's header
  */
 
 static bool air_fits(FAR const struct radio_lora_s *a,
@@ -380,8 +381,8 @@ static bool air_fits(FAR const struct radio_lora_s *a,
 {
   int64_t apart = (int64_t)a->freq_hz - b->freq_hz;
 
-  return a->sf == b->sf && a->bw_hz == b->bw_hz && a->cr == b->cr &&
-         a->sync == b->sync && a->invert_iq == b->invert_iq &&
+  return a->sf == b->sf && a->bw_hz == b->bw_hz && a->sync == b->sync &&
+         a->invert_iq == b->invert_iq &&
          4 * llabs(apart) <= b->bw_hz;
 }
 

@@ -244,14 +244,15 @@ static void test_sim_hears(void **state)
 }
 
 /* Only a packet of the radio's own configuration is heard; the frequency
- * may be off by a quarter of the bandwidth
+ * may be off by a quarter of the bandwidth, and the coding rate is the
+ * packet's own, as its header says it
  */
 
 static void test_sim_fits(void **state)
 {
   static FAR const char * const others[] =
   {
-    "sf=9", "bw=125000", "cr=8", "sync=0x34", "iq=1", "hz=869634000",
+    "sf=9", "bw=125000", "sync=0x34", "iq=1", "hz=869634000",
     "hz=869418000"
   };
 
@@ -269,6 +270,17 @@ static void test_sim_fits(void **state)
 
   add_packet(at, 100, "hz=869633000 pre=40 crc=0");
   assert_int_equal(hears(&sim, at + 999, &h), 1);
+
+  for (i = 6; i <= 8; i++)
+    {
+      char rate[8];
+
+      at += 1000;
+      snprintf(rate, sizeof(rate), "cr=%zu", i);
+      add_packet(at, 100 + i, rate);
+      assert_int_equal(hears(&sim, at + 999, &h), 1);
+    }
+
   leaves(&sim);
 }
 
