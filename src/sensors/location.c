@@ -819,8 +819,9 @@ static void location_reconcile(FAR struct location_s *loc)
  * Name: location_tick
  *
  * Description:
- *   Callers whose time ran out answered with the best known; the linger
- *   over; a dump that does not end given up.
+ *   Callers whose time ran out answered with the best known, and those
+ *   whose connection closed forgotten; the linger over; a dump that does
+ *   not end given up.
  *
  ****************************************************************************/
 
@@ -834,6 +835,15 @@ static void location_tick(FAR struct pnut_loop_s *loop,
   for (i = 0; i < LOCATION_WAITERS; i++)
     {
       FAR struct location_waiter_s *w = &loc->waiters[i];
+
+      /* A caller gone (an app left, or behind another) keeps the receiver
+       * on no longer: nothing else says that its connection closed
+       */
+
+      if (w->used && !pnut_endpoint_open(&w->req.from))
+        {
+          w->used = false;
+        }
 
       if (!w->used || now < w->deadline_ms)
         {

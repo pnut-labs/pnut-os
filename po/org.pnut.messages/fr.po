@@ -4,6 +4,18 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: src/apps/messages/manifest.toml
+msgid "showing you new messages"
+msgstr "montrer les nouveaux messages"
+
+#: src/apps/messages/manifest.toml
+msgid "telling you when one wasn’t sent"
+msgstr "signaler un message non envoyé"
+
+#: src/apps/messages/manifest.toml
+msgid "telling you when storage is full"
+msgstr "prévenir quand la mémoire est pleine"
+
 #: src/apps/messages/msgapp.c
 msgid "Messages"
 msgstr "Messages"
@@ -33,20 +45,20 @@ msgid "Trying again in a moment."
 msgstr "Nouvel essai dans un instant."
 
 #: src/apps/messages/msgapp.c
-msgid "Send"
-msgstr "Envoyer"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete message"
-msgstr "Supprimer le message"
-
-#: src/apps/messages/msgapp.c
 msgid "Message"
 msgstr "Message"
 
 #: src/apps/messages/msgapp.c
 msgid "SMS"
 msgstr "SMS"
+
+#: src/apps/messages/msgapp.c
+msgid "Send"
+msgstr "Envoyer"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete message"
+msgstr "Supprimer le message"
 
 #: src/apps/messages/msgapp.c
 msgid "Delete"

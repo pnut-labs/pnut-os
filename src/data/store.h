@@ -41,12 +41,19 @@
  */
 
 #define STORE_VERSION       1
+
+/* The longest record there was before group conversations, unframed: the
+ * firmware of then cuts a segment at a longer one, and loses what follows
+ */
+
+#define STORE_RECORD_MAX    1739
 #define STORE_TEXT_MAX      1530      /* A message's text, without its NUL */
 #define STORE_LATEST_MAX    48        /* The start of the newest text */
 #define STORE_SEGMENT_MAX   (128 * 1024)
 #define STORE_COMPACT_MIN   4096      /* A segment worth compacting */
 #define STORE_FRAME_MAX     (2 + PNUT_MESSAGES_RECORD_SIZE + 4)
-#define STORE_WRITE_MAX     (2 * STORE_FRAME_MAX)  /* A head and a record */
+#define STORE_WRITE_MAX     (2 * STORE_FRAME_MAX)  /* A head and a record, and
+                                                    * a group's oldest gone */
 #define STORE_PATH_MAX      96
 #define STORE_NAME_LEN      29        /* A segment's file name */
 #define STORE_TEMP          ".new"    /* A rewrite's file, renamed after */
@@ -58,11 +65,16 @@
   (STORE_PATH_MAX - 1 - 1 - STORE_NAME_LEN - (int)sizeof(STORE_TEMP))
 #define STORE_PAGE          2         /* Messages in a page (messages.proto) */
 #define STORE_CONV_PAGE     8         /* Conversations in a page */
+#define STORE_GROUP_MAX     300       /* A group conversation's messages: its
+                                       * oldest go past them, read or not */
 
 /* A message's flags in the index */
 
 #define STORE_OUT           0x01
-#define STORE_DELETED       0x02
+#define STORE_DELETED       0x02      /* Deleted, or gone past a group's
+                                       * STORE_GROUP_MAX */
+#define STORE_ACKED         0x04      /* Delivered: acknowledged */
+#define STORE_REPEATED      0x08      /* Delivered: repeated */
 
 /****************************************************************************
  * Public Types
@@ -97,7 +109,10 @@ struct store_conv_s
   uint32_t count;                 /* Its messages, deleted ones apart */
   uint32_t unread;
   char transport[65];
-  char peer[33];
+  char peer[65];
+  pnut_messages_about_t about;    /* Direct, untitled until said */
+  bool described;                 /* A record says about */
+  uint32_t said;                  /* The last segment to say it */
   char latest[STORE_LATEST_MAX + 1];
   bool stale;                     /* latest is not the newest's */
   FAR struct store_msg_s *msgs;   /* In the order stored */
@@ -139,6 +154,8 @@ struct store_s
                                    * <name>.bad (.bad1 to .bad9 if taken),
                                    * the rest loaded */
   uint32_t aside;                 /* Segments so renamed */
+  bool dropped;                   /* store_commit() let a group's oldest go:
+                                   * the caller's to clear */
 
   /* Plans' records, on the loop: too large for its stack */
 
@@ -167,6 +184,11 @@ struct store_write_s
   uint32_t offset;                /* Where the records went */
   int ret;
 };
+
+/* Whether a caller may see a transport's conversations */
+
+typedef CODE bool (*store_wanted_t)(FAR const char *transport,
+                                    FAR void *arg);
 
 /* A page of messages, read on a worker: where each record is */
 
@@ -209,6 +231,7 @@ struct store_kept_s
 {
   uint64_t id;
   uint8_t status;
+  uint8_t receipt;
   char reason[65];
   uint32_t offset;                /* In the new file */
   uint16_t size;
@@ -226,6 +249,8 @@ struct store_rewrite_s
   FAR uint64_t *live;             /* The conversation's messages in its
                                    * other segments, sorted: records about
                                    * them stay */
+  bool says;                      /* The last to say what the conversation
+                                   * is */
   uint64_t next;                  /* The next message's id, for its head */
   uint64_t next_conv;
   char ids[STORE_PATH_MAX];       /* Written before a segment goes */
@@ -315,7 +340,9 @@ FAR const char *store_reason(FAR struct store_s *store, uint64_t message);
  *   A new message in the conversation with the transport and peer, made if
  *   there is none: msg's id is given, and its key hashed for the index.
  *   A message whose key is stored already in the conversation is not
- *   stored again.
+ *   stored again.  sender may be NULL for none.  about is what the
+ *   conversation is now, written before the message where it changed, an
+ *   empty title leaving the one it has; NULL: as it was.
  *
  * Returned Value:
  *   Zero (OK) when planned; -EEXIST when its key is stored already, and
@@ -328,15 +355,38 @@ FAR const char *store_reason(FAR struct store_s *store, uint64_t message);
 
 int store_plan_message(FAR struct store_s *store, FAR const char *transport,
                        FAR const char *peer,
+                       FAR const pnut_messages_about_t *about,
+                       FAR const char *sender,
                        FAR pnut_messages_message_record_t *msg,
                        FAR struct store_write_s *w);
+
+/****************************************************************************
+ * Name: store_plan_about, store_closed
+ *
+ * Description:
+ *   What a conversation is, changed; a conversation of the transport's
+ *   that is closed, or that is not: the first, or NULL.
+ *
+ * Returned Value:
+ *   store_plan_about(): zero (OK) when planned; -ENOENT for no such
+ *   conversation; -EALREADY when it is so already.
+ *
+ ****************************************************************************/
+
+int store_plan_about(FAR struct store_s *store, uint64_t conversation,
+                     FAR const pnut_messages_about_t *about,
+                     FAR struct store_write_s *w);
+FAR struct store_conv_s *store_closed(FAR struct store_s *store,
+                                      FAR const char *transport,
+                                      bool closed);
 
 /****************************************************************************
  * Name: store_plan_status, store_plan_read, store_plan_delete
  *
  * Description:
- *   A message's new status; a conversation read up to message upto (0,
- *   or past its newest: its newest); a message deleted.
+ *   A message's new status, with its receipt when it is delivered; a
+ *   conversation read up to message upto (0, or past its newest: its
+ *   newest); a message deleted.
  *
  * Returned Value:
  *   Zero (OK) when planned; -ENOENT for no such conversation or message;
@@ -345,8 +395,8 @@ int store_plan_message(FAR struct store_s *store, FAR const char *transport,
  ****************************************************************************/
 
 int store_plan_status(FAR struct store_s *store, uint64_t message,
-                      uint8_t status, FAR const char *reason,
-                      FAR struct store_write_s *w);
+                      uint8_t status, uint8_t receipt,
+                      FAR const char *reason, FAR struct store_write_s *w);
 int store_plan_read(FAR struct store_s *store, uint64_t conversation,
                     uint64_t upto, FAR struct store_write_s *w);
 int store_plan_delete(FAR struct store_s *store, uint64_t conversation,
@@ -371,6 +421,9 @@ void store_write_run(FAR struct store_write_s *w);
  *
  * Description:
  *   On the loop, once written: the plan's records applied to the index.
+ *   Where a group conversation passed STORE_GROUP_MAX messages, the plan
+ *   says that its oldest went, and store->dropped that they did: their room
+ *   comes back as a deleted message's does (store_plan_compact()).
  *
  * Returned Value:
  *   Zero (OK); -ENOMEM when the index could not take them: the records
@@ -387,7 +440,8 @@ int store_commit(FAR struct store_s *store,
  *
  * Description:
  *   A page of conversations, the newest message's first, after the one
- *   whose id is after (0: from the first).
+ *   whose id is after (0: from the first): those of the transports wanted
+ *   says yes to, or all, when it is NULL.
  *
  * Returned Value:
  *   Zero (OK); -ENOENT when after names no conversation.
@@ -395,6 +449,7 @@ int store_commit(FAR struct store_s *store,
  ****************************************************************************/
 
 int store_conversations(FAR struct store_s *store, uint64_t after,
+                        store_wanted_t wanted, FAR void *arg,
                         FAR pnut_messages_conversations_t *out);
 
 /****************************************************************************
@@ -438,6 +493,10 @@ int store_oldest_queued(FAR struct store_s *store, FAR const char *transport,
 int store_oldest_status(FAR struct store_s *store, FAR const char *transport,
                         uint8_t status, FAR uint64_t *conversation,
                         FAR uint64_t *message);
+
+/* A message queued in a closed conversation; -ENOENT for none */
+
+int store_stray(FAR struct store_s *store, FAR uint64_t *message);
 
 /****************************************************************************
  * Name: store_plan_latest, store_latest
@@ -539,5 +598,19 @@ int store_frame(FAR const pnut_messages_record_t *rec, FAR uint8_t *buf,
                 size_t size);
 int store_unframe(FAR const uint8_t *buf, size_t len,
                   FAR pnut_messages_record_t *rec);
+
+/****************************************************************************
+ * Name: store_cut_text
+ *
+ * Description:
+ *   A text copied into size bytes, cut at a whole UTF-8 character when it
+ *   is longer.
+ *
+ * Returned Value:
+ *   Whether it was cut.
+ *
+ ****************************************************************************/
+
+bool store_cut_text(FAR char *out, FAR const char *text, size_t size);
 
 #endif /* __PNUT_OS_DATA_STORE_H */

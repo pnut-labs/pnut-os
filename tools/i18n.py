@@ -22,6 +22,10 @@ table, as month and weekday names).  A string's literals next to each
 other join, and C's escapes (\\xNN for UTF-8 among them) are read as C
 reads them.
 
+An app's manifest.toml beside its sources gives strings too, unmarked: the
+reasons for its permissions, which the system's sheet shows from the app's
+own catalogue (RFC 0008).
+
 update writes every marked string into the catalogue, keeping what is
 translated and the header's Plural-Forms, and moves strings no longer
 marked to the end as obsolete (#~).  check names the strings without a
@@ -38,10 +42,18 @@ import os
 import re
 import struct
 import sys
+import tomllib
 from dataclasses import dataclass, field
 
 MARKS = {"_": 1, "N_": 1, "NG_": 2, "C_": 2, "NC_": 2}
 SOURCES = (".c", ".h")
+
+# An app's manifest, and where its permissions' reasons are in it
+# (tools/app-manifest checks them)
+
+MANIFEST = "manifest.toml"
+REASONS = (("internet", "reasons"), ("location", "approximate"),
+           ("location", "precise"), ("notifications", "reasons"))
 
 
 @dataclass
@@ -189,26 +201,36 @@ def extract_text(text, name):
     return found
 
 
+def extract_manifest(text, name):
+    """The reasons in an app's manifest"""
+    toml = tomllib.loads(text)
+    return [Entry(None, reason, None, [f"{name}:1"])
+            for table, key in REASONS
+            for reason in toml.get(table, {}).get(key, [])]
+
+
 def sources(paths):
-    """Files under the paths given, C only, in a stable order"""
+    """Files under the paths given, C and manifests, in a stable order"""
     out = []
     for p in paths:
         if os.path.isdir(p):
             for root, dirs, files in os.walk(p):
                 dirs.sort()
                 out += [os.path.join(root, f) for f in sorted(files)
-                        if f.endswith(SOURCES)]
+                        if f.endswith(SOURCES) or f == MANIFEST]
         else:
             out.append(p)
     return out
 
 
 def extract(paths):
-    """The strings marked in the sources, one entry each, in order"""
+    """The strings of the sources, one entry each, in order"""
     merged = {}
     for path in sources(paths):
+        find = (extract_manifest if os.path.basename(path) == MANIFEST
+                else extract_text)
         with open(path, encoding="utf-8") as f:
-            for e in extract_text(f.read(), os.path.relpath(path)):
+            for e in find(f.read(), os.path.relpath(path)):
                 key = (e.context, e.msgid)
                 if key in merged:
                     merged[key].refs += e.refs

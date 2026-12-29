@@ -361,6 +361,14 @@ msgstr "Nie udało się odczytać alarmów"
 msgid "Trying again in a moment."
 msgstr "Ponowna próba za chwilę."
 
+#: src/apps/clock/manifest.toml
+msgid "telling you about alarms you missed"
+msgstr "informować o nieodebranych alarmach"
+
+#: src/apps/clock/manifest.toml
+msgid "showing when a snooze ends"
+msgstr "pokazywać, kiedy minie drzemka"
+
 #: src/system/alarms_post.c
 msgid "Missed alarm"
 msgstr "Nieodebrany alarm"

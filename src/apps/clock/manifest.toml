@@ -14,6 +14,15 @@ templates = [
   "ui_template_number",
 ]
 
+# What it notifies for, on the system's sheet: "Clock wants to use
+# notifications for:" (RFC 0020)
+
+[notifications]
+reasons = [
+  "telling you about alarms you missed",
+  "showing when a snooze ends",
+]
+
 # Notification channels (RFC 0020), posted on by Time's program for its
 # alarms (src/system/alarms_post.c): the level each starts at, which the
 # owner can change in Settings

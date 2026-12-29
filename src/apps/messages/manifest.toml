@@ -13,6 +13,16 @@ templates = [
   "ui_template_editor",
 ]
 
+# What it notifies for, on the system's sheet: "Messages wants to use
+# notifications for:" (RFC 0020)
+
+[notifications]
+reasons = [
+  "showing you new messages",
+  "telling you when one wasn’t sent",
+  "telling you when storage is full",
+]
+
 # Notification channels (RFC 0020): the level each starts at, which the
 # owner can change in Settings
 
@@ -21,6 +31,12 @@ id = "new"
 name = "New messages"
 description = "All conversations"
 level = "notification_level_normal"
+
+[[channels]]
+id = "groups"
+name = "LoRa channels"
+description = "Group conversations"
+level = "notification_level_quiet"
 
 [[channels]]
 id = "failed"

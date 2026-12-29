@@ -62,7 +62,8 @@ struct notifications_config_s
 
   /* Who calls (Service states); a task that is no program, the program
    * that started it, a shell of shells (separated by spaces) being as the
-   * system UI (RFC 0012).  Without who, every caller is the system UI.
+   * system UI (RFC 0012), but that it allows no app to notify (RFC 0027).
+   * Without who, every caller is the system UI.
    */
 
   notifications_who_t who;

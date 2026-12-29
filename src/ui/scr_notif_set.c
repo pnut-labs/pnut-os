@@ -10,9 +10,13 @@
  * (Set-Notif): the apps with a manifest, as Notifications' Apps gives
  * them, each its name, its channels' names and the owner's answer.  An
  * app (Set-Notif-App): its permission (Allow, Allow quietly, Don't allow,
- * as the sheet asks), then its channels, each its name, description and
- * importance.  A channel (Set-Notif-Channel): its importance, one of the
- * four, as RFC 0020 describes them.  Focus modes (Set-Focus): Do not
+ * on the sheet that asks it); the internet and approximate location, for a
+ * manifest that names them, each on its own sheet, as the app asks it,
+ * with its hosts and the notice (perm.c: until the apps' own screen in
+ * Settings is built, the one place an app's permissions are); then its
+ * channels, each its name, description and importance.  A channel
+ * (Set-Notif-Channel): its importance, one of the four, as RFC 0020
+ * describes them.  Focus modes (Set-Focus): Do not
  * disturb, a switch, the setting notifications.dnd; schedules, places and
  * other modes come later.  Each reads Notifications afresh when it comes
  * back on top, when the apps asking for an answer change (one answered on
@@ -20,7 +24,8 @@
  * notification.  The rows open what they show while a new read is out.
  * A permission or an importance Notifications refuses (Settings did not
  * take it) leaves the old one, and a line under it says "Not saved", as
- * Cellular's does, until the next try.
+ * Cellular's does, until the next try; one of the sheets' that could not
+ * be written holds until the phone restarts, and a line under it says so.
  */
 
 /****************************************************************************
@@ -54,6 +59,8 @@
 #define NSET_ID_PERM    1         /* An app's: its permission */
 #define NSET_ID_CHAN    2         /* ... its first channel */
 #define NSET_ID_DND     1         /* Focus modes': Do not disturb */
+#define NSET_ID_NET     100       /* An app's: the internet (perm.c) */
+#define NSET_ID_LOC     101       /* ... approximate location */
 
 #define NSET_SILENT     PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_SILENT
 #define NSET_URGENT     PNUT_NOTIFICATION_LEVEL_NOTIFICATION_LEVEL_URGENT
@@ -92,6 +99,9 @@ struct nset_scr_s
   uint32_t asking;
   bool stale;
   bool not_saved;                 /* The owner's last change refused */
+  uint8_t kind;                   /* The permission whose sheet is up */
+  uint8_t not_kept;               /* The one whose last answer was not
+                                   * written, or 0 */
 
   /* Focus modes: Do not disturb's setting */
 
@@ -158,6 +168,14 @@ static FAR const char *nset_answer(int answer, bool whole)
     }
 }
 
+/* A permission of the system's other sheets, as perm.c keeps it */
+
+static FAR const char *nset_perm(int answer)
+{
+  return answer == PERM_ALLOWED ? UI_T_PERM_ALLOWED :
+         answer == PERM_DENIED ? UI_T_PERM_DENIED : UI_T_ANSWER_ASK;
+}
+
 static FAR const pnut_notification_app_t *nset_find(FAR struct screen_s *s)
 {
   FAR struct nset_scr_s *st = s->state;
@@ -217,17 +235,12 @@ static void nset_channel(FAR const pnut_app_manifest_t *m,
     }
 }
 
-/* "Not saved": the owner's last change refused, under what it changed */
+/* A line under what the owner's last change changed: not saved */
 
-static void nset_not_saved(FAR struct screen_s *s)
+static void nset_line(FAR struct screen_s *s, FAR const char *text)
 {
   FAR struct nset_scr_s *st = s->state;
   FAR lv_obj_t *label;
-
-  if (!st->not_saved)
-    {
-      return;
-    }
 
   label = lv_label_create(st->list.box);
   theme_label(label, &g_ui_text);
@@ -235,7 +248,42 @@ static void nset_not_saved(FAR struct screen_s *s)
   lv_obj_set_width(label, lv_pct(100));
   lv_obj_set_style_pad_hor(label, 8, 0);
   lv_obj_set_style_pad_ver(label, 4, 0);
-  lv_label_set_text(label, UI_T_NOT_SAVED);
+  lv_label_set_text(label, text);
+}
+
+/* "Not saved": the owner's last change refused */
+
+static void nset_not_saved(FAR struct screen_s *s)
+{
+  if (((FAR struct nset_scr_s *)s->state)->not_saved)
+    {
+      nset_line(s, UI_T_NOT_SAVED);
+    }
+}
+
+/* A permission of the system's other sheets, for a manifest that names
+ * it: the owner's answer, changed on its sheet
+ */
+
+static void nset_perm_row(FAR struct screen_s *s,
+                          FAR const pnut_app_manifest_t *m,
+                          FAR const char *app, int kind, uint16_t id,
+                          FAR const char *title)
+{
+  FAR struct nset_scr_s *st = s->state;
+
+  if (!s->ui->perm_open || m == NULL || !perm_names(m, kind))
+    {
+      return;
+    }
+
+  block_app_row_set(block_app_row(st->list.box, id), NULL, false, title,
+                    nset_perm(perm_stands(&s->ui->perm, app, kind, m)),
+                    NULL, false, BLOCK_TRAILER_CHEVRON);
+  if (st->not_kept == kind)
+    {
+      nset_line(s, UI_T_PERM_NOT_KEPT);
+    }
 }
 
 /* The rows made afresh, the focus on the row where it was */
@@ -299,9 +347,12 @@ static void nset_fill_app(FAR struct screen_s *s)
                     nset_answer(a->answer, true), NULL, false,
                     BLOCK_TRAILER_CHEVRON);
   nset_not_saved(s);
-  block_heading(st->list.box, UI_T_CHANNELS);
 
   m = nset_manifest(s, a->app);
+  nset_perm_row(s, m, a->app, PERM_INTERNET, NSET_ID_NET, UI_T_INTERNET);
+  nset_perm_row(s, m, a->app, PERM_LOCATION, NSET_ID_LOC, UI_T_LOCATION);
+
+  block_heading(st->list.box, UI_T_CHANNELS);
   for (j = 0; j < a->channels_count; j++)
     {
       nset_channel(m, a->channels[j].id, name, sizeof(name), desc,
@@ -549,7 +600,7 @@ static void nset_sent(FAR struct screen_s *s, int ret)
     }
 }
 
-/* The app's permission chosen (as the sheet asks) */
+/* The app's permission chosen, on its sheet */
 
 static void nset_answered(FAR struct screen_s *s, int index)
 {
@@ -563,6 +614,29 @@ static void nset_answered(FAR struct screen_s *s, int index)
   nset_sent(s, pnut_notifications_answer(&s->ui->notif.client, &req, 0,
                                          nset_done,
                                          (FAR void *)(uintptr_t)s->serial));
+}
+
+/* The internet or location answered on its sheet: kept at once, the app
+ * told if it runs
+ */
+
+static void nset_perm_chosen(FAR struct screen_s *s, int index)
+{
+  FAR struct nset_scr_s *st = s->state;
+  int ret;
+
+  ret = perm_set(&s->ui->perm, st->arg.app, st->kind,
+                 index == 0 ? PERM_ALLOWED : PERM_DENIED,
+                 s->ui->perm.words.list);
+  if (ret < 0)
+    {
+      pnut_log(&s->ui->module, PNUT_LOG_WARNING, "Permission not kept: %d",
+               ret);
+    }
+
+  st->not_saved = false;
+  st->not_kept  = ret < 0 ? st->kind : 0;
+  nset_fill(s);
 }
 
 /* A channel's level set, or (reset) the app's own again */
@@ -598,7 +672,6 @@ static void nset_open(FAR struct screen_s *s)
   FAR struct nset_scr_s *st = s->state;
   FAR const pnut_notification_app_t *a;
   uint16_t id = st->list.focus != NULL ? block_id(st->list.focus) : 0;
-  FAR const char *items[3];
 
   if (id == 0 || !s->ui->notif_open)
     {
@@ -613,10 +686,24 @@ static void nset_open(FAR struct screen_s *s)
     }
   else if (s->cls == &g_scr_notif_app && id == NSET_ID_PERM)
     {
-      items[0] = UI_T_ALLOW;
-      items[1] = UI_T_ALLOW_QUIETLY;
-      items[2] = UI_T_DONT_ALLOW;
-      ui_options_lettered(s, items, "yun", 3, nset_answered);
+      /* The sheet its first post brings, its reasons on it: here too only
+       * a person's own key or tap allows
+       */
+
+      if (s->ui->perm_open)
+        {
+          perm_sheet(&s->ui->perm, s, st->arg.app, PERM_NOTIFY,
+                     nset_answered, NULL);
+        }
+    }
+  else if (s->cls == &g_scr_notif_app &&
+           (id == NSET_ID_NET || id == NSET_ID_LOC))
+    {
+      /* The sheet the app's ask brings, its hosts and the notice on it */
+
+      st->kind = id == NSET_ID_NET ? PERM_INTERNET : PERM_LOCATION;
+      perm_sheet(&s->ui->perm, s, st->arg.app, st->kind, nset_perm_chosen,
+                 NULL);
     }
   else if (s->cls == &g_scr_notif_app && (a = nset_find(s)) != NULL &&
            id - NSET_ID_CHAN < a->channels_count)

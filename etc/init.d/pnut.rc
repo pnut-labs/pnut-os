@@ -313,3 +313,17 @@ service org.pnut.netradio pnut_netradio
 #endif
    gentle_kill
 #endif
+
+#ifdef CONFIG_PNUT_APP_WEATHER
+
+/* The Weather app (RFC 0037): as Messages, started by the system UI when
+ * the owner opens its tile in Menu
+ */
+
+service org.pnut.weather pnut_weather
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
