@@ -150,6 +150,17 @@ ifeq ($(UC8253),)
 TESTS   := $(filter-out $(BUILD)/test_uc8253,$(TESTS))
 endif
 
+# A part of them, for CI's two jobs side by side: PART=ui, the system
+# UI's; PART=rest, all others; without it, all
+
+ifeq ($(PART),ui)
+TESTS   := $(filter $(BUILD)/test_ui_%,$(TESTS))
+else ifeq ($(PART),rest)
+TESTS   := $(filter-out $(BUILD)/test_ui_%,$(TESTS))
+else ifneq ($(PART),)
+$(error PART is ui, rest or nothing, not "$(PART)")
+endif
+
 # The system UI's tests (test_ui_*): its files but those of the device
 # alone, the fonts and icons made for it (build/ui), and LVGL, built once
 # into a library from lv_conf.h here, which follows the LVGL options of

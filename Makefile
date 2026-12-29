@@ -406,19 +406,25 @@ $(GEN)/.stamp: $(PROTOS) $(BUILD)/protos tools/protoc-gen-pnut tools/generate.sh
 	touch $@
 
 # The unit tests: libpnut built for the computer, with cmocka; the system
-# UI's with LVGL
+# UI's with LVGL.  PART=ui runs the system UI's alone and compares the
+# screens they draw; PART=rest the others, the tools' tests and the check
+# of the translations: CI's two jobs.  Without it, all.
 
 ifneq ($(TARGETTEST),y)
 test: $(GEN)/.stamp $(LVGL)/lvgl.h $(UIGEN)/.stamp $(MINIMP3)/minimp3.h packs
 	$(MAKE) -C tests/unit GEN=$(GEN) NANOPB=$(NANOPB) LVGL=$(LVGL) \
-	  MINIMP3=$(MINIMP3) PACKS=$(PACKS)
+	  MINIMP3=$(MINIMP3) PACKS=$(PACKS) PART=$(PART)
+ifneq ($(PART),rest)
 	$(PYTHON) tools/screens.py check $(BUILD)/unit/screens tests/screens
+endif
+ifneq ($(PART),ui)
 	$(PYTHON) -m unittest discover -s tests/tools -p 'test_*.py'
 	@for d in $(I18N_DOMAINS); do for l in $(I18N_LANGS); do \
 	  $(PYTHON) tools/i18n.py check po/$${d%%:*}/$$l.po \
 	    $$(echo $${d#*:} | tr , ' ') || \
 	    exit 1; \
 	done; done
+endif
 endif
 
 # Languages (RFC 0017, #88): English is the strings' own; each other
