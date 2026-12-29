@@ -33,6 +33,7 @@
  ****************************************************************************/
 
 #define CHOICE_ROW_H  52          /* Cat-Choice's, with what each means */
+#define CHOICE_NOTE_PAD  10       /* Around the note */
 
 /****************************************************************************
  * Private Functions
@@ -83,16 +84,27 @@ static int choice_build(FAR struct screen_s *s,
   tpl_choice_rows(s, t, t->list.box, in, CHOICE_ROW_H, 0);
   if (in->content.choice.note[0] != '\0')
     {
-      /* Under the items, at the foot of the screen (Cat-Choice) */
+      /* Under the items, at the foot of the screen (Cat-Choice): more of
+       * them than fit above it scroll, and never run under it
+       */
 
       note = lv_label_create(s->root);
       theme_label(note, &g_ui_text);
       lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-      lv_obj_set_width(note, 240 - 20);
+      lv_obj_set_width(note, 240 - 2 * CHOICE_NOTE_PAD);
       lv_label_set_text(note, app_text(in->content.choice.note,
                                        s->ui->text_long, UI_TEXT_LONG));
-      lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, 10,
-                   -BLOCK_FOOTER_H - 10);
+      lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, CHOICE_NOTE_PAD,
+                   -BLOCK_FOOTER_H - CHOICE_NOTE_PAD);
+      lv_obj_update_layout(note);
+      lv_obj_set_height(t->list.box, 320 - BLOCK_HEADER_H -
+                                     BLOCK_FOOTER_H - 2 * CHOICE_NOTE_PAD -
+                                     lv_obj_get_height(note));
+      if (t->list.focus != NULL)
+        {
+          lv_obj_update_layout(t->list.box);
+          lv_obj_scroll_to_view(t->list.focus, LV_ANIM_OFF);
+        }
     }
 
   s->focus = t->list.focus != NULL ? block_id(t->list.focus) : 0;

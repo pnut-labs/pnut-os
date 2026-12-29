@@ -15,6 +15,12 @@ templates = [
   "ui_template_choice",
 ]
 
+# What it notifies for, on the system's sheet: "Phone wants to use
+# notifications for:" (RFC 0020)
+
+[notifications]
+reasons = ["telling you about missed calls"]
+
 # Notification channels (RFC 0020): the level each starts at, which the
 # owner can change in Settings.  Contacts posts the missed call for the
 # app (RFC 0038, the owner's choice of 2026-12-01).
