@@ -57,6 +57,7 @@
 
 #define MESH             "org.example.mesh"
 #define OTHER            "org.example.other"
+#define DIAGNOSTICS      "ui"
 
 /****************************************************************************
  * Private Types
@@ -811,6 +812,83 @@ static bool rad_cancel_early(FAR struct rad_s *t)
         assert_true(t->opened);
         assert_int_equal(t->opens, 2);
         assert_int_equal(t->ngot, 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
+ * Name: rad_cancel_again
+ *
+ * Description:
+ *   A caller that opens the radio, cancels at once, and opens it again
+ *   while Radio still sets it up: told to ask again in a second, not that
+ *   another program has it.  Another caller is told that.  Asked again
+ *   once the first is given back, it opens.
+ *
+ ****************************************************************************/
+
+static bool rad_cancel_again(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting && t->step != 1)
+    {
+      return false;
+    }
+
+  rad_lora(&lora, 869525000, 250000, 11, 22);
+  switch (t->step)
+    {
+      case 0:
+        rad_as(t, DIAGNOSTICS);
+        t->block_open = true;
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:
+        if (!t->in_open)
+          {
+            return false;
+          }
+
+        assert_int_equal(pnut_radio_open_cancel(&t->client, t->stream), 0);
+        t->status = -1;
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_NOT_YET);
+        assert_int_equal(t->wait_s, 1);
+        rad_as(t, NULL);
+        rad_open(t, &t->other, &lora, 4);
+        break;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_BUSY);
+        assert_int_equal(t->wait_s, 0);
+        rad_as(t, DIAGNOSTICS);
+        t->block_open = false;
+        sem_post(&t->gate);
+        break;
+
+      case 4:
+        if (t->opens == 0 || t->opened || t->state.radios[0].open)
+          {
+            assert_true(t->ticks < 100);
+            return false;
+          }
+
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_true(t->opened);
+        assert_int_equal(t->opens, 2);
         break;
     }
 
@@ -2836,6 +2914,11 @@ static void test_radio_cancel_early(void **state)
   rad_run(rad_cancel_early, 2);
 }
 
+static void test_radio_cancel_again(void **state)
+{
+  rad_run_as(rad_cancel_again, 5, "EU868", "off", NULL, false);
+}
+
 static void test_radio_rules(void **state)
 {
   rad_run(rad_rules, 16);
@@ -2944,6 +3027,7 @@ int main(void)
     cmocka_unit_test(test_radio_listen),
     cmocka_unit_test(test_radio_one_caller),
     cmocka_unit_test(test_radio_cancel_early),
+    cmocka_unit_test(test_radio_cancel_again),
     cmocka_unit_test(test_radio_rules),
     cmocka_unit_test(test_radio_slow_reader),
     cmocka_unit_test(test_radio_airplane),

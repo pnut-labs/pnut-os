@@ -83,10 +83,12 @@ message RadioError {
     PERMISSION = 13;              // The caller has not the radio's
                                   // permission
     NOT_YET = 14;                 // Not ready to open: Radio is starting,
-                                  // who calls is not known yet, or the
-                                  // radio still ends the last caller's
-                                  // packet or switches its antenna; ask
-                                  // again in wait_s seconds (pnut.Error)
+                                  // who calls is not known yet, the radio
+                                  // still ends the last caller's packet or
+                                  // switches its antenna, or it is still
+                                  // being opened for the caller, which
+                                  // cancelled that; ask again in wait_s
+                                  // seconds (pnut.Error)
     CHANNEL_BUSY = 15;            // Somebody else was sending all the time
                                   // Radio waited: not sent
   }
