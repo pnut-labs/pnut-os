@@ -443,6 +443,16 @@ $(BUILD)/test_audio: TEST_CFLAGS := -Wl,--wrap=pnut_http_init
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
 
+# Telephony's word to Messages, whose answer a test loses on its way
+
+$(BUILD)/test_telephony: LDLIBS += -Wl,--wrap=pnut_messages_set_state
+
+# Messages' transports: the store's writes are held, or fail, and what is
+# pushed finds no room, as the test asks, for what comes meanwhile
+
+$(BUILD)/test_transports: TEST_CFLAGS := \
+  -Wl,--wrap=store_write_run,--wrap=pnut_stream_push
+
 # Weather's: a made-up forecast they share
 
 WEATHER_TESTS := $(BUILD)/test_weather_source $(BUILD)/test_weather_store

@@ -49,6 +49,13 @@ def permissions():
     return found
 
 
+def named(permission, known):
+    """Whether the interfaces name it, by itself or as one of a family"""
+    return permission in known or any(
+        name.endswith(".*") and permission.startswith(name[:-1]) and
+        permission != name[:-1] for name in known)
+
+
 def leveled():
     """The programs whose modules have log levels: {program: its source}"""
     found = {}
@@ -103,7 +110,13 @@ class TestProgramsTable(unittest.TestCase):
             for word in words:
                 if word.startswith("+"):
                     with self.subTest(program=program, permission=word):
-                        self.assertIn(word[1:], known)
+                        self.assertTrue(named(word[1:], known))
+
+    def test_a_family_names_its_own(self):
+        self.assertTrue(named("messages.send.sms", {"messages.send.*"}))
+        self.assertFalse(named("messages.send.", {"messages.send.*"}))
+        self.assertFalse(named("messages.read", {"messages.send.*"}))
+        self.assertFalse(named("messages.send.sms", {"messages.send"}))
 
 
 if __name__ == "__main__":

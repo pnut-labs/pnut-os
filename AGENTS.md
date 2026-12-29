@@ -59,7 +59,7 @@ under it. The whole site, listed for language models:
 
 | Path | What |
 |---|---|
-| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, measures in the owner's units, safe file writes, an HTTP client and the fetch helper on it, a JSON reader, an MP3 decoder, cryptography and sealed key files; its headers in `src/lib/include/pnut/` |
+| `src/lib/` | `libpnut`, the service library: the event loop, services and clients, topics, settings, the log, time zones, measures in the owner's units, safe file writes, an HTTP client and the fetch helper on it, a JSON reader, a count of a text as SMS, an MP3 decoder, cryptography and sealed key files; its headers in `src/lib/include/pnut/` |
 | `src/system/` | `pnut_system`: it mounts `/usr` first; Board, Service states, Settings, Time and alarms, Power, the log, Notifications; the firmware's confirmation after an update |
 | `src/telephony/` | `pnut_telephony`: the modem, the SIM, calls, SMS, mobile data |
 | `src/network/` | `pnut_network`: Network, Wi-Fi |
@@ -187,8 +187,8 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
 - **The modem's stored settings** are never changed by hand, by tests or
   by tools: no `AT+ICF` (it cut the link until a power cycle), no
   `AT+CNMP` or `AT+CNBP` experiments. Telephony sets what it needs itself.
-- **Some shell commands act for real:** `messages send` sends,
-  `radio send` transmits, `telephony at` reaches the modem; `contacts`,
+- **Some shell commands act for real:** `messages send` and `messages
+  again` send, `radio send` transmits, `telephony at` reaches the modem; `contacts`,
   `messages` and `location` print the owner's data. On a phone in use,
   keep to made-up data and to commands that only read.
 - **Design first.** A new service, interface or setting the owner sees

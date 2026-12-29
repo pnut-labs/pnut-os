@@ -45,20 +45,20 @@ msgid "Trying again in a moment."
 msgstr "Nouvel essai dans un instant."
 
 #: src/apps/messages/msgapp.c
-msgid "Send"
-msgstr "Envoyer"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete message"
-msgstr "Supprimer le message"
-
-#: src/apps/messages/msgapp.c
 msgid "Message"
 msgstr "Message"
 
 #: src/apps/messages/msgapp.c
 msgid "SMS"
 msgstr "SMS"
+
+#: src/apps/messages/msgapp.c
+msgid "Send"
+msgstr "Envoyer"
+
+#: src/apps/messages/msgapp.c
+msgid "Delete message"
+msgstr "Supprimer le message"
 
 #: src/apps/messages/msgapp.c
 msgid "Delete"

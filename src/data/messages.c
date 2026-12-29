@@ -8,10 +8,13 @@
 
 /* Messages (RFC 0029): the device's one store of text messages, served to
  * the system UI, the Messages app and the developer's shell, and filled
- * by the transports (sms, Telephony's).  The store's files are read at
- * start on a worker; every change after that goes to the workers one at a
- * time, and is answered once it is on flash.  Message texts and peers
- * are never logged (RFC 0026).
+ * by the transports: sms, Telephony's; each mesh's, the mesh layer's; an
+ * app's own.  Up to eight are registered at once, each described by its
+ * program, with a state of its own; who may do what is asked of Service
+ * states, by the caller's program and its permissions.  The store's files
+ * are read at start on a worker; every change after that goes to the
+ * workers one at a time, and is answered once it is on flash.  Message
+ * texts, peers, senders and titles are never logged (RFC 0026).
  */
 
 /****************************************************************************
@@ -28,6 +31,7 @@
 
 #include <pnut/log.h>
 #include <pnut/msg.h>
+#include <pnut/sms.h>
 #include <pnut/worker.h>
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT
@@ -56,6 +60,7 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg);
 static bool msg_submit(FAR struct messages_s *m, uint8_t kind,
                        pnut_job_run_t run, pnut_job_done_t done,
                        FAR void *work);
+static int msg_state(FAR const struct messages_transport_s *t);
 
 /****************************************************************************
  * Private Functions
@@ -88,24 +93,16 @@ static void msg_fail(FAR struct messages_s *m,
 }
 
 /****************************************************************************
- * Name: msg_publish
- *
- * Description:
- *   That a conversation changed, on the messages topic: its id, the unread
- *   messages in all, whether the store is full; no text, no peer.
- *
- ****************************************************************************/
-
-/****************************************************************************
  * Name: msg_notify, msg_notify_all, msg_notify_full
  *
  * Description:
  *   The Messages app's notifications (RFC 0029, RFC 0020): one for each
  *   conversation with unread messages, its group the conversation's id,
- *   its title the peer and its text the newest's start, taken back once
- *   none is unread; posted quietly unless a delivery is announced.  A
- *   store full, and a message that could not be sent, have their own.
- *   Neither the peer nor the text is logged.
+ *   its title the conversation's, or the peer, and its text the newest's
+ *   start, taken back once none is unread; posted quietly unless a delivery
+ *   is announced; a group conversation's on a channel of its own.  A store
+ *   full, and a message that could not be sent, have their own.  Neither
+ *   the peer nor the text is logged.
  *
  ****************************************************************************/
 
@@ -231,6 +228,13 @@ static int msg_unfail(FAR struct messages_s *m, uint64_t conversation)
                     store_find(&m->store, conversation) == NULL);
 }
 
+/* What a conversation is called: its title, or its peer */
+
+static FAR const char *msg_title(FAR const struct store_conv_s *conv)
+{
+  return conv->about.title[0] != '\0' ? conv->about.title : conv->peer;
+}
+
 /* A conversation's notification in step with it: posted while it has
  * unread messages, taken back when it has none
  */
@@ -276,8 +280,9 @@ static int msg_notify(FAR struct messages_s *m, uint64_t conversation,
    * the time of the re-post (D11)
    */
 
-  return msg_post(m, "new", group, conv->peer, conv->latest, conversation,
-                  conv->stored, quiet);
+  return msg_post(m, conv->about.group ? "groups" : "new", group,
+                  msg_title(conv), conv->latest, conversation, conv->stored,
+                  quiet);
 }
 
 /* "Couldn't send" posted while its conversation is there: with an alert,
@@ -303,7 +308,7 @@ static int msg_post_failed(FAR struct messages_s *m, uint64_t conversation,
     }
 
   snprintf(group, sizeof(group), "failed-%" PRIu64, conversation);
-  return msg_post(m, "failed", group, conv->peer,
+  return msg_post(m, "failed", group, msg_title(conv),
                   _("Couldn\xe2\x80\x99t send"), conversation, when, quiet);
 }
 
@@ -738,34 +743,74 @@ static void msg_notifs_state(FAR struct pnut_notifications_client_s *client,
     }
 }
 
-static void msg_publish(FAR struct messages_s *m, uint64_t conversation)
+/****************************************************************************
+ * Name: msg_announce, msg_publish, msg_states
+ *
+ * Description:
+ *   On the messages topic: that a conversation changed, its id; or that
+ *   only the transports did.  With the unread messages in all, whether the
+ *   store is full, and the transports with their states; no text, no peer,
+ *   no title.
+ *
+ ****************************************************************************/
+
+static void msg_announce(FAR struct messages_s *m, uint64_t conversation,
+                         bool states)
 {
-  pnut_messages_change_t msg;
+  FAR pnut_messages_change_t *msg = &m->change;
+  FAR pnut_messages_transport_brief_t *b;
+  FAR const struct messages_transport_s *t;
   int ret;
-
-  if (conversation != 0)
-    {
-      msg_tell(m, conversation, MESSAGES_DUE_NOTE, m->loud);
-    }
-
-  msg_notify_full(m, false);
+  int i;
 
   if (m->changes == NULL)
     {
       return;
     }
 
-  memset(&msg, 0, sizeof(msg));
-  msg.conversation = conversation;
-  msg.unread       = store_unread(&m->store);
-  msg.full         = m->full;
-  msg.seq          = ++m->seq;
-  ret = pnut_messages_change_publish(m->changes, &msg);
+  memset(msg, 0, sizeof(*msg));
+  msg->conversation = conversation;
+  msg->unread       = store_unread(&m->store);
+  msg->full         = m->full;
+  msg->seq          = ++m->seq;
+  msg->states       = states;
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+    {
+      t = &m->transports[i];
+      if (!t->used || t->removed)
+        {
+          continue;
+        }
+
+      b = &msg->transports[msg->transports_count++];
+      b->state = (pnut_messages_transport_state_t)msg_state(t);
+      strlcpy(b->transport, t->about.name, sizeof(b->transport));
+      strlcpy(b->label, t->about.label, sizeof(b->label));
+      strlcpy(b->reason, t->about.reason, sizeof(b->reason));
+    }
+
+  ret = pnut_messages_change_publish(m->changes, msg);
   if (ret < 0)
     {
       pnut_log(&m->module, PNUT_LOG_WARNING,
                "Cannot announce a change: %d", ret);
     }
+}
+
+static void msg_publish(FAR struct messages_s *m, uint64_t conversation)
+{
+  if (conversation != 0)
+    {
+      msg_tell(m, conversation, MESSAGES_DUE_NOTE, m->loud);
+    }
+
+  msg_notify_full(m, false);
+  msg_announce(m, conversation, false);
+}
+
+static void msg_states(FAR struct messages_s *m)
+{
+  msg_announce(m, 0, true);
 }
 
 /****************************************************************************
@@ -848,8 +893,9 @@ static void msg_own(FAR struct messages_s *m, uint8_t kind,
  * Description:
  *   After a change: room made where the store passed its limit, the store
  *   no longer full once it is within it, a segment of deleted messages
- *   rewritten after a deletion (RFC 0029), and a conversation's newest
- *   text read again where its newest went.  Announced.
+ *   rewritten after a deletion, or once a busy group's oldest went (RFC
+ *   0029), and a conversation's newest text read again where its newest
+ *   went.  Announced.
  *
  ****************************************************************************/
 
@@ -876,8 +922,9 @@ static void msg_after(FAR struct messages_s *m, uint64_t conversation,
       msg_own(m, MESSAGES_LATEST, conversation);
     }
 
-  m->compact = m->compact || deleted;
+  m->compact = m->compact || deleted || m->store.dropped;
   m->room    = m->store.bytes > m->store.limit;
+  m->store.dropped = false;
 }
 
 /****************************************************************************
@@ -1102,6 +1149,20 @@ static void msg_loaded(FAR struct pnut_loop_s *loop, FAR void *arg)
       m->fresh     = true;
       m->retries   = 0;
       m->hand      = true;        /* A transport may have been waiting */
+      m->stray     = true;        /* The firmware before may have left some */
+
+      /* One went quiet before the ids were known: what was queued then is
+       * what the store has now
+       */
+
+      for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+        {
+          if (m->transports[i].fail_below > m->store.next_msg)
+            {
+              m->transports[i].fail_below = m->store.next_msg;
+            }
+        }
+
       for (i = 0; i < m->store.nconvs; i++)
         {
           msgs += m->store.convs[i].count;
@@ -1151,24 +1212,25 @@ static void msg_loaded(FAR struct pnut_loop_s *loop, FAR void *arg)
 }
 
 /****************************************************************************
- * Name: msg_taker, msg_requeue, msg_hand_over
+ * Name: msg_named, msg_state, msg_carries
  *
  * Description:
- *   The transport of that name whose Take is open, or NULL; a message
- *   that could not be handed over, queued again; a message written as
- *   sending, pushed to its transport (RFC 0029).
+ *   The transport of that name, registered since Messages started, or
+ *   NULL; its state, a ready one waiting while it has no Take open, as when
+ *   its program is not there: nothing can go; whether a program carries the
+ *   transport, or any (NULL).
  *
  ****************************************************************************/
 
 static FAR struct messages_transport_s *
-msg_taker(FAR struct messages_s *m, FAR const char *name)
+msg_named(FAR struct messages_s *m, FAR const char *name)
 {
   int i;
 
   for (i = 0; i < MESSAGES_TRANSPORTS; i++)
     {
-      if (m->transports[i].used && m->transports[i].stream.open &&
-          strcmp(m->transports[i].name, name) == 0)
+      if (m->transports[i].used &&
+          strcmp(m->transports[i].about.name, name) == 0)
         {
           return &m->transports[i];
         }
@@ -1177,8 +1239,54 @@ msg_taker(FAR struct messages_s *m, FAR const char *name)
   return NULL;
 }
 
+static int msg_state(FAR const struct messages_transport_s *t)
+{
+  return t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_READY &&
+         !t->stream.open ?
+         PNUT_MESSAGES_TRANSPORT_STATE_WAITING : (int)t->about.state;
+}
+
+static bool msg_carries(FAR struct messages_s *m, FAR const char *program,
+                        FAR const char *transport)
+{
+  FAR const struct messages_transport_s *t;
+  int i;
+
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+    {
+      t = &m->transports[i];
+      if (t->used && !t->removed && t->program[0] != '\0' &&
+          strcmp(t->program, program) == 0 &&
+          (transport == NULL || strcmp(t->about.name, transport) == 0))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: msg_takes, msg_requeue, msg_hand_over
+ *
+ * Description:
+ *   Whether a transport takes a message now: its Take open with credit,
+ *   itself ready, nothing queued before that is to fail, and nothing it had
+ *   taken before to be marked, which this one would be too; a message
+ *   that could not be handed over, queued again or failed; a message
+ *   written as sending, pushed to its transport (RFC 0029).
+ *
+ ****************************************************************************/
+
+static bool msg_takes(FAR const struct messages_transport_s *t)
+{
+  return t->used && !t->removed && !t->failing && !t->unconfirm &&
+         t->stream.open && t->stream.credit > 0 &&
+         t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_READY;
+}
+
 static void msg_requeue(FAR struct messages_s *m, uint64_t message,
-                        uint8_t status)
+                        uint8_t status, FAR const char *reason)
 {
   /* One at a time: the one waits before any other hand-over */
 
@@ -1192,20 +1300,22 @@ static void msg_requeue(FAR struct messages_s *m, uint64_t message,
   m->requeue        = true;
   m->requeue_msg    = message;
   m->requeue_status = status;
+  strlcpy(m->requeue_reason, reason, sizeof(m->requeue_reason));
 }
 
 static void msg_hand_over(FAR struct messages_s *m,
                           FAR const char *transport);
 
 /****************************************************************************
- * Name: msg_hand_later
+ * Name: msg_later, msg_hand_later
  *
  * Description:
- *   A hand-over that did not go (the message's read or its status's write
- *   not planned, not submitted, or failed on flash): tried again in a
- *   while, so that the queue does not stay put until something else asks
- *   for one, nor spins on a failure that lasts.  A store with no room is
- *   given some first.
+ *   The timer after which what did not go to flash is tried again: whether
+ *   it runs.  And a hand-over that did not go (the message's read or its
+ *   status's write not planned, not submitted, or failed on flash): tried
+ *   again then, so that the queue does not stay put until something else
+ *   asks for one, nor spins on a failure that lasts.  A store with no room
+ *   is given some first.
  *
  ****************************************************************************/
 
@@ -1214,8 +1324,9 @@ static void msg_hand_again(FAR struct pnut_loop_s *loop,
 {
   FAR struct messages_s *m = arg;
 
-  m->hand_later = NULL;
-  m->hand       = true;
+  m->hand_later  = NULL;
+  m->hand        = true;
+  m->upkeep_held = false;
   if (m->requeue_held)
     {
       m->requeue_held = false;
@@ -1225,6 +1336,20 @@ static void msg_hand_again(FAR struct pnut_loop_s *loop,
   msg_next(m);
 }
 
+static bool msg_later(FAR struct messages_s *m)
+{
+  uint32_t ms = m->config.later != 0 ? m->config.later : MESSAGES_HAND_MS;
+
+  if (m->hand_later == NULL &&
+      pnut_timer_start(m->module.loop, ms, 0, msg_hand_again, m,
+                       &m->hand_later) < 0)
+    {
+      m->hand_later = NULL;
+    }
+
+  return m->hand_later != NULL;
+}
+
 static void msg_hand_later(FAR struct messages_s *m, uint64_t id, int ret)
 {
   if (ret == -ENOSPC)
@@ -1232,11 +1357,8 @@ static void msg_hand_later(FAR struct messages_s *m, uint64_t id, int ret)
       m->room = true;
     }
 
-  if (m->hand_later == NULL &&
-      pnut_timer_start(m->module.loop, MESSAGES_HAND_MS, 0, msg_hand_again,
-                       m, &m->hand_later) < 0)
+  if (!msg_later(m))
     {
-      m->hand_later = NULL;
       pnut_log(&m->module, PNUT_LOG_WARNING,
                "Message %" PRIu64 " not handed over (%d)", id, ret);
       return;
@@ -1271,6 +1393,8 @@ static void msg_requeue_later(FAR struct messages_s *m,
   m->requeue_msg    = job->in.hand.message;
   m->requeue_status = job->in.hand.status;
   m->requeue_held   = true;
+  strlcpy(m->requeue_reason, job->in.hand.reason,
+          sizeof(m->requeue_reason));
   msg_hand_later(m, job->in.hand.message, ret);
   if (m->hand_later == NULL)
     {
@@ -1294,11 +1418,26 @@ static void msg_push_again(FAR struct pnut_loop_s *loop,
 static void msg_hand_over(FAR struct messages_s *m,
                           FAR const char *transport)
 {
-  FAR struct messages_transport_s *t = msg_taker(m, transport);
+  FAR struct messages_transport_s *t = msg_named(m, transport);
   int ret = -ENOTCONN;
 
   m->pushing = false;
-  if (t != NULL)
+
+  /* Gone quiet, or for good, as it was written, whatever it is by now: it
+   * fails with what was queued (msg_fail_queued())
+   */
+
+  if (t != NULL && t->failing)
+    {
+      t->fail_also = m->handing.message;
+      m->hand      = true;
+      return;
+    }
+
+  /* Not to one no longer ready since it was written: queued again */
+
+  if (t != NULL && t->stream.open &&
+      t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_READY)
     {
       ret = pnut_messages_take_push(&m->server, &t->stream, &m->handing);
     }
@@ -1322,17 +1461,39 @@ static void msg_hand_over(FAR struct messages_s *m,
                "Message %" PRIu64 " not handed to %s: %d; queued again",
                m->handing.message, transport, ret);
       msg_requeue(m, m->handing.message,
-                  PNUT_MESSAGES_MESSAGE_STATUS_QUEUED);
+                  PNUT_MESSAGES_MESSAGE_STATUS_QUEUED, "");
     }
 
   m->hand = true;                 /* The next, if credit is left */
 }
 
 /****************************************************************************
+ * Name: msg_texts
+ *
+ * Description:
+ *   What a transport says of its texts of a kind; NULL when it has none of
+ *   the kind.
+ *
+ ****************************************************************************/
+
+static FAR const pnut_messages_texts_t *
+msg_texts(FAR const struct messages_transport_s *t, bool group)
+{
+  if (group)
+    {
+      return t->about.has_group ? &t->about.group : NULL;
+    }
+
+  return t->about.has_direct ? &t->about.direct : NULL;
+}
+
+/****************************************************************************
  * Name: msg_hand_read
  *
  * Description:
- *   A queued message read: written as sending, then handed over.
+ *   A queued message read: written as sending, then handed over.  One its
+ *   transport would not have taken, sent before it said its kinds and
+ *   limits or others since, fails.
  *
  ****************************************************************************/
 
@@ -1341,6 +1502,8 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
   FAR struct messages_s *m = msg_from_work(arg);
   FAR struct messages_job_s *job = &m->current;
   FAR struct store_read_s *r = &m->work.read;
+  FAR const pnut_messages_texts_t *texts;
+  FAR struct messages_transport_s *t;
   FAR struct store_conv_s *conv;
   int ret;
 
@@ -1361,7 +1524,20 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
                "Message %" PRIu64 " cannot be read (%d): failed",
                job->in.hand.message, r->ret);
       msg_requeue(m, job->in.hand.message,
-                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED);
+                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED, MESSAGES_UNREAD);
+      m->hand = true;
+      msg_next(m);
+      return;
+    }
+
+  t     = msg_named(m, job->transport);
+  texts = t != NULL ? msg_texts(t, conv->about.group) : NULL;
+  if (t != NULL && (texts == NULL ||
+                    messages_over(texts, r->records[0].kind.message.text)))
+    {
+      msg_requeue(m, job->in.hand.message,
+                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED,
+                  texts == NULL ? MESSAGES_NO_KIND : MESSAGES_TOO_LONG);
       m->hand = true;
       msg_next(m);
       return;
@@ -1372,12 +1548,14 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
   memset(&m->handing, 0, sizeof(m->handing));
   m->handing.conversation = job->in.hand.conversation;
   m->handing.message      = job->in.hand.message;
+  m->handing.group        = conv->about.group;
   strlcpy(m->handing.peer, conv->peer, sizeof(m->handing.peer));
   strlcpy(m->handing.text, r->records[0].kind.message.text,
           sizeof(m->handing.text));
 
   ret = store_plan_status(&m->store, job->in.hand.message,
-                          PNUT_MESSAGES_MESSAGE_STATUS_SENDING, "",
+                          PNUT_MESSAGES_MESSAGE_STATUS_SENDING,
+                          PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT, "",
                           &m->work.write);
   if (ret < 0)
     {
@@ -1395,25 +1573,108 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
 }
 
 /****************************************************************************
- * Name: msg_unconfirm_more
+ * Name: msg_is_upkeep, msg_upkeep_more, msg_upkeep_later
  *
  * Description:
- *   One a transport had taken is marked: the next, if any is left.
+ *   Whether a job is msg_upkeep()'s; one of a transport's messages marked,
+ *   or one of its conversations closed or opened: the next, if any is left,
+ *   this one again if it did not go; in a while, when it did not go to
+ *   flash, or could not be planned: every other upkeep, and that transport's
+ *   hand-overs, wait for it.  With no timer to be had, the next write that
+ *   goes lets it on.
  *
  ****************************************************************************/
 
-static void msg_unconfirm_more(FAR struct messages_s *m,
-                               FAR const char *transport)
+static bool msg_is_upkeep(uint8_t kind)
 {
-  int i;
+  return kind == MESSAGES_UNCONFIRM || kind == MESSAGES_FAIL ||
+         kind == MESSAGES_CLOSE || kind == MESSAGES_STRAY;
+}
 
-  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+static void msg_upkeep_more(FAR struct messages_s *m,
+                            FAR const struct messages_job_s *job)
+{
+  FAR struct messages_transport_s *t;
+
+  if (job->kind == MESSAGES_STRAY)
     {
-      if (m->transports[i].used &&
-          strcmp(m->transports[i].name, transport) == 0)
-        {
-          m->transports[i].unconfirm = true;
-        }
+      m->stray = true;
+      return;
+    }
+
+  t = msg_named(m, job->transport);
+  if (t == NULL)
+    {
+      return;
+    }
+
+  switch (job->kind)
+    {
+      case MESSAGES_UNCONFIRM:
+        t->unconfirm = true;
+        break;
+
+      case MESSAGES_FAIL:
+        t->failing = true;
+        break;
+
+      default:
+
+        /* Not over what was asked meanwhile: registered again */
+
+        if (t->closing == MESSAGES_CLOSING_NONE)
+          {
+            t->closing = t->removed ? MESSAGES_CLOSING : MESSAGES_OPENING;
+          }
+        break;
+    }
+}
+
+static void msg_upkeep_later(FAR struct messages_s *m, int ret)
+{
+  bool timer = msg_later(m);
+
+  msg_upkeep_more(m, &m->current);
+  m->upkeep_held = true;
+  pnut_log(&m->module, PNUT_LOG_WARNING,
+           "Messages or conversations not marked (%d): again %s", ret,
+           timer ? "in a while" : "with the next write");
+}
+
+/****************************************************************************
+ * Name: msg_sent_reply
+ *
+ * Description:
+ *   A Send, or a SendAgain, answered: the message, and how it is.
+ *
+ ****************************************************************************/
+
+static void msg_sent_reply(FAR struct messages_s *m, uint64_t conversation,
+                           uint64_t message)
+{
+  FAR const struct messages_job_s *job = &m->current;
+  pnut_messages_sent_t sent;
+
+  memset(&sent, 0, sizeof(sent));
+  sent.conversation = conversation;
+  sent.message      = message;
+  sent.status       = job->refused ? PNUT_MESSAGES_MESSAGE_STATUS_FAILED :
+                      job->at_once ? PNUT_MESSAGES_MESSAGE_STATUS_SENDING :
+                      PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
+  if (job->refused)
+    {
+      strlcpy(sent.reason, store_reason(&m->store, message),
+              sizeof(sent.reason));
+    }
+
+  if (job->kind == MESSAGES_AGAIN)
+    {
+      pnut_messages_send_again_reply(&m->server, &job->req, PNUT_STATUS_OK,
+                                     &sent);
+    }
+  else
+    {
+      pnut_messages_send_reply(&m->server, &job->req, PNUT_STATUS_OK, &sent);
     }
 }
 
@@ -1430,9 +1691,9 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
   FAR struct messages_s *m = msg_from_work(arg);
   FAR struct store_write_s *w = &m->work.write;
   FAR struct messages_job_s *job = &m->current;
+  FAR struct store_conv_s *conv;
   pnut_messages_delivered_t delivered;
   pnut_messages_reply_t reply;
-  pnut_messages_sent_t sent;
 
   m->working   = false;
   m->work_kind = MESSAGES_WORK_NONE;
@@ -1452,12 +1713,17 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
         {
           msg_requeue_later(m, job, w->ret);
         }
+      else if (msg_is_upkeep(job->kind))
+        {
+          msg_upkeep_later(m, w->ret);
+        }
 
       msg_next(m);
       return;
     }
 
-  m->fresh = false;
+  m->fresh       = false;
+  m->upkeep_held = m->upkeep_held && m->hand_later != NULL;
   if (store_commit(&m->store, w) < 0)
     {
       /* On flash, but not in the index: no more writes until the next
@@ -1479,20 +1745,24 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
     }
   else if (job->kind == MESSAGES_SEND && job->at_once)
     {
+      conv = store_find(&m->store, w->conversation);
       memset(&m->handing, 0, sizeof(m->handing));
       m->handing.conversation = w->conversation;
       m->handing.message      = w->message;
+      m->handing.group        = conv != NULL && conv->about.group;
       strlcpy(m->handing.peer, job->in.send.peer, sizeof(m->handing.peer));
       strlcpy(m->handing.text, job->in.send.text, sizeof(m->handing.text));
       msg_hand_over(m, job->in.send.transport);
     }
-  else if (job->kind == MESSAGES_SEND || job->kind == MESSAGES_REQUEUE)
+  else if (job->kind == MESSAGES_SEND || job->kind == MESSAGES_AGAIN ||
+           job->kind == MESSAGES_REQUEUE)
     {
-      m->hand = true;             /* Queued: its transport may take it */
+      m->hand  = true;            /* Queued: its transport may take it */
+      m->stray = job->kind == MESSAGES_REQUEUE || m->stray;
     }
-  else if (job->kind == MESSAGES_UNCONFIRM)
+  else if (msg_is_upkeep(job->kind))
     {
-      msg_unconfirm_more(m, job->transport);
+      msg_upkeep_more(m, job);
     }
 
   if (job->answer)
@@ -1506,11 +1776,13 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
             break;
 
           case MESSAGES_SEND:
-            memset(&sent, 0, sizeof(sent));
-            sent.conversation = w->conversation;
-            sent.message      = w->message;
-            pnut_messages_send_reply(&m->server, &job->req,
-                                     PNUT_STATUS_OK, &sent);
+          case MESSAGES_AGAIN:
+            msg_sent_reply(m, w->conversation, w->message);
+            break;
+
+          case MESSAGES_DESCRIBE:
+            pnut_messages_describe_reply(&m->server, &job->req,
+                                         PNUT_STATUS_OK, &reply);
             break;
 
           case MESSAGES_DELIVER:
@@ -1534,24 +1806,26 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
     }
 
   /* A delivery is announced loudly; a message that could not be sent (its
-   * transport's report, or its record unreadable at the hand-over) has a
-   * notification of its own
+   * transport's report, or gone quiet; its record unreadable at the
+   * hand-over) has a notification of its own
    */
 
   m->loud = job->kind == MESSAGES_DELIVER;
   msg_after(m, w->conversation, job->kind == MESSAGES_DELETE);
   m->loud = false;
-  if (job->kind == MESSAGES_MARK_READ || job->kind == MESSAGES_SEND)
-    {
-      msg_tell(m, w->conversation, MESSAGES_DUE_UNFAIL, false);
-    }
-
   if ((job->kind == MESSAGES_REPORT &&
        job->in.report.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
       (job->kind == MESSAGES_REQUEUE &&
-       job->in.hand.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED))
+       job->in.hand.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
+      job->kind == MESSAGES_FAIL || job->kind == MESSAGES_STRAY ||
+      job->refused)
     {
       msg_tell(m, w->conversation, MESSAGES_DUE_FAILED, true);
+    }
+  else if (job->kind == MESSAGES_MARK_READ || job->kind == MESSAGES_SEND ||
+           job->kind == MESSAGES_AGAIN)
+    {
+      msg_tell(m, w->conversation, MESSAGES_DUE_UNFAIL, false);
     }
 
   msg_next(m);
@@ -1790,11 +2064,332 @@ static void msg_plan_failed(FAR struct messages_s *m, int ret)
                  PNUT_MESSAGES_ERROR_CODE_INVALID, "does not encode");
         break;
 
+      case -EFBIG:
+        msg_fail(m, &job->req, PNUT_STATUS_INVALID,
+                 PNUT_MESSAGES_ERROR_CODE_TOO_LONG,
+                 "longer than its transport takes");
+        break;
+
+      case -EPROTONOSUPPORT:
+        msg_fail(m, &job->req, PNUT_STATUS_INVALID,
+                 PNUT_MESSAGES_ERROR_CODE_INVALID,
+                 "its transport has no such conversations");
+        break;
+
+      case -EROFS:
+        msg_fail(m, &job->req, PNUT_STATUS_DENIED,
+                 PNUT_MESSAGES_ERROR_CODE_READ_ONLY,
+                 "its transport was removed");
+        break;
+
+      case -EPERM:
+        msg_fail(m, &job->req, PNUT_STATUS_INVALID,
+                 PNUT_MESSAGES_ERROR_CODE_INVALID,
+                 "only one that failed, or is not known to be sent");
+        break;
+
       default:
         msg_fail(m, &job->req, PNUT_STATUS_INTERNAL,
                  PNUT_MESSAGES_ERROR_CODE_STORE, "the store failed");
         break;
     }
+}
+
+/****************************************************************************
+ * Name: msg_wanted, msg_hidden, msg_list
+ *
+ * Description:
+ *   Whether the current job's caller may see a transport's conversations;
+ *   whether it may not see a conversation there is; a page of those it may,
+ *   answered.
+ *
+ ****************************************************************************/
+
+struct msg_wanted_s
+{
+  FAR struct messages_s *m;
+  FAR const char *program;
+};
+
+static bool msg_wanted(FAR const char *transport, FAR void *arg)
+{
+  FAR const struct msg_wanted_s *w = arg;
+
+  return msg_carries(w->m, w->program, transport);
+}
+
+static bool msg_hidden(FAR struct messages_s *m, uint64_t conversation)
+{
+  FAR struct store_conv_s *conv = store_find(&m->store, conversation);
+
+  return m->current.program[0] != '\0' && conv != NULL &&
+         !msg_carries(m, m->current.program, conv->transport);
+}
+
+static void msg_list(FAR struct messages_s *m,
+                     FAR const struct pnut_request_s *req,
+                     FAR const char *program, uint64_t after)
+{
+  FAR pnut_messages_conversations_t *out = &m->answer.conversations;
+  struct msg_wanted_s w;
+
+  w.m       = m;
+  w.program = program;
+  if (store_conversations(&m->store, after,
+                          program[0] != '\0' ? msg_wanted : NULL, &w,
+                          out) < 0)
+    {
+      msg_fail(m, req, PNUT_STATUS_NOTFOUND,
+               PNUT_MESSAGES_ERROR_CODE_NOT_FOUND, "no such conversation");
+      return;
+    }
+
+  pnut_messages_conversations_reply(&m->server, req, PNUT_STATUS_OK, out);
+}
+
+/****************************************************************************
+ * Name: msg_gone
+ *
+ * Description:
+ *   Whether a transport was removed: here, or in a run before, which its
+ *   closed conversations tell.  One never heard of may still register.
+ *
+ ****************************************************************************/
+
+static bool msg_gone(FAR struct messages_s *m, FAR const char *name)
+{
+  FAR const struct messages_transport_s *t = msg_named(m, name);
+
+  return t != NULL ? t->removed :
+         store_closed(&m->store, name, true) != NULL;
+}
+
+/****************************************************************************
+ * Name: msg_plan_send
+ *
+ * Description:
+ *   A Send planned: refused when its transport has no such conversations,
+ *   takes no text so long, or was removed; stored as failed when it is
+ *   quiet, as sending when it takes it at once, nothing older waiting (in
+ *   the send's one write, RFC 0029), else as queued, also for a transport
+ *   that has not registered yet.
+ *
+ * Returned Value:
+ *   As store_plan_message(); -EPROTONOSUPPORT, -EFBIG or -EROFS when it is
+ *   refused; -ENOMEM.
+ *
+ ****************************************************************************/
+
+static int msg_plan_send(FAR struct messages_s *m,
+                         FAR struct messages_job_s *job)
+{
+  FAR const pnut_messages_send_request_t *in = &job->in.send;
+  FAR pnut_messages_message_record_t *rec;
+  FAR const pnut_messages_texts_t *texts;
+  FAR struct messages_transport_s *t = msg_named(m, in->transport);
+  FAR struct store_conv_s *conv;
+  pnut_messages_about_t about;
+  uint64_t c;
+  uint64_t id;
+  int ret;
+
+  memset(&about, 0, sizeof(about));
+  about.group = in->group;
+  conv = store_find_peer(&m->store, in->transport, in->peer);
+  if (conv != NULL)
+    {
+      about = conv->about;
+    }
+
+  if (msg_gone(m, in->transport))
+    {
+      return -EROFS;
+    }
+
+  if (t != NULL)
+    {
+      texts = msg_texts(t, about.group);
+      if (texts == NULL)
+        {
+          return -EPROTONOSUPPORT;
+        }
+
+      if (messages_over(texts, in->text))
+        {
+          return -EFBIG;
+        }
+    }
+
+  /* The record is large: on the heap, not the loop's stack */
+
+  rec = calloc(1, sizeof(*rec));
+  if (rec == NULL)
+    {
+      return -ENOMEM;
+    }
+
+  rec->out    = true;
+  rec->status = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
+  rec->stored = (int64_t)time(NULL);
+  strlcpy(rec->text, in->text, sizeof(rec->text));
+  if (t != NULL && t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_QUIET)
+    {
+      rec->status  = PNUT_MESSAGES_MESSAGE_STATUS_FAILED;
+      job->refused = true;
+      strlcpy(rec->reason, t->about.reason, sizeof(rec->reason));
+    }
+
+  /* Not while another waits for room to go: handing holds it */
+
+  else if (t != NULL && msg_takes(t) && !m->pushing &&
+           store_oldest_queued(&m->store, in->transport, &c, &id) ==
+           -ENOENT)
+    {
+      rec->status  = PNUT_MESSAGES_MESSAGE_STATUS_SENDING;
+      job->at_once = true;
+    }
+
+  ret = store_plan_message(&m->store, in->transport, in->peer, &about, NULL,
+                           rec, &m->work.write);
+  free(rec);
+  if (ret == -ENOSPC)
+    {
+      m->room = true;             /* Perhaps there is room by now */
+    }
+
+  return ret;
+}
+
+/****************************************************************************
+ * Name: msg_plan_again
+ *
+ * Description:
+ *   A SendAgain planned: the message queued, or, its transport quiet,
+ *   failed with the reason now.
+ *
+ * Returned Value:
+ *   As store_plan_status(); -EPERM for one that may still go, or went;
+ *   -EROFS when its transport was removed; -EIO while what was queued for
+ *   it is still to fail, the flash failing: it would fail with that.
+ *
+ ****************************************************************************/
+
+static int msg_plan_again(FAR struct messages_s *m,
+                          FAR struct messages_job_s *job)
+{
+  FAR struct messages_transport_s *t;
+  FAR struct store_conv_s *conv;
+  FAR struct store_msg_s *msg;
+
+  conv = store_find(&m->store, job->in.again.conversation);
+  msg  = conv != NULL ? store_msg(conv, job->in.again.message) : NULL;
+  if (msg == NULL || (msg->flags & STORE_DELETED) ||
+      msg_hidden(m, conv->id))
+    {
+      return -ENOENT;
+    }
+
+  if (msg->status != PNUT_MESSAGES_MESSAGE_STATUS_FAILED &&
+      msg->status != PNUT_MESSAGES_MESSAGE_STATUS_UNCONFIRMED)
+    {
+      return -EPERM;
+    }
+
+  if (msg_gone(m, conv->transport))
+    {
+      return -EROFS;
+    }
+
+  t = msg_named(m, conv->transport);
+  if (t != NULL && t->failing)
+    {
+      return -EIO;
+    }
+
+  job->refused = t != NULL &&
+                 t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_QUIET;
+  return store_plan_status(&m->store, msg->id,
+                           job->refused ?
+                           PNUT_MESSAGES_MESSAGE_STATUS_FAILED :
+                           PNUT_MESSAGES_MESSAGE_STATUS_QUEUED,
+                           PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT,
+                           job->refused ? t->about.reason : "",
+                           &m->work.write);
+}
+
+/****************************************************************************
+ * Name: msg_plan_deliver
+ *
+ * Description:
+ *   A delivery planned, with what its transport says of the conversation.
+ *   One it made before it was removed is kept, its conversation closed.
+ *
+ ****************************************************************************/
+
+static int msg_plan_deliver(FAR struct messages_s *m,
+                            FAR struct messages_job_s *job)
+{
+  FAR const pnut_messages_deliver_request_t *in = &job->in.deliver;
+  FAR pnut_messages_message_record_t *rec;
+  pnut_messages_about_t about;
+  int ret;
+
+  rec = calloc(1, sizeof(*rec));
+  if (rec == NULL)
+    {
+      return -ENOMEM;
+    }
+
+  memset(&about, 0, sizeof(about));
+  about.group  = in->group;
+  about.public = in->public;
+  about.closed = msg_gone(m, job->transport);
+  strlcpy(about.title, in->title, sizeof(about.title));
+
+  rec->status       = PNUT_MESSAGES_MESSAGE_STATUS_UNREAD;
+  rec->stored       = (int64_t)time(NULL);
+  rec->sent         = in->sent;
+  rec->has_hops     = in->has_hops;
+  rec->hops         = in->hops;
+  rec->has_rssi_dbm = in->has_rssi_dbm;
+  rec->rssi_dbm     = in->rssi_dbm;
+  rec->has_snr_cdb  = in->has_snr_cdb;
+  rec->snr_cdb      = in->snr_cdb;
+  strlcpy(rec->text, in->text, sizeof(rec->text));
+  strlcpy(rec->key, in->key, sizeof(rec->key));
+  ret = store_plan_message(&m->store, job->transport, in->peer, &about,
+                           in->sender, rec, &m->work.write);
+  free(rec);
+  return ret;
+}
+
+/****************************************************************************
+ * Name: msg_upkeep_submit
+ *
+ * Description:
+ *   An upkeep's write, planned with ret, handed to a worker; or tried again
+ *   in a while.
+ *
+ * Returned Value:
+ *   true when a worker has it.
+ *
+ ****************************************************************************/
+
+static bool msg_upkeep_submit(FAR struct messages_s *m, int ret)
+{
+  if (ret >= 0)
+    {
+      if (msg_submit(m, MESSAGES_WORK_WRITE, msg_write_run, msg_written,
+                     &m->work.write))
+        {
+          return true;
+        }
+
+      ret = -EAGAIN;
+    }
+
+  msg_upkeep_later(m, ret);
+  return false;
 }
 
 /****************************************************************************
@@ -1812,7 +2407,7 @@ static void msg_plan_failed(FAR struct messages_s *m, int ret)
 static bool msg_start_job(FAR struct messages_s *m)
 {
   FAR struct messages_job_s *job = &m->current;
-  FAR pnut_messages_message_record_t *rec;
+  FAR struct messages_transport_s *t;
   pnut_messages_reply_t reply;
   int ret;
 
@@ -1820,23 +2415,12 @@ static bool msg_start_job(FAR struct messages_s *m)
   switch (job->kind)
     {
       case MESSAGES_LIST:
-        {
-          FAR pnut_messages_conversations_t *out =
-            &m->answer.conversations;
-
-          if (store_conversations(&m->store, job->in.list.after, out) < 0)
-            {
-              ret = -ENOENT;
-              break;
-            }
-
-          pnut_messages_conversations_reply(&m->server, &job->req,
-                                            PNUT_STATUS_OK, out);
-          return false;
-        }
+        msg_list(m, &job->req, job->program, job->in.list.after);
+        return false;
 
       case MESSAGES_READ:
-        ret = store_plan_page(&m->store, job->in.read.conversation,
+        ret = msg_hidden(m, job->in.read.conversation) ? -ENOENT :
+              store_plan_page(&m->store, job->in.read.conversation,
                               job->in.read.after, &m->work.read, &m->more);
         if (ret < 0)
           {
@@ -1858,7 +2442,8 @@ static bool msg_start_job(FAR struct messages_s *m)
                           msg_page_read, &m->work.read);
 
       case MESSAGES_MARK_READ:
-        ret = store_plan_read(&m->store, job->in.mark_read.conversation,
+        ret = msg_hidden(m, job->in.mark_read.conversation) ? -ENOENT :
+              store_plan_read(&m->store, job->in.mark_read.conversation,
                               job->in.mark_read.upto, &m->work.write);
         if (ret == -EALREADY)
           {
@@ -1878,6 +2463,12 @@ static bool msg_start_job(FAR struct messages_s *m)
                           msg_written, &m->work.write);
 
       case MESSAGES_DELETE:
+        if (msg_hidden(m, job->in.delete.conversation))
+          {
+            ret = -ENOENT;
+            break;
+          }
+
         if (job->in.delete.message == 0)
           {
             ret = store_plan_remove(&m->store, job->in.delete.conversation,
@@ -1902,47 +2493,24 @@ static bool msg_start_job(FAR struct messages_s *m)
                           msg_written, &m->work.write);
 
       case MESSAGES_SEND:
-
-        /* The record is large: on the heap, not the loop's stack */
-
-        rec = calloc(1, sizeof(*rec));
-        if (rec == NULL)
+        ret = msg_plan_send(m, job);
+        if (ret < 0)
           {
-            ret = -ENOMEM;
             break;
           }
 
-        rec->out    = true;
-        rec->status = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
-        rec->stored = (int64_t)time(NULL);
-        strlcpy(rec->text, job->in.send.text, sizeof(rec->text));
+        return msg_submit(m, MESSAGES_WORK_WRITE, msg_write_run,
+                          msg_written, &m->work.write);
 
-        /* Its transport takes it at once, nothing older waiting: stored
-         * as sending, in the send's one write (RFC 0029)
-         */
-
-        {
-          FAR struct messages_transport_s *t;
-          uint64_t c;
-          uint64_t id;
-
-          /* Not while another waits for room to go: handing holds it */
-
-          t = msg_taker(m, job->in.send.transport);
-          if (t != NULL && t->stream.credit > 0 && !m->pushing &&
-              store_oldest_queued(&m->store, t->name, &c, &id) == -ENOENT)
-            {
-              rec->status  = PNUT_MESSAGES_MESSAGE_STATUS_SENDING;
-              job->at_once = true;
-            }
-        }
-
-        ret = store_plan_message(&m->store, job->in.send.transport,
-                                 job->in.send.peer, rec, &m->work.write);
-        free(rec);
-        if (ret == -ENOSPC)
+      case MESSAGES_AGAIN:
+        ret = msg_plan_again(m, job);
+        if (ret == -EALREADY)
           {
-            m->room = true;         /* Perhaps there is room by now */
+            /* Failed for the same reason still */
+
+            msg_sent_reply(m, job->in.again.conversation,
+                           job->in.again.message);
+            return false;
           }
 
         if (ret < 0)
@@ -1953,23 +2521,45 @@ static bool msg_start_job(FAR struct messages_s *m)
         return msg_submit(m, MESSAGES_WORK_WRITE, msg_write_run,
                           msg_written, &m->work.write);
 
-      case MESSAGES_DELIVER:
-        rec = calloc(1, sizeof(*rec));
-        if (rec == NULL)
-          {
-            ret = -ENOMEM;
-            break;
-          }
+      case MESSAGES_DESCRIBE:
+        {
+          FAR const pnut_messages_describe_request_t *in =
+            &job->in.describe;
+          FAR struct store_conv_s *conv;
+          pnut_messages_about_t about;
 
-        rec->status = PNUT_MESSAGES_MESSAGE_STATUS_UNREAD;
-        rec->stored = (int64_t)time(NULL);
-        rec->sent   = job->in.deliver.sent;
-        strlcpy(rec->text, job->in.deliver.text, sizeof(rec->text));
-        strlcpy(rec->sender, job->in.deliver.sender, sizeof(rec->sender));
-        strlcpy(rec->key, job->in.deliver.key, sizeof(rec->key));
-        ret = store_plan_message(&m->store, job->transport,
-                                 job->in.deliver.peer, rec, &m->work.write);
-        free(rec);
+          conv = store_find_peer(&m->store, job->transport, in->peer);
+          if (conv == NULL)
+            {
+              ret = -ENOENT;
+              break;
+            }
+
+          memset(&about, 0, sizeof(about));
+          about.group  = in->group;
+          about.public = in->public;
+          about.closed = msg_gone(m, job->transport);
+          strlcpy(about.title, in->title, sizeof(about.title));
+          ret = store_plan_about(&m->store, conv->id, &about,
+                                 &m->work.write);
+          if (ret == -EALREADY)
+            {
+              pnut_messages_describe_reply(&m->server, &job->req,
+                                           PNUT_STATUS_OK, &reply);
+              return false;
+            }
+
+          if (ret < 0)
+            {
+              break;
+            }
+
+          return msg_submit(m, MESSAGES_WORK_WRITE, msg_write_run,
+                            msg_written, &m->work.write);
+        }
+
+      case MESSAGES_DELIVER:
+        ret = msg_plan_deliver(m, job);
         if (ret == -EEXIST)
           {
             /* Stored already, as before a reset: the transport may let
@@ -2009,20 +2599,18 @@ static bool msg_start_job(FAR struct messages_s *m)
 
       case MESSAGES_HAND:
         {
-          FAR struct messages_transport_s *t = NULL;
           uint64_t c = 0;
           uint64_t id = 0;
           int i;
 
-          /* The first transport that takes, with credit and something
-           * queued
-           */
+          /* The first transport that takes, with something queued */
 
+          t = NULL;
           for (i = 0; i < MESSAGES_TRANSPORTS && t == NULL; i++)
             {
               t = &m->transports[i];
-              if (!t->used || !t->stream.open || t->stream.credit == 0 ||
-                  store_oldest_queued(&m->store, t->name, &c, &id) < 0)
+              if (!msg_takes(t) ||
+                  store_oldest_queued(&m->store, t->about.name, &c, &id) < 0)
                 {
                   t = NULL;
                 }
@@ -2033,7 +2621,7 @@ static bool msg_start_job(FAR struct messages_s *m)
               return false;
             }
 
-          strlcpy(job->transport, t->name, sizeof(job->transport));
+          strlcpy(job->transport, t->about.name, sizeof(job->transport));
           job->in.hand.conversation = c;
           job->in.hand.message      = id;
           ret = store_plan_one(&m->store, c, id, &m->work.read);
@@ -2056,10 +2644,8 @@ static bool msg_start_job(FAR struct messages_s *m)
       case MESSAGES_REQUEUE:
         ret = store_plan_status(&m->store, job->in.hand.message,
                                 job->in.hand.status,
-                                job->in.hand.status ==
-                                PNUT_MESSAGES_MESSAGE_STATUS_FAILED ?
-                                "the message cannot be read" : "",
-                                &m->work.write);
+                                PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT,
+                                job->in.hand.reason, &m->work.write);
 
         /* Gone meanwhile, or right already: nothing to put right */
 
@@ -2099,16 +2685,104 @@ static bool msg_start_job(FAR struct messages_s *m)
 
           ret = store_plan_status(&m->store, id,
                                   PNUT_MESSAGES_MESSAGE_STATUS_UNCONFIRMED,
+                                  PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT,
                                   "", &m->work.write);
-          if (ret < 0)
+          return msg_upkeep_submit(m, ret);
+        }
+
+      case MESSAGES_FAIL:
+        {
+          uint64_t c = 0;
+          uint64_t id = 0;
+
+          /* The one on its way as its transport went quiet, then the
+           * oldest queued before that, one at a time; none left: done
+           */
+
+          t = msg_named(m, job->transport);
+          if (t == NULL)
             {
-              pnut_log(&m->module, PNUT_LOG_WARNING,
-                       "Message %" PRIu64 " left sending: %d", id, ret);
               return false;
             }
 
-          return msg_submit(m, MESSAGES_WORK_WRITE, msg_write_run,
-                            msg_written, &m->work.write);
+          id = t->fail_also;
+          if (id == 0 &&
+              (store_oldest_queued(&m->store, job->transport, &c, &id) < 0 ||
+               id >= t->fail_below))
+            {
+              m->hand = true;     /* What came since may go */
+              return false;
+            }
+
+          ret = store_plan_status(&m->store, id,
+                                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED,
+                                  PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT,
+                                  t->fail_reason, &m->work.write);
+          if (ret == -ENOENT || ret == -EALREADY)
+            {
+              /* The one on its way: failed by now, or deleted */
+
+              t->fail_also = 0;
+              msg_upkeep_more(m, job);
+              return false;
+            }
+
+          return msg_upkeep_submit(m, ret);
+        }
+
+      case MESSAGES_STRAY:
+        {
+          uint64_t id;
+
+          /* One queued in a closed conversation: no transport takes it */
+
+          if (store_stray(&m->store, &id) < 0)
+            {
+              return false;
+            }
+
+          ret = store_plan_status(&m->store, id,
+                                  PNUT_MESSAGES_MESSAGE_STATUS_FAILED,
+                                  PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT,
+                                  MESSAGES_REMOVED, &m->work.write);
+          return msg_upkeep_submit(m, ret);
+        }
+
+      case MESSAGES_GONE:
+
+        /* All of its removal on flash: answered, and its place free */
+
+        t = msg_named(m, job->transport);
+        if (t != NULL && t->removed)
+          {
+            t->used = false;
+            pnut_messages_remove_transport_reply(&m->server, &t->remove,
+                                                 PNUT_STATUS_OK, &reply);
+          }
+
+        return false;
+
+      case MESSAGES_CLOSE:
+        {
+          FAR struct store_conv_s *conv;
+          pnut_messages_about_t about;
+          bool closed;
+
+          /* A conversation not as its transport is, one at a time */
+
+          t = msg_named(m, job->transport);
+          closed = t != NULL && t->removed;
+          conv = store_closed(&m->store, job->transport, !closed);
+          if (t == NULL || conv == NULL)
+            {
+              return false;
+            }
+
+          about        = conv->about;
+          about.closed = closed;
+          ret = store_plan_about(&m->store, conv->id, &about,
+                                 &m->work.write);
+          return msg_upkeep_submit(m, ret);
         }
 
       case MESSAGES_REPORT:
@@ -2129,8 +2803,27 @@ static bool msg_start_job(FAR struct messages_s *m)
               break;
             }
 
+          /* A failure of the time before, late: it was sent again since,
+           * and still waits to go.  And what was delivered stays so,
+           * whatever is told later of another try: its owner would send it
+           * once more.
+           */
+
+          if ((msg->status == PNUT_MESSAGES_MESSAGE_STATUS_QUEUED &&
+               job->in.report.status ==
+                 PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
+              (msg->status == PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED &&
+               job->in.report.status !=
+                 PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED))
+            {
+              pnut_messages_report_reply(&m->server, &job->req,
+                                         PNUT_STATUS_OK, &reply);
+              return false;
+            }
+
           ret = store_plan_status(&m->store, job->in.report.message,
                                   job->in.report.status,
+                                  job->in.report.receipt,
                                   job->in.report.reason, &m->work.write);
           if (ret == -EALREADY)
             {
@@ -2212,6 +2905,105 @@ static bool msg_start_job(FAR struct messages_s *m)
 }
 
 /****************************************************************************
+ * Name: msg_waits
+ *
+ * Description:
+ *   Whether a request about a transport waits its turn.
+ *
+ ****************************************************************************/
+
+static bool msg_waits(FAR const struct messages_s *m,
+                      FAR const char *transport)
+{
+  uint8_t i;
+
+  for (i = 0; i < m->count; i++)
+    {
+      if (strcmp(m->queue[(m->head + i) % MESSAGES_QUEUE].transport,
+                 transport) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: msg_upkeep
+ *
+ * Description:
+ *   The next thing to put right, as the current job: a message queued where
+ *   no transport takes it, failed; then about a transport: the messages
+ *   queued when it went quiet, failed; what it had taken, not known to be
+ *   sent; its conversations closed, or open again; and one removed, once
+ *   all of it is on flash and nothing it asked before waits, answered and
+ *   its place free.  Each job asks again while more is left.  Nothing,
+ *   while one that did not go waits to be tried again.
+ *
+ * Returned Value:
+ *   The job's kind; -1 for none.
+ *
+ ****************************************************************************/
+
+static int msg_upkeep(FAR struct messages_s *m, bool take)
+{
+  FAR struct messages_transport_s *t;
+  int kind;
+  int i;
+
+  if (m->upkeep_held)
+    {
+      return -1;
+    }
+
+  if (m->stray)
+    {
+      if (take)
+        {
+          m->stray        = false;
+          m->current.kind = MESSAGES_STRAY;
+        }
+
+      return MESSAGES_STRAY;
+    }
+
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+    {
+      t = &m->transports[i];
+      if (!t->used)
+        {
+          continue;
+        }
+
+      kind = t->failing ? MESSAGES_FAIL :
+             t->unconfirm ? MESSAGES_UNCONFIRM :
+             t->closing != MESSAGES_CLOSING_NONE ? MESSAGES_CLOSE :
+             t->removed && !msg_waits(m, t->about.name) ? MESSAGES_GONE :
+             -1;
+      if (kind < 0)
+        {
+          continue;
+        }
+
+      if (take)
+        {
+          t->failing   = t->failing && kind != MESSAGES_FAIL;
+          t->unconfirm = t->unconfirm && kind != MESSAGES_UNCONFIRM;
+          t->closing   = kind != MESSAGES_CLOSE ? t->closing :
+                         MESSAGES_CLOSING_NONE;
+          m->current.kind = (uint8_t)kind;
+          strlcpy(m->current.transport, t->about.name,
+                  sizeof(m->current.transport));
+        }
+
+      return kind;
+    }
+
+  return -1;
+}
+
+/****************************************************************************
  * Name: msg_next
  *
  * Description:
@@ -2219,30 +3011,12 @@ static bool msg_start_job(FAR struct messages_s *m)
  *
  ****************************************************************************/
 
-static FAR struct messages_transport_s *
-msg_unconfirming(FAR struct messages_s *m)
-{
-  int i;
-
-  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
-    {
-      if (m->transports[i].used && m->transports[i].unconfirm)
-        {
-          return &m->transports[i];
-        }
-    }
-
-  return NULL;
-}
-
 static void msg_next(FAR struct messages_s *m)
 {
-  FAR struct messages_transport_s *t;
-
   while (!m->working && m->loaded && !m->stopped &&
          (m->room || m->compact || m->requeue ||
           (m->hand && !m->pushing) || m->count > 0 ||
-          (!m->failed && msg_unconfirming(m) != NULL)))
+          (!m->failed && msg_upkeep(m, false) >= 0)))
     {
       /* Room first, then a compaction, then the queue */
 
@@ -2273,13 +3047,12 @@ static void msg_next(FAR struct messages_s *m)
           m->current.kind           = MESSAGES_REQUEUE;
           m->current.in.hand.message = m->requeue_msg;
           m->current.in.hand.status  = m->requeue_status;
+          strlcpy(m->current.in.hand.reason, m->requeue_reason,
+                  sizeof(m->current.in.hand.reason));
         }
-      else if (!m->failed && (t = msg_unconfirming(m)) != NULL)
+      else if (!m->failed && msg_upkeep(m, true) >= 0)
         {
-          t->unconfirm    = false;  /* Its job asks again while some are */
-          m->current.kind = MESSAGES_UNCONFIRM;
-          strlcpy(m->current.transport, t->name,
-                  sizeof(m->current.transport));
+          /* The current job is its */
         }
       else if (m->hand && !m->failed && !m->pushing && !m->requeue_held)
         {
@@ -2317,36 +3090,127 @@ static void msg_next(FAR struct messages_s *m)
 }
 
 /****************************************************************************
+ * Name: msg_fail_queued
+ *
+ * Description:
+ *   A transport went quiet, or for good: the messages queued for it now are
+ *   to fail, for that reason.  One being stored now is among them, and one
+ *   that waits for room on its connection, which never left.
+ *
+ ****************************************************************************/
+
+static void msg_fail_queued(FAR struct messages_s *m,
+                            FAR struct messages_transport_s *t,
+                            FAR const char *reason)
+{
+  t->failing    = true;
+  t->fail_below = UINT64_MAX;     /* Until the store is read */
+  strlcpy(t->fail_reason, reason, sizeof(t->fail_reason));
+  if (m->loaded && !m->failed)
+    {
+      t->fail_below = m->store.next_msg +
+                      (m->working && m->current.kind == MESSAGES_SEND);
+    }
+
+  if (m->pushing && strcmp(m->pushing_to, t->about.name) == 0)
+    {
+      pnut_timer_cancel(m->module.loop, m->push);
+      m->push      = NULL;
+      m->pushing   = false;
+      m->hand      = true;
+      t->fail_also = m->handing.message;
+    }
+}
+
+/****************************************************************************
+ * Name: msg_state_told
+ *
+ * Description:
+ *   A transport's state, as it tells it.
+ *
+ ****************************************************************************/
+
+static void msg_state_told(FAR struct messages_s *m,
+                           FAR struct messages_transport_s *t, int state,
+                           FAR const char *reason)
+{
+  t->about.state = (pnut_messages_transport_state_t)state;
+  strlcpy(t->about.reason,
+          state == PNUT_MESSAGES_TRANSPORT_STATE_READY ? "" : reason,
+          sizeof(t->about.reason));
+  if (state == PNUT_MESSAGES_TRANSPORT_STATE_QUIET)
+    {
+      msg_fail_queued(m, t, t->about.reason);
+    }
+
+  m->hand = true;
+}
+
+/****************************************************************************
+ * Name: msg_place
+ *
+ * Description:
+ *   A place for a new transport, cleared: a free one, or one of a transport
+ *   whose program is gone, with nothing left to do for it, nor being done;
+ *   or NULL.
+ *
+ ****************************************************************************/
+
+static FAR struct messages_transport_s *msg_place(FAR struct messages_s *m)
+{
+  FAR struct messages_transport_s *old = NULL;
+  FAR struct messages_transport_s *t;
+  int i;
+
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+    {
+      t = &m->transports[i];
+      if (!t->used)
+        {
+          old = t;
+          break;
+        }
+
+      if (old == NULL && !t->removed && !t->failing && !t->unconfirm &&
+          t->closing == MESSAGES_CLOSING_NONE &&
+          !pnut_endpoint_open(&t->from) &&
+          !(m->working && strcmp(m->current.transport, t->about.name) == 0))
+        {
+          old = t;
+        }
+    }
+
+  if (old != NULL)
+    {
+      memset(old, 0, sizeof(*old));
+    }
+
+  return old;
+}
+
+/****************************************************************************
  * Name: msg_register, msg_transport
  *
  * Description:
  *   A transport registered on the caller's connection, in place of one
- *   of its name before (its program started again); the transport a
- *   connection carries, or NULL.
+ *   of its name before (its program started again), or described anew; the
+ *   transport of that name the caller's connection carries, or the only one
+ *   it does when the name is empty, else NULL, the request answered: not
+ *   one being removed, nor one removed.
  *
  ****************************************************************************/
 
 static void msg_register(FAR struct messages_s *m,
                          FAR const struct pnut_request_s *req,
-                         FAR const char *name)
+                         FAR const pnut_messages_transport_t *in,
+                         FAR const char *program)
 {
-  FAR struct messages_transport_s *t = NULL;
+  FAR struct messages_transport_s *t = msg_named(m, in->name);
   pnut_messages_reply_t reply;
-  int i;
 
-  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+  if (t == NULL)
     {
-      if (m->transports[i].used &&
-          strcmp(m->transports[i].name, name) == 0)
-        {
-          t = &m->transports[i];
-          break;
-        }
-
-      if (!m->transports[i].used && t == NULL)
-        {
-          t = &m->transports[i];
-        }
+      t = msg_place(m);
     }
 
   if (t == NULL)
@@ -2369,61 +3233,104 @@ static void msg_register(FAR struct messages_s *m,
       t->unconfirm = true;
     }
 
+  if (t->used && t->removed)
+    {
+      msg_fail(m, &t->remove, PNUT_STATUS_UNAVAILABLE,
+               PNUT_MESSAGES_ERROR_CODE_NONE, "registered again since");
+    }
+
   t->used     = true;
+  t->removed  = false;
   t->from     = req->from;
   t->messages = m;
-  strlcpy(t->name, name, sizeof(t->name));
-  pnut_log(&m->module, PNUT_LOG_INFO, "Transport %s registered", name);
+  t->about    = *in;
+  t->closing  = MESSAGES_OPENING; /* What was closed, if it was removed */
+  strlcpy(t->program, program, sizeof(t->program));
+  msg_state_told(m, t, in->state, in->reason);
+  pnut_log(&m->module, PNUT_LOG_INFO, "Transport %s registered, state %d",
+           in->name, (int)in->state);
 
   memset(&reply, 0, sizeof(reply));
   pnut_messages_register_transport_reply(&m->server, req, PNUT_STATUS_OK,
                                          &reply);
+  msg_states(m);
   msg_next(m);                    /* What it had taken, marked now */
 }
 
 static FAR struct messages_transport_s *
-msg_transport(FAR struct messages_s *m, FAR const struct pnut_request_s *req)
+msg_transport(FAR struct messages_s *m, FAR const struct pnut_request_s *req,
+              FAR const char *name)
 {
+  FAR struct messages_transport_s *found = NULL;
+  FAR struct messages_transport_s *t;
+  bool several = false;
+  bool going = false;
   int i;
 
   for (i = 0; i < MESSAGES_TRANSPORTS; i++)
     {
-      if (m->transports[i].used &&
-          m->transports[i].from.conn == req->from.conn &&
-          m->transports[i].from.gen == req->from.gen)
+      t = &m->transports[i];
+      if (t->used && t->from.conn == req->from.conn &&
+          t->from.gen == req->from.gen &&
+          (name[0] == '\0' || strcmp(t->about.name, name) == 0))
         {
-          return &m->transports[i];
+          if (t->removed)
+            {
+              going = true;
+              continue;
+            }
+
+          several = found != NULL;
+          found   = t;
         }
     }
 
-  return NULL;
+  if (found == NULL && going)
+    {
+      msg_fail(m, req, PNUT_STATUS_BUSY,
+               PNUT_MESSAGES_ERROR_CODE_UNREGISTERED,
+               "this transport is being removed");
+    }
+  else if (found == NULL)
+    {
+      msg_fail(m, req, PNUT_STATUS_DENIED,
+               PNUT_MESSAGES_ERROR_CODE_UNREGISTERED,
+               "no such transport on this connection");
+    }
+  else if (several)
+    {
+      msg_fail(m, req, PNUT_STATUS_INVALID,
+               PNUT_MESSAGES_ERROR_CODE_INVALID,
+               "this connection carries several transports: name one");
+      found = NULL;
+    }
+
+  return found;
 }
 
 /****************************************************************************
  * Name: msg_allowed
  *
  * Description:
- *   A caller allowed, now that Service states said who it is: here, the
- *   system UI, the Messages app (org.pnut.messages, a program of its own,
- *   RFC 0037) and the developer's shell (RFC 0029), and the telephony
- *   program registering sms; other apps come with the runtime.  A
- *   registration
- *   is done at once; another request waits for the store's files to be
- *   read, and for the jobs before it.
+ *   A caller allowed, now that Service states said who it is: a program
+ *   that sees its own transports' conversations alone, or, with program
+ *   empty, one that sees all.  A registration is done at once; another
+ *   request waits for the store's files to be read, and for the jobs before
+ *   it.
  *
  ****************************************************************************/
 
 static void msg_allowed(FAR struct messages_s *m,
                         FAR const struct pnut_request_s *req, uint8_t kind,
-                        FAR const void *in, size_t size)
+                        FAR const char *program, FAR const void *in,
+                        size_t size)
 {
-  FAR pnut_messages_conversations_t *out;
   FAR struct messages_job_s *job;
 
   if (kind == MESSAGES_REGISTER)
     {
-      msg_register(m, req, ((FAR const pnut_messages_register_request_t *)
-                            in)->transport);
+      msg_register(m, req, &((FAR const pnut_messages_register_request_t *)
+                             in)->transport, program);
       return;
     }
 
@@ -2431,19 +3338,8 @@ static void msg_allowed(FAR struct messages_s *m,
 
   if (kind == MESSAGES_LIST && m->loaded && !m->failed)
     {
-      out = &m->answer.conversations;
-      if (store_conversations(&m->store,
-                              ((FAR const pnut_messages_page_request_t *)
-                               in)->after, out) < 0)
-        {
-          msg_fail(m, req, PNUT_STATUS_NOTFOUND,
-                   PNUT_MESSAGES_ERROR_CODE_NOT_FOUND,
-                   "no such conversation");
-          return;
-        }
-
-      pnut_messages_conversations_reply(&m->server, req, PNUT_STATUS_OK,
-                                        out);
+      msg_list(m, req, program,
+               ((FAR const pnut_messages_page_request_t *)in)->after);
       return;
     }
 
@@ -2458,8 +3354,55 @@ static void msg_allowed(FAR struct messages_s *m,
   job->kind   = kind;
   job->answer = true;
   job->req    = *req;
+  strlcpy(job->program, program, sizeof(job->program));
   memcpy(&job->in, in, size);
   msg_next(m);
+}
+
+/****************************************************************************
+ * Name: msg_may
+ *
+ * Description:
+ *   Whether a caller may do what it asks (messages.proto, Who may do what),
+ *   and which program it then is, when it is one that sees its own
+ *   transports' conversations alone.
+ *
+ ****************************************************************************/
+
+static bool msg_may(FAR struct messages_s *m,
+                    FAR const struct messages_job_s *job,
+                    FAR const pnut_services_who_reply_t *who,
+                    FAR const char **program)
+{
+  *program = "";
+  if (job->kind == MESSAGES_REGISTER)
+    {
+      /* The one program the table gives the transport to; no shell's
+       * command, which has every permission
+       */
+
+      *program = who->name;
+      return !who->shell && who->permitted;
+    }
+
+  if (messages_caller(who->name, who->shell))
+    {
+      return true;
+    }
+
+  /* Reading everything, or sending over that transport: no permission is
+   * asked for anything else
+   */
+
+  if (who->permitted)
+    {
+      return true;
+    }
+
+  *program = who->name;
+  return who->name[0] != '\0' &&
+         msg_carries(m, who->name, job->kind == MESSAGES_SEND ?
+                     job->in.send.transport : NULL);
 }
 
 /****************************************************************************
@@ -2472,6 +3415,7 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
 {
   FAR struct messages_ask_s *ask = arg;
   FAR struct messages_s *m = ask->messages;
+  FAR const char *program;
 
   ask->used = false;
   if (m->stopped)
@@ -2479,14 +3423,8 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
       return;
     }
 
-  /* A transport is its program's; the rest the system UI's, the
-   * Messages app's and the developer's shell's (RFC 0029)
-   */
-
   if (status != PNUT_STATUS_OK || out == NULL ||
-      (ask->job.kind == MESSAGES_REGISTER ?
-       strcmp(out->name, MESSAGES_SMS_OWNER) != 0 :
-       !messages_caller(out->name, out->shell)))
+      !msg_may(m, &ask->job, out, &program))
     {
       bool unknown = status == PNUT_STATUS_UNAVAILABLE ||
                      status == PNUT_STATUS_TIMEOUT;
@@ -2495,12 +3433,12 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
                PNUT_STATUS_DENIED, PNUT_MESSAGES_ERROR_CODE_DENIED,
                unknown ? "who calls cannot be told now" :
                ask->job.kind == MESSAGES_REGISTER ?
-               "sms is the telephony program's" :
-               "for the system UI, Messages and the developer's shell");
+               "without the permission to carry this transport" :
+               "without the permission for this");
     }
   else
     {
-      msg_allowed(m, &ask->job.req, ask->job.kind, &ask->job.in,
+      msg_allowed(m, &ask->job.req, ask->job.kind, program, &ask->job.in,
                   sizeof(ask->job.in));
     }
 }
@@ -2509,13 +3447,15 @@ static void msg_who(FAR struct pnut_services_client_s *client, int status,
  * Name: msg_ask
  *
  * Description:
- *   Ask Service states who sent a request, keeping it meanwhile.  Without
- *   Service states configured (tests), every caller is let in.
+ *   Ask Service states who sent a request, and whether it has the
+ *   permission for it, before and name together; keeping it meanwhile.
+ *   Without Service states configured (tests), every caller is let in.
  *
  ****************************************************************************/
 
 static void msg_ask(FAR struct messages_s *m,
                     FAR const struct pnut_request_s *req, uint8_t kind,
+                    FAR const char *before, FAR const char *name,
                     FAR const void *in, size_t size)
 {
   FAR struct messages_ask_s *ask = NULL;
@@ -2525,7 +3465,7 @@ static void msg_ask(FAR struct messages_s *m,
 
   if (m->config.services == NULL)
     {
-      msg_allowed(m, req, kind, in, size);
+      msg_allowed(m, req, kind, "", in, size);
       return;
     }
 
@@ -2553,6 +3493,7 @@ static void msg_ask(FAR struct messages_s *m,
 
   memset(&who, 0, sizeof(who));
   who.pid = req->pid;
+  snprintf(who.permission, sizeof(who.permission), "%s%s", before, name);
   ret = m->services_open ?
         pnut_services_who(&m->services, &who, 0, msg_who, ask) : -ENOTCONN;
   if (ret < 0)
@@ -2567,7 +3508,8 @@ static void msg_ask(FAR struct messages_s *m,
 }
 
 /****************************************************************************
- * Name: msg_conversations, msg_read, msg_mark_read, msg_delete, msg_send
+ * Name: msg_conversations, msg_read, msg_mark_read, msg_delete, msg_send,
+ *       msg_send_again
  ****************************************************************************/
 
 static void msg_conversations(FAR struct pnut_messages_server_s *server,
@@ -2575,7 +3517,7 @@ static void msg_conversations(FAR struct pnut_messages_server_s *server,
                               FAR const pnut_messages_page_request_t *in,
                               FAR void *arg)
 {
-  msg_ask(arg, req, MESSAGES_LIST, in, sizeof(*in));
+  msg_ask(arg, req, MESSAGES_LIST, MESSAGES_MAY_READ, "", in, sizeof(*in));
 }
 
 static void msg_read(FAR struct pnut_messages_server_s *server,
@@ -2583,7 +3525,7 @@ static void msg_read(FAR struct pnut_messages_server_s *server,
                      FAR const pnut_messages_read_request_t *in,
                      FAR void *arg)
 {
-  msg_ask(arg, req, MESSAGES_READ, in, sizeof(*in));
+  msg_ask(arg, req, MESSAGES_READ, MESSAGES_MAY_READ, "", in, sizeof(*in));
 }
 
 static void msg_mark_read(FAR struct pnut_messages_server_s *server,
@@ -2591,7 +3533,7 @@ static void msg_mark_read(FAR struct pnut_messages_server_s *server,
                           FAR const pnut_messages_mark_read_request_t *in,
                           FAR void *arg)
 {
-  msg_ask(arg, req, MESSAGES_MARK_READ, in, sizeof(*in));
+  msg_ask(arg, req, MESSAGES_MARK_READ, "", "", in, sizeof(*in));
 }
 
 static void msg_delete(FAR struct pnut_messages_server_s *server,
@@ -2599,7 +3541,7 @@ static void msg_delete(FAR struct pnut_messages_server_s *server,
                        FAR const pnut_messages_delete_request_t *in,
                        FAR void *arg)
 {
-  msg_ask(arg, req, MESSAGES_DELETE, in, sizeof(*in));
+  msg_ask(arg, req, MESSAGES_DELETE, "", "", in, sizeof(*in));
 }
 
 static void msg_send(FAR struct pnut_messages_server_s *server,
@@ -2625,36 +3567,245 @@ static void msg_send(FAR struct pnut_messages_server_s *server,
       return;
     }
 
-  msg_ask(m, req, MESSAGES_SEND, in, sizeof(*in));
+  msg_ask(m, req, MESSAGES_SEND, MESSAGES_MAY_SEND, in->transport, in,
+          sizeof(*in));
 }
+
+static void msg_send_again(FAR struct pnut_messages_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_messages_again_request_t *in,
+                           FAR void *arg)
+{
+  msg_ask(arg, req, MESSAGES_AGAIN, "", "", in, sizeof(*in));
+}
+
+/****************************************************************************
+ * Name: msg_letters
+ *
+ * Description:
+ *   A UTF-8 text's characters.
+ *
+ ****************************************************************************/
+
+static int msg_letters(FAR const char *text)
+{
+  int n = 0;
+
+  for (; *text != '\0'; text++)
+    {
+      n += ((uint8_t)*text & 0xc0) != 0x80;
+    }
+
+  return n;
+}
+
+/****************************************************************************
+ * Name: msg_state_good
+ *
+ * Description:
+ *   Whether a state is one, and a quiet one says why: each message that
+ *   fails for it carries the reason.
+ *
+ ****************************************************************************/
+
+static bool msg_state_good(int state, FAR const char *reason)
+{
+  return state >= PNUT_MESSAGES_TRANSPORT_STATE_READY &&
+         state <= PNUT_MESSAGES_TRANSPORT_STATE_QUIET &&
+         (state != PNUT_MESSAGES_TRANSPORT_STATE_QUIET || reason[0] != '\0');
+}
+
+/****************************************************************************
+ * Name: msg_texts_good
+ *
+ * Description:
+ *   Whether what a transport says of its texts is known: a unit or a
+ *   receipt of a later interface is not taken for bytes, or for none.
+ *
+ ****************************************************************************/
+
+static bool msg_texts_good(bool has, FAR const pnut_messages_texts_t *texts)
+{
+  return !has ||
+         ((int)texts->unit >= PNUT_MESSAGES_TEXTS_UNIT_BYTES &&
+          (int)texts->unit <= PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS &&
+          (int)texts->receipt >= PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT &&
+          (int)texts->receipt <= PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED);
+}
+
+/****************************************************************************
+ * Name: msg_register_transport, msg_transports, msg_set_state,
+ *       msg_describe, msg_remove_transport, msg_deliver, msg_take,
+ *       msg_report
+ ****************************************************************************/
 
 static void msg_register_transport(FAR struct pnut_messages_server_s *server,
                                    FAR const struct pnut_request_s *req,
                                    FAR const pnut_messages_register_request_t
                                    *in, FAR void *arg)
 {
+  FAR const pnut_messages_transport_t *t = &in->transport;
   FAR struct messages_s *m = arg;
 
-  if (in->transport[0] == '\0')
+  if (!in->has_transport || t->name[0] == '\0' || t->label[0] == '\0' ||
+      (!t->has_direct && !t->has_group) ||
+      !msg_texts_good(t->has_direct, &t->direct) ||
+      !msg_texts_good(t->has_group, &t->group) ||
+      msg_letters(t->tag) > MESSAGES_TAG_MAX ||
+      !msg_state_good(t->state, t->reason))
     {
       msg_fail(m, req, PNUT_STATUS_INVALID,
-               PNUT_MESSAGES_ERROR_CODE_INVALID, "a transport");
+               PNUT_MESSAGES_ERROR_CODE_INVALID,
+               "a name, a label, a kind of text with a unit and a receipt "
+               "of the interface's, a tag of 3 letters at most, a reason "
+               "when quiet");
       return;
     }
 
-  /* sms alone: apps' transports come with the runtime and Packages (RFC
-   * 0029).  Without Service states, as in the tests, any name: a test
-   * transport.
-   */
+  msg_ask(m, req, MESSAGES_REGISTER, MESSAGES_MAY_CARRY, t->name, in,
+          sizeof(*in));
+}
 
-  if (m->config.services != NULL && strcmp(in->transport, MESSAGES_SMS) != 0)
+/* For any caller: what the topic says to all, and the limits */
+
+static void msg_transports(FAR struct pnut_messages_server_s *server,
+                           FAR const struct pnut_request_s *req,
+                           FAR const pnut_messages_transports_request_t *in,
+                           FAR void *arg)
+{
+  FAR struct messages_s *m = arg;
+  FAR pnut_messages_transports_t *out = &m->answer.transports;
+  FAR const struct messages_transport_s *t;
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
     {
-      msg_fail(m, req, PNUT_STATUS_DENIED, PNUT_MESSAGES_ERROR_CODE_DENIED,
-               "no such transport");
+      t = &m->transports[i];
+      if (t->used && !t->removed)
+        {
+          out->transports[out->transports_count] = t->about;
+          out->transports[out->transports_count++].state =
+            (pnut_messages_transport_state_t)msg_state(t);
+        }
+    }
+
+  pnut_messages_transports_reply(server, req, PNUT_STATUS_OK, out);
+}
+
+static void msg_set_state(FAR struct pnut_messages_server_s *server,
+                          FAR const struct pnut_request_s *req,
+                          FAR const pnut_messages_state_request_t *in,
+                          FAR void *arg)
+{
+  FAR struct messages_s *m = arg;
+  FAR struct messages_transport_s *t;
+  pnut_messages_reply_t reply;
+  bool same;
+
+  t = msg_transport(m, req, in->transport);
+  if (t == NULL)
+    {
       return;
     }
 
-  msg_ask(m, req, MESSAGES_REGISTER, in, sizeof(*in));
+  if (!msg_state_good(in->state, in->reason))
+    {
+      msg_fail(m, req, PNUT_STATUS_INVALID,
+               PNUT_MESSAGES_ERROR_CODE_INVALID,
+               "ready, waiting, or quiet with a reason");
+      return;
+    }
+
+  same = in->state == t->about.state &&
+         (in->state == PNUT_MESSAGES_TRANSPORT_STATE_READY ||
+          strcmp(in->reason, t->about.reason) == 0);
+  if (!same)
+    {
+      msg_state_told(m, t, in->state, in->reason);
+      pnut_log(&m->module, PNUT_LOG_INFO, "Transport %s: state %d",
+               t->about.name, (int)in->state);
+    }
+
+  memset(&reply, 0, sizeof(reply));
+  pnut_messages_set_state_reply(server, req, PNUT_STATUS_OK, &reply);
+  if (!same)
+    {
+      msg_states(m);
+      msg_next(m);
+    }
+}
+
+static void msg_describe(FAR struct pnut_messages_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_messages_describe_request_t *in,
+                         FAR void *arg)
+{
+  FAR struct messages_s *m = arg;
+  FAR struct messages_transport_s *t;
+  FAR struct messages_job_s *job;
+
+  t = msg_transport(m, req, in->transport);
+  if (t == NULL)
+    {
+      return;
+    }
+
+  job = msg_slot(m, false);
+  if (job == NULL)
+    {
+      msg_fail(m, req, PNUT_STATUS_BUSY, PNUT_MESSAGES_ERROR_CODE_NONE,
+               "too many requests wait");
+      return;
+    }
+
+  job->kind        = MESSAGES_DESCRIBE;
+  job->answer      = true;
+  job->req         = *req;
+  job->in.describe = *in;
+  strlcpy(job->transport, t->about.name, sizeof(job->transport));
+  msg_next(m);
+}
+
+static void msg_remove_transport(FAR struct pnut_messages_server_s *server,
+                                 FAR const struct pnut_request_s *req,
+                                 FAR const pnut_messages_remove_request_t
+                                 *in, FAR void *arg)
+{
+  FAR struct messages_s *m = arg;
+  FAR struct messages_transport_s *t;
+
+  t = msg_transport(m, req, in->transport);
+  if (t == NULL)
+    {
+      return;
+    }
+
+  if (m->failed)
+    {
+      msg_fail(m, req, PNUT_STATUS_INTERNAL, PNUT_MESSAGES_ERROR_CODE_STORE,
+               "the store cannot be read");
+      return;
+    }
+
+  /* What it had taken is not known to be sent; the rest fails */
+
+  if (t->stream.open)
+    {
+      pnut_stream_end(&t->stream, PNUT_STATUS_ENDED);
+      t->unconfirm = true;
+    }
+
+  /* Answered once all of it is on flash (MESSAGES_GONE) */
+
+  t->removed = true;
+  t->remove  = *req;
+  t->closing = MESSAGES_CLOSING;
+  msg_fail_queued(m, t, MESSAGES_REMOVED);
+  pnut_log(&m->module, PNUT_LOG_INFO, "Transport %s removed",
+           t->about.name);
+  msg_states(m);
+  msg_next(m);
 }
 
 static void msg_deliver(FAR struct pnut_messages_server_s *server,
@@ -2668,12 +3819,9 @@ static void msg_deliver(FAR struct pnut_messages_server_s *server,
 
   /* The connection the transport registered on vouches for it */
 
-  t = msg_transport(m, req);
+  t = msg_transport(m, req, in->transport);
   if (t == NULL)
     {
-      msg_fail(m, req, PNUT_STATUS_DENIED,
-               PNUT_MESSAGES_ERROR_CODE_UNREGISTERED,
-               "no transport on this connection");
       return;
     }
 
@@ -2700,7 +3848,7 @@ static void msg_deliver(FAR struct pnut_messages_server_s *server,
   job->answer     = true;
   job->req        = *req;
   job->in.deliver = *in;
-  strlcpy(job->transport, t->name, sizeof(job->transport));
+  strlcpy(job->transport, t->about.name, sizeof(job->transport));
   msg_next(m);
 }
 
@@ -2724,8 +3872,14 @@ static void msg_take_closed(FAR struct pnut_stream_s *stream, int status,
 
   pnut_log(&t->messages->module, PNUT_LOG_INFO,
            "%s takes no more: %d; what it had taken is not known to be sent",
-           t->name, status);
+           t->about.name, status);
   t->unconfirm = true;
+  if (!t->messages->stopped &&
+      t->about.state == PNUT_MESSAGES_TRANSPORT_STATE_READY)
+    {
+      msg_states(t->messages);    /* Waiting now */
+    }
+
   msg_next(t->messages);
 }
 
@@ -2736,26 +3890,30 @@ static void msg_take(FAR struct pnut_messages_server_s *server,
 {
   FAR struct messages_s *m = arg;
   FAR struct messages_transport_s *t;
+  int before;
   int ret;
 
-  t = msg_transport(m, req);
+  t = msg_transport(m, req, in->transport);
   if (t == NULL)
     {
-      msg_fail(m, req, PNUT_STATUS_DENIED,
-               PNUT_MESSAGES_ERROR_CODE_UNREGISTERED,
-               "no transport on this connection");
       return;
     }
 
   /* A newer Take replaces it */
 
+  before = msg_state(t);
   pnut_stream_end(&t->stream, PNUT_STATUS_ENDED);
   ret = pnut_messages_take_accept(server, req, &t->stream, msg_take_ready,
                                   msg_take_closed, t);
+  if (msg_state(t) != before)
+    {
+      msg_states(m);
+    }
+
   if (ret < 0)
     {
       pnut_log(&m->module, PNUT_LOG_WARNING, "%s's Take not opened: %d",
-               t->name, ret);
+               t->about.name, ret);
       return;
     }
 
@@ -2772,22 +3930,22 @@ static void msg_report(FAR struct pnut_messages_server_s *server,
   FAR struct messages_transport_s *t;
   FAR struct messages_job_s *job;
 
-  t = msg_transport(m, req);
+  t = msg_transport(m, req, in->transport);
   if (t == NULL)
     {
-      msg_fail(m, req, PNUT_STATUS_DENIED,
-               PNUT_MESSAGES_ERROR_CODE_UNREGISTERED,
-               "no transport on this connection");
       return;
     }
 
-  if (in->status != PNUT_MESSAGES_MESSAGE_STATUS_SENT &&
-      in->status != PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED &&
-      in->status != PNUT_MESSAGES_MESSAGE_STATUS_FAILED)
+  if ((in->status != PNUT_MESSAGES_MESSAGE_STATUS_SENT &&
+       in->status != PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED &&
+       in->status != PNUT_MESSAGES_MESSAGE_STATUS_FAILED) ||
+      (in->receipt != PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT &&
+       in->status != PNUT_MESSAGES_MESSAGE_STATUS_DELIVERED) ||
+      in->receipt > PNUT_MESSAGES_MESSAGE_RECEIPT_REPEATED)
     {
       msg_fail(m, req, PNUT_STATUS_INVALID,
                PNUT_MESSAGES_ERROR_CODE_INVALID,
-               "sent, delivered or failed");
+               "sent, delivered, with its receipt, or failed");
       return;
     }
 
@@ -2803,7 +3961,7 @@ static void msg_report(FAR struct pnut_messages_server_s *server,
   job->answer    = true;
   job->req       = *req;
   job->in.report = *in;
-  strlcpy(job->transport, t->name, sizeof(job->transport));
+  strlcpy(job->transport, t->about.name, sizeof(job->transport));
   msg_next(m);
 }
 
@@ -2818,6 +3976,11 @@ static const struct pnut_messages_handlers_s g_msg_handlers =
   .deliver            = msg_deliver,
   .take               = msg_take,
   .report             = msg_report,
+  .transports         = msg_transports,
+  .set_state          = msg_set_state,
+  .describe           = msg_describe,
+  .remove_transport   = msg_remove_transport,
+  .send_again         = msg_send_again,
 };
 
 /****************************************************************************
@@ -2983,6 +4146,25 @@ bool messages_caller(FAR const char *name, bool shell)
 {
   return shell || strcmp(name, MESSAGES_UI) == 0 ||
          strcmp(name, MESSAGES_APP) == 0;
+}
+
+bool messages_over(FAR const pnut_messages_texts_t *texts,
+                   FAR const char *text)
+{
+  struct pnut_sms_count_s count;
+
+  if (texts->max == 0)
+    {
+      return false;               /* Only what Messages keeps */
+    }
+
+  if (texts->unit != PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS)
+    {
+      return strlen(text) > texts->max;
+    }
+
+  pnut_sms_count(text, &count);
+  return count.parts > texts->max;
 }
 
 void messages_deinit(FAR struct messages_s *messages)
