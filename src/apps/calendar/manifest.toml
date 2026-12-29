@@ -16,6 +16,12 @@ templates = [
   "ui_template_month",
 ]
 
+# What it notifies for, on the system's sheet: "Calendar wants to use
+# notifications for:" (RFC 0020)
+
+[notifications]
+reasons = ["reminding you before an event starts"]
+
 # Notification channels (RFC 0020): the level each starts at, which the
 # owner can change in Settings.  Time posts each reminder for the app as
 # its alarm goes off (calendar.md, choice 1a); Normal, as C12 says.

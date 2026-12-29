@@ -77,7 +77,7 @@ static char g_folder[96];         /* The app's own files' */
  ****************************************************************************/
 
 /* The app's manifest, with its three sets of pictures, and their files,
- * those the build made of pictures/
+ * those the build made of pictures/; and the internet, for its sheet
  */
 
 static void install(void)
@@ -127,6 +127,12 @@ static void install(void)
       strcpy(m.pictures[i].letters, letters[i]);
       m.pictures[i].size = sizes[i];
     }
+
+  m.has_internet = true;
+  m.internet.reasons_count = 1;
+  strcpy(m.internet.reasons[0], "playing with a friend far away");
+  m.internet.hosts_count = 1;
+  strcpy(m.internet.hosts[0], "play.example.com");
 
   assert_true(pb_encode(&out, PNUT_APP_MANIFEST_FIELDS, &m));
   snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, FAKE_NOTES);

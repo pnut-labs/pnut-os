@@ -321,4 +321,25 @@ bool pnut_http_public(FAR const struct sockaddr *addr, socklen_t len);
 bool pnut_http_host_allowed(FAR const char *const *hosts, size_t nhosts,
                             FAR const char *host);
 
+/****************************************************************************
+ * Name: pnut_http_escape
+ *
+ * Description:
+ *   Words escaped for a URL's query, "bread & butter" as
+ *   "bread%20%26%20butter": every byte but RFC 3986's unreserved
+ *   characters, those of UTF-8 letters among them, as %XX.
+ *
+ * Input Parameters:
+ *   dst   - Where to write it, with a NUL.
+ *   size  - dst's size: three bytes for each of words' and one always do.
+ *   words - What to escape.
+ *
+ * Returned Value:
+ *   The bytes written, without the NUL; -ENAMETOOLONG when they do not
+ *   fit, dst then of no use.
+ *
+ ****************************************************************************/
+
+int pnut_http_escape(FAR char *dst, size_t size, FAR const char *words);
+
 #endif /* __PNUT_OS_LIB_PNUT_HTTP_H */

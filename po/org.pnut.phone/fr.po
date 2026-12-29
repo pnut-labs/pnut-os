@@ -4,6 +4,10 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: src/apps/phone/manifest.toml
+msgid "telling you about missed calls"
+msgstr "signaler les appels manqués"
+
 # "Noeud" until the Pnut faces draw the oe ligature (Pnut Pixel, Large and
 # Small lack it; an app's text would show it as bytes)
 #: src/apps/phone/phone_contacts.c

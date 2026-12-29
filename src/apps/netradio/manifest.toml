@@ -12,3 +12,13 @@ templates = [
   "ui_template_busy",
   "ui_template_form",
 ]
+
+# The internet, on the system's sheet: "Radio wants to use the internet
+# for:" (RFC 0015).  Any site, since each station plays from a server of
+# its own, whichever the directory names, or the owner's favourites: the
+# directory is radio-browser.info, and Audio fetches the station's stream
+# for the app (RFC 0032).
+
+[internet]
+reasons = ["finding radio stations", "playing them"]
+hosts = ["any"]

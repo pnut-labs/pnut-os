@@ -25,6 +25,7 @@
 #include "pnut/network.topics.h"
 #include "pnut/ui.pnut.h"
 
+#include "appperm.h"
 #include "netradio_dir.h"
 #include "netradio_name.h"
 #include "netradio_store.h"
@@ -80,6 +81,7 @@
 #define NETRADIO_SHOWN_WIFI       3     /* Empty: no Wi-Fi */
 #define NETRADIO_SHOWN_FAILED     4     /* Empty: the directory unreached */
 #define NETRADIO_SHOWN_NONE       5     /* Empty: no stations */
+#define NETRADIO_SHOWN_DENIED     6     /* Empty: not allowed the internet */
 
 /* Options' ids */
 
@@ -114,6 +116,7 @@
 #define NETRADIO_LIST_LOADING     1
 #define NETRADIO_LIST_LOADED      2
 #define NETRADIO_LIST_FAILED      3
+#define NETRADIO_LIST_DENIED      4     /* Not read: no internet allowed */
 
 /* How the stream asked for goes, as Playing says it */
 
@@ -132,6 +135,7 @@
 #define NETRADIO_WHY_NO_STREAMS   101   /* Audio plays no streams (yet) */
 #define NETRADIO_WHY_BAD_URL      102   /* Audio refused the URL */
 #define NETRADIO_WHY_REFUSED      103   /* Audio refused it otherwise */
+#define NETRADIO_WHY_DENIED       104   /* No internet allowed */
 
 /****************************************************************************
  * Public Types
@@ -190,6 +194,14 @@ struct netradio_app_s
   bool net_open;
   uint16_t stream;
   int ret;                        /* The program's exit */
+
+  /* The internet, asked for just before the first request (RFC 0015): the
+   * directory's, or a station's stream, which Audio fetches for the app;
+   * a station waiting for the owner's answer, to be asked of Audio then
+   */
+
+  struct appperm_s perm;
+  bool play_owed;
 
   /* The audio topic's last message, and whether Wi-Fi carries traffic
    * (the network topic's link)
@@ -251,6 +263,20 @@ struct netradio_app_s
   bool heard;
   uint16_t why;
   char marked[NETRADIO_URL_MAX];
+
+  /* Around the owner's answer about the internet:
+   *
+   *   unheard   opened on its first view, the audio topic not heard yet:
+   *             the stream it first tells of is taken over, as at Welcome
+   *   over      the stream that played as a station was refused, to be
+   *             stopped: kept until Audio answers a Stop (0: none)
+   *   before    the station that played as another was asked for, shown
+   *             again if the system UI does not answer
+   */
+
+  bool unheard;
+  uint32_t over;
+  struct netradio_last_s before;
 
   FAR struct pnut_timer_s *tick;  /* Played's minute */
 

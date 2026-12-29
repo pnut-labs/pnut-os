@@ -530,7 +530,8 @@ static void test_http_chunked_bad(void **state)
 
 /* The trailer's lines, all together, are held to what the headers are:
  * that many bytes with the empty line are read, one more is not HTTP, and
- * so are lines that never end, for a client with no deadline
+ * so are lines that never end, for a client with no deadline; a read
+ * after that error takes nothing more
  */
 
 static void test_http_trailer_limit(void **state)
@@ -541,6 +542,8 @@ static void test_http_trailer_limit(void **state)
   size_t n = sizeof(line) - 1;
   char where[128];
   char body[64];
+  uint16_t pos;
+  uint16_t len;
   size_t got;
   size_t at;
   int i;
@@ -584,6 +587,16 @@ static void test_http_trailer_limit(void **state)
       assert_int_equal(read_all(&g_http, body, sizeof(body), 64, &got),
                        -EPROTO);
       assert_string_equal(body, "ok");
+
+      /* Read again after it: refused, and not a byte more taken */
+
+      pos = g_http.pos;
+      len = g_http.len;
+      assert_int_equal(g_http.left, 0);
+      assert_int_equal(pnut_http_read(&g_http, body, sizeof(body)),
+                       -EPROTO);
+      assert_int_equal(g_http.pos, pos);
+      assert_int_equal(g_http.len, len);
     }
 
   /* The client gone, the server stops writing */
@@ -1848,6 +1861,30 @@ static void test_http_public(void **state)
 }
 
 /****************************************************************************
+ * Name: test_http_escape
+ *
+ * Description:
+ *   Words escaped for a URL's query: only the unreserved characters as
+ *   they are; a buffer they just fit, and one a byte too small.
+ ****************************************************************************/
+
+static void test_http_escape(void **state)
+{
+  char buf[64];
+
+  assert_int_equal(pnut_http_escape(buf, sizeof(buf),
+                                    "Jazz & Blues/\xc3\xbc~a-b_c.d"),
+                   35);
+  assert_string_equal(buf, "Jazz%20%26%20Blues%2F%C3%BC~a-b_c.d");
+  assert_int_equal(pnut_http_escape(buf, 4, "abc"), 3);
+  assert_int_equal(pnut_http_escape(buf, 3, "abc"), -ENAMETOOLONG);
+  assert_int_equal(pnut_http_escape(buf, 3, " "), -ENAMETOOLONG);
+  assert_int_equal(pnut_http_escape(buf, 4, " "), 3);
+  assert_int_equal(pnut_http_escape(buf, 1, ""), 0);
+  assert_int_equal(pnut_http_escape(buf, 0, ""), -ENAMETOOLONG);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -2040,6 +2077,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_http_redirect_trust, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_http_public, setup, teardown),
+    cmocka_unit_test(test_http_escape),
   };
 
   return cmocka_run_group_tests_name("http", tests, NULL, NULL);

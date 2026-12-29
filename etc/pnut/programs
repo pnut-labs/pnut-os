@@ -41,6 +41,7 @@ org.pnut.reminders  org.pnut.reminders
 org.pnut.calculator org.pnut.calculator
 org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
+org.pnut.weather    org.pnut.weather
 
 # The mesh layer (RFC 0039), which asks Contacts whose a node is, and
 # carries each mesh's messages; and its providers, which the LoRa radio

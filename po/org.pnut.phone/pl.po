@@ -4,6 +4,10 @@ msgstr ""
 "Language: pl\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+#: src/apps/phone/manifest.toml
+msgid "telling you about missed calls"
+msgstr "pokazywać nieodebrane połączenia"
+
 #: src/apps/phone/phone_contacts.c
 #: src/apps/phone/phone_node.c
 msgid "LoRa node"
