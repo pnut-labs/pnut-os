@@ -382,6 +382,99 @@ static void test_form_shown(void **state)
 }
 
 /****************************************************************************
+ * Name: test_form_most
+ *
+ * Description:
+ *   A Form of 16 rows, the most: S goes down them all, the last one opens,
+ *   and an Update of it is drawn.
+ ****************************************************************************/
+
+#define MOST  ((int)(sizeof(((FAR pnut_ui_form_t *)0)->rows) / \
+                     sizeof(((FAR pnut_ui_form_t *)0)->rows[0])))
+
+static void show_most(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_form_row_t *r = in.content.form.rows;
+  char label[16];
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = LORA;
+  strcpy(in.title, "Most");
+  in.which_content = PNUT_UI_SHOW_REQUEST_FORM_TAG;
+  in.content.form.rows_count = MOST;
+  for (i = 0; i < MOST; i++)
+    {
+      snprintf(label, sizeof(label), "Row %d", i + 1);
+      form_row(&r[i], 100 + i, PNUT_UI_FORM_ROW_KIND_CHOICE, label);
+      row_text(&r[i], "One");
+    }
+
+  app_send_show(&g_app, &in);
+}
+
+static void most_last(void)
+{
+  int i;
+
+  mark();
+  for (i = 1; i < MOST; i++)
+    {
+      down();
+    }
+
+  enter();
+  look();
+}
+
+static void most_update(void)
+{
+  static pnut_ui_update_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = LORA;
+  in.which_change = PNUT_UI_UPDATE_REQUEST_FORM_ROW_TAG;
+  form_row(&in.change.form_row, 100 + MOST - 1,
+           PNUT_UI_FORM_ROW_KIND_CHOICE, "Row 16");
+  row_text(&in.change.form_row, "Two");
+  app_send_update(&g_app, &in);
+}
+
+static void most_look(void)
+{
+  g_seen[0] = shows("Row 1") && shows("Row 16");
+  g_seen[1] = shows("Two");
+}
+
+static void test_form_most(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_most },
+    { 300, most_last },
+    { 400, most_update },
+    { 1500, most_look },
+    { 1550, NULL },
+  };
+
+  FAR const pnut_ui_input_t *in;
+
+  assert_int_equal(MOST, 16);
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 7);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_int_equal(g_focus, MOST);
+  assert_int_equal(app_inputs(&g_app, g_from,
+                              PNUT_UI_INPUT_ACTION_ROW_OPENED, &in), 1);
+  assert_int_equal(in->row, 100 + MOST - 1);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+}
+
+/****************************************************************************
  * Name: test_form_switch
  *
  * Description:
@@ -2237,6 +2330,8 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_form_shown, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_form_most, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_form_switch, fake_setup,
                                     fake_teardown),

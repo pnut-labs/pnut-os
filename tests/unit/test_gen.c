@@ -592,6 +592,18 @@ static void test_gen_say(void **state)
   assert_int_equal(f->out[1].count, 2);
 }
 
+/* The permission a method names (pnut.permission) is given to the service,
+ * which asks for it; a method that names none has none
+ */
+
+static void test_gen_permission(void **state)
+{
+  assert_string_equal(PNUT_TEST_ECHO_SAY_PERMISSION, "test.say");
+#ifdef PNUT_TEST_ECHO_COUNT_PERMISSION
+  fail_msg("a permission no method names");
+#endif
+}
+
 /* A message with a secret (pnut.sensitive): it goes there and back, and
  * no copy is left in the decoded request, the reply's encoding, the
  * client's encoding or its decoded reply
@@ -1296,6 +1308,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_gen_say, setup, teardown),
+    cmocka_unit_test(test_gen_permission),
     cmocka_unit_test_setup_teardown(test_gen_whisper, setup, teardown),
     cmocka_unit_test_setup_teardown(test_gen_unserved, setup, teardown),
     cmocka_unit_test_setup_teardown(test_gen_count, setup, teardown),

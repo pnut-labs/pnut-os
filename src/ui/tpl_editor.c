@@ -21,8 +21,10 @@
  * the right softkey or Find+Q, is Back, with whether it was typed into.
  * The text goes up to the app (Edited, kept by host.c for its ReadText)
  * after a pause in typing, at most so often, on Done, and before Back, an
- * option chosen, the screen replaced, or the app hidden or stopped.  A
- * character past 32 KB is refused, and the line says the text is full.
+ * option chosen, the screen replaced, or the app hidden or stopped.  A live
+ * one's goes up as it is typed, as a live field's does, at most every
+ * 0.5 s, the first 0.5 s after the first key.  A character past 32 KB is
+ * refused, and the line says the text is full.
  *
  * Read-only, without frame or cursor: whole lines in pages, Space and
  * Shift+Space or W and S turning them, the page in the header from two
@@ -66,6 +68,10 @@
 #define READER_SIDE      10
 #define READER_LINE_H    26
 #define EDITOR_CONTENT   (320 - BLOCK_HEADER_H - BLOCK_FOOTER_H)
+
+/* A live text's echo to the app */
+
+#define EDITOR_ECHO_MS   500
 
 /****************************************************************************
  * Private Functions
@@ -355,7 +361,7 @@ static void editor_pause_due(FAR struct pnut_loop_s *loop,
   uint64_t since = editor_ms() - t->sent;
 
   t->pause = NULL;
-  if (t->sent != 0 && since < saves)
+  if (!t->live && t->sent != 0 && since < saves)
     {
       /* Sent up not long ago: again once that is long enough */
 
@@ -374,7 +380,9 @@ static void editor_pause_due(FAR struct pnut_loop_s *loop,
     }
 }
 
-/* Typed into: the pause before it is sent up starts again */
+/* Typed into: the pause before it is sent up starts again; a live one's
+ * echo is due as it was, however fast the owner types
+ */
 
 static void editor_typed(FAR struct screen_s *s)
 {
@@ -385,13 +393,15 @@ static void editor_typed(FAR struct screen_s *s)
   t->edited = true;
   t->dirty  = true;
   t->full   = false;
-  if (t->pause != NULL)
+  if (t->pause != NULL && !t->live)
     {
       pnut_timer_cancel(s->ui->module.loop, t->pause);
+      t->pause = NULL;
     }
 
-  if (pnut_timer_start(s->ui->module.loop, pause, 0, editor_pause_due, s,
-                       &t->pause) < 0)
+  if (t->pause == NULL &&
+      pnut_timer_start(s->ui->module.loop, t->live ? EDITOR_ECHO_MS : pause,
+                       0, editor_pause_due, s, &t->pause) < 0)
     {
       t->pause = NULL;            /* Sent at Done, or leaving */
     }
@@ -648,6 +658,7 @@ static int editor_build(FAR struct screen_s *s,
   t->size      = e->size;
   t->read_only = e->read_only;
   t->required  = e->required && !e->read_only;
+  t->live      = e->live;
   t->app_off   = in->middle_off;
   t->start     = e->has_cursor ? e->cursor : TPL_EDITOR_END;
   strlcpy(t->app_line, e->line, sizeof(t->app_line));

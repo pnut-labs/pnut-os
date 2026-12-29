@@ -10,8 +10,9 @@
  * in the slot (CONFIG_LIBC_LOCALE_PATH, here a folder of the build), the
  * language file naming it, LANG set as the loop is made, the catalogues
  * read by gettext (fake_gettext.c, as NuttX's reads them).  Its screens
- * drawn, to see that the longer words fit (a call's among them); its
- * plurals and dates.  A pack refused as it is loaded: English.
+ * drawn, to see that the longer words fit (a call's among them, and those
+ * of an app's, from the app's own catalogue); its plurals and dates.  A
+ * pack refused as it is loaded: English.
  */
 
 /****************************************************************************
@@ -43,6 +44,12 @@
 #include "pnut/telephony.topics.h"
 #include "pnut/time.topics.h"
 #include "pnut/wifi.topics.h"
+
+/* An app's strings are its own domain's, its _() not the system UI's */
+
+#include "phoneapp.h"
+#undef _
+#undef NG_
 
 #include "app.h"
 #include "blocks.h"
@@ -1270,6 +1277,145 @@ static void test_langs_answers(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_phone
+ *
+ * Description:
+ *   The Phone app's LoRa nodes in Polish and in French, the app's words
+ *   from its own catalogue, as it builds them: a contact with a node being
+ *   made; a node's page with a key not whole, a whole one, and a link cut
+ *   short; a contact with a node alone, its Options open.
+ ****************************************************************************/
+
+#define PHONE_KEY \
+  "c3d40123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define PHONE_PART \
+  "C3D4 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB CDEF"
+
+static FAR struct phoneapp_s *g_phone;
+
+/* A screen of the app's shown, built in the app's domain; an Editor's text
+ * after it
+ */
+
+static void phone_show(CODE void (*build)(FAR struct phoneapp_s *d))
+{
+  static pnut_ui_text_request_t chunk;
+  FAR const char *text = g_phone->node_text;
+
+  textdomain(PHONEAPP_ID);
+  build(g_phone);
+  textdomain(UI_DOMAIN);
+  assert_int_equal(app_show(&g_ui, &g_phone->show), 0);
+  if (g_phone->show.which_content == PNUT_UI_SHOW_REQUEST_EDITOR_TAG)
+    {
+      memset(&chunk, 0, sizeof(chunk));
+      chunk.screen    = g_phone->show.screen;
+      chunk.text.size = strlen(text);
+      memcpy(chunk.text.bytes, text, chunk.text.size);
+      assert_int_equal(app_text_chunk(&g_ui, &chunk), 0);
+    }
+}
+
+static void phone_node(FAR const char *typed)
+{
+  g_phone->node = g_phone->edit.nodes_count;
+  strcpy(g_phone->node_text, typed);
+  g_phone->node_cursor = strlen(typed);
+  phone_show(phoneapp_build_node);
+}
+
+static void img_phone_edit(void)
+{
+  FAR pnut_contacts_contact_t *c = &g_phone->edit;
+
+  strcpy(c->nodes[0].mesh, PNUT_NODE_MESHCORE);
+  strcpy(c->nodes[0].id, PHONE_KEY);
+  c->nodes_count = 1;
+  g_phone->edit_focus = PHONEAPP_ROW_ADD_NODE;
+  phone_show(phoneapp_build_edit);
+  save("phone-new-node");
+}
+
+static void img_phone_node(void)
+{
+  phone_node(PHONE_PART);
+  save("phone-node");
+}
+
+static void img_phone_whole(void)
+{
+  phone_node(PHONE_PART " 0123 4567 89AB");
+  save("phone-node-whole");
+}
+
+static void img_phone_link(void)
+{
+  phone_node("meshcore://contact/add?name=Rowan&public_key="
+             "c3d40123456789abcdef0123456789ab");
+  save("phone-node-link");
+}
+
+static void phone_contact(void)
+{
+  g_phone->contact = g_phone->edit;
+  strcpy(g_phone->contact.show_as, "Rowan");
+  phone_show(phoneapp_build_contact);
+}
+
+static void phone_options(void)
+{
+  key(KEYMAP_F1, true);
+}
+
+static void img_phone_options(void)
+{
+  save("phone-contact-node-options");
+}
+
+static void test_langs_phone(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 700, img_phone_edit },
+    { 800, img_phone_node },
+    { 900, img_phone_whole },
+    { 1000, img_phone_link },
+    { 1100, phone_contact },
+    { 1700, phone_options },
+    { 2700, img_phone_options },
+    { 2800, NULL },
+  };
+
+  static FAR const char * const langs[] =
+  {
+    "pl", "fr"
+  };
+
+  static FAR const char * const labels[] =
+  {
+    "W\xc4\x99ze\xc5\x82 MeshCore", "Noeud MeshCore"
+  };
+
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      g_phone = calloc(1, sizeof(*g_phone));
+      assert_non_null(g_phone);
+      phoneapp_init(g_phone);
+      g_lang = langs[i];
+      slot(g_lang);
+      run(steps, 9);
+      assert_string_equal(g_phone->show.content.detail.items[0].label,
+                          labels[i]);
+      free(g_phone);
+    }
+
+  slot(NULL);
+}
+
+/****************************************************************************
  * Name: test_langs_none
  *
  * Description:
@@ -1382,6 +1528,7 @@ int main(void)
     cmocka_unit_test(test_langs_chart),
     cmocka_unit_test(test_langs_board),
     cmocka_unit_test(test_langs_answers),
+    cmocka_unit_test(test_langs_phone),
     cmocka_unit_test(test_langs_none),
     cmocka_unit_test(test_langs_refused),
   };

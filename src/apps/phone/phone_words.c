@@ -328,7 +328,7 @@ size_t phoneapp_name(FAR const pnut_contacts_contact_t *c, FAR char *out,
 
   if (c->nodes_count > 0)
     {
-      return phone_done(snprintf(out, size, "%s", c->nodes[0].id), size);
+      return pnut_node_short(c->nodes[0].mesh, c->nodes[0].id, out, size);
     }
 
   out[0] = '\0';

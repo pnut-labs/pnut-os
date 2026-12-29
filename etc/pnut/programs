@@ -6,10 +6,13 @@
 # level is a setting it owns (tests/tools checks).
 # A word with "+" before it is a permission the program has: a service
 # that asks for one, as Radio does for radio.lora (RFC 0034), lets no
-# other program in.  Messages' (RFC 0029, proto/pnut/messages.proto):
-# messages.carry.<transport>, the one program that carries that transport;
-# messages.read, to read every conversation; messages.send.<transport>, to
-# send over a transport of another's.
+# other program in.  Contacts' (RFC 0038): contacts.read, to say who the
+# contacts are, and whose a number or a LoRa node is; contacts.calls, to
+# give the call history; contacts.write, to change either.  Messages' (RFC
+# 0029, proto/pnut/messages.proto): messages.carry.<transport>, the one
+# program that carries that transport; messages.read, to read every
+# conversation; messages.send.<transport>, to send over a transport of
+# another's.
 # A program or a service not running yet is harmless here.
 #
 # program     services, +permissions
@@ -22,14 +25,14 @@ sensors       location motion sensors health
 data          messages contacts packages storage calls-feed phone-notify
 media         audio camera haptics
 security      security
-ui            ui input +radio.lora
+ui            ui input +radio.lora +contacts.read +contacts.calls +contacts.write
 runtime       runtime
 
 # The apps (RFC 0037): a native app's program is its service, named by
 # the app's id; it owns no settings of the system's
 
-org.pnut.messages   org.pnut.messages
-org.pnut.phone      org.pnut.phone
+org.pnut.messages   org.pnut.messages +contacts.read +contacts.calls
+org.pnut.phone      org.pnut.phone +contacts.read +contacts.calls +contacts.write
 org.pnut.calendar   org.pnut.calendar
 org.pnut.clock      org.pnut.clock
 org.pnut.notes      org.pnut.notes
@@ -40,10 +43,11 @@ org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
 org.pnut.weather    org.pnut.weather
 
-# The mesh providers (RFC 0039), which the LoRa radio goes to: the one the
-# owner chose.  Their transports in Messages are the mesh layer's, a program
-# of its own, and never theirs: a provider does not call Messages.
+# The mesh layer (RFC 0039), which asks Contacts whose a node is, and
+# carries each mesh's messages; and its providers, which the LoRa radio
+# goes to: the one the owner chose.  A provider reads no contact, and does
+# not call Messages.
 
-mesh                mesh +messages.carry.org.pnut.mesh.mc +messages.carry.org.pnut.mesh.mt
+mesh                mesh +contacts.read +messages.carry.org.pnut.mesh.mc +messages.carry.org.pnut.mesh.mt
 org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora
 org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora

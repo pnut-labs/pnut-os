@@ -12,10 +12,13 @@
  *
  *   contacts                          every contact, as the list has them
  *   contacts show <id>                one, whole
- *   contacts add <name> [<number>...] a new one, the first number its
- *                                     default
+ *   contacts add <name> [<number>|<mesh>:<node>]...
+ *                                     a new one, the first number its
+ *                                     default; a LoRa node by its mesh's
+ *                                     provider and its id there
  *   contacts delete <id>
  *   contacts match <number>           the contact a number is
+ *   contacts match <mesh> <node>      the contact a LoRa node is
  *   contacts calls [<n>]              the newest n calls (20)
  *   contacts forget <call>|all
  */
@@ -49,6 +52,15 @@
 #define CONTACTS_SERVICE  "contacts"
 #define CONTACTS_WAIT_MS  15000
 #define CONTACTS_COUNT    20      /* Calls shown at most */
+
+/* What a contact holds at most */
+
+#define CONTACTS_NUMBERS \
+  ((int)(sizeof(((FAR pnut_contacts_contact_t *)0)->numbers) / \
+         sizeof(((FAR pnut_contacts_contact_t *)0)->numbers[0])))
+#define CONTACTS_NODES \
+  ((int)(sizeof(((FAR pnut_contacts_contact_t *)0)->nodes) / \
+         sizeof(((FAR pnut_contacts_contact_t *)0)->nodes[0])))
 
 /****************************************************************************
  * Private Types
@@ -101,11 +113,6 @@ static FAR const char *const g_contacts_email[] =
   "home", "work", "other"
 };
 
-static FAR const char *const g_contacts_mesh[] =
-{
-  "MeshCore", "Meshtastic"
-};
-
 static FAR const char *const g_contacts_result[] =
 {
   "answered", "missed", "declined", "not answered"
@@ -127,9 +134,10 @@ static void contacts_usage(void)
   fprintf(stderr,
           "usage: contacts                           every contact\n"
           "       contacts show <id>                 one, whole\n"
-          "       contacts add <name> [<number>...]  a new one\n"
+          "       contacts add <name> [<number>|<mesh>:<node>]...\n"
           "       contacts delete <id>\n"
           "       contacts match <number>\n"
+          "       contacts match <mesh> <node>\n"
           "       contacts calls [<n>]               the newest n\n"
           "       contacts forget <call>|all\n");
 }
@@ -260,8 +268,7 @@ static void contacts_shown(FAR struct pnut_contacts_client_s *client,
   for (i = 0; i < out->nodes_count; i++)
     {
       printf("  Node:     %s on %s\n", out->nodes[i].id,
-             CONTACTS_NAME(g_contacts_mesh,
-                           (unsigned)out->nodes[i].mesh));
+             out->nodes[i].mesh);
     }
 
   printf("  UID:      %s\n", out->uid);
@@ -572,6 +579,29 @@ static int contacts_number(FAR const char *arg, FAR uint32_t *value)
 }
 
 /****************************************************************************
+ * Name: contacts_node
+ *
+ * Description:
+ *   A LoRa node: the first len characters of mesh, and its id there.
+ *
+ ****************************************************************************/
+
+static int contacts_node(FAR const char *mesh, size_t len,
+                         FAR const char *id, FAR pnut_contacts_node_t *node)
+{
+  if (len >= sizeof(node->mesh) ||
+      strlcpy(node->id, id, sizeof(node->id)) >= sizeof(node->id))
+    {
+      fprintf(stderr, "contacts: a node's mesh or id is too long\n");
+      return -E2BIG;
+    }
+
+  memcpy(node->mesh, mesh, len);
+  node->mesh[len] = '\0';
+  return OK;
+}
+
+/****************************************************************************
  * Name: contacts_args
  ****************************************************************************/
 
@@ -579,6 +609,8 @@ static int contacts_args(FAR struct contacts_cmd_s *cmd, int argc,
                          FAR char *argv[])
 {
   FAR pnut_contacts_contact_t *c = &cmd->contact;
+  FAR const char *colon;
+  int ret;
   int i;
 
   cmd->show = CONTACTS_COUNT;
@@ -595,8 +627,7 @@ static int contacts_args(FAR struct contacts_cmd_s *cmd, int argc,
       return contacts_number(argv[2], &cmd->id);
     }
 
-  if (strcmp(argv[1], "add") == 0 && argc >= 3 &&
-      argc - 3 <= (int)(sizeof(c->numbers) / sizeof(c->numbers[0])))
+  if (strcmp(argv[1], "add") == 0 && argc >= 3)
     {
       cmd->op = CONTACTS_ADD;
       if (strlcpy(c->show_as, argv[2], sizeof(c->show_as)) >=
@@ -608,6 +639,27 @@ static int contacts_args(FAR struct contacts_cmd_s *cmd, int argc,
 
       for (i = 3; i < argc; i++)
         {
+          colon = strchr(argv[i], ':');
+          if (colon != NULL ? c->nodes_count == CONTACTS_NODES :
+              c->numbers_count == CONTACTS_NUMBERS)
+            {
+              fprintf(stderr, "contacts: at most %d numbers and %d nodes\n",
+                      CONTACTS_NUMBERS, CONTACTS_NODES);
+              return -E2BIG;
+            }
+
+          if (colon != NULL)
+            {
+              ret = contacts_node(argv[i], colon - argv[i], colon + 1,
+                                  &c->nodes[c->nodes_count++]);
+              if (ret < 0)
+                {
+                  return ret;
+                }
+
+              continue;
+            }
+
           if (strlcpy(c->numbers[c->numbers_count].number, argv[i],
                       sizeof(c->numbers[0].number)) >=
               sizeof(c->numbers[0].number))
@@ -633,6 +685,14 @@ static int contacts_args(FAR struct contacts_cmd_s *cmd, int argc,
         }
 
       return OK;
+    }
+
+  if (strcmp(argv[1], "match") == 0 && argc == 4)
+    {
+      cmd->op = CONTACTS_MATCH;
+      cmd->match.has_node = true;
+      return contacts_node(argv[2], strlen(argv[2]), argv[3],
+                           &cmd->match.node);
     }
 
   if (strcmp(argv[1], "calls") == 0 && (argc == 2 || argc == 3))

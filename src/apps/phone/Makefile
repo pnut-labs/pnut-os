@@ -18,7 +18,16 @@ MODULE    = $(CONFIG_PNUT_APP_PHONE)
 
 MAINSRC   = main.c
 CSRCS     = phoneapp.c phone_contacts.c phone_edit.c phone_recent.c
-CSRCS    += phone_words.c phone_dial.c
+CSRCS    += phone_words.c phone_dial.c phone_node.c
+
+# The apps' common files (the Editor's text), which have no program of
+# their own
+
+COMMON    = $(realpath $(APPDIR)/external)/apps/common
+VPATH    += :$(COMMON)
+DEPPATH  += --dep-path $(COMMON)
+CSRCS    += edtext.c
+CFLAGS   += ${INCDIR_PREFIX}$(COMMON)
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)

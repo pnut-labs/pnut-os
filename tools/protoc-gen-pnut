@@ -978,6 +978,19 @@ def header(path, svc, fdesc):
     for m in svc.methods:
         w.append(f"#define {u}_{m.snake.upper()} {m.number}")
     w.append("")
+
+    # The permissions, so that a service asks for the one a method names
+
+    if any(m.permission for m in svc.methods):
+        w.append("/* The permissions its methods name: a caller's, for the "
+                 "service to check */")
+        w.append("")
+        for m in svc.methods:
+            if m.permission:
+                w.append(f"#define {u}_{m.snake.upper()}_PERMISSION "
+                         f'"{m.permission}"')
+        w.append("")
+
     # Every message needs bounds, for its largest encoding
 
     msgs = {}

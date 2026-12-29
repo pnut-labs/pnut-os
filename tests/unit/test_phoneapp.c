@@ -45,6 +45,20 @@
 #define NOW           1790078820  /* 2026-09-22 14:07 in Warsaw */
 #define WARSAW        "CET-1CEST,M3.5.0,M10.5.0/3"
 
+/* Made-up nodes' keys, as Contacts keeps them, and one as it is shown */
+
+#define OTHER         "org.example.mesh"
+#define KEY_MAMA \
+  "7f3a0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_ROWAN \
+  "c3d40123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define KEY_ILSE \
+  "5c1e0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+#define ROWAN_SPACED \
+  "C3D4 0123 4567 89AB CDEF 0123 4567 89AB " \
+  "CDEF 0123 4567 89AB CDEF 0123 4567 89AB"
+#define ROWAN_SHORT   "C3D4 0123 \xe2\x80\xa6 89AB"
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -81,6 +95,10 @@ static pnut_ui_rows_request_t g_rows;
 static int g_nrows;
 static pnut_ui_resume_request_t g_resume;
 static int g_resumes;
+static char g_written[600];               /* An Editor's text written down */
+static size_t g_written_len;
+static char g_sent_up[600];               /* What an Edited told of */
+static uint32_t g_serial;                 /* ... under this serial */
 static int g_leaves;
 static int g_leave_puts;                  /* Puts asked before Leave */
 static int g_stop_shows;                  /* Shows before Stop */
@@ -202,7 +220,44 @@ static void ui_show(FAR struct pnut_ui_server_s *server,
     }
 
   g_nshows++;
+  g_written_len = 0;
+  g_written[0]  = '\0';
   ui_ok(req, pnut_ui_show_reply);
+}
+
+/* An Editor's text, down in chunks and read back */
+
+static void ui_text(FAR struct pnut_ui_server_s *server,
+                    FAR const struct pnut_request_s *req,
+                    FAR const pnut_ui_text_request_t *in, FAR void *arg)
+{
+  assert_int_equal(in->screen, g_show.screen);
+  assert_int_equal(in->offset, g_written_len);
+  assert_true(g_written_len + in->text.size < sizeof(g_written));
+  memcpy(&g_written[g_written_len], in->text.bytes, in->text.size);
+  g_written_len += in->text.size;
+  g_written[g_written_len] = '\0';
+  ui_ok(req, pnut_ui_text_reply);
+}
+
+static void ui_read_text(FAR struct pnut_ui_server_s *server,
+                         FAR const struct pnut_request_s *req,
+                         FAR const pnut_ui_read_text_request_t *in,
+                         FAR void *arg)
+{
+  static pnut_ui_text_chunk_t out;
+
+  if (in->serial != g_serial)
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_NOTFOUND, 0, NULL);
+      return;
+    }
+
+  memset(&out, 0, sizeof(out));
+  out.size = strlen(g_sent_up);
+  out.text.size = out.size - in->offset;
+  memcpy(out.text.bytes, &g_sent_up[in->offset], out.text.size);
+  pnut_ui_read_text_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
 static void ui_update(FAR struct pnut_ui_server_s *server,
@@ -244,12 +299,14 @@ static void ui_leave(FAR struct pnut_ui_server_s *server,
 
 static const struct pnut_ui_handlers_s g_ui_handlers =
 {
-  .open    = ui_open,
-  .show    = ui_show,
-  .update  = ui_update,
-  .rows    = ui_rows,
-  .leave   = ui_leave,
-  .resume  = ui_resume,
+  .open      = ui_open,
+  .show      = ui_show,
+  .update    = ui_update,
+  .rows      = ui_rows,
+  .leave     = ui_leave,
+  .resume    = ui_resume,
+  .text      = ui_text,
+  .read_text = ui_read_text,
 };
 
 /* The fake Contacts */
@@ -313,6 +370,7 @@ static void contacts_list(FAR struct pnut_contacts_server_s *server,
       r = &out.rows[out.rows_count++];
       r->id = c->id;
       r->favourite = c->favourite;
+      r->nodes = c->nodes_count;
       book_name(c, r->name, sizeof(r->name));
       if (c->numbers_count > 0)
         {
@@ -762,6 +820,24 @@ static void text(uint32_t row, FAR const char *t)
   push(&ev);
 }
 
+/* An Editor's text sent up: typed so far, or by Next */
+
+static void edited(FAR const char *t, int why)
+{
+  pnut_ui_event_t ev;
+
+  strcpy(g_sent_up, t);
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_EDITED_TAG;
+  ev.kind.edited.screen = PHONEAPP_NODE;
+  ev.kind.edited.serial = ++g_serial;
+  ev.kind.edited.size = strlen(t);
+  ev.kind.edited.why = why;
+  ev.kind.edited.edited = true;
+  ev.kind.edited.cursor = strlen(t);
+  push(&ev);
+}
+
 static void event(pb_size_t kind)
 {
   pnut_ui_event_t ev;
@@ -888,6 +964,9 @@ static int setup(void **state)
   g_action_call = 0;
   g_nshows = g_nupdates = g_nrows = g_resumes = g_leaves = 0;
   g_leave_puts = g_stop_shows = 0;
+  g_written[0] = g_sent_up[0] = '\0';
+  g_written_len = 0;
+  g_serial = 0;
   memset(&g_show, 0, sizeof(g_show));
   g_nbook = 0;
   g_next_id = 0;
@@ -977,6 +1056,15 @@ static bool has_views(FAR const pnut_ui_show_request_t *s, uint32_t view)
          s->views.views_count >= 2;
 }
 
+static void add_node(FAR pnut_contacts_contact_t *c, FAR const char *mesh,
+                     FAR const char *id)
+{
+  FAR pnut_contacts_node_t *node = &c->nodes[c->nodes_count++];
+
+  strcpy(node->mesh, mesh);
+  strcpy(node->id, id);
+}
+
 /* Three made-up contacts, the second with two numbers, an address, a
  * LoRa node and Show as
  */
@@ -994,8 +1082,7 @@ static void three_contacts(void)
   c->default_number = 1;
   strcpy(c->emails[0].address, "ewa@example.com");
   c->emails_count = 1;
-  strcpy(c->nodes[0].id, "7F3A");
-  c->nodes_count = 1;
+  add_node(c, PNUT_NODE_MESHCORE, KEY_MAMA);
   add_contact("\xc5\x81ucja", "\xc5\xbb" "ak", "601 234 567");
 }
 
@@ -1112,6 +1199,17 @@ static void test_phoneapp_words(void **state)
   strcpy(c.show_as, "Ada E.");
   phoneapp_name(&c, buf, sizeof(buf));
   assert_string_equal(buf, "Ada E.");
+
+  /* A contact that is only a node: its id, short */
+
+  memset(&c, 0, sizeof(c));
+  add_node(&c, PNUT_NODE_MESHCORE, KEY_ROWAN);
+  phoneapp_name(&c, buf, sizeof(buf));
+  assert_string_equal(buf, ROWAN_SHORT);
+  phoneapp_node_label(PNUT_NODE_MESHCORE, buf, sizeof(buf));
+  assert_string_equal(buf, "MeshCore node");
+  phoneapp_node_label(OTHER, buf, sizeof(buf));
+  assert_string_equal(buf, "LoRa node");
 }
 
 /****************************************************************************
@@ -2450,8 +2548,10 @@ static void test_phoneapp_contact(void **state)
   assert_string_equal(d->items[1].label, "Mobile");
   assert_string_equal(d->items[2].label, "Email");
   assert_int_equal(d->items[2].id, 0);
-  assert_string_equal(d->items[3].label, "LoRa node");
-  assert_string_equal(d->items[3].value.text, "7F3A");
+  assert_string_equal(d->items[3].label, "MeshCore node");
+  assert_string_equal(d->items[3].value.text,
+                      "7F3A 0123 \xe2\x80\xa6 89AB");
+  assert_int_equal(d->items[3].id, 0);
   assert_string_equal(d->items[4].label, "Full name");
   assert_string_equal(d->items[4].value.text, "Ewa Example");
   assert_string_equal(d->items[5].label, "Show as");
@@ -2600,10 +2700,10 @@ static void test_phoneapp_favourite(void **state)
  * Name: test_phoneapp_edit_whole
  *
  * Description:
- *   Edit shows four numbers and two addresses; what it does not show (two
- *   numbers more, a node, an address's end past 64 bytes) is put back
- *   whole when the first name changes; an address committed as shown
- *   (cut) stays whole.
+ *   Edit shows four numbers, two addresses and the nodes; what it does
+ *   not show (two numbers more, an address's end past 64 bytes) is put
+ *   back whole when the first name changes, and so is a node on a mesh it
+ *   does not know; an address committed as shown (cut) stays whole.
  ****************************************************************************/
 
 static void edit_it(void)
@@ -2658,15 +2758,14 @@ static void test_phoneapp_edit_whole(void **state)
   c->default_number = 5;
   memset(c->emails[0].address, 'a', 100);
   c->emails_count = 1;
-  strcpy(c->nodes[0].id, "2B91");
-  c->nodes_count = 1;
+  add_node(c, OTHER, "node-0a1b");
   run(steps, 6);
 
   s = shown(PHONEAPP_EDIT);
   assert_non_null(s);
   assert_string_equal(s->title, "Edit contact");
   assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_FORM_TAG);
-  assert_int_equal(s->content.form.rows_count, 10);
+  assert_int_equal(s->content.form.rows_count, 12);
   assert_string_equal(form_row(s, PHONEAPP_ROW_FIRST)->value.text, "Ada");
   assert_string_equal(form_row(s, PHONEAPP_ROW_NUMBER)->label, "Mobile");
   assert_non_null(form_row(s, PHONEAPP_ROW_NUMBER + 3));
@@ -2683,6 +2782,8 @@ static void test_phoneapp_edit_whole(void **state)
   assert_string_equal(g_put.numbers[5].number, "+10005550105");
   assert_int_equal(g_put.default_number, 5);
   assert_int_equal(g_put.nodes_count, 1);
+  assert_string_equal(g_put.nodes[0].mesh, OTHER);
+  assert_string_equal(g_put.nodes[0].id, "node-0a1b");
   assert_int_equal(strlen(g_put.emails[0].address), 100);
   assert_int_equal(g_put.revision, 1000);
   assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
@@ -2828,6 +2929,437 @@ static void test_phoneapp_discard(void **state)
   assert_int_equal(g_puts, 0);
   assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
   assert_string_equal(g_show.title, "Mama");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_node_add
+ *
+ * Description:
+ *   New contact, Add node: a page for a key or a link, Next off, the digits
+ *   counted as they are typed, Next on with a whole key, the line and Next
+ *   sent only as they change; Next puts the node into the contact, by its
+ *   mesh, under the names, and Back saves it.  The page opened again for
+ *   one more, the same key typed, in a link: not twice.
+ ****************************************************************************/
+
+static void open_add_node(void)
+{
+  input(PHONEAPP_EDIT, PNUT_UI_INPUT_ACTION_ROW_OPENED,
+        PHONEAPP_ROW_ADD_NODE, 0);
+}
+
+static void node_part(void)
+{
+  edited("c3d4 0123 4567", PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_part_same(void)
+{
+  edited("c3d4 0123 4567 ", PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_whole(void)
+{
+  edited(KEY_ROWAN, PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_next(void)
+{
+  edited(ROWAN_SPACED, PNUT_UI_EDITED_WHY_DONE);
+}
+
+static void node_next_link(void)
+{
+  edited("meshcore://contact/add?name=Rowan&public_key=" KEY_ROWAN
+         "&type=1", PNUT_UI_EDITED_WHY_DONE);
+}
+
+static FAR const char *line_of(int n)
+{
+  assert_true(n < g_nupdates);
+  assert_int_equal(g_updates[n].screen, PHONEAPP_NODE);
+  assert_int_equal(g_updates[n].which_change,
+                   PNUT_UI_UPDATE_REQUEST_LINE_TAG);
+  return g_updates[n].change.line;
+}
+
+static void test_phoneapp_node_add(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_new },
+    { 250, type_name },
+    { 300, open_add_node },
+    { 400, node_part },
+    { 450, node_part_same },
+    { 500, node_whole },
+    { 550, node_next },
+    { 600, open_add_node },
+    { 650, node_next_link },
+    { 700, edit_back },
+    { 900, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+  FAR const pnut_ui_form_row_t *r;
+
+  three_contacts();
+  run(steps, 11);
+
+  s = shown(PHONEAPP_NODE);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Add by key or link");
+  assert_int_equal(s->which_content, PNUT_UI_SHOW_REQUEST_EDITOR_TAG);
+  assert_true(s->content.editor.live);
+  assert_false(s->content.editor.read_only);
+  assert_int_equal(s->content.editor.size, 0);
+  assert_string_equal(s->middle, "Next");
+  assert_true(s->middle_off);
+  assert_string_equal(s->content.editor.line,
+                      "0 of 64 digits \xc2\xb7 or a meshcore:// link");
+  assert_int_equal(g_nupdates, 3);
+  assert_string_equal(line_of(0), "12 of 64 digits \xc2\xb7 or a "
+                      "meshcore:// link");
+  assert_string_equal(line_of(1),
+                      "Whole key \xc2\xb7 they need yours too");
+  assert_int_equal(g_updates[2].which_change,
+                   PNUT_UI_UPDATE_REQUEST_MIDDLE_TAG);
+  assert_string_equal(g_updates[2].change.middle.label, "Next");
+  assert_false(g_updates[2].change.middle.off);
+
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  r = form_row(s, PHONEAPP_ROW_NODE);
+  assert_non_null(r);
+  assert_ptr_equal(r, &s->content.form.rows[3]);  /* Under Show as (4c) */
+  assert_int_equal(r->kind, PNUT_UI_FORM_ROW_KIND_CHOICE);
+  assert_string_equal(r->label, "MeshCore node");
+  assert_string_equal(r->value.text, ROWAN_SHORT);
+  assert_int_equal(s->focus, PHONEAPP_ROW_NODE);
+  assert_null(form_row(s, PHONEAPP_ROW_NODE + 1));
+  r = form_row(s, PHONEAPP_ROW_ADD_NODE);
+  assert_non_null(r);
+  assert_int_equal(r->kind, PNUT_UI_FORM_ROW_KIND_CHOICE);
+  assert_string_equal(r->label, "Add node");
+  assert_string_equal(r->value.text, "MeshCore \xc2\xb7 by key or link");
+
+  assert_int_equal(g_puts, 1);
+  assert_string_equal(g_put.first, "Ola");
+  assert_int_equal(g_put.nodes_count, 1);
+  assert_string_equal(g_put.nodes[0].mesh, PNUT_NODE_MESHCORE);
+  assert_string_equal(g_put.nodes[0].id, KEY_ROWAN);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_node_wrong
+ *
+ * Description:
+ *   What the line says of a text that is no whole key; Next pressed as the
+ *   last digit was deleted: the page again, the text and the cursor as they
+ *   were, Next off; Cancel: Edit as it was, with nothing to save.
+ ****************************************************************************/
+
+static void node_letters(void)
+{
+  edited("Rowan", PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_long(void)
+{
+  edited(KEY_ROWAN "0", PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_link_part(void)
+{
+  edited("meshcore://contact/add?public_key=c3d40123",
+         PNUT_UI_EDITED_WHY_PAUSE);
+}
+
+static void node_next_early(void)
+{
+  edited("c3d40", PNUT_UI_EDITED_WHY_DONE);
+}
+
+static void node_cancel(void)
+{
+  back(PHONEAPP_NODE);
+}
+
+static void test_phoneapp_node_wrong(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, list_new },
+    { 250, open_add_node },
+    { 300, node_letters },
+    { 350, node_long },
+    { 400, node_link_part },
+    { 450, node_next_early },
+    { 550, node_cancel },
+    { 600, edit_back },
+    { 800, NULL },
+  };
+
+  FAR const pnut_ui_show_request_t *s;
+
+  three_contacts();
+  run(steps, 9);
+  assert_int_equal(g_nupdates, 3);
+  assert_string_equal(line_of(0), "Not a key: only 0\xe2\x80\x93" "9 and "
+                      "A\xe2\x80\x93" "F");
+  assert_string_equal(line_of(1), "Key has 65 digits, not 64");
+  assert_string_equal(line_of(2),
+                      "Not a whole link: its key has 8 digits, not 64");
+
+  s = shown(PHONEAPP_NODE);
+  assert_non_null(s);
+  assert_true(s->middle_off);
+  assert_int_equal(s->content.editor.size, 5);
+  assert_int_equal(s->content.editor.cursor, 5);
+  assert_string_equal(s->content.editor.line,
+                      "5 of 64 digits \xc2\xb7 or a meshcore:// link");
+  assert_int_equal(g_puts, 0);
+  assert_null(form_row(shown(PHONEAPP_EDIT), PHONEAPP_ROW_NODE));
+  assert_int_equal(g_show.screen, PHONEAPP_LIST);
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_node_change
+ *
+ * Description:
+ *   A node opened from Edit: its key in the page, whole; another key takes
+ *   its place, on its mesh.  One changed into a key the contact has already
+ *   goes, and Remove takes one off.  A node of a mesh the app does not know
+ *   is changed as its id is written, on that mesh.
+ ****************************************************************************/
+
+static void open_node(void)
+{
+  input(PHONEAPP_EDIT, PNUT_UI_INPUT_ACTION_ROW_OPENED, PHONEAPP_ROW_NODE,
+        0);
+}
+
+static void open_node_2(void)
+{
+  input(PHONEAPP_EDIT, PNUT_UI_INPUT_ACTION_ROW_OPENED,
+        PHONEAPP_ROW_NODE + 1, 0);
+}
+
+static char g_node_was[600];
+
+static void node_look(void)
+{
+  strcpy(g_node_was, g_written);
+}
+
+static void node_other(void)
+{
+  edited(" node-7 \n", PNUT_UI_EDITED_WHY_DONE);
+}
+
+static void node_ilse(void)
+{
+  edited(KEY_ILSE, PNUT_UI_EDITED_WHY_DONE);
+}
+
+static void remove_node(void)
+{
+  option(PHONEAPP_EDIT, PHONEAPP_ROW_NODE + 1, PHONEAPP_OPT_REMOVE);
+}
+
+static void test_phoneapp_node_change(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_first },
+    { 250, edit_it },
+    { 300, open_node },
+    { 350, node_look },
+    { 360, node_ilse },
+    { 450, open_node_2 },
+    { 500, node_other },
+    { 600, edit_back },
+    { 800, NULL },
+  };
+
+  static const struct step_s again[] =
+  {
+    { 200, open_first },
+    { 250, edit_it },
+    { 300, open_node },
+    { 350, node_ilse },           /* Its third's: the first goes */
+    { 450, remove_node },         /* ... and the one that was the third */
+    { 550, edit_back },
+    { 800, NULL },
+  };
+
+  FAR pnut_contacts_contact_t *c;
+  FAR const pnut_ui_show_request_t *s;
+
+  c = add_contact("Rowan", "", "+10005550107");
+  add_node(c, PNUT_NODE_MESHCORE, KEY_ROWAN);
+  add_node(c, OTHER, "node-0a1b");
+  run(steps, 9);
+  assert_string_equal(g_node_was, ROWAN_SPACED);
+  s = shown(PHONEAPP_NODE);
+  assert_non_null(s);
+  assert_string_equal(s->title, "LoRa node");
+  assert_false(s->middle_off);
+  assert_string_equal(s->content.editor.line, "");
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.nodes_count, 2);
+  assert_string_equal(g_put.nodes[0].mesh, PNUT_NODE_MESHCORE);
+  assert_string_equal(g_put.nodes[0].id, KEY_ILSE);
+  assert_string_equal(g_put.nodes[1].mesh, OTHER);
+  assert_string_equal(g_put.nodes[1].id, "node-7");
+  assert_string_equal(g_put.numbers[0].number, "+10005550107");
+
+  g_nshows = g_nupdates = 0;
+  g_puts = 0;
+  c = &g_book[0];
+  c->nodes_count = 0;
+  add_node(c, PNUT_NODE_MESHCORE, KEY_ROWAN);
+  add_node(c, OTHER, "node-0a1b");
+  add_node(c, PNUT_NODE_MESHCORE, KEY_ILSE);
+  run(again, 7);
+  assert_int_equal(g_puts, 1);
+  assert_int_equal(g_put.nodes_count, 1);
+  assert_string_equal(g_put.nodes[0].mesh, OTHER);
+  assert_string_equal(g_put.nodes[0].id, "node-0a1b");
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_nodes_most
+ *
+ * Description:
+ *   As much as Edit makes: four numbers, two addresses, four nodes; every
+ *   one has its row, in a Form and in the contact's Detail, and no Add row
+ *   is left.
+ ****************************************************************************/
+
+static void test_phoneapp_nodes_most(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_first },
+    { 250, edit_it },
+    { 300, open_add_node },       /* Not there: nothing opens */
+    { 400, NULL },
+  };
+
+  FAR pnut_contacts_contact_t *c;
+  FAR const pnut_ui_show_request_t *s;
+  char id[16];
+  int i;
+
+  c = add_contact("Rowan", "Example", "+10005550107");
+  strcpy(c->show_as, "Rowan");
+  for (i = 0; i < 4; i++)
+    {
+      snprintf(c->numbers[i].number, sizeof(c->numbers[i].number),
+               "+1000555010%d", i);
+      snprintf(id, sizeof(id), "node-%d", i);
+      add_node(c, OTHER, id);
+    }
+
+  c->numbers_count = 4;
+  strcpy(c->emails[0].address, "rowan@example.com");
+  strcpy(c->emails[1].address, "rowan@example.org");
+  c->emails_count = 2;
+  run(steps, 4);
+
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_int_equal(s->content.detail.items_count, 12);
+  assert_string_equal(s->content.detail.items[9].value.text, "node-3");
+  assert_string_equal(s->content.detail.items[11].value.text, "Rowan");
+  s = shown(PHONEAPP_EDIT);
+  assert_non_null(s);
+  assert_int_equal(s->content.form.rows_count, 14);
+  assert_string_equal(form_row(s, PHONEAPP_ROW_NODE + 3)->value.text,
+                      "node-3");
+  assert_null(form_row(s, PHONEAPP_ROW_ADD_NODE));
+  assert_null(shown(PHONEAPP_NODE));
+}
+
+/****************************************************************************
+ * Name: test_phoneapp_node_only
+ *
+ * Description:
+ *   A contact with a node alone: the list says so in the number's place;
+ *   on its screen Message is the primary action, off while nothing can
+ *   carry one, and Call is offered nowhere; its whole key, in Options, in
+ *   lines of 16 digits under its mesh, and Back to the contact.
+ ****************************************************************************/
+
+static void middle_contact(void)
+{
+  input(PHONEAPP_CONTACT, PNUT_UI_INPUT_ACTION_MIDDLE, 0, 0);
+}
+
+static void show_key(void)
+{
+  option(PHONEAPP_CONTACT, 0, PHONEAPP_OPT_KEY);
+}
+
+static void key_back(void)
+{
+  strcpy(g_node_was, g_written);
+  back(PHONEAPP_KEY);
+}
+
+static void test_phoneapp_node_only(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_first },
+    { 300, middle_contact },
+    { 350, show_key },
+    { 450, key_back },
+    { 600, NULL },
+  };
+
+  FAR pnut_contacts_contact_t *c;
+  FAR const pnut_ui_show_request_t *s;
+
+  c = add_contact("", "", NULL);
+  strcpy(c->show_as, "Ridge hut");
+  add_node(c, PNUT_NODE_MESHCORE, KEY_ROWAN);
+  add_node(c, OTHER, "node-0a1b");
+  c = add_contact("", "", NULL);
+  add_node(c, PNUT_NODE_MESHCORE, KEY_MAMA);
+  run(steps, 5);
+
+  s = shown(PHONEAPP_LIST);
+  assert_non_null(s);
+  assert_string_equal(s->content.list.rows[0].lead, "RH");
+  assert_string_equal(s->content.list.rows[0].detail, "LoRa node");
+  assert_string_equal(s->content.list.rows[1].lead, "lora");
+  assert_string_equal(s->content.list.rows[1].title,
+                      "7F3A 0123 \xe2\x80\xa6 89AB");
+
+  s = shown(PHONEAPP_CONTACT);
+  assert_non_null(s);
+  assert_string_equal(s->middle, "Message");
+  assert_true(s->middle_off);
+  assert_false(has_option(s, PHONEAPP_OPT_CALL));
+  assert_true(has_option(s, PHONEAPP_OPT_KEY));
+  assert_string_equal(s->content.detail.items[0].label, "MeshCore node");
+  assert_string_equal(s->content.detail.items[0].value.text, ROWAN_SHORT);
+  assert_int_equal(s->content.detail.items[0].id, 0);
+  assert_string_equal(s->content.detail.items[1].label, "LoRa node");
+  assert_int_equal(g_dials, 0);
+
+  s = shown(PHONEAPP_KEY);
+  assert_non_null(s);
+  assert_string_equal(s->title, "Whole key");
+  assert_true(s->content.editor.read_only);
+  assert_string_equal(g_node_was,
+                      "MeshCore node\n"
+                      "C3D4 0123 4567 89AB\nCDEF 0123 4567 89AB\n"
+                      "CDEF 0123 4567 89AB\nCDEF 0123 4567 89AB\n\n"
+                      "LoRa node\nnode-0a1b");
+  assert_int_equal(g_show.screen, PHONEAPP_CONTACT);
 }
 
 /****************************************************************************
@@ -3628,6 +4160,57 @@ static void test_phoneapp_stop_unchanged(void **state)
 }
 
 /****************************************************************************
+ * Name: test_phoneapp_node_behind
+ *
+ * Description:
+ *   A key half typed, the app behind and brought back by another tile: the
+ *   page again, with it.  Told to stop: Edit's changes saved, the key not
+ *   finished left out, its place the contact's screen.
+ ****************************************************************************/
+
+static void node_leaving(void)
+{
+  edited("c3d4 0123", PNUT_UI_EDITED_WHY_LEAVING);
+  hide();
+}
+
+static void node_look_hide(void)
+{
+  node_look();
+  hide();
+}
+
+static void test_phoneapp_node_behind(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 200, open_mama },
+    { 250, edit_it },
+    { 300, type_first },
+    { 350, open_add_node },
+    { 400, node_leaving },
+    { 500, welcome_dial },
+    { 600, node_look_hide },
+    { 650, stop },
+    { 900, NULL },
+  };
+
+  three_contacts();
+  run(steps, 9);
+  assert_int_equal(g_nupdates, 0);
+  assert_string_equal(g_node_was, "c3d4 0123");
+  assert_null(shown(PHONEAPP_DIAL));
+  assert_int_equal(g_puts, 1);
+  assert_string_equal(g_put.first, "Adela");
+  assert_int_equal(g_put.nodes_count, 1);
+  assert_string_equal(g_put.nodes[0].id, KEY_MAMA);
+  assert_int_equal(g_leaves, 1);
+  assert_int_equal(g_leave_puts, 1);
+  assert_int_equal(g_resume.token.bytes[2], PHONEAPP_CONTACT);
+  assert_int_equal(token_contact(), 2);
+}
+
+/****************************************************************************
  * Name: test_phoneapp_stop_new
  *
  * Description:
@@ -4039,6 +4622,18 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_discard, setup, teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_kinds, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_node_add, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_node_wrong, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_node_change, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_nodes_most, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_node_only, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_phoneapp_node_behind, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_put_changed, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_phoneapp_put_fails, setup,

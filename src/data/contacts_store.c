@@ -13,6 +13,11 @@
  * it over it, with the folder's index removed meanwhile: a change cut
  * short leaves the index missing, and it is made again from the folder's
  * files at the next start.
+ *
+ * A LoRa node's mesh is its provider's id, a string.  Files written until
+ * 2026-12 have a number for it, one of two; they are read as they are, and
+ * have the string once the contact is changed.  The index of then has no
+ * nodes, so its older format is made again, once.
  */
 
 /****************************************************************************
@@ -32,6 +37,8 @@
 #include <pb_decode.h>
 #include <pb_encode.h>
 
+#include <pnut/node.h>
+
 #include "contacts_store.h"
 
 /****************************************************************************
@@ -46,6 +53,17 @@
   (1000000000u + (uint32_t)(len) * 100000000u + (value))
 
 #define CSTORE_ROWS(page) (sizeof((page)->rows) / sizeof((page)->rows[0]))
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The meshes a file written until 2026-12 gives by a number */
+
+static FAR const char *const g_cstore_meshes[] =
+{
+  PNUT_NODE_MESHCORE, "org.pnut.mesh.mt"
+};
 
 /****************************************************************************
  * Private Functions
@@ -424,6 +442,8 @@ static void cstore_index_entry(FAR const pnut_contacts_contact_t *c,
   rec->kind.entry.favourite  = e.favourite;
   rec->kind.entry.keys_count = e.nkeys;
   memcpy(rec->kind.entry.keys, e.keys, sizeof(e.keys));
+  rec->kind.entry.nodes_count = e.nnodes;
+  memcpy(rec->kind.entry.nodes, e.nodes, sizeof(e.nodes));
   strlcpy(rec->kind.entry.name, e.name, sizeof(rec->kind.entry.name));
   strlcpy(rec->kind.entry.first, c->first, sizeof(rec->kind.entry.first));
   strlcpy(rec->kind.entry.last, c->last, sizeof(rec->kind.entry.last));
@@ -511,10 +531,54 @@ static bool cstore_is_contact(FAR const char *name, FAR uint32_t *id)
 }
 
 /****************************************************************************
+ * Name: cstore_nodes
+ *
+ * Description:
+ *   A contact's nodes as they are kept now, from a file of len bytes: a
+ *   mesh the file has as a number, by its provider's id; each id in its
+ *   mesh's form.  One that has not that form, as an older image kept any,
+ *   is left as it is, and matches nothing.
+ *
+ ****************************************************************************/
+
+static void cstore_nodes(FAR pnut_contacts_contact_t *c,
+                         FAR const uint8_t *data, size_t len)
+{
+  pnut_contacts_old_nodes_t old;
+  pb_istream_t stream;
+  FAR pnut_contacts_node_t *node;
+  uint32_t mesh;
+  pb_size_t i;
+
+  memset(&old, 0, sizeof(old));
+  for (i = 0; i < c->nodes_count; i++)
+    {
+      node = &c->nodes[i];
+      if (node->mesh[0] == '\0')
+        {
+          if (old.nodes_count == 0)
+            {
+              stream = pb_istream_from_buffer(data, len);
+              pb_decode(&stream, PNUT_CONTACTS_OLD_NODES_FIELDS, &old);
+            }
+
+          mesh = i < old.nodes_count ? old.nodes[i].mesh : 0;
+          if (mesh < sizeof(g_cstore_meshes) / sizeof(g_cstore_meshes[0]))
+            {
+              strlcpy(node->mesh, g_cstore_meshes[mesh],
+                      sizeof(node->mesh));
+            }
+        }
+
+      pnut_node_id(node->mesh, node->id, node->id, sizeof(node->id));
+    }
+}
+
+/****************************************************************************
  * Name: cstore_decode
  *
  * Description:
- *   A contact's file read and decoded.
+ *   A contact's file read and decoded, an older image's too.
  *
  * Returned Value:
  *   Zero (OK); -ENOENT; -EINVAL for a file that does not decode, or is
@@ -540,6 +604,11 @@ static int cstore_decode(FAR const char *path, uint32_t id,
   stream = pb_istream_from_buffer(data, len);
   ret = pb_decode(&stream, PNUT_CONTACTS_CONTACT_FIELDS, c) && c->id == id ?
         OK : -EINVAL;
+  if (ret == OK)
+    {
+      cstore_nodes(c, data, len);
+    }
+
   free(data);
   return ret;
 }
@@ -703,8 +772,8 @@ static bool cstore_keys_ok(FAR const uint32_t *keys, pb_size_t n)
  *   A folder's index into the store's memory.
  *
  * Returned Value:
- *   Zero (OK); -ENOENT for none; -EINVAL for one damaged, or made for
- *   another country; -ENOMEM.
+ *   Zero (OK); -ENOENT for none; -EINVAL for one damaged, of another
+ *   format, or made for another country; -ENOMEM.
  *
  ****************************************************************************/
 
@@ -757,6 +826,7 @@ static int cstore_index_read(FAR struct cstore_s *s, uint32_t f)
                rec->kind.entry.id == 0 ||
                (rec->kind.entry.id & (CSTORE_FOLDERS - 1)) != f ||
                rec->kind.entry.keys_count > CSTORE_KEYS ||
+               rec->kind.entry.nodes_count > CSTORE_NODES ||
                !cstore_keys_ok(rec->kind.entry.keys,
                                rec->kind.entry.keys_count))
         {
@@ -777,6 +847,8 @@ static int cstore_index_read(FAR struct cstore_s *s, uint32_t f)
           e->favourite = rec->kind.entry.favourite;
           e->nkeys     = (uint8_t)rec->kind.entry.keys_count;
           memcpy(e->keys, rec->kind.entry.keys, sizeof(e->keys));
+          e->nnodes    = (uint8_t)rec->kind.entry.nodes_count;
+          memcpy(e->nodes, rec->kind.entry.nodes, sizeof(e->nodes));
           strlcpy(e->name, rec->kind.entry.name, sizeof(e->name));
           strlcpy(e->number, rec->kind.entry.number, sizeof(e->number));
         }
@@ -1011,6 +1083,82 @@ static size_t cstore_digits(FAR const char *number, FAR char *digits,
 }
 
 /****************************************************************************
+ * Name: cstore_node_key
+ *
+ * Description:
+ *   A node's key in memory and in the index: its mesh and its id told
+ *   apart from most others', in 4 bytes and not 128.
+ *
+ ****************************************************************************/
+
+static uint32_t cstore_node_key(FAR const pnut_contacts_node_t *node)
+{
+  uint32_t crc;
+
+  crc = cstore_crc(0, (FAR const uint8_t *)node->mesh,
+                   strlen(node->mesh) + 1);
+  return cstore_crc(crc, (FAR const uint8_t *)node->id, strlen(node->id));
+}
+
+/****************************************************************************
+ * Name: cstore_has_node
+ *
+ * Description:
+ *   Whether a contact holds a node, both as they are kept.
+ *
+ ****************************************************************************/
+
+static bool cstore_has_node(FAR const pnut_contacts_contact_t *c,
+                            FAR const pnut_contacts_node_t *node)
+{
+  pb_size_t i;
+
+  for (i = 0; i < c->nodes_count; i++)
+    {
+      if (strcmp(c->nodes[i].mesh, node->mesh) == 0 &&
+          strcmp(c->nodes[i].id, node->id) == 0)
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: cstore_put_nodes
+ *
+ * Description:
+ *   A contact's nodes, to be written, in the form they are kept in; old is
+ *   the contact as it is kept, or NULL for a new one.
+ *
+ * Returned Value:
+ *   Zero (OK); -EINVAL for an id that is not its mesh's, and that the
+ *   contact did not hold before.
+ *
+ ****************************************************************************/
+
+static int cstore_put_nodes(FAR pnut_contacts_contact_t *c,
+                            FAR const pnut_contacts_contact_t *old)
+{
+  FAR pnut_contacts_node_t *node;
+  pb_size_t i;
+
+  for (i = 0; i < c->nodes_count; i++)
+    {
+      node = &c->nodes[i];
+      if (pnut_node_id(node->mesh, node->id, node->id,
+                       sizeof(node->id)) < 0 &&
+          (old == NULL || !cstore_has_node(old, node)))
+        {
+          return -EINVAL;
+        }
+    }
+
+  return OK;
+}
+
+/****************************************************************************
  * Name: cstore_part
  *
  * Description:
@@ -1205,7 +1353,7 @@ void cstore_name(FAR const pnut_contacts_contact_t *c, FAR char *name,
     }
   else if (c->nodes_count > 0)
     {
-      cstore_cut(name, c->nodes[0].id, size);
+      pnut_node_short(c->nodes[0].mesh, c->nodes[0].id, name, size);
     }
   else
     {
@@ -1242,7 +1390,7 @@ int cstore_check(FAR const pnut_contacts_contact_t *c)
 
   for (i = 0; i < c->nodes_count; i++)
     {
-      if (c->nodes[i].id[0] == '\0')
+      if (c->nodes[i].id[0] == '\0' || c->nodes[i].mesh[0] == '\0')
         {
           return -EINVAL;
         }
@@ -1272,6 +1420,11 @@ void cstore_entry(FAR const pnut_contacts_contact_t *c,
         {
           e->nkeys++;
         }
+    }
+
+  for (i = 0; i < c->nodes_count && e->nnodes < CSTORE_NODES; i++)
+    {
+      e->nodes[e->nnodes++] = cstore_node_key(&c->nodes[i]);
     }
 
   cstore_name(c, e->name, sizeof(e->name));
@@ -1382,23 +1535,39 @@ void cstore_list(FAR const struct cstore_s *s,
 {
   FAR const struct cstore_entry_s *e;
   FAR pnut_contacts_row_t *row;
+  uint32_t first;
   uint32_t i;
 
   memset(out, 0, sizeof(*out));
-  out->count = s->count;
-  i = in->after == 0 ? 0 :
-      cstore_after(s, in->after_favourite, in->after_name, in->after);
-  for (; i < s->count && out->rows_count < CSTORE_ROWS(out); i++)
+  first = in->after == 0 ? 0 :
+          cstore_after(s, in->after_favourite, in->after_name, in->after);
+  for (i = 0; i < s->count; i++)
     {
-      e   = &s->entries[i];
+      e = &s->entries[i];
+      if (in->nodes && e->nnodes == 0)
+        {
+          continue;
+        }
+
+      out->count++;
+      if (i < first)
+        {
+          continue;
+        }
+
+      if (out->rows_count == CSTORE_ROWS(out))
+        {
+          out->more = true;
+          continue;
+        }
+
       row = &out->rows[out->rows_count++];
       row->id        = e->id;
       row->favourite = e->favourite;
+      row->nodes     = e->nnodes;
       strlcpy(row->name, e->name, sizeof(row->name));
       strlcpy(row->number, e->number, sizeof(row->number));
     }
-
-  out->more = i < s->count;
 }
 
 void cstore_match(FAR const struct cstore_s *s, FAR const char *number,
@@ -1443,6 +1612,124 @@ void cstore_match(FAR const struct cstore_s *s, FAR const char *number,
       out->more = holders > 1;
       strlcpy(out->name, best->name, sizeof(out->name));
     }
+}
+
+int cstore_plan_node(FAR const struct cstore_s *s,
+                     FAR const pnut_contacts_node_t *node,
+                     FAR struct cstore_node_s *w)
+{
+  FAR const struct cstore_entry_s *held[CSTORE_HOLDERS];
+  FAR const struct cstore_entry_s *e;
+  uint32_t key;
+  uint32_t i;
+  uint8_t n;
+
+  if (node->mesh[0] == '\0' || node->id[0] == '\0')
+    {
+      return -EINVAL;
+    }
+
+  memset(w, 0, sizeof(*w));
+  strlcpy(w->dir, s->dir, sizeof(w->dir));
+  strlcpy(w->node.mesh, node->mesh, sizeof(w->node.mesh));
+  if (pnut_node_id(node->mesh, node->id, w->node.id,
+                   sizeof(w->node.id)) < 0)
+    {
+      return 0;                   /* Not a whole id: nobody's */
+    }
+
+  /* Those that may hold it, the first ones by name */
+
+  key = cstore_node_key(&w->node);
+  for (i = 0; i < s->count; i++)
+    {
+      e = &s->entries[i];
+      for (n = 0; n < e->nnodes && e->nodes[n] != key; n++)
+        {
+        }
+
+      if (n == e->nnodes)
+        {
+          continue;
+        }
+
+      w->rest = w->count == CSTORE_HOLDERS;
+      for (n = w->count; n > 0 &&
+           cstore_cmp(false, e->name, e->id, false, held[n - 1]->name,
+                      held[n - 1]->id) < 0; n--)
+        {
+          if (n < CSTORE_HOLDERS)
+            {
+              held[n] = held[n - 1];
+            }
+        }
+
+      if (n < CSTORE_HOLDERS)
+        {
+          held[n] = e;
+          w->count += w->count < CSTORE_HOLDERS ? 1 : 0;
+        }
+    }
+
+  for (n = 0; n < w->count; n++)
+    {
+      w->ids[n] = held[n]->id;
+    }
+
+  return w->count;
+}
+
+void cstore_node_run(FAR struct cstore_node_s *w)
+{
+  char path[CSTORE_PATH_MAX];
+  FAR pnut_contacts_contact_t *c;
+  uint8_t n;
+
+  /* A contact is too big to keep beside the work, or for a stack */
+
+  c = malloc(sizeof(*c));
+  if (c == NULL)
+    {
+      w->ret = -ENOMEM;
+      return;
+    }
+
+  /* The first that holds it, and whether another does.  A file that
+   * cannot be read fails the Match: "nobody" could be wrong.
+   */
+
+  for (n = 0; n < w->count && !w->match.more; n++)
+    {
+      cstore_path(path, sizeof(path), w->dir, w->ids[n], false);
+      w->ret = cstore_decode(path, w->ids[n], c);
+      if (w->ret < 0)
+        {
+          w->ret = -EIO;
+          break;
+        }
+
+      if (!cstore_has_node(c, &w->node))
+        {
+          continue;
+        }
+
+      if (w->match.id != 0)
+        {
+          w->match.more = true;
+        }
+      else
+        {
+          w->match.id = w->ids[n];
+          cstore_name(c, w->match.name, sizeof(w->match.name));
+        }
+    }
+
+  if (w->ret == OK && w->rest && !w->match.more)
+    {
+      w->ret = -EOVERFLOW;
+    }
+
+  free(c);
 }
 
 int cstore_plan_part(FAR const struct cstore_s *s,
@@ -1595,6 +1882,14 @@ int cstore_plan_put(FAR struct cstore_s *s,
   put->revision = c->revision;
   if (c->id == 0)
     {
+      /* A new one's nodes are checked now: refused, it takes no id */
+
+      ret = cstore_put_nodes(&put->contact, NULL);
+      if (ret < 0)
+        {
+          return ret;
+        }
+
       put->add        = true;
       put->contact.id = s->next++;
       put->next       = s->next;
@@ -1619,7 +1914,7 @@ void cstore_put_run(FAR struct cstore_put_s *w)
   cstore_path(path, sizeof(path), w->dir, c->id, false);
   cstore_path(temp, sizeof(temp), w->dir, c->id, true);
   buf = malloc(PNUT_CONTACTS_CONTACT_SIZE);
-  old = malloc(sizeof(*old));
+  old = calloc(1, sizeof(*old));
   if (buf == NULL || old == NULL)
     {
       ret = -ENOMEM;
@@ -1654,6 +1949,12 @@ void cstore_put_run(FAR struct cstore_put_s *w)
           goto out;
         }
 
+      ret = cstore_put_nodes(c, old);
+      if (ret < 0)
+        {
+          goto out;
+        }
+
       strlcpy(c->uid, old->uid, sizeof(c->uid));
       if (c->uid[0] == '\0')
         {
@@ -1666,7 +1967,7 @@ void cstore_put_run(FAR struct cstore_put_s *w)
   stream = pb_ostream_from_buffer(buf, PNUT_CONTACTS_CONTACT_SIZE);
   if (!pb_encode(&stream, PNUT_CONTACTS_CONTACT_FIELDS, c))
     {
-      ret = -EINVAL;
+      ret = -EIO;
       goto out;
     }
 

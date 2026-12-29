@@ -9,8 +9,8 @@
 /* The Phone app's contacts (PH3, PH4; contacts.md's choice 2B): one list,
  * favourites first, as Contacts gives it, read whole when shown; a
  * contact's screen, a Detail of its numbers (E calls one), addresses,
- * LoRa nodes and names, with Options: Call, Edit contact, Favourite,
- * Delete contact, which asks first.
+ * LoRa nodes and names, with Options: Call, Edit contact, its nodes' whole
+ * keys, Favourite, Delete contact, which asks first.
  */
 
 /****************************************************************************
@@ -60,12 +60,15 @@ phone_row_of(FAR struct phoneapp_s *d, uint32_t id)
 }
 
 /* A row of the list: the contact's initials (a phone for a name that is a
- * number), its name, its default number
+ * number, LoRa's icon for one that is a node's id), its name, its default
+ * number; for a contact with a node and no number, that
  */
 
 static void phone_row(FAR const struct phoneapp_row_s *c,
                       FAR pnut_ui_row_t *row)
 {
+  bool node = c->number[0] == '\0' && c->nodes > 0;
+
   memset(row, 0, sizeof(*row));
   row->id = c->id;
   if (phoneapp_initials(c->name, row->lead, sizeof(row->lead)) > 0)
@@ -74,11 +77,12 @@ static void phone_row(FAR const struct phoneapp_row_s *c,
     }
   else
     {
-      strlcpy(row->lead, "phone", sizeof(row->lead));
+      strlcpy(row->lead, node ? "lora" : "phone", sizeof(row->lead));
     }
 
   phoneapp_cut(c->name, row->title, sizeof(row->title));
-  phoneapp_cut(c->number, row->detail, sizeof(row->detail));
+  phoneapp_cut(node ? _("LoRa node") : c->number, row->detail,
+               sizeof(row->detail));
 }
 
 static void phone_option(FAR pnut_ui_show_request_t *in, uint32_t id,
@@ -135,6 +139,7 @@ static void phone_listed(FAR struct pnut_contacts_client_s *client,
       mine = &d->rows[d->nrows++];
       mine->id = r->id;
       mine->favourite = r->favourite;
+      mine->nodes = r->nodes;
       strlcpy(mine->name, r->name, sizeof(mine->name));
       strlcpy(mine->number, r->number, sizeof(mine->number));
     }
@@ -448,10 +453,11 @@ void phoneapp_build_contact(FAR struct phoneapp_s *d)
   for (i = 0; i < c->nodes_count && detail->items_count < max; i++)
     {
       item = &detail->items[detail->items_count++];
-      strlcpy(item->label, _("LoRa node"), sizeof(item->label));
+      phoneapp_node_label(c->nodes[i].mesh, item->label,
+                          sizeof(item->label));
       item->which_value = PNUT_UI_ITEM_TEXT_TAG;
-      phoneapp_cut(c->nodes[i].id, item->value.text,
-                   sizeof(item->value.text));
+      pnut_node_short(c->nodes[i].mesh, c->nodes[i].id, item->value.text,
+                      sizeof(item->value.text));
     }
 
   if ((c->first[0] != '\0' || c->last[0] != '\0') &&
@@ -474,8 +480,10 @@ void phoneapp_build_contact(FAR struct phoneapp_s *d)
       phoneapp_cut(c->show_as, item->value.text, sizeof(item->value.text));
     }
 
-  /* No number: nothing to call, the middle softkey off until Message
-   * comes (#140)
+  /* No number: nothing to call.  With a node, the middle softkey is
+   * Message (PH4b), off until Messages can open a conversation with a node
+   * and this app can ask it to (#140); then a node's row opens it too, with
+   * a chevron.
    */
 
   if (c->numbers_count > 0)
@@ -486,9 +494,18 @@ void phoneapp_build_contact(FAR struct phoneapp_s *d)
   else
     {
       in->middle_off = true;
+      if (c->nodes_count > 0)
+        {
+          strlcpy(in->middle, _("Message"), sizeof(in->middle));
+        }
     }
 
   phone_option(in, PHONEAPP_OPT_EDIT, _("Edit contact"), "t");
+  if (c->nodes_count > 0)
+    {
+      phone_option(in, PHONEAPP_OPT_KEY, _("Show whole key"), "k");
+    }
+
   phone_option(in, PHONEAPP_OPT_FAVOURITE, c->favourite ?
                _("Remove from favourites") : _("Add to favourites"), "f");
   phone_option(in, PHONEAPP_OPT_DELETE, _("Delete contact"), "x");
@@ -578,6 +595,14 @@ void phoneapp_contact_input(FAR struct phoneapp_s *d,
 
       case PHONEAPP_OPT_EDIT:
         phoneapp_edit_start(d);
+        break;
+
+      case PHONEAPP_OPT_KEY:
+        if (c->nodes_count > 0)
+          {
+            phoneapp_go(d, PHONEAPP_KEY);
+          }
+
         break;
 
       case PHONEAPP_OPT_FAVOURITE:

@@ -8,6 +8,13 @@ msgstr ""
 msgid "telling you about missed calls"
 msgstr "signaler les appels manqués"
 
+# "Noeud" until the Pnut faces draw the oe ligature (Pnut Pixel, Large and
+# Small lack it; an app's text would show it as bytes)
+#: src/apps/phone/phone_contacts.c
+#: src/apps/phone/phone_node.c
+msgid "LoRa node"
+msgstr "Noeud LoRa"
+
 #: src/apps/phone/phone_contacts.c
 msgid "Delete %s?"
 msgstr "Supprimer %s ?"
@@ -72,10 +79,6 @@ msgid "Email"
 msgstr "E-mail"
 
 #: src/apps/phone/phone_contacts.c
-msgid "LoRa node"
-msgstr "Noeud LoRa"
-
-#: src/apps/phone/phone_contacts.c
 msgid "Full name"
 msgstr "Nom complet"
 
@@ -83,6 +86,14 @@ msgstr "Nom complet"
 #: src/apps/phone/phone_edit.c
 msgid "Show as"
 msgstr "Afficher comme"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Message"
+msgstr "Écrire"
+
+#: src/apps/phone/phone_contacts.c
+msgid "Show whole key"
+msgstr "Afficher toute la clé"
 
 #: src/apps/phone/phone_contacts.c
 msgid "Remove from favourites"
@@ -187,6 +198,14 @@ msgid "Add number"
 msgstr "Ajouter un numéro"
 
 #: src/apps/phone/phone_edit.c
+msgid "%s · by key or link"
+msgstr "%s · par clé ou lien"
+
+#: src/apps/phone/phone_edit.c
+msgid "Add node"
+msgstr "Ajouter un noeud"
+
+#: src/apps/phone/phone_edit.c
 msgid "Add email"
 msgstr "Ajouter un e-mail"
 
@@ -217,6 +236,42 @@ msgstr "Abandonner vos modifications ?"
 #: src/apps/phone/phone_edit.c
 msgid "Discard"
 msgstr "Abandonner"
+
+#: src/apps/phone/phone_node.c
+msgid "Whole key · they need yours too"
+msgstr "Clé complète · il leur faut aussi la vôtre"
+
+#: src/apps/phone/phone_node.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Lien incomplet : %u chiffres au lieu de %u"
+
+#: src/apps/phone/phone_node.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "Pas une clé : seulement 0–9 et A–F"
+
+#: src/apps/phone/phone_node.c
+msgid "Key has %u digits, not %u"
+msgstr "Clé : %u chiffres au lieu de %u"
+
+#: src/apps/phone/phone_node.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u chiffres sur %u · ou un lien meshcore://"
+
+#: src/apps/phone/phone_node.c
+msgid "Next"
+msgstr "Suivant"
+
+#: src/apps/phone/phone_node.c
+msgid "%s node"
+msgstr "Noeud %s"
+
+#: src/apps/phone/phone_node.c
+msgid "Add by key or link"
+msgstr "Ajouter par clé ou lien"
+
+#: src/apps/phone/phone_node.c
+msgid "Whole key"
+msgstr "Clé complète"
 
 #: src/apps/phone/phone_recent.c
 #: src/data/contacts_notify.c

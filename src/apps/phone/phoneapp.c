@@ -10,16 +10,16 @@
  * boards), org.pnut.phone: one app behind two tiles, each naming its view
  * in Welcome.  Dial: a Readout, the number typed and the contacts that
  * match it (phone_dial.c); Contacts: the list, a contact (Detail), Edit
- * and New (a Form); Recent: the calls Contacts keeps, a number not in
- * contacts (Detail).  The views switch by the header's view menu (U-V,
- * the title's ▾) on each view's first screen.  A call is asked of
- * Telephony, and the system UI shows it (P3).  The app's
+ * and New (a Form), a LoRa node's key (an Editor); Recent: the calls
+ * Contacts keeps, a number not in contacts (Detail).  The views switch by
+ * the header's view menu (U-V, the title's ▾) on each view's first screen.
+ * A call is asked of Telephony, and the system UI shows it (P3).  The app's
  * place is its resume token: the view, the screen, the contact or call.
- * Names, numbers and addresses are never logged (RFC 0026).
+ * Names, numbers, addresses and nodes' ids are never logged (RFC 0026).
  *
  * This file: the connections, the events, the views and the screens'
- * order; phone_contacts.c, phone_edit.c and phone_recent.c have each
- * part's screens, phone_words.c the words.
+ * order; phone_contacts.c, phone_edit.c, phone_node.c and phone_recent.c
+ * have each part's screens, phone_words.c the words.
  */
 
 /****************************************************************************
@@ -42,7 +42,9 @@
 
 #define PHONEAPP_CREDIT   8
 #define PHONEAPP_TIMEOUT  5000
-#define PHONEAPP_LEVEL    4       /* Readout: catalogue level 4 */
+#define PHONEAPP_LEVEL    7       /* Readout and the Editor are catalogue
+                                   * level 4; Edit's Form, which may have
+                                   * more than 12 rows, 7 */
 
 /* The resume token: its form's version, then the view, the screen, the
  * screen a contact goes back to, the contact's id and the call's (least
@@ -218,6 +220,16 @@ static bool phoneapp_unplace(FAR struct phoneapp_s *d)
   return true;
 }
 
+/* Edit with changes, or with a node's page open over it: what the owner is
+ * in the middle of, which another view or a notification does not take away
+ */
+
+static bool phoneapp_editing(FAR struct phoneapp_s *d)
+{
+  return d->screen == PHONEAPP_NODE ||
+         (d->screen == PHONEAPP_EDIT && phoneapp_edit_changed(d));
+}
+
 /* A missed call's notification: Recent, on that call */
 
 static bool phoneapp_action(FAR struct phoneapp_s *d,
@@ -275,8 +287,7 @@ static void phoneapp_welcome(FAR struct phoneapp_s *d,
 
   if (d->welcomed)
     {
-      if (view != 0 && view != d->view &&
-          !(d->screen == PHONEAPP_EDIT && phoneapp_edit_changed(d)))
+      if (view != 0 && view != d->view && !phoneapp_editing(d))
         {
           d->view   = view;
           d->screen = 0;
@@ -406,6 +417,14 @@ static void phoneapp_input(FAR struct phoneapp_s *d,
             phoneapp_edit_done(d);
             break;
 
+          case PHONEAPP_NODE:
+            phoneapp_go(d, PHONEAPP_EDIT);    /* Cancel: as it was */
+            break;
+
+          case PHONEAPP_KEY:
+            phoneapp_go(d, PHONEAPP_CONTACT);
+            break;
+
           default:
             phoneapp_leave(d);
             break;
@@ -502,8 +521,17 @@ static void phoneapp_event(FAR struct pnut_ui_client_s *client, int status,
 
         break;
 
+      case PNUT_UI_EVENT_EDITED_TAG:
+        if (ev->kind.edited.screen == PHONEAPP_NODE &&
+            d->screen == PHONEAPP_NODE)
+          {
+            phoneapp_node_edited(d, &ev->kind.edited);
+          }
+
+        break;
+
       case PNUT_UI_EVENT_NOTIFIED_TAG:
-        if (!(d->screen == PHONEAPP_EDIT && phoneapp_edit_changed(d)) &&
+        if (!phoneapp_editing(d) &&
             phoneapp_action(d, ev->kind.notified.action,
                             ev->kind.notified.action_data.bytes,
                             ev->kind.notified.action_data.size))
@@ -946,10 +974,14 @@ void phoneapp_place(FAR struct phoneapp_s *d)
   uint32_t contact = d->contact.id;
   size_t len;
 
-  if (screen == PHONEAPP_EDIT)
+  if (screen == PHONEAPP_EDIT || screen == PHONEAPP_NODE)
     {
       contact = d->edit.id;
       screen  = contact != 0 ? PHONEAPP_CONTACT : d->edit_from;
+    }
+  else if (screen == PHONEAPP_KEY)
+    {
+      screen = PHONEAPP_CONTACT;
     }
 
   if (screen == PHONEAPP_CONTACT && d->contact_from != PHONEAPP_LIST &&
@@ -1086,6 +1118,11 @@ void phoneapp_go(FAR struct phoneapp_s *d, uint8_t screen)
         phoneapp_place(d);
         break;
 
+      case PHONEAPP_NODE:
+      case PHONEAPP_KEY:
+        phoneapp_text_go(d, screen);
+        break;
+
       case PHONEAPP_RECENT:
         d->screen = PHONEAPP_RECENT;
         phoneapp_recent_load(d);
@@ -1116,4 +1153,5 @@ void phoneapp_init(FAR struct phoneapp_s *d)
   d->view         = PHONEAPP_VIEW_RECENT;
   d->hang_up_ms   = PHONEAPP_HANG_UP_MS;
   pnut_tz_parse("UTC0", &d->tz);
+  phoneapp_node_init(d);
 }
