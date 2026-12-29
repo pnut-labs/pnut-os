@@ -74,8 +74,8 @@ working rules for code, the same for people and AI agents, are in
    [Testing](https://pnut-labs.github.io/docs/testing/).
 4. Run `make style` and `make test`. A change to what the system UI draws
    also runs `make screens`: look at each image it changed, and commit
-   them. A change to libpnut or the system program also runs
-   `make sim test`. CI builds every target, the device's too: run
+   them. A change to libpnut, the system program or Radio also
+   runs `make sim test`. CI builds every target, the device's too: run
    `make tdeck-max` yourself only if you have its toolchain.
 5. A new or changed string on screen is translated in every catalogue
    under `po/` (Polish and French today), or `make test` fails. See

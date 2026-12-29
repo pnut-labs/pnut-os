@@ -14,7 +14,16 @@ STACKSIZE = $(CONFIG_PNUT_RADIOS_STACKSIZE)
 MODULE    = $(CONFIG_PNUT_RADIOS)
 
 MAINSRC   = main.c
-CSRCS     = device.c packetradio.c rules.c
+CSRCS     = packetradio.c rules.c
+
+# The LoRa radio: the device's; the simulator's stand-in in the simulator,
+# and there alone
+
+ifneq ($(CONFIG_PNUT_RADIOS_SIM),)
+CSRCS    += sim_air.c sim_radio.c
+else
+CSRCS    += device.c
+endif
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
 CFLAGS   += ${INCDIR_PREFIX}$(GENDIR)
