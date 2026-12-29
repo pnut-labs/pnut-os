@@ -8,7 +8,8 @@
 config PNUT_RADIOS
 	bool "The radios program"
 	default n
-	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_SYSTEM && LPWAN_SX126X
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_SYSTEM
+	depends on LPWAN_SX126X || ARCH_SIM
 	---help---
 		The radios program (RFC 0007): so far Radio (RFC 0034), which
 		gives the LoRa radio Board's description names to the program
@@ -17,6 +18,13 @@ config PNUT_RADIOS
 		Bluetooth and NFC come later.
 
 if PNUT_RADIOS
+
+# The simulator's stand-in for the LoRa radio (RFC 0022): not a choice.  It
+# is there in NuttX's simulator and nowhere else, so no configuration of a
+# device can have it.
+
+config PNUT_RADIOS_SIM
+	def_bool ARCH_SIM
 
 config PNUT_RADIOS_STACKSIZE
 	int "The program's stack, in bytes"

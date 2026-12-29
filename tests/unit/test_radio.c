@@ -627,6 +627,11 @@ static bool rad_listen(FAR struct rad_s *t)
   switch (t->step)
     {
       case 0:
+        if (t->state.region[0] == '\0')
+          {
+            return false;         /* Read by Radio, not told yet */
+          }
+
         assert_int_equal(t->state.radios_count, 1);
         assert_false(t->state.radios[0].open);
         assert_string_equal(t->state.region, "EU868");
@@ -1384,6 +1389,11 @@ static bool rad_choice(FAR struct rad_s *t)
   switch (t->step)
     {
       case 0:
+        if (t->state.suggested[0] == '\0')
+          {
+            return false;
+          }
+
         assert_int_equal(t->state.radios_count, 1);
         assert_string_equal(t->state.region, "");
         assert_string_equal(t->state.suggested, "EU868");
@@ -1853,6 +1863,11 @@ static bool rad_region_kept(FAR struct rad_s *t)
   switch (t->step)
     {
       case 0:
+        if (t->state.region[0] == '\0')
+          {
+            return false;         /* Read by Radio, not told yet */
+          }
+
         assert_string_equal(t->state.region, "EU868");
         rad_lora(&lora, 869525000, 250000, 11, 22);
         rad_open(t, &t->client, &lora, 4);

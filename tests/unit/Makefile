@@ -109,9 +109,11 @@ SRCS    += $(MEDIA)/wav.c
 SRCS    += $(MEDIA)/stream.c
 
 # The radios program's Radio; its LoRa radio is NuttX's SX126x driver:
-# the tests give a fake
+# the tests give a fake, or the simulator's (sim_radio.c), whose air is a
+# file
 
 SRCS    += $(RADIOS)/packetradio.c $(RADIOS)/rules.c
+SRCS    += $(RADIOS)/sim_air.c $(RADIOS)/sim_radio.c
 
 # The sensors program's Location, whose receiver speaks UBX through
 # NuttX's GNSS driver, and Motion, whose hub is NuttX's BHI260AP driver:
