@@ -24,7 +24,7 @@ New to the code, read in this order:
 4. Before you change anything, get the tools of the README's "What you
    need", the system UI's Python packages among them (`UI_PYTHON`), and
    the submodules (`git submodule update --init`: `make style` and every
-   target need them). Then run `make test` once (about 20 minutes, and
+   target need them). Then run `make test` once (about 45 minutes, and
    the network the first time) on the tree as it is, so that a failure
    afterwards is known to be yours. If it fails already, read "What the
    tests need" on `testing/` (the space in `/tmp`, the length of the
@@ -107,8 +107,11 @@ How the tests run (`testing/` has the detail):
   own, `build/unit/test_<name>`, run against the real libpnut loop and
   fake servers. The system UI's tests draw into memory and compare each
   screen with its image in `tests/screens`.
-- **`make test` takes about 20 minutes,** the tests one at a time;
-  `make screens` about 11. Build and run the one test you work on while
+- **`make test` takes about 45 minutes,** the tests one at a time: about
+  26 for the system UI's (`make test PART=ui`, with the screens
+  compared), 14 for the others (`PART=rest`, with the tools' tests and
+  the translations), the rest to compile. CI runs the two parts side by
+  side. Build and run the one test you work on while
   you work, and the whole of `make test` before you finish.
 - **It needs about 100 MB free in `/tmp`** and a short path to the
   clone, 70 characters at most

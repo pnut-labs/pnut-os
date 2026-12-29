@@ -100,12 +100,17 @@ jobs:
 
   # Each test is a program of its own, linked with the sources' objects,
   # compiled once (#185); they run one at a time, which is now most of
-  # the job's time
+  # the job's time.  So the system UI's have a job of their own (about 30
+  # minutes), and the others another (about 18).
 
   unit:
-    name: unit
+    name: unit (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ui, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,7 +130,9 @@ jobs:
           "$RUNNER_TEMP/ui/bin/pip" install -r tools/requirements.txt
 
       - name: Run the unit tests
-        run: make test -j"$(nproc)" UI_PYTHON="$RUNNER_TEMP/ui/bin/python3"
+        run: >-
+          make test PART=${{ matrix.part }} -j"$(nproc)"
+          UI_PYTHON="$RUNNER_TEMP/ui/bin/python3"
 
   style:
     name: style
