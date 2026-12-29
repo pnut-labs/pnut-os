@@ -38,6 +38,13 @@
 #define FAKE_UPDATES  16
 #define NOW           1790078820  /* 2026-09-22 14:07 in Warsaw */
 
+/* A channel's title and a sender's name, made up, with a letter of two
+ * bytes across the end of what the system UI takes of each
+ */
+
+#define TITLE   "#a channel with a rather long title of 47 bytes\xc4\x85 more"
+#define SENDER  "0123456789abcdef0123456789abcde\xc4\x85" "0123456789"
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -110,6 +117,16 @@ static int g_sends;
 
 static bool g_injected;
 static int g_send_status;                 /* The next Send's answer */
+static int g_sent_as;                     /* The message's status in it */
+
+/* The conversations a mesh's, channels of a transport that counts bytes,
+ * not SMS's: with a title, the senders' names, or only to be read, the
+ * transport removed; and how often the transports were asked
+ */
+
+static bool g_mesh;
+static bool g_read_only;
+static int g_ways_asked;
 static bool g_hold_send;                  /* ... held until a step */
 static struct pnut_request_s g_send_held;
 static pnut_messages_delete_request_t g_delete;
@@ -353,8 +370,15 @@ static void msgs_convs(FAR struct pnut_messages_server_s *server,
     {
       c = &out.conversations[out.conversations_count++];
       c->id = n;
-      strcpy(c->transport, "sms");
+      strcpy(c->transport, g_mesh ? "org.example.mesh" : "sms");
       fake_peer(n, c->peer, sizeof(c->peer));
+      if (g_mesh)
+        {
+          strcpy(c->title, TITLE);
+          c->group = true;
+        }
+
+      c->read_only = g_read_only;
       c->count = g_count;
       c->unread = g_unread;
       snprintf(c->latest, sizeof(c->latest), "Message %d", n * 100 + 9);
@@ -414,6 +438,11 @@ static void msgs_page(FAR const pnut_messages_read_request_t *in,
       if (id == g_longer)
         {
           longer(id, m->text);
+        }
+
+      if (g_mesh && !m->out)
+        {
+          strcpy(m->sender, SENDER);
         }
 
       m->stored = NOW - (base + g_length - id) * 60;
@@ -539,7 +568,36 @@ static void msgs_send(FAR struct pnut_messages_server_s *server,
   memset(&out, 0, sizeof(out));
   out.conversation = 1;
   out.message = 999;
+  out.status = g_sent_as;
   pnut_messages_send_reply(server, req, PNUT_STATUS_OK, &out);
+}
+
+/* SMS, as Telephony describes it; a mesh with 150 bytes on a channel */
+
+static void msgs_ways(FAR struct pnut_messages_server_s *server,
+                      FAR const struct pnut_request_s *req,
+                      FAR const pnut_messages_transports_request_t *in,
+                      FAR void *arg)
+{
+  pnut_messages_transports_t out;
+
+  g_ways_asked++;
+  memset(&out, 0, sizeof(out));
+  out.transports_count = 2;
+  strcpy(out.transports[0].name, "sms");
+  strcpy(out.transports[0].label, "SMS");
+  strcpy(out.transports[0].icon, "messages");
+  out.transports[0].has_direct  = true;
+  out.transports[0].direct.max  = 255;
+  out.transports[0].direct.unit = PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS;
+  strcpy(out.transports[1].name, "org.example.mesh");
+  strcpy(out.transports[1].label, "Example mesh, long");
+  strcpy(out.transports[1].icon, "lora");
+  out.transports[1].has_direct  = true;
+  out.transports[1].direct.max  = 160;
+  out.transports[1].has_group   = true;
+  out.transports[1].group.max   = 150;
+  pnut_messages_transports_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
 static const struct pnut_messages_handlers_s g_msgs_handlers =
@@ -548,7 +606,8 @@ static const struct pnut_messages_handlers_s g_msgs_handlers =
   .read          = msgs_read,
   .mark_read     = msgs_mark,
   .delete        = msgs_delete,
-  .send          = msgs_send
+  .send          = msgs_send,
+  .transports    = msgs_ways
 };
 
 /* Events the fake system UI sends */
@@ -654,6 +713,9 @@ static int setup(void **state)
   g_resumes = g_leaves = g_sends = g_deletes = g_marks = 0;
   g_injected = false;
   g_send_status = PNUT_STATUS_OK;
+  g_sent_as = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
+  g_mesh = g_read_only = false;
+  g_ways_asked = 0;
   g_hold_send = false;
   g_nconvs = 10;
   g_convs_fail = 0;
@@ -1018,6 +1080,118 @@ static void test_msgapp_send(void **state)
   assert_true(g_updates[0].quiet);
   assert_string_equal(updated(PNUT_UI_UPDATE_REQUEST_HINT_TAG)->change.hint,
                       "0/160");
+}
+
+/****************************************************************************
+ * Name: test_msgapp_mesh
+ *
+ * Description:
+ *   A channel's thread: named by its title in the inbox and at its top, the
+ *   composer by its transport's label and icon, and counting bytes to its
+ *   limit; the senders' names cut at a whole character.  A message that
+ *   fails at once, its transport quiet, is marked so.  The transports only
+ *   changed: asked again, and nothing drawn or read for it.
+ ****************************************************************************/
+
+static int g_mesh_shows;
+static int g_mesh_reads;
+static pnut_ui_row_t g_mesh_row;
+
+static void keep_row(void)
+{
+  g_mesh_row = g_show.content.list.rows[0];
+  open_first();
+}
+
+static void echo_bytes(void)
+{
+  text("Hej \xc5\xbc", true);
+}
+
+static void states_changed(void)
+{
+  static pnut_messages_change_t msg;
+
+  g_mesh_shows = g_shows;
+  g_mesh_reads = g_nreads;
+  memset(&msg, 0, sizeof(msg));
+  msg.seq    = 1;
+  msg.states = true;
+  assert_int_equal(pnut_messages_change_publish(g_change, &msg), 0);
+}
+
+static void test_msgapp_mesh(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, keep_row },
+    { 500, echo_bytes },
+    { 600, submit },
+    { 800, states_changed },
+    { 1000, NULL },
+  };
+
+  FAR const pnut_ui_conversation_t *c = &g_show.content.conversation;
+
+  g_mesh    = true;
+  g_sent_as = PNUT_MESSAGES_MESSAGE_STATUS_FAILED;
+  run(steps, 5);
+  assert_int_equal(strlen(g_mesh_row.title), 47);
+  assert_memory_equal(g_mesh_row.title, TITLE, 47);
+  assert_string_equal(g_show.title, g_mesh_row.title);
+  assert_string_equal(c->field.via, "Example mesh, lo");
+  assert_string_equal(c->field.via_icon, "lora");
+  assert_string_equal(c->field.hint, "0/150");
+  assert_false(c->bubbles[4].out);
+  assert_int_equal(strlen(c->bubbles[4].from), 31);
+  assert_memory_equal(c->bubbles[4].from, SENDER, 31);
+  assert_string_equal(c->bubbles[4].icon, "lora");
+  assert_string_equal(g_updates[0].change.hint, "6/150");
+  assert_int_equal(g_sends, 1);
+  assert_string_equal(g_send.transport, "org.example.mesh");
+  assert_int_equal(updated(PNUT_UI_UPDATE_REQUEST_BUBBLE_TAG)->
+                   change.bubble.mark, PNUT_UI_BUBBLE_MARK_FAILED);
+  assert_int_equal(g_ways_asked, 2);
+  assert_int_equal(g_shows, g_mesh_shows);
+  assert_int_equal(g_nreads, g_mesh_reads);
+}
+
+/****************************************************************************
+ * Name: test_msgapp_read_only
+ *
+ * Description:
+ *   A conversation whose transport was removed: its messages, and nowhere
+ *   to write; the same when the app is started again in it.
+ ****************************************************************************/
+
+static void test_msgapp_read_only(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 600, NULL },
+  };
+
+  static const struct step_s resumed[] =
+  {
+    { 600, NULL },
+  };
+
+  g_mesh = g_read_only = true;
+  run(steps, 2);
+  assert_int_equal(g_show.screen, MSGAPP_THREAD);
+  assert_int_equal(g_show.content.conversation.bubbles_count, 6);
+  assert_false(g_show.content.conversation.has_field);
+  assert_true(g_show.middle_off);
+
+  g_reason     = PNUT_UI_WELCOME_REASON_RESUMED;
+  g_token.size = g_resume.token.size;
+  memcpy(g_token.bytes, g_resume.token.bytes, g_token.size);
+  memset(&g_show, 0, sizeof(g_show));
+  run(resumed, 1);
+  assert_int_equal(g_show.screen, MSGAPP_THREAD);
+  assert_memory_equal(g_show.title, TITLE, 47);
+  assert_false(g_show.content.conversation.has_field);
 }
 
 /****************************************************************************
@@ -3194,6 +3368,8 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_back, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_resumed, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_mesh, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_read_only, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_notified, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_notified_gone, setup,
                                     teardown),

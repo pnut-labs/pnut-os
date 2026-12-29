@@ -9,16 +9,17 @@
 /* The Messages app (RFC 0037, the canvas's Proto-Messages and Msg-*
  * boards): the inbox, a List of the conversations, newest first (M1), and
  * a conversation's thread, a Conversation with a composer that counts an
- * SMS (M11); the messages store's (RFC 0029) through Messages, the system
- * UI's through pnut.Ui.  The inbox's conversations are read whole when it
- * is shown (the system UI keeps 200 rows), so its pages are answered from
- * memory; a thread's messages are read a page of six at a time, newest
- * first, and the messages topic says what changed.  The reply typed in a
- * thread is kept for it from the composer's echoes and given back with
- * each Show of it, until it is sent, the conversation is deleted, or
- * another thread is opened (R54).  Deleting asks first.  Enter on a
- * bubble reads its message again and shows it whole, in the Editor's
- * read-only mode (a bubble holds 320 bytes of up to 1530).
+ * SMS (M11), or as the conversation's transport says; the messages store's
+ * (RFC 0029) through Messages, the system UI's through pnut.Ui.  The
+ * inbox's conversations are read whole when it is shown (the system UI
+ * keeps 200 rows), so its pages are answered from memory; a thread's
+ * messages are read a page of six at a time, newest first, and the messages
+ * topic says what changed.  The reply typed in a thread is kept for it from
+ * the composer's echoes and given back with each Show of it, until it is
+ * sent, the conversation is deleted, or another thread is opened (R54).
+ * Deleting asks first.  Enter on a bubble reads its message again and shows
+ * it whole, in the Editor's read-only mode (a bubble holds 320 bytes of up
+ * to 1530).
  * A message's text, a peer and a number are never logged (RFC 0026).
  */
 
@@ -142,8 +143,92 @@ static void msgapp_leave(FAR struct msgapp_s *d)
     }
 }
 
+/* A text copied, cut at a whole character when it is longer */
+
+static void msgapp_cut(FAR char *out, FAR const char *text, size_t size)
+{
+  size_t n = strlen(text);
+
+  if (n >= size)
+    {
+      n = size - 1;
+      while (n > 0 && ((uint8_t)text[n] & 0xc0) == 0x80)
+        {
+          n--;
+        }
+    }
+
+  memcpy(out, text, n);
+  out[n] = '\0';
+}
+
+/* What a conversation is called: its title, a channel's name, or its peer */
+
+static FAR const char *msgapp_name(FAR const struct msgapp_conv_s *c)
+{
+  return c->title[0] != '\0' ? c->title : c->peer;
+}
+
+/* The transport of the thread open, as Messages described it, or NULL: not
+ * registered now
+ */
+
+static FAR const pnut_messages_transport_t *
+msgapp_way(FAR struct msgapp_s *d)
+{
+  int i;
+
+  for (i = 0; i < d->ways.transports_count; i++)
+    {
+      if (strcmp(d->ways.transports[i].name, d->thread.transport) == 0)
+        {
+          return &d->ways.transports[i];
+        }
+    }
+
+  return NULL;
+}
+
+static FAR const char *msgapp_icon(FAR struct msgapp_s *d)
+{
+  FAR const pnut_messages_transport_t *way = msgapp_way(d);
+
+  return way != NULL && way->icon[0] != '\0' ? way->icon : "messages";
+}
+
+/* The transports read: kept.  Nothing is drawn for them alone: the next
+ * thread shown, and the next key typed, go by them.
+ */
+
+static void msgapp_ways(FAR struct pnut_messages_client_s *client,
+                        int status,
+                        FAR const pnut_messages_transports_t *out,
+                        FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct msgapp_s *d = arg;
+
+  if (status == PNUT_STATUS_OK && out != NULL)
+    {
+      d->ways = *out;
+    }
+}
+
+static void msgapp_ask_ways(FAR struct msgapp_s *d)
+{
+  pnut_messages_transports_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  if (pnut_messages_transports(&d->msgs, &in, MSGAPP_TIMEOUT, msgapp_ways,
+                               d) < 0)
+    {
+      pnut_log(&d->module, PNUT_LOG_WARNING, "transports not asked");
+    }
+}
+
 /* Its place, for the system UI to give back if the app is stopped behind:
- * the thread open (its id, transport and peer), or nothing for the inbox
+ * the thread open (its id, transport and peer; then, where any is more than
+ * an SMS's, its title and whether it is a group's and read-only), or
+ * nothing for the inbox
  */
 
 static void msgapp_place(FAR struct msgapp_s *d)
@@ -161,6 +246,16 @@ static void msgapp_place(FAR struct msgapp_s *d)
       memcpy(in->token.bytes + 8, d->thread.transport, t);
       memcpy(in->token.bytes + 8 + t, d->thread.peer, p);
       in->token.size = 8 + t + p;
+      if (d->thread.title[0] != '\0' || d->thread.group ||
+          d->thread.read_only)
+        {
+          p = in->token.size;
+          t = strlen(d->thread.title) + 1;
+          memcpy(in->token.bytes + p, d->thread.title, t);
+          in->token.bytes[p + t] = (d->thread.group ? 1 : 0) |
+                                   (d->thread.read_only ? 2 : 0);
+          in->token.size = p + t + 1;
+        }
     }
 
   if (pnut_ui_resume(&d->ui, in, MSGAPP_TIMEOUT, msgapp_done, d) < 0)
@@ -176,6 +271,8 @@ static bool msgapp_unplace(FAR struct msgapp_s *d,
 {
   FAR const char *transport = (FAR const char *)token->bytes + 8;
   FAR const char *peer;
+  FAR const char *title;
+  size_t left;
   size_t t;
 
   if (token->size < 8 + 2)
@@ -200,6 +297,17 @@ static bool msgapp_unplace(FAR struct msgapp_s *d,
   memcpy(&d->thread.id, token->bytes, sizeof(d->thread.id));
   strlcpy(d->thread.transport, transport, sizeof(d->thread.transport));
   strlcpy(d->thread.peer, peer, sizeof(d->thread.peer));
+
+  title = peer + strlen(peer) + 1;
+  left  = token->size - (size_t)(title - (FAR const char *)token->bytes);
+  t     = strnlen(title, left);
+  if (t + 2 == left && t < sizeof(d->thread.title))
+    {
+      strlcpy(d->thread.title, title, sizeof(d->thread.title));
+      d->thread.group     = (title[t + 1] & 1) != 0;
+      d->thread.read_only = (title[t + 1] & 2) != 0;
+    }
+
   return d->thread.id != 0;
 }
 
@@ -246,8 +354,8 @@ static void msgapp_row(FAR struct msgapp_s *d, FAR pnut_ui_row_t *row,
   memset(row, 0, sizeof(*row));
   row->id = (uint32_t)c->id;
   row->initials = true;
-  msgapp_lead(c->peer, row->lead, sizeof(row->lead));
-  strlcpy(row->title, c->peer, sizeof(row->title));
+  msgapp_lead(msgapp_name(c), row->lead, sizeof(row->lead));
+  msgapp_cut(row->title, msgapp_name(c), sizeof(row->title));
   strlcpy(row->detail, c->latest, sizeof(row->detail));
   row->which_value = PNUT_UI_ROW_AT_TAG;
   row->value.at = c->stored;
@@ -414,7 +522,10 @@ static void msgapp_convs(FAR struct pnut_messages_client_s *client,
       mine->id = c->id;
       strlcpy(mine->transport, c->transport, sizeof(mine->transport));
       strlcpy(mine->peer, c->peer, sizeof(mine->peer));
+      strlcpy(mine->title, c->title, sizeof(mine->title));
       strlcpy(mine->latest, c->latest, sizeof(mine->latest));
+      mine->group     = c->group;
+      mine->read_only = c->read_only;
       mine->stored = c->stored;
       mine->count  = c->count;
       mine->unread = c->unread;
@@ -503,9 +614,9 @@ static void msgapp_bubble(FAR struct msgapp_s *d, FAR pnut_ui_bubble_t *b,
 
   memcpy(b->text, m->text, len);
   b->text[len] = '\0';
-  strlcpy(b->from, m->sender, sizeof(b->from));
+  msgapp_cut(b->from, m->sender, sizeof(b->from));
   b->at = !m->out && m->sent != 0 ? m->sent : m->stored;
-  strlcpy(b->icon, "messages", sizeof(b->icon));
+  strlcpy(b->icon, msgapp_icon(d), sizeof(b->icon));
   if (m->out)
     {
       switch (m->status)
@@ -670,8 +781,37 @@ static void msgapp_undraft(FAR struct msgapp_s *d)
   d->draft[0] = '\0';
 }
 
-/* The thread's first screen: its newest messages, the composer with the
- * reply kept for it, counted
+/* The thread's composer: the network it goes by, the reply kept for it,
+ * counted
+ */
+
+static void msgapp_composer(FAR struct msgapp_s *d, FAR pnut_ui_field_t *f)
+{
+  FAR const pnut_messages_transport_t *way = msgapp_way(d);
+
+  strlcpy(f->placeholder, _("Message"), sizeof(f->placeholder));
+  if (strcmp(d->thread.transport, "sms") == 0)
+    {
+      strlcpy(f->via, _("SMS"), sizeof(f->via));
+    }
+  else
+    {
+      msgapp_cut(f->via, way != NULL ? way->label : d->thread.transport,
+                 sizeof(f->via));
+    }
+
+  strlcpy(f->via_icon, msgapp_icon(d), sizeof(f->via_icon));
+  f->live = true;
+  if (d->draft_of != 0 && d->draft_of == d->thread.id)
+    {
+      strlcpy(f->text, d->draft, sizeof(f->text));
+    }
+
+  msgapp_count(d, f->text, f->hint, sizeof(f->hint));
+}
+
+/* The thread's first screen: its newest messages, and the composer, but
+ * where its transport was removed: only to read
  */
 
 static void msgapp_show_thread(FAR struct msgapp_s *d)
@@ -683,8 +823,9 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
   d->unreadable = false;
   memset(in, 0, sizeof(*in));
   in->screen = MSGAPP_THREAD;
-  strlcpy(in->title, d->thread.peer, sizeof(in->title));
+  msgapp_cut(in->title, msgapp_name(&d->thread), sizeof(in->title));
   strlcpy(in->middle, _("Send"), sizeof(in->middle));
+  in->middle_off = d->thread.read_only;
   in->options_count = 1;
   in->options[0].id = MSGAPP_OPT_REMOVE;
   strlcpy(in->options[0].label, _("Delete message"),
@@ -704,18 +845,12 @@ static void msgapp_show_thread(FAR struct msgapp_s *d)
 
   c->bubbles_count = d->ngot;
   c->more = d->more;
-  c->has_field = true;
-  strlcpy(c->field.placeholder, _("Message"),
-          sizeof(c->field.placeholder));
-  strlcpy(c->field.via, _("SMS"), sizeof(c->field.via));
-  strlcpy(c->field.via_icon, "messages", sizeof(c->field.via_icon));
-  c->field.live = true;
-  if (d->draft_of != 0 && d->draft_of == d->thread.id)
+  c->has_field = !d->thread.read_only;
+  if (c->has_field)
     {
-      strlcpy(c->field.text, d->draft, sizeof(c->field.text));
+      msgapp_composer(d, &c->field);
     }
 
-  msgapp_sms_count(c->field.text, c->field.hint, sizeof(c->field.hint));
   d->screen = MSGAPP_THREAD;
   msgapp_show(d);
   msgapp_place(d);
@@ -1290,7 +1425,7 @@ static void msgapp_sent(FAR struct pnut_messages_client_s *client,
   m.out = true;
   strlcpy(m.text, d->send.text, sizeof(m.text));
   m.stored = time(NULL);
-  m.status = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
+  m.status = out->status;         /* Failed at once, its transport quiet */
   msgapp_change_bubble(d, &m);
 
   memset(&d->update, 0, sizeof(d->update));
@@ -1302,8 +1437,7 @@ static void msgapp_sent(FAR struct pnut_messages_client_s *client,
   memset(&d->update, 0, sizeof(d->update));
   d->update.screen = MSGAPP_THREAD;
   d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
-  msgapp_sms_count("", d->update.change.hint,
-                   sizeof(d->update.change.hint));
+  msgapp_count(d, "", d->update.change.hint, sizeof(d->update.change.hint));
   msgapp_change(d);
 }
 
@@ -1329,8 +1463,8 @@ static void msgapp_text(FAR struct msgapp_s *d, FAR const pnut_ui_text_t *t)
       d->update.screen = MSGAPP_THREAD;
       d->update.quiet = true;
       d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
-      msgapp_sms_count(t->text, d->update.change.hint,
-                       sizeof(d->update.change.hint));
+      msgapp_count(d, t->text, d->update.change.hint,
+                   sizeof(d->update.change.hint));
       msgapp_change(d);
       return;
     }
@@ -1392,6 +1526,7 @@ static void msgapp_input(FAR struct msgapp_s *d,
 {
   FAR const struct msgapp_conv_s *c;
   char question[sizeof(((FAR pnut_ui_confirm_t *)0)->question)];
+  char name[sizeof(((FAR pnut_ui_show_request_t *)0)->title)];
   char line[64];
 
   switch (in->action)
@@ -1440,8 +1575,9 @@ static void msgapp_input(FAR struct msgapp_s *d,
           {
             if (in->option == MSGAPP_OPT_DELETE)
               {
+                msgapp_cut(name, msgapp_name(c), sizeof(name));
                 snprintf(question, sizeof(question),
-                         _("Delete the conversation with %s?"), c->peer);
+                         _("Delete the conversation with %s?"), name);
                 snprintf(line, sizeof(line),
                          NG_("%lu message is removed from this phone.",
                              "All %lu messages are removed from this "
@@ -1779,17 +1915,26 @@ static void msgapp_msgs_state(FAR struct pnut_messages_client_s *client,
   d->msgs_open = connected;
   if (connected)
     {
+      msgapp_ask_ways(d);         /* First: known by the first thread */
       msgapp_begin(d);
     }
 }
 
-/* That a conversation changed: the thread open read again, or the inbox */
+/* That a conversation changed: the thread open read again, or the inbox;
+ * or only the transports, which are read again
+ */
 
 static void msgapp_changed(FAR struct pnut_messages_change_reader_s *reader,
                            FAR const pnut_messages_change_t *msg,
                            FAR void *arg)
 {
   FAR struct msgapp_s *d = arg;
+
+  if (msg->states)
+    {
+      msgapp_ask_ways(d);
+      return;
+    }
 
   if (d->screen == MSGAPP_THREAD &&
       (msg->conversation == d->thread.id || msg->conversation == 0))
@@ -1865,13 +2010,42 @@ void msgapp_init(FAR struct msgapp_s *d)
   edtext_init(&d->ed, &d->ui, NULL, 0, msgapp_written, NULL, d);
 }
 
+void msgapp_count(FAR struct msgapp_s *d, FAR const char *text,
+                  FAR char *buf, size_t size)
+{
+  FAR const pnut_messages_transport_t *way = msgapp_way(d);
+  FAR const pnut_messages_texts_t *texts;
+
+  buf[0] = '\0';
+  if (way == NULL)
+    {
+      if (strcmp(d->thread.transport, "sms") == 0)
+        {
+          msgapp_sms_count(text, buf, size);
+        }
+
+      return;
+    }
+
+  texts = d->thread.group ? &way->group : &way->direct;
+  if (texts->unit == PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS)
+    {
+      msgapp_sms_count(text, buf, size);
+    }
+  else if (texts->max != 0)
+    {
+      snprintf(buf, size, "%lu/%lu", (unsigned long)strlen(text),
+               (unsigned long)texts->max);
+    }
+}
+
 void msgapp_build_whole(FAR struct msgapp_s *d)
 {
   FAR pnut_ui_show_request_t *in = &d->show;
 
   memset(in, 0, sizeof(*in));
   in->screen = MSGAPP_MESSAGE;
-  strlcpy(in->title, d->thread.peer, sizeof(in->title));
+  msgapp_cut(in->title, msgapp_name(&d->thread), sizeof(in->title));
   in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
   in->content.editor.size = strlen(d->whole);
   in->content.editor.read_only = true;

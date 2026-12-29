@@ -33,6 +33,12 @@ description = "All conversations"
 level = "notification_level_normal"
 
 [[channels]]
+id = "groups"
+name = "LoRa channels"
+description = "Group conversations"
+level = "notification_level_quiet"
+
+[[channels]]
 id = "failed"
 name = "Couldn't send"
 description = "Failed messages"

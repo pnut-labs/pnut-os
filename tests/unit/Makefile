@@ -109,9 +109,11 @@ SRCS    += $(MEDIA)/wav.c
 SRCS    += $(MEDIA)/stream.c
 
 # The radios program's Radio; its LoRa radio is NuttX's SX126x driver:
-# the tests give a fake
+# the tests give a fake, or the simulator's (sim_radio.c), whose air is a
+# file
 
 SRCS    += $(RADIOS)/packetradio.c $(RADIOS)/rules.c
+SRCS    += $(RADIOS)/sim_air.c $(RADIOS)/sim_radio.c
 
 # The sensors program's Location, whose receiver speaks UBX through
 # NuttX's GNSS driver, and Motion, whose hub is NuttX's BHI260AP driver:
@@ -462,6 +464,16 @@ $(BUILD)/test_chessapp: LDLIBS += -Wl,--wrap=chess_engine_new
 
 $(BUILD)/test_chess: chess_ref.c chess_ref.h
 $(BUILD)/test_chess: TEST_SRCS := chess_ref.c
+
+# Telephony's word to Messages, whose answer a test loses on its way
+
+$(BUILD)/test_telephony: LDLIBS += -Wl,--wrap=pnut_messages_set_state
+
+# Messages' transports: the store's writes are held, or fail, and what is
+# pushed finds no room, as the test asks, for what comes meanwhile
+
+$(BUILD)/test_transports: TEST_CFLAGS := \
+  -Wl,--wrap=store_write_run,--wrap=pnut_stream_push
 
 # Weather's: a made-up forecast they share
 

@@ -1,10 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The simulator's description (RFC 0024): NuttX's simulator, a program on
-# a computer, with a console and none of a device's parts.  The build
-# checks it against pnut.BoardDescription (proto/pnut/board.proto) and
-# compiles it into /etc/pnut/board.pb, which Board serves.
+# a computer, with a console, a simulated LoRa radio and none of a
+# device's other parts.  The build checks it against pnut.BoardDescription
+# (proto/pnut/board.proto) and compiles it into /etc/pnut/board.pb, which
+# Board serves.
 
 [identity]
 maker = "NuttX"
 model = "Simulator"
+
+# The simulated LoRa radio (RFC 0022): the T-Deck Max's band and power.  Its
+# device is the air, a file on the computer: the simulator has the folder
+# it was started in at /data, so copies started in one folder hear each
+# other
+[[parts]]
+kind = "lora"
+name = "lora"
+chip = "simulated"
+device = "/data/build/lora-air"
+radio = { min_khz = 863000, max_khz = 870000, min_dbm = -9, max_dbm = 22, internal_gain_cdbi = 0, external_gain_cdbi = 300 }

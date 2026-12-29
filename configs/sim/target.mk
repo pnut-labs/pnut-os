@@ -11,7 +11,8 @@
 BOARD_CONFIG = sim:nsh
 RUN          = $(NUTTX)/nuttx
 
-# libpnut's unit tests, built as programs (src/tests), run in the simulator
+# libpnut's unit tests, built as programs (src/tests), run in the simulator;
+# then two copies of it, whose radios hear each other
 
 TEST         = $(PYTHON) $(ROOT)/tools/sim-test.py $(NUTTX)/nuttx \
                pnut_test_conn pnut_test_gen pnut_test_ipc pnut_test_json \
@@ -21,4 +22,5 @@ TEST         = $(PYTHON) $(ROOT)/tools/sim-test.py $(NUTTX)/nuttx \
                pnut_test_crypto pnut_test_keyfile \
                pnut_test_board pnut_test_power pnut_test_settings \
                pnut_test_settings_cache pnut_test_states \
-               pnut_test_wallclock
+               pnut_test_wallclock && \
+               $(PYTHON) $(ROOT)/tools/sim-lora-test.py $(NUTTX)/nuttx

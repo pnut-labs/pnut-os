@@ -94,7 +94,7 @@ message ServicesNameRequest {
 
 message ServicesWhoRequest {
   int32 pid = 1;
-  string permission = 2 [(nanopb).max_size = 32];   // One to ask for, such
+  string permission = 2 [(nanopb).max_size = 80];   // One to ask for, such
                                   // as "radio.lora"; empty for none
 }
 
