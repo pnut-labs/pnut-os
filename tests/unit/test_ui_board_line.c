@@ -12,8 +12,8 @@
  * a text with two meanings, one with none; submitted, taken off once it is
  * played, kept to be mended; a slow app, and one that never answers; the
  * cursor and the line taking the keys from each other; what is told of it
- * under a sheet, the notification centre and a Show.  The pictures go to
- * SCREENS_DIR.
+ * under a sheet, the notification centre and a Show; a permission's sheet,
+ * which waits for a line that holds text.  The pictures go to SCREENS_DIR.
  */
 
 /****************************************************************************
@@ -1322,6 +1322,109 @@ static void test_line_sheet(void **state)
 }
 
 /****************************************************************************
+ * Name: test_line_permission
+ *
+ * Description:
+ *   A permission's sheet over the board (RFC 0019): with nothing typed in
+ *   the line, though that has the keys, it comes at once, and takes them:
+ *   none of its letters is typed, and N answers it.  While the line holds
+ *   text it waits, and comes once the text is off the line.  Answered, the
+ *   line has the keys again.
+ ****************************************************************************/
+
+static void perm_asked(FAR struct pnut_ui_client_s *client, int status,
+                       FAR const pnut_ui_ask_reply_t *out,
+                       FAR const pnut_error_t *err, FAR void *arg)
+{
+  g_seen[0] = status == PNUT_STATUS_OK && out != NULL && out->coming;
+}
+
+static void perm_ask_internet(void)
+{
+  pnut_ui_ask_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.kind = PERM_INTERNET;
+  g_seen[0] = false;
+  assert_int_equal(pnut_ui_ask(&g_app.client, &in, 3000, perm_asked, NULL),
+                   0);
+}
+
+static bool perm_has_keys(void)
+{
+  return ui_top(&g_ui)->typing && ui_top(&g_ui)->board;
+}
+
+static void perm_empty(void)
+{
+  g_seen[1] = g_seen[0] && ui_options_open(&g_ui) && perm_has_keys() &&
+              shows("Games wants to use the internet for:");
+  save("board-line-permission");
+}
+
+static void perm_letters(void)
+{
+  type("gn");
+}
+
+static void perm_answered(void)
+{
+  g_seen[2] = !ui_options_open(&g_ui) && perm_has_keys() &&
+              strcmp(chip(), "") == 0 && typed(0) == NULL &&
+              perm_answer(&g_ui.perm, FAKE_NOTES, PERM_INTERNET) ==
+              PERM_DENIED;
+  perm_set(&g_ui.perm, FAKE_NOTES, PERM_INTERNET, PERM_ASK, NULL);
+  type("e8");
+  perm_ask_internet();
+}
+
+static void perm_waits(void)
+{
+  g_seen[3] = g_seen[0] && !ui_options_open(&g_ui) &&
+              strcmp(chip(), "e8|") == 0;
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void perm_still(void)
+{
+  g_seen[4] = !ui_options_open(&g_ui) && strcmp(chip(), "e|") == 0;
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void perm_comes(void)
+{
+  g_seen[5] = ui_options_open(&g_ui) && perm_has_keys() &&
+              strcmp(chip(), "") == 0;
+}
+
+static void test_line_permission(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 400, perm_ask_internet },
+    { 700, perm_empty },
+    { 3000, perm_letters },
+    { 3200, perm_answered },
+    { 3500, perm_waits },
+    { 3700, perm_still },
+    { 3900, perm_comes },
+    { 4000, NULL },
+  };
+
+  int i;
+
+  g_question_armed = 50;
+  run(steps, 11);
+  for (i = 0; i < 6; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_line_views
  *
  * Description:
@@ -1899,6 +2002,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_line_space, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_waiting, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_sheet, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_line_permission, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_views, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_shown, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_home, setup, fake_teardown),

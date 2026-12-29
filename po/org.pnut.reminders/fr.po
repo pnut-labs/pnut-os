@@ -4,6 +4,10 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: src/apps/reminders/manifest.toml
+msgid "reminding you when something is due"
+msgstr "vous rappeler les échéances"
+
 #: src/apps/reminders/remapp.c
 msgid "Done today · %u"
 msgstr "Fait aujourd’hui · %u"

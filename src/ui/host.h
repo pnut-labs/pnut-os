@@ -385,6 +385,13 @@ void host_welcome_fill(FAR pnut_ui_event_t *ev);
  */
 
 int host_event(FAR struct host_s *h, FAR const pnut_ui_event_t *ev);
+
+/* The owner's answer to a permission (perm.c), as Permission, to the app
+ * of that id open or behind; host_event_to()'s errors, -ENOTCONN for none
+ */
+
+int host_permitted(FAR struct host_s *h, FAR const char *id, int kind,
+                   int answer);
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev);
 
 /* The open app, or NULL */

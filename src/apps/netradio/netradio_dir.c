@@ -345,7 +345,7 @@ static int dir_list(FAR struct netradio_dir_s *dir, FAR const char *words,
 
       memcpy(dir->url + n, "&name=", 7);
       n += 6;
-      ret = netradio_dir_escape(dir->url + n, sizeof(dir->url) - n, words);
+      ret = pnut_http_escape(dir->url + n, sizeof(dir->url) - n, words);
       if (ret < 0)
         {
           return ret;
@@ -459,46 +459,4 @@ int netradio_dir_end(FAR struct netradio_dir_s *dir, int ret)
     }
 
   return dir->count;
-}
-
-int netradio_dir_escape(FAR char *dst, size_t size, FAR const char *words)
-{
-  static const char hex[] = "0123456789ABCDEF";
-  size_t n = 0;
-  uint8_t c;
-
-  for (; *words != '\0'; words++)
-    {
-      c = (uint8_t)*words;
-      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-          (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
-          c == '~')
-        {
-          if (n + 1 >= size)
-            {
-              return -ENAMETOOLONG;
-            }
-
-          dst[n++] = (char)c;
-        }
-      else
-        {
-          if (n + 3 >= size)
-            {
-              return -ENAMETOOLONG;
-            }
-
-          dst[n++] = '%';
-          dst[n++] = hex[c >> 4];
-          dst[n++] = hex[c & 0xf];
-        }
-    }
-
-  if (size == 0)
-    {
-      return -ENAMETOOLONG;
-    }
-
-  dst[n] = '\0';
-  return (int)n;
 }

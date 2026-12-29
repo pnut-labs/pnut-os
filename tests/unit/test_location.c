@@ -11,7 +11,7 @@
  * makes it.  The receiver on only while asked; a fix answering a Current
  * and kept; the orbit data dumped, kept and given back with the time and
  * the last position; old input forgotten; positions rounded unless
- * precise; Follow at its interval.
+ * precise; Follow at its interval; a caller gone waited for no longer.
  */
 
 /****************************************************************************
@@ -900,6 +900,49 @@ static bool loct_deaf(FAR struct loct_s *t)
 }
 
 /****************************************************************************
+ * Name: loct_gone
+ *
+ * Description:
+ *   A caller that asked for a position and closed its connection, as an
+ *   app the owner left, keeps the receiver on no longer: it goes off long
+ *   before the 60 s the call had.
+ *
+ ****************************************************************************/
+
+static bool loct_gone(FAR struct loct_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        loct_current(t, 0, 0, 60, false);
+        break;
+
+      case 1:
+        if (!t->opened || !t->state.on)
+          {
+            return false;
+          }
+
+        pnut_location_disconnect(&t->client);
+        break;
+
+      case 2:                     /* Off after its linger, 300 ms here */
+        if (t->opened)
+          {
+            assert_true(t->ticks < 250);
+            return false;
+          }
+
+        assert_false(t->answered);
+        assert_int_equal(pnut_location_connect(t->loop, LOCATION_SERVICE,
+                                               NULL, NULL, &t->client), 0);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: loct_none
  ****************************************************************************/
 
@@ -1101,6 +1144,11 @@ static void test_location_deaf(void **state)
   loct_run(loct_deaf, 2, true);
 }
 
+static void test_location_gone(void **state)
+{
+  loct_run(loct_gone, 2, true);
+}
+
 static void test_location_none(void **state)
 {
   loct_run(loct_none, 1, false);
@@ -1121,6 +1169,7 @@ int main(void)
     cmocka_unit_test(test_location_round),
     cmocka_unit_test(test_location_follow),
     cmocka_unit_test(test_location_deaf),
+    cmocka_unit_test(test_location_gone),
     cmocka_unit_test(test_location_none),
   };
 

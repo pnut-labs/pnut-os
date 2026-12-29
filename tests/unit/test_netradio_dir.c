@@ -411,20 +411,6 @@ static void test_dir_fields(void **state)
   assert_true(g_dir.truncated);
 }
 
-static void test_dir_escape(void **state)
-{
-  char buf[64];
-
-  assert_int_equal(netradio_dir_escape(buf, sizeof(buf),
-                                       "Jazz & Blues/\xc3\xbc~a-b_c.d"),
-                   35);
-  assert_string_equal(buf, "Jazz%20%26%20Blues%2F%C3%BC~a-b_c.d");
-  assert_int_equal(netradio_dir_escape(buf, 4, "abc"), 3);
-  assert_int_equal(netradio_dir_escape(buf, 3, "abc"), -ENAMETOOLONG);
-  assert_int_equal(netradio_dir_escape(buf, 3, " "), -ENAMETOOLONG);
-  assert_int_equal(netradio_dir_escape(buf, 4, " "), 3);
-}
-
 /* The requests, to a server of the tests': the servers' list, then the
  * most voted and a search on the one chosen
  */
@@ -555,7 +541,6 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_dir_max, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_broken, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_fields, setup, teardown),
-    cmocka_unit_test_setup_teardown(test_dir_escape, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_requests, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_failures, setup, teardown),
     cmocka_unit_test_setup_teardown(test_dir_public, setup, teardown),

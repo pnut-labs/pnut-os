@@ -27,6 +27,7 @@
 
 #include "describe.h"
 #include "keymap.h"
+#include "perm.h"
 
 #include "netradio_app.h"
 
@@ -265,6 +266,56 @@ static void unreachable(void)
   send_show();
 }
 
+/* The app's own manifest, as on the device, in place of the test's */
+
+static void own_manifest(void)
+{
+  char cmd[256];
+
+  snprintf(cmd, sizeof(cmd), "cp %s/%s.manifest %s/", APPS_DIR, RADIO,
+           g_apps);
+  assert_int_equal(system(cmd), 0);
+}
+
+static void asked(FAR struct pnut_ui_client_s *client, int status,
+                  FAR const pnut_ui_ask_reply_t *out,
+                  FAR const pnut_error_t *err, FAR void *arg)
+{
+  assert_int_equal(status, PNUT_STATUS_OK);
+  assert_int_equal(out->answer, PERM_ASK);
+  assert_true(out->coming);
+}
+
+static void ask_internet(void)
+{
+  pnut_ui_ask_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.kind = PERM_INTERNET;
+  assert_int_equal(pnut_ui_ask(&g_app.client, &in, 3000, asked, NULL), 0);
+}
+
+static void sheet_allow(void)
+{
+  assert_true(ui_options_open(&g_ui));
+  key('y', false);
+}
+
+static void sheet_allowed(void)
+{
+  assert_false(ui_options_open(&g_ui));
+  assert_int_equal(app_events_of(&g_app, PNUT_UI_EVENT_PERMISSION_TAG), 1);
+  assert_int_equal(perm_answer(&g_ui.perm, RADIO, PERM_INTERNET),
+                   PERM_ALLOWED);
+}
+
+static void no_internet(void)
+{
+  g_d->lists[0].state = NETRADIO_LIST_DENIED;
+  g_d->screen = NETRADIO_SCR_POPULAR;
+  send_show();
+}
+
 static void no_wifi(void)
 {
   g_d->wifi   = false;
@@ -372,6 +423,13 @@ static void play_https(void)
 {
   playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_FAILED,
              PNUT_AUDIO_STREAM_REASON_AUDIO_STREAM_REASON_HTTPS, 0);
+}
+
+static void play_no_internet(void)
+{
+  g_d->why = NETRADIO_WHY_DENIED;
+  playing_in(PNUT_AUDIO_STREAM_STATE_AUDIO_STREAM_NONE, 0, 0);
+  g_d->why = 0;
 }
 
 static void play_no_wifi(void)
@@ -620,6 +678,9 @@ IMG(views, "radio-views")
 IMG(busy, "radio-busy")
 IMG(unreachable, "radio-unreachable")
 IMG(no_wifi, "radio-no-wifi")
+IMG(sheet, "radio-permission")
+IMG(no_internet, "radio-no-internet")
+IMG(play_no_internet, "radio-playing-no-internet")
 IMG(search, "radio-search")
 IMG(results, "radio-search-results")
 IMG(none, "radio-search-none")
@@ -693,6 +754,39 @@ static void test_radio_lists(void **state)
     { 5950, NULL },
   };
 
+  run(steps, sizeof(steps) / sizeof(steps[0]));
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+}
+
+/****************************************************************************
+ * Name: test_radio_internet
+ *
+ * Description:
+ *   The internet's sheet from the app's own manifest, over Popular's Busy
+ *   as the app first opens: what it is for, any site, not encrypted.  Y
+ *   allows, and the app is told.  Without it: the Empty that says so, and
+ *   Playing's Why.
+ ****************************************************************************/
+
+static void test_radio_internet(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, busy },
+    { 300, ask_internet },
+    { 900, img_sheet },
+    { 3000, sheet_allow },
+    { 3200, sheet_allowed },
+    { 3300, no_internet },
+    { 4200, img_no_internet },
+    { 4300, play_no_internet },
+    { 5200, img_play_no_internet },
+    { 5250, NULL },
+  };
+
+  own_manifest();
   run(steps, sizeof(steps) / sizeof(steps[0]));
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
 }
@@ -890,6 +984,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_radio_lists, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_radio_internet, setup, teardown),
     cmocka_unit_test_setup_teardown(test_radio_search, setup, teardown),
     cmocka_unit_test_setup_teardown(test_radio_favourites, setup,
                                     teardown),
