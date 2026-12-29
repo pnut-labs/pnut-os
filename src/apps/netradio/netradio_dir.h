@@ -170,10 +170,4 @@ int netradio_dir_feed(FAR struct netradio_dir_s *dir,
                       FAR const char *data, size_t len);
 int netradio_dir_end(FAR struct netradio_dir_s *dir, int ret);
 
-/* Words escaped for a URL's query (RFC 3986: all but its unreserved
- * characters); the length, or -ENAMETOOLONG when they do not fit
- */
-
-int netradio_dir_escape(FAR char *dst, size_t size, FAR const char *words);
-
 #endif /* __PNUT_OS_APPS_NETRADIO_NETRADIO_DIR_H */

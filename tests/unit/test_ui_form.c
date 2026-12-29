@@ -927,6 +927,108 @@ static void test_choice_screen(void **state)
 }
 
 /****************************************************************************
+ * Name: test_choice_note
+ *
+ * Description:
+ *   More items than fit above the note: they end above it, scroll, and the
+ *   last one comes whole into view as it is focused.
+ ****************************************************************************/
+
+#define PLACES    11
+
+static bool g_note_above;         /* The items' box ends above the note */
+static bool g_note_last;          /* The last item whole in the box */
+
+static void show_places(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_choice_t *c = &in.content.choice;
+  char title[16];
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = PLACES;
+  strcpy(in.title, "Which place?");
+  in.which_content = PNUT_UI_SHOW_REQUEST_CHOICE_TAG;
+  c->items_count = 5;
+  for (i = 0; i < 5; i++)
+    {
+      snprintf(title, sizeof(title), "Exampleton %d", i + 1);
+      choice_item(&c->items[i], i + 1, title, "Mock County, Nowhere");
+    }
+
+  strcpy(c->note, "Places: Example Gazetteer");
+  app_send_show(&g_app, &in);
+}
+
+static FAR lv_obj_t *note_label(void)
+{
+  FAR lv_obj_t *root = ui_top(&g_ui)->root;
+  FAR lv_obj_t *obj;
+  uint32_t i;
+
+  for (i = 0; i < lv_obj_get_child_count(root); i++)
+    {
+      obj = lv_obj_get_child(root, i);
+      if (lv_obj_check_type(obj, &lv_label_class) &&
+          strcmp(lv_label_get_text(obj), "Places: Example Gazetteer") == 0)
+        {
+          return obj;
+        }
+    }
+
+  return NULL;
+}
+
+static void note_look(void)
+{
+  save("app-choice-note");
+  down();
+  down();
+  down();
+  down();
+}
+
+static void note_scrolled(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  FAR struct list_s *l = &st->t.choice.list;
+  FAR lv_obj_t *note = note_label();
+  lv_area_t box;
+  lv_area_t row;
+  lv_area_t at;
+
+  assert_non_null(note);
+  lv_obj_update_layout(l->box);
+  lv_obj_get_coords(l->box, &box);
+  lv_obj_get_coords(l->focus, &row);
+  lv_obj_get_coords(note, &at);
+  g_note_above = box.y2 < at.y1;
+  g_note_last  = tpl_choice_focused(&st->t.choice) == 5 &&
+                 row.y1 >= box.y1 && row.y2 <= box.y2;
+  save("app-choice-note-last");
+}
+
+static void test_choice_note(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_places },
+    { 300, note_look },
+    { 400, note_scrolled },
+    { 500, NULL },
+  };
+
+  write_manifest(FAKE_NOTES, "settings", 5, g_all);
+  run(steps, 6);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_true(g_note_above);
+  assert_true(g_note_last);
+}
+
+/****************************************************************************
  * Name: test_choice_sheet
  *
  * Description:
@@ -2153,6 +2255,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_form_invalid, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_choice_screen, fake_setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_choice_note, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_choice_sheet, fake_setup,
                                     fake_teardown),

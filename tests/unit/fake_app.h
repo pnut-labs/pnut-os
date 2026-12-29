@@ -891,7 +891,7 @@ static void tap(int16_t x, int16_t y)
 
 static void save(FAR const char *name)
 {
-  char path[128];
+  char path[256];                 /* A long clone's path, and a long name */
   FILE *f;
   size_t i;
 
