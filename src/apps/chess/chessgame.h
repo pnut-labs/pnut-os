@@ -138,6 +138,21 @@ struct chess_game_s
   uint64_t hashes[CHESS_PLIES_MAX];
 };
 
+/* A saved game as its header has it, without its moves (chess_game_peek()),
+ * for the Games list; the side to move and the move's number, as the
+ * game's position has them
+ */
+
+struct chess_saved_s
+{
+  struct chess_meta_s meta;
+  uint8_t result;               /* chess_result_e */
+  uint8_t end;                  /* chess_end_e */
+  uint8_t side;
+  uint16_t plies;
+  uint16_t move;
+};
+
 /****************************************************************************
  * Public Function Prototypes
  ****************************************************************************/
@@ -211,8 +226,19 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
                     size_t size);
 size_t chess_game_saved_size(FAR const struct chess_game_s *g);
 
-/* A game out of bytes, every move played again and checked: 0, or
- * -EINVAL for bytes that are not a game (the game is then a new one)
+/* What a saved game's header says: 0; -EINVAL for bytes that are not a
+ * whole game; -ENOTSUP for one that a later version of Chess saved, of which
+ * no more can be told.  Its moves are not played, so that a list of many
+ * games needs no room for one, and is quick: chess_game_load() may still
+ * refuse them.
+ */
+
+int chess_game_peek(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
+                    size_t len);
+
+/* A game out of bytes, every move played again and checked: 0; -EINVAL
+ * for bytes that are not a game, or -ENOTSUP for a later version's, as
+ * chess_game_peek() (the game is then a new one)
  */
 
 int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,

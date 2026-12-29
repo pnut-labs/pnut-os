@@ -44,6 +44,7 @@ tools/mkpictures.py makes and prints most of the entry of:
     file = "men.pic"
     size = 22
     letters = "wWbB"
+    keep_colours = true     # the board stays light in a dark theme
 
 Every field is checked against the message and nanopb's sizes, as
 tools/board-description checks a target's description.  The Internet's

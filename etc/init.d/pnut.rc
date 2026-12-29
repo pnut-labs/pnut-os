@@ -299,6 +299,20 @@ service org.pnut.twofold pnut_twofold
    gentle_kill
 #endif
 
+#ifdef CONFIG_PNUT_APP_CHESS_UI
+
+/* The Chess app (RFC 0037): as Messages, started by the system UI when the
+ * owner opens its tile in Menu's Games
+ */
+
+service org.pnut.chess pnut_chess
+   norestart
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+#endif
+
 #ifdef CONFIG_PNUT_APP_NETRADIO_UI
 
 /* The Radio app (RFC 0037): as Messages, started by the system UI when

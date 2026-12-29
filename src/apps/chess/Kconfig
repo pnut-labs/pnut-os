@@ -10,12 +10,12 @@ config PNUT_APP_CHESS
 	default n
 	depends on PNUT_LIB
 	---help---
-		The Chess app's library, org.pnut.chess (the app comes with its
-		screens): the rules of chess, all its own, checked by counting
-		moves; SAN, long algebraic and what the owner types; a game kept,
-		its draws and ends, saved and loaded; and the engine that plays
-		the phone's side at levels 1 to 8.  The shell's chessbench
-		measures the engine with it.
+		The Chess app's library, org.pnut.chess (the app itself is
+		PNUT_APP_CHESS_UI): the rules of chess, all its own, checked by
+		counting moves; SAN, long algebraic and what the owner types; a
+		game kept, its draws and ends, saved and loaded; and the engine
+		that plays the phone's side at levels 1 to 8.  The shell's
+		chessbench measures the engine with it.
 
 if PNUT_APP_CHESS
 
@@ -38,6 +38,31 @@ config PNUT_APP_CHESS_ENGINE_STACKSIZE
 		app's background job's.  The search recurses 64 half-moves at
 		most, 128 bytes each on the ESP32-S3 (xtensa GCC 14.2 at -Os,
 		-fstack-usage), its evaluation 208 bytes more at the end: about
-		9 KB.
+		9 KB.  The app's worker reads and writes its games on it too.
+
+config PNUT_APP_CHESS_UI
+	bool "Chess, the app"
+	default n
+	depends on NETUTILS_NANOPB && PNUT_UI
+	---help---
+		The Chess app (RFC 0037), org.pnut.chess, on the library above:
+		games against the phone at levels 1 to 8, on a Board with
+		pieces of its own, the moves typed, made with the cursor,
+		tapped or dragged; hints, moves taken back, a draw offered or
+		claimed; the games kept in its data, each written at every
+		move.  The phone's move is thought of in a background job
+		(pnut/worker.h).  A program of its own, pnut_chess, which the
+		system UI starts when the owner opens it from Menu's Games.
+
+if PNUT_APP_CHESS_UI
+
+config PNUT_APP_CHESS_STACKSIZE
+	int "The program's stack, in bytes"
+	default 8192
+	---help---
+		The loop's, where the rules run too: what is typed is read by
+		trying moves, with their lists on the stack.
+
+endif
 
 endif

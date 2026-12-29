@@ -87,12 +87,19 @@ message AppSchedule {
 // A picture is drawn in the middle of its square, whole pixels alone: 1,
 // 2 or 3 times as big, the largest that fits.  One 22 px wide leaves room
 // for the cursor on the first device's squares of 28.
+//
+// Paper and ink are the screen's own colours, so in a dark theme a light
+// piece is dark.  Where the colours have a meaning (White's pieces and
+// Black's), the set keeps them: a Board that draws from it stays light, its
+// squares and marks too, while the rest of the screen goes dark.  On
+// e-paper, which has the one theme, it changes nothing.
 message AppPictures {
   string name = 1 [(nanopb).max_size = 17];   // What a Board names: a to z,
                                               // 0 to 9 and "-"
   string file = 2 [(nanopb).max_size = 33];   // In the app's folder
   uint32 size = 3;                            // Pixels, 2 to 64
   string letters = 4 [(nanopb).max_size = 53];  // A to Z, a to z, each once
+  bool keep_colours = 5;
 }
 
 message AppManifest {

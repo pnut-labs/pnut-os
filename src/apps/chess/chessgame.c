@@ -8,7 +8,7 @@
 
 /* A game of Chess (chessgame.h): its moves, repetitions, claims and
  * ends, and the game saved.  No input or output of its own: the app
- * writes the bytes to its file (2 s after a change, as Twofold does).
+ * writes the bytes to its file, at each move.
  */
 
 /****************************************************************************
@@ -43,6 +43,7 @@
 #define SAVED_BLACK       1
 #define SAVED_FLIPPED     2
 #define SAVED_CUSTOM      4
+#define SAVED_PEER        26    /* Where the peer starts */
 
 /* The draws by rule: claimed, and automatic */
 
@@ -250,6 +251,61 @@ static bool game_fits(FAR struct chess_game_s *g, uint8_t result,
       default:
         return false;
     }
+}
+
+/* A saved game's header: its sizes, values in range, the CRC; the bytes of
+ * its start's FEN, after its peer's (0: the usual start).  -ENOTSUP for a
+ * later version's, whose layout, its CRC's place too, is not known.
+ */
+
+static int game_head(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
+                     size_t len, FAR size_t *nfen)
+{
+  FAR struct chess_meta_s *meta = &s->meta;
+  uint8_t flags;
+
+  if (len > 4 && memcmp(buf, SAVED_MAGIC, 4) == 0 &&
+      buf[4] > SAVED_VERSION)
+    {
+      return -ENOTSUP;
+    }
+
+  if (len < CHESS_SAVED_FIXED || memcmp(buf, SAVED_MAGIC, 4) != 0 ||
+      buf[4] != SAVED_VERSION)
+    {
+      return -EINVAL;
+    }
+
+  memset(s, 0, sizeof(*s));
+  meta->opponent = buf[5];
+  meta->level = buf[6];
+  flags = buf[7];
+  s->result = buf[8];
+  s->end = buf[9];
+  meta->days = buf[10];
+  meta->offer = buf[11];
+  meta->id = game_get16(buf + 12);
+  meta->started = game_get32(buf + 14);
+  meta->last = game_get32(buf + 18);
+  meta->npeer = buf[22];
+  *nfen = buf[23];
+  s->plies = game_get16(buf + 24);
+  meta->colour = (flags & SAVED_BLACK) != 0 ? CHESS_BLACK : CHESS_WHITE;
+  meta->flipped = (flags & SAVED_FLIPPED) != 0;
+
+  if (!game_meta_ok(meta, s->result, s->end) ||
+      (flags & ~(SAVED_BLACK | SAVED_FLIPPED | SAVED_CUSTOM)) != 0 ||
+      *nfen >= CHESS_FEN_MAX ||
+      ((flags & SAVED_CUSTOM) != 0) != (*nfen > 0) ||
+      s->plies > CHESS_PLIES_MAX ||
+      len != CHESS_SAVED_FIXED + meta->npeer + *nfen + 2 * s->plies ||
+      game_get32(buf + len - 4) != game_crc(buf, len - 4))
+    {
+      return -EINVAL;
+    }
+
+  memcpy(meta->peer, buf + SAVED_PEER, meta->npeer);
+  return 0;
 }
 
 /****************************************************************************
@@ -515,7 +571,7 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
   buf[22] = npeer;
   buf[23] = nfen;
   game_put16(buf + 24, g->plies);
-  p = buf + 26;
+  p = buf + SAVED_PEER;
   memcpy(p, g->meta.peer, npeer);
   p += npeer;
   memcpy(p, fen, nfen);
@@ -534,59 +590,64 @@ int chess_game_save(FAR const struct chess_game_s *g, FAR uint8_t *buf,
   return need;
 }
 
+int chess_game_peek(FAR struct chess_saved_s *s, FAR const uint8_t *buf,
+                    size_t len)
+{
+  char fen[CHESS_FEN_MAX];
+  struct chess_pos_s start;
+  FAR const uint8_t *p;
+  size_t nfen;
+  int ret;
+
+  ret = game_head(s, buf, len, &nfen);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  s->side = CHESS_WHITE;
+  s->move = 1;
+  if (nfen > 0)
+    {
+      p = buf + SAVED_PEER + s->meta.npeer;
+      memcpy(fen, p, nfen);
+      fen[nfen] = '\0';
+      if (chess_fen_read(&start, fen) < 0)
+        {
+          return -EINVAL;
+        }
+
+      s->side = start.side;
+      s->move = start.fullmove;
+    }
+
+  /* A move is counted once Black has made his */
+
+  s->move += (s->plies + (s->side == CHESS_BLACK)) / 2;
+  s->side ^= s->plies & 1;
+  return 0;
+}
+
 int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
                     size_t len)
 {
-  struct chess_meta_s meta;
+  struct chess_saved_s s;
   char fen[CHESS_FEN_MAX];
   char again[CHESS_FEN_MAX];
   FAR const uint8_t *p;
-  uint8_t result;
-  uint8_t end;
-  uint8_t flags;
   size_t nfen;
-  int plies;
+  int ret;
   int i;
 
-  /* The header: its sizes, values in range, the CRC */
-
-  if (len < CHESS_SAVED_FIXED || memcmp(buf, SAVED_MAGIC, 4) != 0 ||
-      buf[4] != SAVED_VERSION)
+  ret = game_head(&s, buf, len, &nfen);
+  if (ret < 0)
     {
       goto bad;
     }
 
-  memset(&meta, 0, sizeof(meta));
-  meta.opponent = buf[5];
-  meta.level = buf[6];
-  flags = buf[7];
-  result = buf[8];
-  end = buf[9];
-  meta.days = buf[10];
-  meta.offer = buf[11];
-  meta.id = game_get16(buf + 12);
-  meta.started = game_get32(buf + 14);
-  meta.last = game_get32(buf + 18);
-  meta.npeer = buf[22];
-  nfen = buf[23];
-  plies = game_get16(buf + 24);
-  meta.colour = (flags & SAVED_BLACK) != 0 ? CHESS_BLACK : CHESS_WHITE;
-  meta.flipped = (flags & SAVED_FLIPPED) != 0;
+  ret = -EINVAL;
 
-  if (!game_meta_ok(&meta, result, end) ||
-      (flags & ~(SAVED_BLACK | SAVED_FLIPPED | SAVED_CUSTOM)) != 0 ||
-      nfen >= CHESS_FEN_MAX ||
-      ((flags & SAVED_CUSTOM) != 0) != (nfen > 0) ||
-      plies > CHESS_PLIES_MAX ||
-      len != CHESS_SAVED_FIXED + meta.npeer + nfen + 2 * plies ||
-      game_get32(buf + len - 4) != game_crc(buf, len - 4))
-    {
-      goto bad;
-    }
-
-  p = buf + 26;
-  memcpy(meta.peer, p, meta.npeer);
-  p += meta.npeer;
+  p = buf + SAVED_PEER + s.meta.npeer;
 
   /* The start (its FEN as Chess writes it, so that the bytes saved
    * again are these), then every move played again as it was
@@ -609,7 +670,7 @@ int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
       chess_game_new(g);
     }
 
-  for (i = 0; i < plies; i++, p += 2)
+  for (i = 0; i < s.plies; i++, p += 2)
     {
       uint16_t v = game_get16(p);
       int promo = (v >> 12) & 7;
@@ -633,24 +694,24 @@ int chess_game_load(FAR struct chess_game_s *g, FAR const uint8_t *buf,
    * leave going, and only one that fits it
    */
 
-  if (end != CHESS_END_NONE && end < CHESS_END_RESIGNED)
+  if (s.end != CHESS_END_NONE && s.end < CHESS_END_RESIGNED)
     {
-      if (g->end != end || g->result != result)
+      if (g->end != s.end || g->result != s.result)
         {
           goto bad;
         }
     }
-  else if (g->result != CHESS_ONGOING || !game_fits(g, result, end))
+  else if (g->result != CHESS_ONGOING || !game_fits(g, s.result, s.end))
     {
       goto bad;
     }
 
-  g->result = result;
-  g->end = end;
-  g->meta = meta;
+  g->result = s.result;
+  g->end = s.end;
+  g->meta = s.meta;
   return 0;
 
 bad:
   chess_game_new(g);
-  return -EINVAL;
+  return ret;
 }

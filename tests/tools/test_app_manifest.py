@@ -256,6 +256,21 @@ letters = "%s"
         self.assertIn('pictures {\n  name: "men"\n  file: "men.pic"\n'
                       '  size: 22\n  letters: "wWbB"\n}', text)
         self.assertEqual(text.count("pictures {"), 2)
+        self.assertNotIn("keep_colours", text)
+
+    def test_pictures_keep(self):
+        """A set that keeps its colours, and one that does not; the mark is
+        true or false, no other"""
+        men = self.PICTURES % ("men", "men.pic", 22, "wWbB")
+        lamps = self.PICTURES % ("lamps", "lamps.pic", 18, "xX")
+        r, text = self.encode(self.GAMES + men + "keep_colours = true\n" +
+                              lamps + "keep_colours = false\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('  letters: "wWbB"\n  keep_colours: true\n}', text)
+        self.assertEqual(text.count("keep_colours"), 1)
+        r, text = self.encode(self.GAMES + men + "keep_colours = 1\n")
+        self.assertIn("pictures[0].keep_colours", r.stderr)
+        self.assertIsNone(text)
 
     def test_pictures_refused(self):
         """Each field against what the system UI takes, the message says

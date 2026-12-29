@@ -1,0 +1,426 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/apps/chess/chesswords.c
+msgid "pawn"
+msgstr "pion"
+
+#: src/apps/chess/chesswords.c
+msgid "knight"
+msgstr "skoczek"
+
+#: src/apps/chess/chesswords.c
+msgid "bishop"
+msgstr "goniec"
+
+#: src/apps/chess/chesswords.c
+msgid "rook"
+msgstr "wieża"
+
+#: src/apps/chess/chesswords.c
+msgid "queen"
+msgstr "hetman"
+
+#: src/apps/chess/chesswords.c
+msgid "king"
+msgstr "król"
+
+#: src/apps/chess/chesswords.c
+msgid "Checkmate · you won"
+msgstr "Mat · wygrywasz"
+
+#: src/apps/chess/chesswords.c
+msgid "Checkmate · you lost"
+msgstr "Mat · przegrywasz"
+
+#: src/apps/chess/chesswords.c
+msgid "Stalemate · draw"
+msgstr "Pat · remis"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · fivefold repetition"
+msgstr "Remis · 5 powtórzeń"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · 75 moves"
+msgstr "Remis · 75 ruchów"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · neither can mate"
+msgstr "Remis · mat niemożliwy"
+
+#: src/apps/chess/chesswords.c
+msgid "You won"
+msgstr "Wygrywasz"
+
+#: src/apps/chess/chesswords.c
+msgid "You resigned"
+msgstr "Partia poddana"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw agreed"
+msgstr "Remis za zgodą"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · repetition"
+msgstr "Remis · powtórzenie"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · 50 moves"
+msgstr "Remis · 50 ruchów"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw"
+msgstr "Remis"
+
+#: src/apps/chess/chesswords.c
+msgid "You lost"
+msgstr "Przegrywasz"
+
+#: src/apps/chess/chesswords.c
+msgid "waiting for memory"
+msgstr "czeka na pamięć"
+
+#: src/apps/chess/chesswords.c
+msgid "thinking…"
+msgstr "myśli…"
+
+#: src/apps/chess/chesswords.c
+msgid "Check"
+msgstr "Szach"
+
+#: src/apps/chess/chesswords.c
+msgid "draw offered"
+msgstr "remis zaproponowany"
+
+#: src/apps/chess/chesswords.c
+msgid "your move"
+msgstr "twój ruch"
+
+#: src/apps/chess/chesswords.c
+msgid " or "
+msgstr " lub "
+
+#: src/apps/chess/chesswords.c
+msgid "%s or %s? Type %s"
+msgstr "%s czy %s? Wpisz %s"
+
+#: src/apps/chess/chesswords.c
+msgid "Which one? Type %s"
+msgstr "Która figura? Wpisz %s"
+
+#: src/apps/chess/chesswords.c
+msgid "Which one?"
+msgstr "Która figura?"
+
+#: src/apps/chess/chesswords.c
+msgid "Hint · %s"
+msgstr "Podpowiedź · %s"
+
+#: src/apps/chess/chesswords.c
+msgid "%s → %s?"
+msgstr "%s → %s?"
+
+#: src/apps/chess/chesswords.c
+msgid "Cursor · %s"
+msgstr "Kursor · %s"
+
+#: src/apps/chess/chesswords.c
+msgid "Not saved: no room"
+msgstr "Nie zapisano: brak miejsca"
+
+#: src/apps/chess/chesswords.c
+msgid "Not saved"
+msgstr "Nie zapisano"
+
+#: src/apps/chess/chesswords.c
+msgid "%s · draw declined"
+msgstr "%s · remis odrzucony"
+
+#: src/apps/chess/chesswords.c
+msgid "No such move"
+msgstr "Nie ma takiego ruchu"
+
+#: src/apps/chess/chesswords.c
+msgid "It can’t move"
+msgstr "Nie może się ruszyć"
+
+#: src/apps/chess/chesswords.c
+msgid "Nothing to take back"
+msgstr "Nie ma czego cofnąć"
+
+#: src/apps/chess/chesswords.c
+msgid "No moves yet"
+msgstr "Nie było jeszcze ruchu"
+
+#: src/apps/chess/chesswords.c
+msgid "Enter"
+msgstr "Enter"
+
+#: src/apps/chess/chesswords.c
+msgid "%d of %d · up to %lu s"
+msgstr "%d z %d · do %lu s"
+
+#: src/apps/chess/chesswords.c
+msgid "White"
+msgstr "Białe"
+
+#: src/apps/chess/chesswords.c
+msgid "Black"
+msgstr "Czarne"
+
+#: src/apps/chess/chesswords.c
+msgid "Random colour"
+msgstr "Losowy"
+
+#: src/apps/chess/chesswords.c
+msgid "Game of a newer Chess"
+msgstr "Partia z nowszych Szachów"
+
+#: src/apps/chess/chesswords.c
+msgid "It can’t be opened here"
+msgstr "Nie da się jej tu otworzyć"
+
+#: src/apps/chess/chesswords.c
+msgid "Damaged game"
+msgstr "Uszkodzona partia"
+
+#: src/apps/chess/chesswords.c
+msgid "It can’t be read"
+msgstr "Nie da się jej odczytać"
+
+#: src/apps/chess/chesswords.c
+msgid "Phone, level %d"
+msgstr "Telefon, poziom %d"
+
+#: src/apps/chess/chesswords.c
+msgid "Draw · %u move"
+msgid_plural "Draw · %u moves"
+msgstr[0] "Remis · %u ruch"
+msgstr[1] "Remis · %u ruchy"
+msgstr[2] "Remis · %u ruchów"
+
+#: src/apps/chess/chesswords.c
+msgid "You won · %u move"
+msgid_plural "You won · %u moves"
+msgstr[0] "Wygrana · %u ruch"
+msgstr[1] "Wygrana · %u ruchy"
+msgstr[2] "Wygrana · %u ruchów"
+
+#: src/apps/chess/chesswords.c
+msgid "You lost · %u move"
+msgid_plural "You lost · %u moves"
+msgstr[0] "Przegrana · %u ruch"
+msgstr[1] "Przegrana · %u ruchy"
+msgstr[2] "Przegrana · %u ruchów"
+
+#: src/apps/chess/chesswords.c
+msgid "You’re white · your move · %u"
+msgstr "Grasz białymi · twój ruch · %u"
+
+#: src/apps/chess/chesswords.c
+msgid "You’re black · your move · %u"
+msgstr "Grasz czarnymi · twój ruch · %u"
+
+#: src/apps/chess/chesswords.c
+msgid "You’re white · its move · %u"
+msgstr "Grasz białymi · jego ruch · %u"
+
+#: src/apps/chess/chesswords.c
+msgid "You’re black · its move · %u"
+msgstr "Grasz czarnymi · jego ruch · %u"
+
+#: src/apps/chess/chesswords.c
+msgid "Level %d"
+msgstr "Poziom %d"
+
+#: src/apps/chess/chesswords.c
+msgid "up to %lu s a move"
+msgstr "do %lu s na ruch"
+
+#: src/apps/chess/chesswords.c
+msgid "Try again in a moment."
+msgstr "Spróbuj ponownie za chwilę."
+
+#: src/apps/chess/chesswords.c
+msgid "No room for another game"
+msgstr "Nie ma miejsca na kolejną partię"
+
+#: src/apps/chess/chesswords.c
+msgid "Chess keeps %d games. Delete one first."
+msgstr "Szachy przechowują %d partii. Najpierw usuń jedną."
+
+#: src/apps/chess/chesswords.c
+msgid "Couldn’t open the game"
+msgstr "Nie udało się otworzyć partii"
+
+#: src/apps/chess/chesswords.c
+msgid "A newer version of Chess made it."
+msgstr "Zapisała ją nowsza wersja Szachów."
+
+#: src/apps/chess/chesswords.c
+msgid "Couldn’t delete the game"
+msgstr "Nie udało się usunąć partii"
+
+#: src/apps/chess/chesswords.c
+msgid "Couldn’t save the game"
+msgstr "Nie udało się zapisać partii"
+
+#: src/apps/chess/chesswords.c
+msgid "The phone’s storage is full. Its last moves may be lost."
+msgstr "Pamięć telefonu jest pełna. Ostatnie ruchy mogą przepaść."
+
+#: src/apps/chess/chesswords.c
+msgid "Its last moves may be lost."
+msgstr "Ostatnie ruchy mogą przepaść."
+
+#: src/apps/chess/chesswords.c
+msgid "OK"
+msgstr "OK"
+
+#: src/apps/chess/chesswords.c
+msgid "New game"
+msgstr "Nowa partia"
+
+#: src/apps/chess/chesswords.c
+msgid "Against the phone"
+msgstr "Przeciw telefonowi"
+
+#: src/apps/chess/chesswords.c
+msgid "Level"
+msgstr "Poziom"
+
+#: src/apps/chess/chesswords.c
+msgid "You play"
+msgstr "Twój kolor"
+
+#: src/apps/chess/chesswords.c
+msgid "Chess"
+msgstr "Szachy"
+
+#: src/apps/chess/chesswords.c
+msgid "Couldn’t read the games"
+msgstr "Nie udało się odczytać partii"
+
+#: src/apps/chess/chesswords.c
+msgid "They are read again when you come back."
+msgstr "Zostaną odczytane ponownie, gdy tu wrócisz."
+
+#: src/apps/chess/chesswords.c
+msgid "Delete"
+msgstr "Usuń"
+
+#: src/apps/chess/chesswords.c
+msgid "Start"
+msgstr "Start"
+
+#: src/apps/chess/chesswords.c
+msgid "Cancel"
+msgstr "Anuluj"
+
+#: src/apps/chess/chesswords.c
+msgid "New"
+msgstr "Nowa"
+
+#: src/apps/chess/chesswords.c
+msgid "Move"
+msgstr "Zagraj"
+
+#: src/apps/chess/chesswords.c
+msgid "Moves"
+msgstr "Ruchy"
+
+#: src/apps/chess/chesswords.c
+msgid "%u · white"
+msgstr "%u · białe"
+
+#: src/apps/chess/chesswords.c
+msgid "%u · black"
+msgstr "%u · czarne"
+
+#: src/apps/chess/chesswords.c
+msgid "You vs phone"
+msgstr "Ty kontra telefon"
+
+#: src/apps/chess/chesswords.c
+msgid "Undo"
+msgstr "Cofnij"
+
+#: src/apps/chess/chesswords.c
+msgid "Hint"
+msgstr "Podpowiedź"
+
+#: src/apps/chess/chesswords.c
+msgid "Flip the board"
+msgstr "Odwróć szachownicę"
+
+#: src/apps/chess/chesswords.c
+msgid "Claim a draw"
+msgstr "Zażądaj remisu"
+
+#: src/apps/chess/chesswords.c
+msgid "Offer a draw"
+msgstr "Zaproponuj remis"
+
+#: src/apps/chess/chesswords.c
+msgid "Resign"
+msgstr "Poddaj partię"
+
+#: src/apps/chess/chesswords.c
+msgid "Earlier moves"
+msgstr "Wcześniejsze ruchy"
+
+#: src/apps/chess/chesswords.c
+msgid "Later moves"
+msgstr "Późniejsze ruchy"
+
+#: src/apps/chess/chesswords.c
+msgid "The pawn becomes"
+msgstr "Pion zamienia się w"
+
+#: src/apps/chess/chesswords.c
+msgid "Queen"
+msgstr "Hetmana"
+
+#: src/apps/chess/chesswords.c
+msgid "Rook"
+msgstr "Wieżę"
+
+#: src/apps/chess/chesswords.c
+msgid "Bishop"
+msgstr "Gońca"
+
+#: src/apps/chess/chesswords.c
+msgid "Knight"
+msgstr "Skoczka"
+
+#: src/apps/chess/chesswords.c
+msgid "Resign this game?"
+msgstr "Poddać tę partię?"
+
+#: src/apps/chess/chesswords.c
+msgid "The phone wins it."
+msgstr "Wygra ją telefon."
+
+#: src/apps/chess/chesswords.c
+msgid "Delete this game?"
+msgstr "Usunąć tę partię?"
+
+#: src/apps/chess/chesswords.c
+msgid "%s. %s. This can’t be undone."
+msgstr "%s. %s. Tego nie można cofnąć."
+
+#: src/apps/chess/chesswords.c
+msgid "This can’t be undone."
+msgstr "Tego nie można cofnąć."
+
+#: src/apps/chess/chesswords.c
+msgid "This game can’t be read"
+msgstr "Nie da się odczytać tej partii"
+
+#: src/apps/chess/chesswords.c
+msgid "Its file is damaged. Delete it?"
+msgstr "Jej plik jest uszkodzony. Usunąć ją?"

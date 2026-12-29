@@ -65,6 +65,8 @@
 #include "theme.h"
 #include "ui.h"
 
+#include "chessapp.h"
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -100,6 +102,7 @@ static FAR struct pnut_publisher_s *g_battery;
 static FAR const char *g_lang;    /* The language of the run */
 static pnut_ui_show_request_t g_show;
 static FAR const char *g_apps;    /* The manifests' folder, or NULL */
+static FAR struct chessapp_s *g_chess;
 
 /****************************************************************************
  * Private Functions
@@ -1154,6 +1157,191 @@ static void test_langs_board(void **state)
 }
 
 /****************************************************************************
+ * Name: test_langs_chess
+ *
+ * Description:
+ *   The Chess app's screens in Polish and in French, built by its own code
+ *   in its own catalogues, with its pieces: the games, New game, the board's
+ *   line at its longest (the cursor's words, two moves typed alike, the
+ *   phone thinking, a draw), the options, what a pawn becomes, a game to be
+ *   deleted, one of a later version of Chess's.  In English: test_ui_chess.
+ ****************************************************************************/
+
+/* A game to show, its moves as typed */
+
+static void chess_game(int level, int colour, FAR const char *fen,
+                       FAR const char *moves)
+{
+  FAR struct chess_game_s *g = &g_chess->game;
+  char one[16];
+  size_t n;
+
+  chessapp_init(g_chess);
+  if (fen != NULL)
+    {
+      assert_int_equal(chess_game_new_fen(g, fen), 0);
+    }
+
+  g->meta.level  = level;
+  g->meta.colour = colour;
+  g->meta.last   = LANGS_NOW - 1800;
+  for (; *moves != '\0'; moves += n + (moves[n] == ' '))
+    {
+      n = strcspn(moves, " ");
+      memcpy(one, moves, n);
+      one[n] = '\0';
+      assert_int_equal(chess_game_play(g, chess_parse(&g->pos, one)), 0);
+    }
+
+  chessapp_last(g_chess);
+}
+
+static void chess_list(int i, int level, int colour, FAR const char *moves)
+{
+  struct chessstore_game_s e;
+  int n;
+
+  chess_game(level, colour, NULL, moves);
+  chessstore_of(&e, i + 1, &g_chess->game);
+  e.last -= i * 86400;
+  n = i;
+  memcpy(&g_chess->games[n], &e, sizeof(e));
+}
+
+/* A screen built in the app's words, shown in the system UI's */
+
+static void chess_show(CODE void (*build)(FAR struct chessapp_s *),
+                       FAR const char *name)
+{
+  textdomain(CHESSAPP_ID);
+  build(g_chess);
+  textdomain(UI_DOMAIN);
+  assert_int_equal(app_show(&g_ui, &g_chess->show), 0);
+  if (name != NULL)
+    {
+      save(name);
+    }
+}
+
+static void img_chess_lists(void)
+{
+  FAR struct host_app_s *host = &g_ui.host.slots[0];
+  struct chessstore_game_s games[4];
+
+  /* The app open, for its name, its icon and its pieces */
+
+  host->state = HOST_OPEN;
+  strcpy(host->id, CHESSAPP_ID);
+  assert_int_equal(manifest_load(APPS_DIR, CHESSAPP_ID, &host->manifest), 0);
+  g_ui.host.ui      = &g_ui;
+  g_ui.host.apps    = APPS_DIR;
+  g_ui.config.files = APPS_DIR;
+
+  chess_list(0, 3, CHESS_WHITE,
+             "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O");
+  games[0] = g_chess->games[0];
+  chess_list(1, 5, CHESS_BLACK, "e4 e5 Nf3");
+  games[1] = g_chess->games[1];
+  chess_list(2, 8, CHESS_BLACK, "f3 e5");
+  games[2] = g_chess->games[2];
+  chess_list(3, 1, CHESS_WHITE, "f3 e5 g4 Qh4");
+  games[3] = g_chess->games[3];
+  memcpy(g_chess->games, games, sizeof(games));
+  g_chess->ngames = 4;
+  g_chess->games[3].last  -= 40 * 86400;
+  g_chess->games[3].moves  = 22;
+  g_chess->listed = true;
+  chess_show(chessapp_build_games, "chess-games");
+
+  g_chess->subject = 2;
+  g_chess->ask     = CHESSAPP_ASK_DELETE;
+  chess_show(chessapp_build_ask, "chess-delete");
+
+  memset(&g_chess->games[1], 0, sizeof(g_chess->games[1]));
+  g_chess->games[1].number = 2;
+  g_chess->games[1].unread = CHESSSTORE_NEWER;
+  g_chess->ngames = 2;
+  g_chess->focus  = 2;
+  chess_show(chessapp_build_games, NULL);
+  g_chess->ask = CHESSAPP_ASK_NEWER;
+  chess_show(chessapp_build_ask, "chess-newer");
+  chess_show(chessapp_build_new, "chess-new");
+}
+
+static void img_chess_board(void)
+{
+  chess_game(3, CHESS_WHITE, NULL,
+             "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O");
+  g_chess->picked = 21;           /* f3 */
+  g_chess->cursor = 30;           /* g5 */
+  textdomain(CHESSAPP_ID);
+  chessapp_build_board(g_chess);
+  textdomain(UI_DOMAIN);
+  g_chess->show.focus = 31;
+  assert_int_equal(app_show(&g_ui, &g_chess->show), 0);
+  key(' ', false);
+  save("chess-cursor");
+  key(' ', false);
+
+  g_chess->picked = CHESSAPP_NOWHERE;
+  g_chess->cursor = CHESSAPP_NOWHERE;
+  strcpy(g_chess->typed, "Nd2");
+  chess_show(chessapp_build_board, NULL);
+  key('N', false);
+  key('d', false);
+  key('2', false);
+  save("chess-typed");
+}
+
+static void img_chess_options(void)
+{
+  key(KEYMAP_F3, true);           /* Clear */
+  chess_game(3, CHESS_WHITE, NULL,
+             "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O Ng5");
+  chess_show(chessapp_build_board, "chess-thinking");
+  key(KEYMAP_F1, true);
+  save("chess-options");
+  key(KEYMAP_F3, true);
+}
+
+static void img_chess_ends(void)
+{
+  chess_game(3, CHESS_WHITE, "8/1P6/8/8/8/6k1/8/K7 w - - 0 61", "");
+  chess_show(chessapp_build_board, NULL);
+  g_chess->ask = CHESSAPP_ASK_PROMOTE;
+  chess_show(chessapp_build_ask, "chess-promotion");
+  g_chess->ask = CHESSAPP_ASK_NONE;
+
+  chess_game(3, CHESS_WHITE, "7k/6r1/8/8/8/8/8/K5R1 w - - 0 61",
+             "Rxg7 Kxg7");
+  chess_show(chessapp_build_board, "chess-draw");
+}
+
+static void test_langs_chess(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 800, img_chess_lists },
+    { 1500, img_chess_board },
+    { 2200, img_chess_options },
+    { 2900, img_chess_ends },
+    { 3000, NULL },
+  };
+
+  g_chess = calloc(1, sizeof(*g_chess));
+  assert_non_null(g_chess);
+  g_lang = "pl";
+  slot(g_lang);
+  run(steps, 6);
+  g_lang = "fr";
+  slot(g_lang);
+  run(steps, 6);
+  slot(NULL);
+  free(g_chess);
+}
+
+/****************************************************************************
  * Name: test_langs_answers
  *
  * Description:
@@ -1526,6 +1714,7 @@ int main(void)
     cmocka_unit_test(test_langs_perm),
     cmocka_unit_test(test_langs_apps),
     cmocka_unit_test(test_langs_chart),
+    cmocka_unit_test(test_langs_chess),
     cmocka_unit_test(test_langs_board),
     cmocka_unit_test(test_langs_answers),
     cmocka_unit_test(test_langs_phone),

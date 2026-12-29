@@ -511,7 +511,7 @@ static void test_engine_levels(FAR void **state)
 
   static const uint32_t ms[8] =
     {
-      500, 500, 5000, 5000, 5000, 5000, 10000, 20000
+      2000, 2000, 5000, 5000, 5000, 5000, 10000, 20000
     };
 
   FAR const struct chess_level_s *l;
@@ -1938,10 +1938,10 @@ static void test_engine_first_half_move(FAR void **state)
   assert_true(same > 0);
   assert_true(better > 0);
 
-  /* The same by level 1's half a second */
+  /* The same by level 1's longest think */
 
   memset(&c, 0, sizeof(c));
-  c.jump = 500;
+  c.jump = chess_level(1)->ms;
   c.jump_at = 13;
   memset(&g_think, 0, sizeof(g_think));
   g_think.pos = pos;

@@ -76,8 +76,9 @@ static char g_folder[96];         /* The app's own files' */
  * Inline Functions
  ****************************************************************************/
 
-/* The app's manifest, with its three sets of pictures, and their files,
- * those the build made of pictures/; and the internet, for its sheet
+/* The app's manifest, with its three sets of pictures, the stones keeping
+ * their colours, and their files, those the build made of pictures/; and
+ * the internet, for its sheet
  */
 
 static void install(void)
@@ -128,6 +129,7 @@ static void install(void)
       m.pictures[i].size = sizes[i];
     }
 
+  m.pictures[1].keep_colours = true;    /* The stones: whose is which */
   m.has_internet = true;
   m.internet.reasons_count = 1;
   strcpy(m.internet.reasons[0], "playing with a friend far away");
