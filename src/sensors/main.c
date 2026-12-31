@@ -32,9 +32,12 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-/* Board's service, in the system program: the receiver */
+/* Board's service, in the system program: the receiver; and Service states:
+ * who asks for the shake
+ */
 
-#define SENSORS_BOARD  "board"
+#define SENSORS_BOARD     "board"
+#define SENSORS_SERVICES  "services"
 
 /****************************************************************************
  * Private Types
@@ -82,7 +85,11 @@ int main(int argc, FAR char *argv[])
   config.workers   = 1;
   config.jobs      = 4;
 #ifdef CONFIG_PNUT_MOTION
-  config.fds      = CONFIG_PNUT_LIB_FDS + MOTION_NSENSORS;  /* Its sensors */
+
+  /* Its sensors, Service states' connection; that one's timer, the shake's */
+
+  config.fds       = CONFIG_PNUT_LIB_FDS + MOTION_NSENSORS + 1;
+  config.timers    = CONFIG_PNUT_LIB_TIMERS + 2;
 #endif
   config.stacksize = CONFIG_PNUT_SENSORS_WORKER_STACKSIZE;
 
@@ -103,9 +110,10 @@ int main(int argc, FAR char *argv[])
 
 #ifdef CONFIG_PNUT_MOTION
   memset(&mconfig, 0, sizeof(mconfig));
-  mconfig.ops     = &g_motion_hub;
-  mconfig.dir     = CONFIG_PNUT_MOTION_DIR;
-  mconfig.save_ms = CONFIG_PNUT_MOTION_SAVE;
+  mconfig.ops      = &g_motion_hub;
+  mconfig.dir      = CONFIG_PNUT_MOTION_DIR;
+  mconfig.save_ms  = CONFIG_PNUT_MOTION_SAVE;
+  mconfig.services = SENSORS_SERVICES;
   motion_init(&s->mo, &mconfig);
 #endif
 

@@ -366,6 +366,12 @@ int main(int argc, FAR char *argv[])
   config.fds    += 1;
   config.timers += 2;
 
+  /* The mesh's two programs and Motion: their connections to Settings and
+   * to Service states
+   */
+
+  config.fds    += 8;
+
 #ifdef CONFIG_PNUT_TIME_NTP
   /* Two workers: Time's NTP question may wait half a minute for a name
    * server, and Settings' and Log's writes should not wait behind it
@@ -399,6 +405,7 @@ int main(int argc, FAR char *argv[])
   tconfig.initctl  = config.initctl;
   tconfig.programs = CONFIG_PNUT_PROGRAMS_PATH;
   tconfig.services = CONFIG_PNUT_STATES_SERVICES;
+  tconfig.conns    = CONFIG_PNUT_STATES_CONNS;
 #ifdef CONFIG_PNUT_SETTINGS_SHELLS
   tconfig.shells   = CONFIG_PNUT_SETTINGS_SHELLS;
 #endif
@@ -435,6 +442,10 @@ int main(int argc, FAR char *argv[])
   wconfig.board     = BOARD_SERVICE;
   wconfig.who       = system_who;
   wconfig.identity  = states;
+#ifdef CONFIG_PNUT_SETTINGS_SHELLS
+  wconfig.origin    = system_origin;
+  wconfig.shells    = CONFIG_PNUT_SETTINGS_SHELLS;
+#endif
   wconfig.changed   = system_time_changed;
   wconfig.changed_arg = alarms;
   wallclock_init(wall, &wconfig);

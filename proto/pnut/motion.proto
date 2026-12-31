@@ -49,6 +49,18 @@ service Motion {
   rpc Abilities (MotionAbilitiesRequest) returns (MotionAbilities) {
     option (pnut.method) = 5;
   }
+
+  // The owner shakes the device for a new key (RFC 0039): the
+  // accelerometer is on while the stream is open, and its driver mixes
+  // each reading into the system's random numbers (RFC 0023).  The stream
+  // says how much movement there was, at most four times a second, and
+  // never a reading.  Meanwhile the motion topic says unknown, and the
+  // other streams wait, so that no app sees the movement.  For the system
+  // UI alone.  Not able: no accelerometer, or it failed.
+  rpc Shake (MotionShakeRequest) returns (stream MotionShaking) {
+    option (pnut.method) = 6;
+    option (pnut.permission) = "motion.shake";
+  }
 }
 
 message MotionError {
@@ -97,6 +109,14 @@ message MotionAbilities {
   bool activity = 4;
   bool picked_up = 5;             // gestures'
   bool glance = 6;
+}
+
+message MotionShakeRequest {
+}
+
+message MotionShaking {
+  uint32 moved_ms = 1;            // Movement so far, its pauses left out
+  uint32 still_ms = 2;            // Without any, up to now; 0 while it moves
 }
 
 enum MotionMovement {

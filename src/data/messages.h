@@ -50,6 +50,9 @@
 
 #define MESSAGES_TRANSPORTS 8          /* Transports registered at once */
 #define MESSAGES_TAG_MAX   3           /* A transport's tag, in letters */
+#define MESSAGES_KNOWN     128         /* Peers remembered that have no
+                                        * conversation (messages.proto,
+                                        * Describe): 17 KB */
 
 /* The reasons Messages fails a message with by itself (messages.proto) */
 
@@ -235,6 +238,17 @@ struct messages_transport_s
   uint8_t closing;                /* enum messages_closing_e */
 };
 
+/* What a transport said a peer is that has no conversation, for the one it
+ * may get
+ */
+
+struct messages_known_s
+{
+  uint8_t transport;              /* Its place among the transports */
+  char peer[65];
+  pnut_messages_about_t about;
+};
+
 /* The store's files read at start, on a worker */
 
 struct messages_load_s
@@ -363,6 +377,9 @@ struct messages_s
   /* The transports, and the message being handed over */
 
   struct messages_transport_s transports[MESSAGES_TRANSPORTS];
+  struct messages_known_s known[MESSAGES_KNOWN];  /* The one described
+                                                   * longest ago first */
+  uint8_t nknown;
   pnut_messages_queued_t handing;
 
   /* What it serves and announces; an answer built apart from the

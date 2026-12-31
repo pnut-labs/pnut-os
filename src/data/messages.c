@@ -209,9 +209,9 @@ static int msg_unpost(FAR struct messages_s *m, FAR const char *group,
 }
 
 /* A conversation's "Couldn't send" taken back: the conversation opened
- * (marked read), a message sent into it again, or gone (D10), and then
- * its history lines with it.  Whether one was posted is not known (it may
- * be from before a restart)
+ * (marked read), a message sent into it again, its last failed one sent or
+ * delivered after all, or gone (D10), and then its history lines with it.
+ * Whether one was posted is not known (it may be from before a restart)
  */
 
 static int msg_unfail(FAR struct messages_s *m, uint64_t conversation)
@@ -1267,6 +1267,162 @@ static bool msg_carries(FAR struct messages_s *m, FAR const char *program,
 }
 
 /****************************************************************************
+ * Name: msg_known_at, msg_known_out, msg_known_spare
+ *
+ * Description:
+ *   Among the peers remembered without a conversation: where one is, or -1;
+ *   one taken out; and the one to lose for a new one of the transport t.
+ *   That is the one described longest ago of the transport that has the
+ *   most then, so that none can push out what another keeps within its
+ *   share.
+ *
+ ****************************************************************************/
+
+static int msg_known_at(FAR struct messages_s *m, FAR const char *transport,
+                        FAR const char *peer)
+{
+  FAR const struct messages_transport_s *t = msg_named(m, transport);
+  int i;
+
+  for (i = 0; t != NULL && i < m->nknown; i++)
+    {
+      if (&m->transports[m->known[i].transport] == t &&
+          strcmp(m->known[i].peer, peer) == 0)
+        {
+          return i;
+        }
+    }
+
+  return -1;
+}
+
+static void msg_known_out(FAR struct messages_s *m, int i)
+{
+  m->nknown--;
+  memmove(&m->known[i], &m->known[i + 1],
+          (m->nknown - i) * sizeof(m->known[0]));
+}
+
+static int msg_known_spare(FAR struct messages_s *m,
+                           FAR const struct messages_transport_s *t)
+{
+  int counts[MESSAGES_TRANSPORTS];
+  int most = (int)(t - m->transports);
+  int i;
+
+  memset(counts, 0, sizeof(counts));
+  counts[most] = 1;               /* The new one */
+  for (i = 0; i < m->nknown; i++)
+    {
+      counts[m->known[i].transport]++;
+    }
+
+  for (i = 0; i < MESSAGES_TRANSPORTS; i++)
+    {
+      most = counts[i] > counts[most] ? i : most;
+    }
+
+  for (i = 0; m->known[i].transport != most; i++);
+
+  return i;
+}
+
+/****************************************************************************
+ * Name: msg_known_drop, msg_remember, msg_forget, msg_about
+ *
+ * Description:
+ *   A peer no longer remembered.  What a peer without a conversation is,
+ *   remembered for the one it may get, in place of what was said before; or
+ *   forgotten, where nothing is said of it.  All of a transport's forgotten,
+ *   as it goes: not as its program does, since the owner may write
+ *   meanwhile, and it says all of it again once it is back.  What a
+ *   conversation is, or would be from its first message on; NULL when
+ *   nothing was said.
+ *
+ ****************************************************************************/
+
+static void msg_known_drop(FAR struct messages_s *m,
+                           FAR const char *transport, FAR const char *peer)
+{
+  int i = msg_known_at(m, transport, peer);
+
+  if (i >= 0)
+    {
+      msg_known_out(m, i);
+    }
+}
+
+static void msg_remember(FAR struct messages_s *m, FAR const char *transport,
+                         FAR const char *peer,
+                         FAR const pnut_messages_about_t *about)
+{
+  FAR const struct messages_transport_s *t = msg_named(m, transport);
+  FAR struct messages_known_s *known;
+
+  msg_known_drop(m, transport, peer);
+  if (t == NULL || t->removed ||
+      (!about->group && !about->public && about->title[0] == '\0'))
+    {
+      return;
+    }
+
+  if (m->nknown == MESSAGES_KNOWN)
+    {
+      msg_known_out(m, msg_known_spare(m, t));
+    }
+
+  known = &m->known[m->nknown++];
+  known->transport    = (uint8_t)(t - m->transports);
+  known->about        = *about;
+  known->about.closed = false;
+  strlcpy(known->peer, peer, sizeof(known->peer));
+}
+
+static void msg_forget(FAR struct messages_s *m,
+                       FAR const struct messages_transport_s *t)
+{
+  int i;
+
+  for (i = m->nknown - 1; i >= 0; i--)
+    {
+      if (&m->transports[m->known[i].transport] == t)
+        {
+          msg_known_out(m, i);
+        }
+    }
+}
+
+static FAR const pnut_messages_about_t *
+msg_about(FAR struct messages_s *m, FAR const char *transport,
+          FAR const char *peer)
+{
+  FAR const struct store_conv_s *conv;
+  int i;
+
+  conv = store_find_peer(&m->store, transport, peer);
+  if (conv != NULL)
+    {
+      return &conv->about;
+    }
+
+  i = msg_known_at(m, transport, peer);
+  return i >= 0 ? &m->known[i].about : NULL;
+}
+
+/* What a Describe says */
+
+static void msg_said(FAR const struct messages_job_s *job,
+                     FAR pnut_messages_about_t *about)
+{
+  FAR const pnut_messages_describe_request_t *in = &job->in.describe;
+
+  memset(about, 0, sizeof(*about));
+  about->group  = in->group;
+  about->public = in->public;
+  strlcpy(about->title, in->title, sizeof(about->title));
+}
+
+/****************************************************************************
  * Name: msg_takes, msg_requeue, msg_hand_over
  *
  * Description:
@@ -1679,6 +1835,51 @@ static void msg_sent_reply(FAR struct messages_s *m, uint64_t conversation,
 }
 
 /****************************************************************************
+ * Name: msg_after_all, msg_has_failed
+ *
+ * Description:
+ *   Whether a change on flash, not in the index yet, is a report that a
+ *   failed message was sent or delivered after all: its receipt came late
+ *   (RFC 0029), or its owner sent it again, and the older try's failure was
+ *   told only then; whether any message of a conversation is failed.
+ *
+ ****************************************************************************/
+
+static bool msg_after_all(FAR struct messages_s *m)
+{
+  FAR const struct messages_job_s *job = &m->current;
+  FAR struct store_conv_s *conv;
+  FAR struct store_msg_s *msg;
+
+  if (job->kind != MESSAGES_REPORT ||
+      job->in.report.status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED)
+    {
+      return false;
+    }
+
+  conv = store_find(&m->store, m->work.write.conversation);
+  msg  = conv != NULL ? store_msg(conv, m->work.write.message) : NULL;
+  return msg != NULL && msg->status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED;
+}
+
+static bool msg_has_failed(FAR struct messages_s *m, uint64_t conversation)
+{
+  FAR const struct store_conv_s *conv = store_find(&m->store, conversation);
+  uint32_t i;
+
+  for (i = 0; conv != NULL && i < conv->nmsgs; i++)
+    {
+      if (conv->msgs[i].status == PNUT_MESSAGES_MESSAGE_STATUS_FAILED &&
+          !(conv->msgs[i].flags & STORE_DELETED))
+        {
+          return true;
+        }
+    }
+
+  return false;
+}
+
+/****************************************************************************
  * Name: msg_written
  *
  * Description:
@@ -1694,6 +1895,7 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
   FAR struct store_conv_s *conv;
   pnut_messages_delivered_t delivered;
   pnut_messages_reply_t reply;
+  bool after_all;
 
   m->working   = false;
   m->work_kind = MESSAGES_WORK_NONE;
@@ -1724,6 +1926,7 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
 
   m->fresh       = false;
   m->upkeep_held = m->upkeep_held && m->hand_later != NULL;
+  after_all      = msg_after_all(m);
   if (store_commit(&m->store, w) < 0)
     {
       /* On flash, but not in the index: no more writes until the next
@@ -1733,6 +1936,14 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
       pnut_log(&m->module, PNUT_LOG_ERROR,
                "No memory for the index: the store is read again");
       msg_broken(m);
+    }
+
+  /* The peer has a conversation, which says what it is */
+
+  conv = store_find(&m->store, w->conversation);
+  if (conv != NULL)
+    {
+      msg_known_drop(m, conv->transport, conv->peer);
     }
 
   /* A message written as sending goes to its transport now: one queued
@@ -1745,7 +1956,6 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
     }
   else if (job->kind == MESSAGES_SEND && job->at_once)
     {
-      conv = store_find(&m->store, w->conversation);
       memset(&m->handing, 0, sizeof(m->handing));
       m->handing.conversation = w->conversation;
       m->handing.message      = w->message;
@@ -1807,7 +2017,8 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
 
   /* A delivery is announced loudly; a message that could not be sent (its
    * transport's report, or gone quiet; its record unreadable at the
-   * hand-over) has a notification of its own
+   * hand-over) has a notification of its own, taken back when it was sent
+   * or delivered after all, unless another there is failed
    */
 
   m->loud = job->kind == MESSAGES_DELIVER;
@@ -1823,7 +2034,8 @@ static void msg_written(FAR struct pnut_loop_s *loop, FAR void *arg)
       msg_tell(m, w->conversation, MESSAGES_DUE_FAILED, true);
     }
   else if (job->kind == MESSAGES_MARK_READ || job->kind == MESSAGES_SEND ||
-           job->kind == MESSAGES_AGAIN)
+           job->kind == MESSAGES_AGAIN ||
+           (after_all && !msg_has_failed(m, w->conversation)))
     {
       msg_tell(m, w->conversation, MESSAGES_DUE_UNFAIL, false);
     }
@@ -1906,6 +2118,7 @@ static void msg_removed(FAR struct pnut_loop_s *loop, FAR void *arg)
 {
   FAR struct messages_s *m = msg_from_work(arg);
   FAR struct store_remove_s *rm = &m->work.remove;
+  FAR const struct store_conv_s *conv;
   pnut_messages_reply_t reply;
   uint64_t conversation = rm->conversation;
 
@@ -1914,6 +2127,18 @@ static void msg_removed(FAR struct pnut_loop_s *loop, FAR void *arg)
     {
       msg_work_free(m);
       return;
+    }
+
+  /* Gone, and begun again, it is what its transport said it is: only a
+   * transport gives a title, or says public, but a Send alone can make a
+   * group
+   */
+
+  conv = store_find(&m->store, conversation);
+  if (rm->ret >= 0 && conv != NULL &&
+      (conv->about.title[0] != '\0' || conv->about.public))
+    {
+      msg_remember(m, conv->transport, conv->peer, &conv->about);
     }
 
   store_removed(&m->store, rm);
@@ -2187,7 +2412,7 @@ static int msg_plan_send(FAR struct messages_s *m,
   FAR pnut_messages_message_record_t *rec;
   FAR const pnut_messages_texts_t *texts;
   FAR struct messages_transport_s *t = msg_named(m, in->transport);
-  FAR struct store_conv_s *conv;
+  FAR const pnut_messages_about_t *known;
   pnut_messages_about_t about;
   uint64_t c;
   uint64_t id;
@@ -2195,10 +2420,10 @@ static int msg_plan_send(FAR struct messages_s *m,
 
   memset(&about, 0, sizeof(about));
   about.group = in->group;
-  conv = store_find_peer(&m->store, in->transport, in->peer);
-  if (conv != NULL)
+  known = msg_about(m, in->transport, in->peer);
+  if (known != NULL)
     {
-      about = conv->about;
+      about = *known;
     }
 
   if (msg_gone(m, in->transport))
@@ -2321,8 +2546,9 @@ static int msg_plan_again(FAR struct messages_s *m,
  * Name: msg_plan_deliver
  *
  * Description:
- *   A delivery planned, with what its transport says of the conversation.
- *   One it made before it was removed is kept, its conversation closed.
+ *   A delivery planned, with what its transport says of the conversation,
+ *   or, where it leaves its title out, said before.  One it made before it
+ *   was removed is kept, its conversation closed.
  *
  ****************************************************************************/
 
@@ -2330,6 +2556,7 @@ static int msg_plan_deliver(FAR struct messages_s *m,
                             FAR struct messages_job_s *job)
 {
   FAR const pnut_messages_deliver_request_t *in = &job->in.deliver;
+  FAR const pnut_messages_about_t *known;
   FAR pnut_messages_message_record_t *rec;
   pnut_messages_about_t about;
   int ret;
@@ -2345,6 +2572,12 @@ static int msg_plan_deliver(FAR struct messages_s *m,
   about.public = in->public;
   about.closed = msg_gone(m, job->transport);
   strlcpy(about.title, in->title, sizeof(about.title));
+  known = msg_about(m, job->transport, in->peer);
+  if (known != NULL && about.title[0] == '\0')
+    {
+      strlcpy(about.title, known->title, sizeof(about.title));
+      about.public = about.public || known->public;
+    }
 
   rec->status       = PNUT_MESSAGES_MESSAGE_STATUS_UNREAD;
   rec->stored       = (int64_t)time(NULL);
@@ -2528,20 +2761,20 @@ static bool msg_start_job(FAR struct messages_s *m)
           FAR struct store_conv_s *conv;
           pnut_messages_about_t about;
 
+          msg_said(job, &about);
           conv = store_find_peer(&m->store, job->transport, in->peer);
           if (conv == NULL)
             {
-              ret = -ENOENT;
-              break;
+              msg_remember(m, job->transport, in->peer, &about);
+              ret = -EALREADY;
+            }
+          else
+            {
+              about.closed = msg_gone(m, job->transport);
+              ret = store_plan_about(&m->store, conv->id, &about,
+                                     &m->work.write);
             }
 
-          memset(&about, 0, sizeof(about));
-          about.group  = in->group;
-          about.public = in->public;
-          about.closed = msg_gone(m, job->transport);
-          strlcpy(about.title, in->title, sizeof(about.title));
-          ret = store_plan_about(&m->store, conv->id, &about,
-                                 &m->work.write);
           if (ret == -EALREADY)
             {
               pnut_messages_describe_reply(&m->server, &job->req,
@@ -3013,6 +3246,8 @@ static int msg_upkeep(FAR struct messages_s *m, bool take)
 
 static void msg_next(FAR struct messages_s *m)
 {
+  pnut_messages_about_t about;
+
   while (!m->working && m->loaded && !m->stopped &&
          (m->room || m->compact || m->requeue ||
           (m->hand && !m->pushing) || m->count > 0 ||
@@ -3075,6 +3310,15 @@ static void msg_next(FAR struct messages_s *m)
 
       if (m->failed)
         {
+          /* Remembered for when it can be read */
+
+          if (m->current.kind == MESSAGES_DESCRIBE)
+            {
+              msg_said(&m->current, &about);
+              msg_remember(m, m->current.transport,
+                           m->current.in.describe.peer, &about);
+            }
+
           if (m->current.answer)
             {
               msg_fail(m, &m->current.req, PNUT_STATUS_INTERNAL,
@@ -3182,6 +3426,7 @@ static FAR struct messages_transport_s *msg_place(FAR struct messages_s *m)
 
   if (old != NULL)
     {
+      msg_forget(m, old);
       memset(old, 0, sizeof(*old));
     }
 
@@ -3751,6 +3996,13 @@ static void msg_describe(FAR struct pnut_messages_server_s *server,
       return;
     }
 
+  if (in->peer[0] == '\0')
+    {
+      msg_fail(m, req, PNUT_STATUS_INVALID,
+               PNUT_MESSAGES_ERROR_CODE_INVALID, "a peer");
+      return;
+    }
+
   job = msg_slot(m, false);
   if (job == NULL)
     {
@@ -3801,6 +4053,7 @@ static void msg_remove_transport(FAR struct pnut_messages_server_s *server,
   t->removed = true;
   t->remove  = *req;
   t->closing = MESSAGES_CLOSING;
+  msg_forget(m, t);
   msg_fail_queued(m, t, MESSAGES_REMOVED);
   pnut_log(&m->module, PNUT_LOG_INFO, "Transport %s removed",
            t->about.name);
@@ -3871,7 +4124,7 @@ static void msg_take_closed(FAR struct pnut_stream_s *stream, int status,
    */
 
   pnut_log(&t->messages->module, PNUT_LOG_INFO,
-           "%s takes no more: %d; what it had taken is not known to be sent",
+           "%s takes no more: %d; any text it had is not known to be sent",
            t->about.name, status);
   t->unconfirm = true;
   if (!t->messages->stopped &&

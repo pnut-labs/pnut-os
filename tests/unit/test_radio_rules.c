@@ -248,6 +248,44 @@ static void test_rules_air(void **state)
 }
 
 /****************************************************************************
+ * Name: test_rules_half
+ *
+ * Description:
+ *   A packet nobody waits for has half of a sub-band's share.  At 1 % that
+ *   is 18 s: with 9 s in minute 100 and 9 s in minute 130 it is used up,
+ *   to the ms, and the next one fits as the first of the two leaves the
+ *   count, or the second for a longer packet; any other packet fits still.
+ *
+ ****************************************************************************/
+
+static void test_rules_half(void **state)
+{
+  FAR const struct radio_plan_s *plan = radio_plan_find("EU868");
+  struct radio_air_s air;
+  uint32_t half;
+
+  assert_non_null(plan);
+  assert_int_equal(radio_air_budget(&plan->bands[0], false), 3600);
+  assert_int_equal(radio_air_budget(&plan->bands[0], true), 1800);
+  assert_int_equal(radio_air_budget(&plan->bands[2], false), 36000);
+  assert_int_equal(radio_air_budget(&plan->bands[2], true), 18000);
+  assert_int_equal(radio_air_budget(&plan->bands[4], false), 360000);
+  assert_int_equal(radio_air_budget(&plan->bands[4], true), 180000);
+
+  half = radio_air_budget(&plan->bands[2], true);
+  memset(&air, 0, sizeof(air));
+  radio_air_add(&air, 100, 9000);
+  assert_int_equal(radio_air_wait(&air, 130, half, 9000), 0);
+  radio_air_add(&air, 130, 9000);
+  assert_int_equal(radio_air_wait(&air, 130, half, 1), 31);
+  assert_int_equal(radio_air_wait(&air, 130, half, 9001), 61);
+  assert_int_equal(radio_air_wait(&air, 130, half, 18001), UINT32_MAX);
+  assert_int_equal(radio_air_wait(&air, 130,
+                                  radio_air_budget(&plan->bands[2], false),
+                                  18000), 0);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -262,6 +300,7 @@ int main(void)
     cmocka_unit_test(test_rules_bands),
     cmocka_unit_test(test_rules_power),
     cmocka_unit_test(test_rules_air),
+    cmocka_unit_test(test_rules_half),
   };
 
   return cmocka_run_group_tests(tests, NULL, NULL);

@@ -20,6 +20,11 @@ MAINSRC  += audio.c
 MAINSRC  += alarm.c
 MAINSRC  += notify.c
 
+# The wall clock, read and set (RFC 0028)
+
+PROGNAME += clock
+MAINSRC  += clock.c
+
 # The computers adb lets in, while adbd keeps the keys offered (RFC 0012)
 
 ifneq ($(CONFIG_ADBD_AUTH_PUBKEY),)
@@ -53,6 +58,13 @@ endif
 ifneq ($(CONFIG_PNUT_DATA),)
 PROGNAME += contacts
 MAINSRC  += contacts.c
+endif
+
+# The LoRa mesh, with the mesh program (RFC 0039)
+
+ifneq ($(CONFIG_PNUT_MESH),)
+PROGNAME += mesh
+MAINSRC  += mesh.c
 endif
 
 # The Radio app's network and decoder measured, with its library

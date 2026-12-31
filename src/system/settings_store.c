@@ -108,6 +108,7 @@ struct settings_entry_s
   bool is_public;
   bool keep_on_reset;                    /* A secret's: a reset leaves it */
   bool declared;                         /* In the schema registering */
+  uint8_t flash;                         /* A secret's: settings_flash_e */
   uint32_t max_length;
   int64_t min;
   int64_t max;
@@ -573,11 +574,35 @@ static bool settings_reset_one(FAR struct settings_store_s *store,
 
       pnut_pool_free(&store->sealed, entry->value.sealed);
       entry->value.sealed = NULL;
+      entry->flash        = SETTINGS_FLASH_LACKS;
       return true;
     }
 
   settings_value_get(entry, &entry->def, &def);
   return settings_value_put(entry, &entry->value, &def);
+}
+
+/****************************************************************************
+ * Name: settings_flash_move
+ *
+ * Description:
+ *   An owner's write has ended: where the values it had are now.  One set
+ *   or dropped meanwhile was not in it.
+ *
+ ****************************************************************************/
+
+static void settings_flash_move(FAR struct settings_owner_s *owner,
+                                uint8_t flash)
+{
+  FAR struct settings_entry_s *entry;
+
+  for (entry = owner->entries; entry != NULL; entry = entry->next)
+    {
+      if (entry->flash == SETTINGS_FLASH_WRITING)
+        {
+          entry->flash = flash;
+        }
+    }
 }
 
 /****************************************************************************
@@ -1468,6 +1493,7 @@ int settings_store_register(FAR struct settings_store_s *store,
           else
             {
               pnut_pool_free(&store->sealed, sealed[i]);
+              entry->flash  = SETTINGS_FLASH_DROPPED;
               owner->dirty |= owner->loaded;
             }
         }
@@ -1710,6 +1736,12 @@ int settings_store_set_secret(FAR struct settings_store_s *store,
       return PNUT_STATUS_INVALID;
     }
 
+  if (entry->keep_on_reset && o->held)
+    {
+      *code = PNUT_SETTINGS_ERROR_CODE_NONE;
+      return PNUT_STATUS_INTERNAL;
+    }
+
   /* Empty: removed */
 
   if (len == 0)
@@ -1755,9 +1787,20 @@ int settings_store_set_secret(FAR struct settings_store_s *store,
 
   settings_seal(store, o->name, entry->key, value, len, nonce, sealed);
   entry->value.sealed = sealed;
+  entry->flash        = SETTINGS_FLASH_LACKS;
   *changedp = true;
   o->dirty  = true;
   return PNUT_STATUS_OK;
+}
+
+bool settings_store_seals(FAR struct settings_store_s *store,
+                          FAR const char *owner, FAR const char *key)
+{
+  FAR struct settings_owner_s *o = settings_owner_find(store, owner);
+  FAR struct settings_entry_s *entry;
+
+  entry = o != NULL ? settings_entry_find(o, key) : NULL;
+  return entry != NULL && entry->keep_on_reset;
 }
 
 int settings_store_list(FAR struct settings_store_s *store,
@@ -1861,6 +1904,17 @@ FAR const char *settings_store_dirty(FAR struct settings_store_s *store,
   return NULL;
 }
 
+int settings_store_flash(FAR struct settings_store_s *store,
+                         FAR const char *owner, FAR const char *key)
+{
+  FAR struct settings_owner_s *o = settings_owner_find(store, owner);
+  FAR struct settings_entry_s *entry;
+
+  entry = o != NULL ? settings_entry_find(o, key) : NULL;
+  return entry != NULL && entry->type == PNUT_SETTING_TYPE_SECRET ?
+         entry->flash : SETTINGS_FLASH_DROPPED;
+}
+
 int64_t settings_store_due(FAR struct settings_store_s *store, uint64_t now)
 {
   FAR struct settings_owner_s *owner;
@@ -1910,6 +1964,7 @@ unsigned int settings_store_failed(FAR struct settings_store_s *store,
       wait *= 2;
     }
 
+  settings_flash_move(o, SETTINGS_FLASH_LACKS);
   o->dirty = true;
   o->retry = now + (wait < SETTINGS_BACKOFF_MAX ? wait :
                                                   SETTINGS_BACKOFF_MAX);
@@ -1923,6 +1978,7 @@ void settings_store_written(FAR struct settings_store_s *store,
 
   if (o != NULL)
     {
+      settings_flash_move(o, SETTINGS_FLASH_HAS);
       o->failures = 0;
       o->retry    = 0;
     }
@@ -1967,6 +2023,7 @@ bool settings_store_encode(FAR struct settings_store_s *store,
                            FAR pb_ostream_t *stream)
 {
   FAR struct settings_owner_s *o = settings_owner_find(store, owner);
+  FAR struct settings_entry_s *entry;
   pnut_settings_file_t file;
 
   if (o == NULL)
@@ -1985,6 +2042,14 @@ bool settings_store_encode(FAR struct settings_store_s *store,
   if (!pb_encode(stream, PNUT_SETTINGS_FILE_FIELDS, &file))
     {
       return false;
+    }
+
+  for (entry = o->entries; entry != NULL; entry = entry->next)
+    {
+      if (entry->flash != SETTINGS_FLASH_HAS)
+        {
+          entry->flash = SETTINGS_FLASH_WRITING;
+        }
     }
 
   o->dirty = false;

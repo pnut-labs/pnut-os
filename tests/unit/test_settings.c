@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <semaphore.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -30,6 +31,7 @@
 #include <pnut/module.h>
 #include <pnut/msg.h>
 #include <pnut/timer.h>
+#include <pnut/worker.h>
 
 #include "settings.h"
 #include "settings_store.h"
@@ -2691,6 +2693,1299 @@ static void test_settings_secrets_service(void **state)
   free(x);
 }
 
+/* A secret that seals its owner's key file (keep_on_reset) is answered once
+ * it is in the owner's file on flash: "seal" here, beside "pin", a secret
+ * as any other.  A test is steps, a tick apart; each SetSecret is a call,
+ * which keeps the answer and the owner's file as it was when it came.
+ */
+
+#define SEAL_CALLS  8
+#define SEAL_TICK   10            /* Milliseconds */
+#define SEAL_TIMERS 64            /* More than a loop has */
+
+struct seal_call_s
+{
+  FAR struct seal_s *test;
+  int answers;
+  int status;
+  uint32_t code;
+  bool kept;                      /* The file had "seal" */
+  size_t len;
+  uint8_t file[2048];
+};
+
+typedef CODE bool (*seal_step_t)(FAR struct seal_s *t);
+
+struct seal_s
+{
+  FAR struct pnut_loop_s *loop;
+  struct settings_s settings;
+  struct pnut_settings_client_s client;
+  pnut_settings_register_request_t reg;
+  char dir[64];
+  char path[128];                 /* The owner's file */
+  char blocked[160];              /* The one written beside it */
+  uint32_t delay;                 /* From a change to its write */
+  FAR const char *value;          /* What seal_again() sets */
+  seal_step_t steps;
+  int step;
+  int last;
+  int ticks;                      /* Since the last step */
+  bool registered;
+  sem_t gate;                     /* The worker's job waits for it */
+  size_t size;                    /* The module's buffer's */
+  FAR struct pnut_timer_s *timers[SEAL_TIMERS];
+  int ntimers;
+  struct seal_call_s calls[SEAL_CALLS];
+};
+
+/* An owner's file as it is now: whether it has the secret */
+
+static bool seal_look(FAR struct seal_s *t, FAR struct seal_call_s *call)
+{
+  ssize_t n;
+  int fd;
+
+  call->len = 0;
+  fd = open(t->path, O_RDONLY);
+  if (fd < 0)
+    {
+      return false;
+    }
+
+  n = read(fd, call->file, sizeof(call->file));
+  close(fd);
+  if (n <= 0)
+    {
+      return false;               /* A directory, in one test */
+    }
+
+  call->len = n;
+  return memmem(call->file, n, "seal", 4) != NULL;
+}
+
+static void seal_replied(FAR struct pnut_settings_client_s *client,
+                         int status, FAR const pnut_settings_reply_t *out,
+                         FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct seal_call_s *call = arg;
+
+  call->answers++;
+  call->status = status;
+  call->code   = err != NULL ? err->code : 0;
+  call->kept   = seal_look(call->test, call);
+}
+
+static void seal_set(FAR struct seal_s *t, int call, FAR const char *key,
+                     FAR const char *value)
+{
+  pnut_settings_secret_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  strcpy(req.owner, OWNER);
+  strcpy(req.key, key);
+  strcpy(req.value, value);
+  assert_int_equal(t->calls[call].answers, 0);
+  assert_int_equal(pnut_settings_set_secret(&t->client, &req, 0,
+                                            seal_replied, &t->calls[call]),
+                   0);
+}
+
+/* A call answered: once, and OK with the secret on flash, or an error */
+
+static bool seal_ok(FAR struct seal_s *t, int call)
+{
+  if (t->calls[call].answers == 0)
+    {
+      return false;
+    }
+
+  assert_int_equal(t->calls[call].status, PNUT_STATUS_OK);
+  assert_true(t->calls[call].kept);
+  return true;
+}
+
+static bool seal_refused(FAR struct seal_s *t, int call)
+{
+  if (t->calls[call].answers == 0)
+    {
+      return false;
+    }
+
+  assert_int_equal(t->calls[call].status, PNUT_STATUS_INTERNAL);
+  assert_int_equal(t->calls[call].code, PNUT_SETTINGS_ERROR_CODE_NONE);
+  return true;
+}
+
+static void seal_registered(FAR struct pnut_settings_client_s *client,
+                            int status, FAR const pnut_settings_reply_t *out,
+                            FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct seal_s *t = arg;
+
+  assert_int_equal(status, PNUT_STATUS_OK);
+  t->registered = true;
+}
+
+static void seal_state(FAR struct pnut_settings_client_s *client, bool up,
+                       FAR void *arg)
+{
+  FAR struct seal_s *t = arg;
+
+  if (!up)
+    {
+      return;
+    }
+
+  page(&t->reg, true, true);
+  declare_secret(&t->reg, "seal", 64);
+  t->reg.settings[0].keep_on_reset = true;
+  declare_secret(&t->reg, "pin", 8);
+  assert_int_equal(pnut_settings_register_schema(client, &t->reg, 0,
+                                                 seal_registered, t), 0);
+}
+
+static void seal_tick(FAR struct pnut_loop_s *loop,
+                      FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct seal_s *t = arg;
+
+  t->ticks++;
+  if (!t->registered || t->step > t->last || !t->steps(t))
+    {
+      return;
+    }
+
+  t->ticks = 0;
+  if (t->step++ == t->last)
+    {
+      pnut_loop_stop(loop, 0);
+    }
+}
+
+/* The worker busy until the gate opens, so that a write waits behind it */
+
+static void seal_hold_run(FAR void *arg)
+{
+  FAR struct seal_s *t = arg;
+
+  while (sem_wait(&t->gate) < 0)
+    {
+    }
+}
+
+static void seal_hold_done(FAR struct pnut_loop_s *loop, FAR void *arg)
+{
+}
+
+static void seal_hold(FAR struct seal_s *t)
+{
+  assert_int_equal(pnut_job_submit(t->loop, seal_hold_run, seal_hold_done,
+                                   t), 0);
+}
+
+static void seal_late(FAR struct pnut_loop_s *loop,
+                      FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct seal_s *t = arg;
+
+  /* The loop would wait for a worker still held */
+
+  sem_post(&t->gate);
+  pnut_loop_stop(loop, -ETIMEDOUT);
+}
+
+/* A test's directory and its owner's paths; before seal_run() a test puts
+ * there what it needs
+ */
+
+static FAR struct seal_s *seal_new(FAR const char *name, uint32_t delay)
+{
+  FAR struct seal_s *t = calloc(1, sizeof(*t));
+  int i;
+
+  assert_non_null(t);
+  t->delay = delay;
+  for (i = 0; i < SEAL_CALLS; i++)
+    {
+      t->calls[i].test = t;
+    }
+
+  assert_int_equal(sem_init(&t->gate, 0, 0), 0);
+  snprintf(t->dir, sizeof(t->dir), "/tmp/pnut-seal-%s-%d", name,
+           (int)getpid());
+  snprintf(t->path, sizeof(t->path), "%s/%s.pb", t->dir, OWNER);
+  snprintf(t->blocked, sizeof(t->blocked), "%s.new", t->path);
+  assert_int_equal(mkdir(t->dir, 0700), 0);
+  return t;
+}
+
+static void seal_run(FAR struct seal_s *t, seal_step_t steps, int last)
+{
+  struct pnut_loop_config_s config;
+  struct settings_config_s sconfig;
+
+  pnut_loop_defaults(&config);
+  config.rundir  = t->dir;
+  config.workers = 1;
+  assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
+
+  memset(&sconfig, 0, sizeof(sconfig));
+  sconfig.dir    = t->dir;
+  sconfig.limits = g_limits;
+  sconfig.delay  = t->delay;
+  settings_init(&t->settings, &sconfig);
+  assert_int_equal(pnut_module_add(t->loop, &t->settings.module), 0);
+
+  t->steps = steps;
+  t->last  = last;
+  assert_int_equal(pnut_settings_connect(t->loop, SETTINGS_SERVICE,
+                                         seal_state, t, &t->client), 0);
+  assert_int_equal(pnut_timer_start(t->loop, SEAL_TICK, SEAL_TICK,
+                                    seal_tick, t, NULL), 0);
+  assert_int_equal(pnut_timer_start(t->loop, 10000, 0, seal_late, t, NULL),
+                   0);
+  assert_int_equal(pnut_loop_run(t->loop), 0);
+  assert_int_equal(t->step, last + 1);
+
+  /* None kept past the module's stop */
+
+  assert_null(t->settings.waits);
+  pnut_settings_disconnect(&t->client);
+  pnut_loop_destroy(t->loop);
+  settings_deinit(&t->settings);
+}
+
+static void seal_free(FAR struct seal_s *t)
+{
+  char path[160];
+
+  unlink(t->path);
+  snprintf(path, sizeof(path), "%s/secrets.key", t->dir);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/topic.settings/last", t->dir);
+  unlink(path);
+  snprintf(path, sizeof(path), "%s/topic.settings", t->dir);
+  rmdir(path);
+  assert_int_equal(rmdir(t->dir), 0);
+  sem_destroy(&t->gate);
+  free(t);
+}
+
+/* Another secret is answered before anything is written.  The one that
+ * seals a file is answered with the file written, and so is the same one
+ * set again before that; set once more when it is there, at once, and
+ * nothing is written; a new value, and the secret removed, wait again.
+ */
+
+static bool seal_flash(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "pin", "1234");
+        break;
+
+      case 1:
+        if (t->calls[0].answers == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[0].status, PNUT_STATUS_OK);
+        assert_int_equal(t->calls[0].len, 0);
+        seal_set(t, 1, "seal", "wax and ring");
+        seal_set(t, 2, "seal", "wax and ring");
+        break;
+
+      case 2:
+        if (!seal_ok(t, 1) || !seal_ok(t, 2))
+          {
+            return false;
+          }
+
+        assert_int_equal(unlink(t->path), 0);
+        seal_set(t, 3, "seal", "wax and ring");
+        break;
+
+      case 3:                     /* Longer than a write would take */
+        if (t->ticks * SEAL_TICK < 3 * (int)t->delay)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[3].answers, 1);
+        assert_int_equal(t->calls[3].status, PNUT_STATUS_OK);
+        assert_int_equal(access(t->path, F_OK), -1);
+        seal_set(t, 4, "seal", "new wax");
+        break;
+
+      case 4:
+        if (!seal_ok(t, 4))
+          {
+            return false;
+          }
+
+        seal_set(t, 5, "seal", "");
+        break;
+
+      case 5:
+        if (t->calls[5].answers == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[5].status, PNUT_STATUS_OK);
+        assert_true(t->calls[5].len > 0);
+        assert_false(t->calls[5].kept);
+        assert_null(t->settings.waits);
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_flash(void **state)
+{
+  FAR struct seal_s *t = seal_new("flash", 100);
+
+  seal_run(t, seal_flash, 5);
+  seal_free(t);
+}
+
+/* While the owner's file is being written, held here: the same secret again
+ * waits for that write, a new value for the next one, and another secret
+ * for none.  A value replaced before any write had it was never on flash:
+ * its caller is told so.
+ */
+
+static bool seal_under_way(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_hold(t);
+        seal_set(t, 0, "seal", "first");
+        break;
+
+      case 1:
+        if (!t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_set(t, 1, "seal", "first");
+        break;
+
+      case 2:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        seal_set(t, 2, "seal", "second");
+        seal_set(t, 3, "seal", "third");
+        seal_set(t, 4, "pin", "1234");
+        break;
+
+      case 3:
+        if (t->calls[2].answers == 0 || t->calls[4].answers == 0)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 2));
+        assert_int_equal(t->calls[4].status, PNUT_STATUS_OK);
+        assert_int_equal(t->calls[4].len, 0);
+        assert_int_equal(t->calls[0].answers, 0);
+        assert_int_equal(t->calls[1].answers, 0);
+        assert_int_equal(t->calls[3].answers, 0);
+        sem_post(&t->gate);
+        break;
+
+      case 4:
+        if (!seal_ok(t, 0) || !seal_ok(t, 1) || !seal_ok(t, 3))
+          {
+            return false;
+          }
+
+        /* The first two by the first write, the third by the second */
+
+        assert_int_equal(t->calls[0].len, t->calls[1].len);
+        assert_memory_equal(t->calls[0].file, t->calls[1].file,
+                            t->calls[0].len);
+        assert_true(t->calls[3].len != t->calls[0].len ||
+                    memcmp(t->calls[3].file, t->calls[0].file,
+                           t->calls[0].len) != 0);
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_under_way(void **state)
+{
+  FAR struct seal_s *t = seal_new("way", 20);
+
+  seal_run(t, seal_under_way, 4);
+  seal_free(t);
+}
+
+/* A write that fails, a directory in the way of the file written beside the
+ * owner's: an error.  The value is kept and written at a later try, which
+ * answers nobody again; the same one set then is answered at once.  A try
+ * that fails while the same secret waits again is an error for it too.
+ */
+
+static bool seal_fails(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        break;
+
+      case 1:
+        if (!seal_refused(t, 0))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[0].len, 0);
+        assert_null(t->settings.waits);
+        seal_set(t, 1, "seal", "wax and ring");
+        break;
+
+      case 2:
+        if (!seal_refused(t, 1))
+          {
+            return false;
+          }
+
+        assert_int_equal(rmdir(t->blocked), 0);
+        break;
+
+      case 3:
+        if (access(t->path, F_OK) < 0 || t->settings.writing)
+          {
+            return false;
+          }
+
+        break;
+
+      case 4:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[0].answers, 1);
+        assert_int_equal(t->calls[1].answers, 1);
+        assert_null(t->settings.waits);
+        seal_set(t, 2, "seal", "wax and ring");
+        break;
+
+      case 5:
+        if (!seal_ok(t, 2))
+          {
+            return false;
+          }
+
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_fails(void **state)
+{
+  FAR struct seal_s *t = seal_new("fails", 20);
+
+  assert_int_equal(mkdir(t->blocked, 0700), 0);
+  seal_run(t, seal_fails, 5);
+  seal_free(t);
+}
+
+/* An owner whose file was not read is never written over: the secret is
+ * refused at once and not taken, since a restart would lose it; another one
+ * is taken in memory, as any setting
+ */
+
+static bool seal_held(FAR struct seal_s *t)
+{
+  char out[SETTINGS_SECRET_MAX + 1];
+  uint32_t code;
+
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        seal_set(t, 1, "pin", "1234");
+        break;
+
+      case 1:
+        if (t->calls[0].answers == 0 || t->calls[1].answers == 0)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 0));
+        assert_int_equal(t->calls[1].status, PNUT_STATUS_OK);
+        assert_int_equal(settings_store_get_secret(&t->settings.store,
+                                                   OWNER, "seal", out,
+                                                   sizeof(out), &code),
+                         PNUT_STATUS_OK);
+        assert_string_equal(out, "");
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_held(void **state)
+{
+  FAR struct seal_s *t = seal_new("held", 20);
+
+  assert_int_equal(mkdir(t->path, 0700), 0);
+  seal_run(t, seal_held, 1);
+  assert_int_equal(rmdir(t->path), 0);
+  seal_free(t);
+}
+
+/* Settings stops while secrets wait: for a write not begun, and for one on
+ * the worker.  Neither is told that it is on flash; both are written as the
+ * module stops, so the same one set after the restart is answered at once.
+ */
+
+static bool seal_stops(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        break;
+
+      case 1:
+        if (t->settings.waits == NULL)
+          {
+            return false;
+          }
+
+        break;
+    }
+
+  return true;
+}
+
+static bool seal_stops_held(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_hold(t);
+        seal_set(t, 0, "seal", "new wax");
+        break;
+
+      case 1:
+        if (!t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_set(t, 1, "seal", "newer wax");
+        break;
+
+      case 2:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_non_null(t->settings.waits);
+        sem_post(&t->gate);
+        break;
+    }
+
+  return true;
+}
+
+static bool seal_again(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", t->value);
+        break;
+
+      case 1:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_ok(t, 0));
+        break;
+    }
+
+  return true;
+}
+
+/* Settings started again after a stop that told no waiting caller OK: the
+ * secret set again is answered long before a write would begin
+ */
+
+static void seal_restart(FAR struct seal_s *t, FAR const char *value)
+{
+  int i;
+
+  for (i = 0; i < SEAL_CALLS; i++)
+    {
+      assert_true(t->calls[i].answers == 0 ||
+                  t->calls[i].status == PNUT_STATUS_UNAVAILABLE);
+      t->calls[i].answers = 0;
+    }
+
+  t->step       = 0;
+  t->ticks      = 0;
+  t->registered = false;
+  t->value      = value;
+  t->delay      = 60000;
+  seal_run(t, seal_again, 1);
+  t->step       = 0;
+  t->ticks      = 0;
+  t->registered = false;
+  t->calls[0].answers = 0;
+}
+
+static void test_settings_seal_stops(void **state)
+{
+  FAR struct seal_s *t = seal_new("stops", 60000);
+
+  seal_run(t, seal_stops, 1);
+  seal_restart(t, "wax and ring");
+
+  t->delay = 20;
+  seal_run(t, seal_stops_held, 2);
+  seal_restart(t, "newer wax");
+  seal_free(t);
+}
+
+/* A schema again: "seal" with its longest value, none without it, and
+ * "pin", and perhaps a second one that seals; or another owner's
+ */
+
+static void seal_schema(FAR struct seal_s *t, uint32_t max, bool second)
+{
+  page(&t->reg, true, true);
+  if (max > 0)
+    {
+      declare_secret(&t->reg, "seal", max);
+      t->reg.settings[0].keep_on_reset = true;
+    }
+
+  if (second)
+    {
+      declare_secret(&t->reg, "ring", 64);
+      t->reg.settings[t->reg.settings_count - 1].keep_on_reset = true;
+    }
+
+  declare_secret(&t->reg, "pin", 8);
+  t->registered = false;
+  assert_int_equal(pnut_settings_register_schema(&t->client, &t->reg, 0,
+                                                 seal_registered, t), 0);
+}
+
+static void seal_other_owner(FAR struct seal_s *t)
+{
+  page(&t->reg, true, true);
+  strcpy(t->reg.owner, "test.other");
+  declare_int(&t->reg, "volume", 0, 10, 5);
+  t->registered = false;
+  assert_int_equal(pnut_settings_register_schema(&t->client, &t->reg, 0,
+                                                 seal_registered, t), 0);
+}
+
+static void seal_other_set(FAR struct seal_s *t, int call, int64_t volume)
+{
+  pnut_settings_set_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  strcpy(req.owner, "test.other");
+  strcpy(req.key, "volume");
+  req.has_value = true;
+  req.value     = val_int(volume);
+  assert_int_equal(pnut_settings_set(&t->client, &req, 0, seal_replied,
+                                     &t->calls[call]), 0);
+}
+
+static int seal_waits(FAR struct seal_s *t)
+{
+  FAR struct settings_wait_s *wait;
+  int n = 0;
+
+  for (wait = t->settings.waits; wait != NULL; wait = wait->next)
+    {
+      n++;
+    }
+
+  return n;
+}
+
+/* A secret that is on flash is answered at once, whatever else of its owner
+ * is not: another secret not written yet, one in the write under way, and
+ * one whose write failed
+ */
+
+static bool seal_beside(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        break;
+
+      case 1:
+        if (!seal_ok(t, 0))
+          {
+            return false;
+          }
+
+        t->settings.config.delay = 60000;
+        seal_set(t, 1, "pin", "1");
+        seal_set(t, 2, "seal", "wax and ring");
+        break;
+
+      case 2:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_ok(t, 2));
+        assert_null(memmem(t->calls[2].file, t->calls[2].len, "pin", 3));
+
+        t->settings.config.delay = 20;
+        assert_int_equal(mkdir(t->blocked, 0700), 0);
+        seal_hold(t);
+        seal_set(t, 3, "pin", "2");
+        break;
+
+      case 3:
+        if (!t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_set(t, 4, "seal", "wax and ring");
+        break;
+
+      case 4:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_ok(t, 4));
+        t->settings.config.delay = 60000;
+        sem_post(&t->gate);
+        break;
+
+      case 5:
+        if (t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_set(t, 5, "seal", "wax and ring");
+        break;
+
+      case 6:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_ok(t, 5));
+        assert_null(memmem(t->calls[5].file, t->calls[5].len, "pin", 3));
+        assert_int_equal(rmdir(t->blocked), 0);
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_beside(void **state)
+{
+  FAR struct seal_s *t = seal_new("beside", 20);
+
+  seal_run(t, seal_beside, 6);
+  seal_free(t);
+}
+
+/* The schema registered again: a secret still waits for its write, and is
+ * answered at once when it is there; one that the schema drops, or that is
+ * longer than it now allows, is told so before the next write
+ */
+
+static bool seal_schemas(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        seal_schema(t, 64, false);
+        break;
+
+      case 1:
+        if (!seal_ok(t, 0))
+          {
+            return false;
+          }
+
+        t->settings.config.delay = 60000;
+        seal_schema(t, 64, false);
+        seal_set(t, 1, "pin", "1");
+        seal_set(t, 2, "seal", "wax and ring");
+        break;
+
+      case 2:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_ok(t, 2));
+        seal_set(t, 3, "seal", "new wax");
+        seal_schema(t, 4, false);
+        break;
+
+      case 3:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 3));
+        seal_set(t, 4, "seal", "wax");
+        seal_schema(t, 4, false);
+        break;
+
+      case 4:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[4].answers, 0);
+        seal_schema(t, 0, false);
+        break;
+
+      case 5:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 4));
+        assert_null(t->settings.waits);
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_schemas(void **state)
+{
+  FAR struct seal_s *t = seal_new("schemas", 20);
+
+  seal_run(t, seal_schemas, 5);
+  seal_free(t);
+}
+
+/* Two secrets that seal, of one owner: a new value of the one leaves the
+ * other's caller waiting, and one write answers both.  While another
+ * owner's file is being written, a value waits for its own: replaced then,
+ * it was never on flash.
+ */
+
+static bool seal_others(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_schema(t, 64, true);
+        break;
+
+      case 1:
+        seal_set(t, 0, "seal", "first");
+        seal_set(t, 1, "ring", "second");
+        break;
+
+      case 2:
+        if (!seal_ok(t, 0) || !seal_ok(t, 1))
+          {
+            return false;
+          }
+
+        assert_non_null(memmem(t->calls[1].file, t->calls[1].len, "ring",
+                               4));
+        seal_other_owner(t);
+        break;
+
+      case 3:
+        if (t->ticks < 5 || t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_hold(t);
+        seal_other_set(t, 2, 7);
+        break;
+
+      case 4:
+        if (!t->settings.writing)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->settings.owner, "test.other");
+        seal_set(t, 3, "seal", "third");
+        seal_set(t, 4, "seal", "fourth");
+        break;
+
+      case 5:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 3));
+        assert_int_equal(t->calls[4].answers, 0);
+        sem_post(&t->gate);
+        break;
+
+      case 6:
+        if (!seal_ok(t, 4))
+          {
+            return false;
+          }
+
+        assert_true(t->calls[4].len != t->calls[0].len ||
+                    memcmp(t->calls[4].file, t->calls[0].file,
+                           t->calls[0].len) != 0);
+        break;
+    }
+
+  return true;
+}
+
+/* The same, but the value waits already as the other owner's write begins */
+
+static bool seal_turn(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_other_owner(t);
+        break;
+
+      case 1:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        /* The turn past the secret's owner */
+
+        seal_set(t, 0, "seal", "first");
+        break;
+
+      case 2:
+        if (!seal_ok(t, 0) || t->settings.writing)
+          {
+            return false;
+          }
+
+        seal_hold(t);
+        seal_other_set(t, 1, 7);
+        seal_set(t, 2, "seal", "second");
+        break;
+
+      case 3:
+        if (!t->settings.writing)
+          {
+            return false;
+          }
+
+        assert_string_equal(t->settings.owner, "test.other");
+        assert_int_equal(t->calls[2].answers, 0);
+        seal_set(t, 3, "seal", "third");
+        break;
+
+      case 4:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 2));
+        assert_int_equal(t->calls[3].answers, 0);
+        sem_post(&t->gate);
+        break;
+
+      case 5:
+        if (!seal_ok(t, 3))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->calls[2].answers, 1);
+        break;
+    }
+
+  return true;
+}
+
+static void seal_free_other(FAR struct seal_s *t)
+{
+  char path[160];
+
+  snprintf(path, sizeof(path), "%s/test.other.pb", t->dir);
+  assert_int_equal(unlink(path), 0);
+  seal_free(t);
+}
+
+static void test_settings_seal_others(void **state)
+{
+  FAR struct seal_s *t = seal_new("others", 20);
+
+  seal_run(t, seal_others, 6);
+  seal_free_other(t);
+}
+
+static void test_settings_seal_turn(void **state)
+{
+  FAR struct seal_s *t = seal_new("turn", 20);
+
+  seal_run(t, seal_turn, 5);
+  seal_free_other(t);
+}
+
+/* A write that never begins, the owner's file larger than the buffer or no
+ * job left for the worker: an error.  The value is in no file still, nor in
+ * a write: set again and then replaced, it is not told that it was written.
+ */
+
+static void seal_nothing(FAR void *arg)
+{
+}
+
+static bool seal_unbegun(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        t->size          = t->settings.size;
+        t->settings.size = 4;
+        seal_set(t, 0, "seal", "wax and ring");
+        break;
+
+      case 1:
+        if (!seal_refused(t, 0))
+          {
+            return false;
+          }
+
+        assert_null(t->settings.waits);
+        t->settings.size = t->size;
+        seal_hold(t);
+        while (pnut_job_submit(t->loop, seal_nothing, NULL, NULL) == 0)
+          {
+          }
+
+        seal_set(t, 1, "seal", "wax and ring");
+        break;
+
+      case 2:                     /* Refused once more, then no try soon */
+        if (!seal_refused(t, 1))
+          {
+            return false;
+          }
+
+        t->settings.config.delay = 60000;
+        seal_set(t, 2, "seal", "wax and ring");
+        break;
+
+      case 3:
+        if (!seal_refused(t, 2))
+          {
+            return false;
+          }
+
+        assert_null(t->settings.waits);
+        seal_set(t, 3, "seal", "wax and ring");
+        seal_set(t, 4, "seal", "new wax");
+        break;
+
+      case 4:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(seal_refused(t, 3));
+        assert_int_equal(t->calls[4].answers, 0);
+        sem_post(&t->gate);
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_unbegun(void **state)
+{
+  FAR struct seal_s *t = seal_new("unbegun", 20);
+
+  seal_run(t, seal_unbegun, 4);
+  seal_free(t);
+}
+
+/* No timer to write with when the secret was set: the same one set again
+ * once there is a timer has it written, and both are answered
+ */
+
+static void seal_never(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+}
+
+static bool seal_untimed(FAR struct seal_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        seal_set(t, 0, "seal", "wax and ring");
+        while (t->ntimers < SEAL_TIMERS &&
+               pnut_timer_start(t->loop, 60000, 0, seal_never, NULL,
+                                &t->timers[t->ntimers]) == 0)
+          {
+            t->ntimers++;
+          }
+
+        assert_true(t->ntimers < SEAL_TIMERS);
+        break;
+
+      case 1:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(seal_waits(t), 1);
+        assert_null(t->settings.timer);
+        while (t->ntimers > 0)
+          {
+            pnut_timer_cancel(t->loop, t->timers[--t->ntimers]);
+          }
+
+        seal_set(t, 1, "seal", "wax and ring");
+        break;
+
+      case 2:
+        if (!seal_ok(t, 0) || !seal_ok(t, 1))
+          {
+            return false;
+          }
+
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_untimed(void **state)
+{
+  FAR struct seal_s *t = seal_new("untimed", 20);
+
+  seal_run(t, seal_untimed, 2);
+  seal_free(t);
+}
+
+/* A caller gone, over and over while a write is held: the next secret set
+ * lets go of what the closed connection was owed, and the last caller is
+ * answered
+ */
+
+static bool seal_gone(FAR struct seal_s *t)
+{
+  int i;
+
+  switch (t->step)
+    {
+      case 0:
+        seal_hold(t);
+        seal_set(t, 0, "seal", "wax and ring");
+        break;
+
+      case 1:
+      case 3:
+      case 5:
+        if (!t->settings.writing || t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(seal_waits(t), 1);
+        pnut_settings_disconnect(&t->client);
+        t->registered = false;
+        assert_int_equal(pnut_settings_connect(t->loop, SETTINGS_SERVICE,
+                                               seal_state, t, &t->client),
+                         0);
+        break;
+
+      case 2:
+      case 4:
+      case 6:                     /* Connected again */
+        seal_set(t, t->step / 2, "seal", "wax and ring");
+        break;
+
+      case 7:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(seal_waits(t), 1);
+        sem_post(&t->gate);
+        break;
+
+      case 8:
+        if (!seal_ok(t, 3))
+          {
+            return false;
+          }
+
+        assert_null(t->settings.waits);
+        for (i = 0; i < 3; i++)
+          {
+            assert_true(t->calls[i].answers == 0 ||
+                        t->calls[i].status != PNUT_STATUS_OK);
+          }
+
+        break;
+    }
+
+  return true;
+}
+
+static void test_settings_seal_gone(void **state)
+{
+  FAR struct seal_s *t = seal_new("gone", 20);
+
+  seal_run(t, seal_gone, 8);
+  seal_free(t);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -2741,6 +4036,18 @@ int main(void)
     cmocka_unit_test(test_settings_service_bad_file),
     cmocka_unit_test(test_settings_service_big_file),
     cmocka_unit_test(test_settings_service_held),
+    cmocka_unit_test(test_settings_seal_flash),
+    cmocka_unit_test(test_settings_seal_under_way),
+    cmocka_unit_test(test_settings_seal_fails),
+    cmocka_unit_test(test_settings_seal_held),
+    cmocka_unit_test(test_settings_seal_stops),
+    cmocka_unit_test(test_settings_seal_beside),
+    cmocka_unit_test(test_settings_seal_schemas),
+    cmocka_unit_test(test_settings_seal_others),
+    cmocka_unit_test(test_settings_seal_turn),
+    cmocka_unit_test(test_settings_seal_unbegun),
+    cmocka_unit_test(test_settings_seal_untimed),
+    cmocka_unit_test(test_settings_seal_gone),
   };
 
   return cmocka_run_group_tests_name("settings", tests, NULL, NULL);

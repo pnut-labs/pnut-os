@@ -28,6 +28,20 @@ on init
    exec -- pnut_boot
 #endif
 
+#ifdef CONFIG_ARCH_SIM
+
+/* The simulator's random numbers are NuttX's own generator's, which begins
+ * with the same ones each time: every simulator would make the same keys,
+ * and two in one folder the same node on a mesh.  So it is seeded from the
+ * computer's, before any program makes a key.
+ */
+
+on init
+   mount -t hostfs -o fs=/dev /mnt/computer
+   exec -- dd if=/mnt/computer/urandom of=/dev/urandom bs=16 count=1
+   umount /mnt/computer
+#endif
+
 import /etc/init.d/init.rc
 
 #ifdef CONFIG_PNUT_SYSTEM
@@ -152,6 +166,40 @@ service data pnut_data
 
 on property:svc.system.state=ready
    start data
+#endif
+
+#ifdef CONFIG_PNUT_MESH
+
+/* The mesh program (RFC 0039): the mesh layer, between Messages and the
+ * meshes' providers, once the system program is ready.  It waits for
+ * nobody else: Messages, Contacts and Radio come when they come.
+ */
+
+service mesh pnut_mesh
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+
+on property:svc.system.state=ready
+   start mesh
+#endif
+
+#ifdef CONFIG_PNUT_MESHCORE
+
+/* The MeshCore provider (RFC 0039), once the mesh program is ready.  It
+ * runs whatever the owner chose, and opens the LoRa radio only while they
+ * chose MeshCore.
+ */
+
+service org.pnut.mesh.mc pnut_meshcore
+#ifdef CONFIG_SYSTEM_NXINIT_CONTROL
+   notify
+#endif
+   gentle_kill
+
+on property:svc.mesh.state=ready
+   start org.pnut.mesh.mc
 #endif
 
 #ifdef CONFIG_PNUT_UI

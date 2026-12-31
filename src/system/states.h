@@ -95,6 +95,8 @@ struct states_config_s
   FAR const char *initctl;        /* NxInit's control socket, or NULL */
   FAR const char *programs;       /* The programs' table (programs.h) */
   uint8_t services;               /* NxInit's services, at most */
+  uint8_t conns;                  /* Connections at once; 0: the library's
+                                   * (CONFIG_PNUT_LIB_CONNS) */
   states_parent_t parent;         /* NULL: from /proc */
 
   /* The developer's shells, by their programs' names, separated by

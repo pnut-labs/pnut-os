@@ -27,6 +27,8 @@ each part does and why.
 | `pnut_data` | Messages, Contacts and the call history, Storage (memory cards) |
 | `pnut_media` | Haptics; Audio: the built-in sounds, a stream of MP3 over http://, the volumes |
 | `pnut_radios` | Radio (LoRa) |
+| `pnut_mesh` | the mesh layer, between Messages and the LoRa meshes (RFC 0039): being built |
+| `pnut_meshcore` | the MeshCore mesh on the LoRa radio, for the mesh layer: being built |
 | `pnut_sensors` | Location (GNSS), Motion |
 | `pnut_ui` | the system UI, Input |
 
@@ -44,8 +46,9 @@ Chess, in `src/apps/`.
 The system UI and the apps are built for the T-Deck Max. The `sim` and
 `qemu` targets build the system and data programs and the shell's
 commands, without a screen; the system UI's tests draw it on the
-computer. `sim` builds the radios program too, with a simulated LoRa
-radio: copies of the simulator started in one folder hear each other.
+computer. `sim` builds the radios program and the two of the mesh too,
+with a simulated LoRa radio: copies of the simulator started in one
+folder hear each other.
 
 **Planned:** WebAssembly apps. RFC 0008 (the runtime), RFC 0009
 (packages) and RFC 0021 (the SDK) are accepted; none of it is built yet.
@@ -106,7 +109,7 @@ NuttX's Kconfig. When it comes first on the `PATH`, name another Python:
 | `make <target> run` | builds it, then runs it: `sim` on the computer (`poweroff` leaves), `qemu` in QEMU (Ctrl-A X leaves) |
 | `make <target> flash` | builds it, then writes it to the device |
 | `make test` | the unit tests on the computer, the system UI's screens compared with `tests/screens`, the tools' tests, the translations checked |
-| `make <target> test` | builds it, then runs the tests inside it: `sim` runs libpnut's and the system program's tests in the simulator, then has two copies of it hear each other over the simulated LoRa radio |
+| `make <target> test` | builds it, then runs the tests inside it: `sim` runs libpnut's and the system program's tests in the simulator, then has two copies of it hear each other over the simulated LoRa radio, and talk over MeshCore, about two minutes |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens`; look at them before committing |
 | `make gen` | generates the interfaces' code from `proto/` into `build/gen` (every build does it when they change) |
 | `make style` | checks the C code with NuttX's `nxstyle` |
@@ -137,7 +140,7 @@ More on the docs site: [Building](https://pnut-labs.github.io/docs/getting-start
 | Path | What |
 |---|---|
 | `src/lib/` | the service library, `libpnut` (RFC 0023) |
-| `src/<program>/` | the programs above: `system`, `telephony`, `network`, `data`, `media`, `radios`, `sensors`, `ui`; `boot`, the boot screen |
+| `src/<program>/` | the programs above: `system`, `telephony`, `network`, `data`, `media`, `radios`, `mesh`, `meshcore`, `sensors`, `ui`; `boot`, the boot screen |
 | `src/apps/` | the native apps, one folder each |
 | `src/commands/` | the shell's commands |
 | `proto/` | the interfaces, one `.proto` file each; their numbers in `proto/interfaces.md` |

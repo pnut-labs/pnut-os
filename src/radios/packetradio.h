@@ -269,6 +269,7 @@ struct radio_s
   uint32_t job_old_sleep_us;
   uint8_t job_data[RADIO_PAYLOAD];
   size_t job_len;
+  bool job_spare;                 /* A packet that nobody waits for */
   uint32_t job_air_us;
   int job_band;                   /* A send's sub-band, of job_plan */
   FAR const struct radio_plan_s *job_plan;

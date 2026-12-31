@@ -124,6 +124,7 @@ struct fixture_s
   uint32_t mark;                  /* now_ms(), at a step */
   int mark2;
   int accepts;                    /* The fake's clients taken, at a step */
+  int socks[2];                   /* Connections to Service states */
 
   /* A new list's lines, then the state and task of the watch's line about
    * "late" after it (NULL: none)
@@ -715,6 +716,40 @@ static void programs_file(FAR char *text, size_t len,
     }
 }
 
+/* The programs with a permission: those listed, each in the table, and no
+ * other
+ */
+
+static void programs_only(FAR const struct programs_s *programs,
+                          FAR const char *permission, FAR const char *list)
+{
+  FAR const char *space;
+  int found = 0;
+  int count = 1;
+  uint8_t i;
+
+  for (space = strchr(list, ' '); space != NULL;
+       space = strchr(space + 1, ' '))
+    {
+      count++;
+    }
+
+  for (i = 0; i < programs->nprograms; i++)
+    {
+      FAR const char *name = programs->programs[i].name;
+      bool has = programs_permits(programs, name, permission);
+
+      if (has != programs_listed(list, name))
+        {
+          fail_msg("%s %s %s", name, has ? "has" : "has not", permission);
+        }
+
+      found += has;
+    }
+
+  assert_int_equal(found, count);
+}
+
 #endif
 
 /****************************************************************************
@@ -834,6 +869,17 @@ static void test_states_programs(void **state)
   assert_false(programs_permits(&programs, "mesh", "messages.carry.sms"));
   assert_false(programs_permits(&programs, "org.pnut.mesh.mc",
                                 "messages.carry.org.pnut.mesh.mc"));
+
+  /* The mesh's permissions (RFC 0039) and the shake's (RFC 0036): theirs
+   * alone, of every program in the table
+   */
+
+  programs_only(&programs, "mesh.provider",
+                "org.pnut.mesh.mc org.pnut.mesh.mt");
+  programs_only(&programs, "mesh.manage", "ui org.pnut.messages");
+  programs_only(&programs, "mesh.nodes",
+                "ui org.pnut.messages org.pnut.phone org.pnut.weather");
+  programs_only(&programs, "motion.shake", "ui");
 #endif
 
   /* A program and its service named by a reverse-DNS id of 63 bytes,
@@ -1672,6 +1718,80 @@ static void test_states_calls(void **state)
   run_call("ui", &call, last, sizeof(last));
   assert_int_equal(call.status, PNUT_STATUS_NOTFOUND);
   assert_string_equal(last, "start " LONG_LATE);
+}
+
+/****************************************************************************
+ * Name: test_states_conns
+ *
+ * Description:
+ *   As many connections at once as the configuration says: with one, the
+ *   first is kept and the second closed as it comes.
+ ****************************************************************************/
+
+static bool turned_away(FAR struct fixture_s *f)
+{
+  char c;
+
+  if (read(f->socks[1], &c, 1) != 0)
+    {
+      return false;
+    }
+
+  f->rets[0] = read(f->socks[0], &c, 1) < 0 ? -errno : 0;
+  return true;
+}
+
+static int connect_raw(FAR struct fixture_s *f)
+{
+  struct sockaddr_un addr;
+  int fd;
+
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+  snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", f->dir,
+           STATES_SERVICE);
+  fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+  assert_true(fd >= 0);
+  if (connect(fd, (FAR struct sockaddr *)&addr, sizeof(addr)) < 0)
+    {
+      assert_int_equal(errno, EINPROGRESS);
+    }
+
+  return fd;
+}
+
+static void connect_second(FAR struct fixture_s *f)
+{
+  f->socks[1] = connect_raw(f);
+  f->until    = turned_away;
+  f->then     = NULL;
+}
+
+/* The second a step later, once the loop has taken the first: NuttX lets
+ * no more wait to be accepted than the service takes
+ */
+
+static void connect_first(FAR struct fixture_s *f)
+{
+  f->socks[0] = connect_raw(f);
+  f->until    = listed;
+  f->then     = connect_second;
+}
+
+static void test_states_conns(void **state)
+{
+  struct fixture_s f;
+
+  fixture_setup(&f, "ui ui\n");
+  f.states.config.conns = 1;
+  f.until = listed;
+  f.then  = connect_first;
+  fixture_run(&f);
+  assert_int_equal(f.rets[0], -EAGAIN);
+
+  close(f.socks[0]);
+  close(f.socks[1]);
+  fixture_teardown(&f);
 }
 
 /****************************************************************************
@@ -4165,6 +4285,7 @@ int main(void)
     cmocka_unit_test(test_states_who),
     cmocka_unit_test(test_states_who_unanswered),
     cmocka_unit_test(test_states_calls),
+    cmocka_unit_test(test_states_conns),
     cmocka_unit_test(test_states_who_named),
     cmocka_unit_test(test_states_long_name),
     cmocka_unit_test(test_states_origin),

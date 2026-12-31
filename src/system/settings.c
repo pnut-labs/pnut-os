@@ -163,6 +163,26 @@ static void settings_fail(FAR struct settings_s *settings,
 }
 
 /****************************************************************************
+ * Name: settings_unwritten
+ *
+ * Description:
+ *   A secret that seals a file is not on flash, and will not be for this
+ *   request.
+ *
+ ****************************************************************************/
+
+static void settings_unwritten(FAR struct settings_s *settings,
+                               FAR const struct pnut_request_s *req,
+                               FAR const char *owner, FAR const char *key)
+{
+  char text[64];
+
+  snprintf(text, sizeof(text), "%s/%s: not written", owner, key);
+  pnut_settings_fail(&settings->server, req, PNUT_STATUS_INTERNAL,
+                     PNUT_SETTINGS_ERROR_CODE_NONE, text);
+}
+
+/****************************************************************************
  * Name: settings_access
  *
  * Description:
@@ -790,6 +810,100 @@ static void settings_write_run(FAR void *arg)
 }
 
 /****************************************************************************
+ * Name: settings_wait_end
+ *
+ * Description:
+ *   Answer one that waits, and take it off the list.  One whose connection
+ *   has closed is told nothing.
+ *
+ ****************************************************************************/
+
+static void settings_wait_end(FAR struct settings_s *settings,
+                              FAR struct settings_wait_s **link,
+                              bool written)
+{
+  FAR struct settings_wait_s *wait = *link;
+
+  *link = wait->next;
+  if (written)
+    {
+      pnut_settings_set_secret_reply(&settings->server, &wait->req,
+                                     PNUT_STATUS_OK, NULL);
+    }
+  else
+    {
+      settings_unwritten(settings, &wait->req, wait->owner, wait->key);
+    }
+
+  free(wait);
+}
+
+/****************************************************************************
+ * Name: settings_waits_take, settings_waits_end, settings_waits_drop
+ *
+ * Description:
+ *   The answers kept for secrets that seal files.  A write of the owner's
+ *   file takes the values set until now, and answers them as it ends, once:
+ *   a value whose write failed is written at a later try, but its caller
+ *   has had the error.  What is set meanwhile waits for the next write.  A
+ *   value that the owner's schema has just dropped is answered then: no
+ *   file will keep it.
+ *
+ ****************************************************************************/
+
+static void settings_waits_take(FAR struct settings_s *settings,
+                                FAR const char *owner)
+{
+  FAR struct settings_wait_s *wait;
+
+  for (wait = settings->waits; wait != NULL; wait = wait->next)
+    {
+      if (strcmp(wait->owner, owner) == 0)
+        {
+          wait->writing = true;
+        }
+    }
+}
+
+static void settings_waits_end(FAR struct settings_s *settings,
+                               FAR const char *owner, bool written)
+{
+  FAR struct settings_wait_s **link = &settings->waits;
+
+  while (*link != NULL)
+    {
+      if ((*link)->writing && strcmp((*link)->owner, owner) == 0)
+        {
+          settings_wait_end(settings, link, written);
+        }
+      else
+        {
+          link = &(*link)->next;
+        }
+    }
+}
+
+static void settings_waits_drop(FAR struct settings_s *settings,
+                                FAR const char *owner)
+{
+  FAR struct settings_wait_s **link = &settings->waits;
+
+  while (*link != NULL)
+    {
+      if (strcmp((*link)->owner, owner) == 0 &&
+          settings_store_flash(&settings->store, owner, (*link)->key) ==
+          SETTINGS_FLASH_DROPPED)
+        {
+          settings_wait_end(settings, link, false);
+        }
+      else
+        {
+          link = &(*link)->next;
+        }
+    }
+}
+
+/****************************************************************************
  * Name: settings_encode
  *
  * Description:
@@ -805,6 +919,7 @@ static int settings_encode(FAR struct settings_s *settings,
 
   stream = pb_ostream_from_buffer(settings->buffer, settings->size);
   strlcpy(settings->owner, owner, sizeof(settings->owner));
+  settings_waits_take(settings, owner);
 
   if (settings_path(settings, owner, "", write->path) < 0 ||
       settings_path(settings, owner, ".new", write->temp) < 0)
@@ -847,7 +962,8 @@ static uint64_t settings_now(void)
  *
  * Description:
  *   The owner's file was not written: it is tried again later and later
- *   (settings_store_failed()).  Only the first failure in a row is logged.
+ *   (settings_store_failed()).  Only the first failure in a row is logged;
+ *   whoever waits for this write is told each time.
  *
  ****************************************************************************/
 
@@ -859,6 +975,8 @@ static void settings_failed(FAR struct settings_s *settings, int ret)
       pnut_log(&settings->module, PNUT_LOG_ERROR, "%s: cannot write: %d",
                settings->owner, ret);
     }
+
+  settings_waits_end(settings, settings->owner, false);
 }
 
 /****************************************************************************
@@ -883,6 +1001,7 @@ static void settings_write_done(FAR struct pnut_loop_s *loop, FAR void *arg)
   else
     {
       settings_store_written(&settings->store, settings->owner);
+      settings_waits_end(settings, settings->owner, true);
     }
 
   settings_schedule(settings);
@@ -1174,6 +1293,8 @@ settings_register_schema(FAR struct pnut_settings_server_s *server,
       return;
     }
 
+  settings_waits_drop(settings, in->owner);
+
   if (in->last)
     {
       pnut_log(&settings->module, PNUT_LOG_DEBUG, "%s: registered",
@@ -1426,11 +1547,76 @@ static void settings_get_secret(FAR struct pnut_settings_server_s *server,
 }
 
 /****************************************************************************
+ * Name: settings_wait
+ *
+ * Description:
+ *   A secret that seals a file, set: answered now if its owner's file has
+ *   it, otherwise as the write that has it ends.  A new value replaces one
+ *   that no write has had yet: whoever set that one is told that it was not
+ *   written.  Those whose connections have closed go too: only so many
+ *   calls are open on a connection, so the list stays bounded however often
+ *   a caller comes again while a write is slow or fails.
+ *
+ ****************************************************************************/
+
+static void settings_wait(FAR struct settings_s *settings,
+                          FAR const struct pnut_request_s *req,
+                          FAR const char *owner, FAR const char *key,
+                          bool changed)
+{
+  FAR struct settings_wait_s **link = &settings->waits;
+  FAR struct settings_wait_s *wait;
+  int flash;
+
+  while ((wait = *link) != NULL)
+    {
+      if (!pnut_endpoint_open(&wait->req.from) ||
+          (changed && !wait->writing && strcmp(wait->owner, owner) == 0 &&
+           strcmp(wait->key, key) == 0))
+        {
+          settings_wait_end(settings, link, false);
+        }
+      else
+        {
+          link = &wait->next;
+        }
+    }
+
+  /* This secret's own: its owner's file may lack others, or fail */
+
+  flash = settings_store_flash(&settings->store, owner, key);
+  if (flash == SETTINGS_FLASH_HAS)
+    {
+      pnut_settings_set_secret_reply(&settings->server, req, PNUT_STATUS_OK,
+                                     NULL);
+      return;
+    }
+
+  wait = calloc(1, sizeof(*wait));
+  if (wait == NULL)
+    {
+      settings_unwritten(settings, req, owner, key);
+      return;
+    }
+
+  wait->req     = *req;
+  wait->writing = flash == SETTINGS_FLASH_WRITING;
+  strlcpy(wait->owner, owner, sizeof(wait->owner));
+  strlcpy(wait->key, key, sizeof(wait->key));
+  wait->next      = settings->waits;
+  settings->waits = wait;
+}
+
+/****************************************************************************
  * Name: settings_set_secret
  *
  * Description:
  *   A secret's new value, from the program that runs its owner, the system
- *   UI or a shell; sealed at once, and the request wiped.
+ *   UI or a shell; sealed at once, and the request wiped.  It is answered
+ *   at once too, as every change is, but for a secret that seals a file:
+ *   that one once it is on flash (RFC 0025), so that no file is sealed with
+ *   a secret a power cut could still take.  Where its owner's file is never
+ *   written, it is refused, and the value not taken.
  *
  ****************************************************************************/
 
@@ -1462,6 +1648,12 @@ settings_set_secret(FAR struct pnut_settings_server_s *server,
       return;
     }
 
+  if (ret == PNUT_STATUS_INTERNAL)
+    {
+      settings_unwritten(settings, req, in->owner, in->key);
+      return;
+    }
+
   if (ret != PNUT_STATUS_OK)
     {
       settings_fail(settings, req, ret, code, in->owner, in->key);
@@ -1471,7 +1663,16 @@ settings_set_secret(FAR struct pnut_settings_server_s *server,
   if (changed)
     {
       settings_changed(settings, in->owner, in->key);
-      settings_schedule(settings);
+    }
+
+  /* The same value again too: there may have been no timer for its write */
+
+  settings_schedule(settings);
+
+  if (settings_store_seals(&settings->store, in->owner, in->key))
+    {
+      settings_wait(settings, req, in->owner, in->key, changed);
+      return;
     }
 
   pnut_settings_set_secret_reply(server, req, PNUT_STATUS_OK, NULL);
@@ -1755,6 +1956,7 @@ static void settings_stop(FAR struct pnut_module_s *module,
                           FAR struct pnut_loop_s *loop)
 {
   FAR struct settings_s *settings = (FAR struct settings_s *)module;
+  FAR struct settings_wait_s *wait;
 
   if (settings->timer != NULL)
     {
@@ -1763,6 +1965,16 @@ static void settings_stop(FAR struct pnut_module_s *module,
     }
 
   settings_flush(settings);
+
+  /* Whoever waits for a secret still loses the connection, and sets the
+   * secret again: at once on flash then, if it was written above
+   */
+
+  while ((wait = settings->waits) != NULL)
+    {
+      settings->waits = wait->next;
+      free(wait);
+    }
 
   /* The reads still on workers keep their requests past the close: their
    * done handlers never run once the loop has stopped, and settings_deinit

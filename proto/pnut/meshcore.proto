@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// The MeshCore provider's settings (RFC 0039), of the program
+// org.pnut.mesh.mc.  It has no interface of its own: it is a client of
+// Radio and of the mesh layer.  Whether MeshCore is on at all, and the
+// region whose rules a send keeps to, are Radio's settings (radio.lora.app
+// and radio.region).
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/options.proto";
+
+message MeshcoreSettings {
+  option (pnut.settings) = "org.pnut.mesh.mc";
+
+  // The channel, one of MeshCore's own presets that fit the radio's band:
+  // the frequency, the bandwidth and the spreading factor, which all who
+  // want to hear each other share
+  string preset = 1 [(nanopb).max_size = 16,
+                     (pnut.setting) = { default: "eu-narrow",
+                                        label: "meshcore.preset",
+                                        choices: ["eu-narrow", "eu-old",
+                                                  "czechia", "hungary",
+                                                  "netherlands", "limburg",
+                                                  "portugal", "slovakia",
+                                                  "switzerland"] }];
+
+  // 2 to 4 are kept for a channel of the owner's own (Custom): the
+  // frequency, the bandwidth, the spreading factor
+
+  // 4/5 to 4/8.  Those who hear it need not have the same: each packet
+  // says its own.
+  uint32 coding_rate = 5 [(pnut.setting) = { min: 5, max: 8, default: "5",
+                                             label: "meshcore.coding_rate" }];
+
+  // At the chip; Radio keeps it within the region's limit
+  sint32 power = 6 [(pnut.setting) = { min: -9, max: 22, default: "14",
+                                       unit: "dBm",
+                                       label: "meshcore.power" }];
+
+  // How often the owner's node tells the whole mesh of itself; 0: only by
+  // hand
+  uint32 advert_hours = 7 [(pnut.setting) = { min: 0, max: 168,
+                                              default: "12", unit: "h",
+                                              label: "meshcore.adverts" }];
+}

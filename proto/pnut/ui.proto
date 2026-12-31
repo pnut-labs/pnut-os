@@ -143,6 +143,18 @@ service Ui {
   rpc Ask (UiAskRequest) returns (UiAskReply) {
     option (pnut.method) = 10;
   }
+
+  // Ask the owner to shake the phone, before a key that has to last is made
+  // (RFC 0039): the system UI's own screen, and the movement goes to the
+  // system's random numbers, never to the app.  Only on a person's own key
+  // or tap.  From the open app, whichever it is: no permission is asked, as
+  // the app learns nothing of the movement and Back always leaves the
+  // screen.  Answered at once: coming, and Shaken brings how it ended; or
+  // how it ended, where the screen is not shown, as on a device without a
+  // motion sensor (NOT_SHOWN: make the key).  Busy while one is up.
+  rpc Shake (UiShakeRequest) returns (UiShakeReply) {
+    option (pnut.method) = 11;
+  }
 }
 
 // The catalogue's templates (RFC 0037), as a manifest lists them
@@ -185,6 +197,33 @@ enum UiPermissionKind {
   // Location, which checks nothing yet (RFC 0035, Open questions).
   // Precise location is asked on a sheet of its own, later.
   UI_PERMISSION_LOCATION = 2;
+}
+
+// What the key is for, which the screen says in the system's words
+enum UiShakeFor {
+  UI_SHAKE_NONE = 0;
+  UI_SHAKE_MESH_IDENTITY = 1;
+}
+
+// How a shake ended.  All but CANCELLED: make the key now.
+enum UiShakeEnd {
+  UI_SHAKE_CANCELLED = 0;         // Back, or the screen went: make nothing
+  UI_SHAKE_DONE = 1;
+  UI_SHAKE_SKIPPED = 2;
+  UI_SHAKE_NOT_SHOWN = 3;         // No motion sensor that works
+}
+
+message UiShakeRequest {
+  UiShakeFor key = 1;
+}
+
+message UiShakeReply {
+  bool coming = 1;                // Shaken follows
+  UiShakeEnd end = 2;             // Without coming: how it ended
+}
+
+message UiShaken {
+  UiShakeEnd end = 1;
 }
 
 // The owner's answer for a permission
@@ -246,6 +285,7 @@ message UiEvent {
     UiHidden hidden = 8;
     UiEdited edited = 9;
     UiPermission permission = 10;
+    UiShaken shaken = 11;
   }
 }
 

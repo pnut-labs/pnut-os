@@ -1521,8 +1521,8 @@ static int states_start(FAR struct pnut_module_s *module,
       states->changes = NULL;
     }
 
-  ret = pnut_services_serve(loop, STATES_SERVICE, 0, &g_states_handlers,
-                            states, &states->server);
+  ret = pnut_services_serve(loop, STATES_SERVICE, states->config.conns,
+                            &g_states_handlers, states, &states->server);
   if (ret < 0)
     {
       pnut_log(module, PNUT_LOG_ERROR, "Cannot serve: %d", ret);

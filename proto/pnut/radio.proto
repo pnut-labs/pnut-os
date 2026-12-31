@@ -69,8 +69,9 @@ message RadioError {
     AIR_TIME = 6;                 // The sub-band's air time for the hour
                                   // used up: it fits again in wait_s
                                   // seconds (pnut.Error), or never when
-                                  // that is 0, longer than the hour's
-                                  // whole share
+                                  // that is 0, longer than all it may use
+                                  // of an hour: the whole share, or half
+                                  // of it for a spare packet
     AIRPLANE = 7;                 // Airplane mode: off the air
     NO_PLAN = 8;                  // No region confirmed yet: nothing is
                                   // sent
@@ -139,6 +140,12 @@ message RadioPacket {
 message RadioSendRequest {
   string radio = 1 [(nanopb).max_size = 16];
   bytes data = 2 [(nanopb).max_size = 255];
+
+  // A packet that nobody waits for: an advert, another node's packet passed
+  // on.  Refused, AIR_TIME, once it would take the sub-band past half of
+  // what the hour allows, whatever used the first half, so that there is
+  // always room for what the owner sends.
+  bool spare = 3;
 }
 
 message RadioSendReply {

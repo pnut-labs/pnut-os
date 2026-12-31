@@ -28,7 +28,7 @@ service Time {
   }
 
   // Set the owner's own time, a fallback until a source gives one.  Only
-  // the system UI may.
+  // the system UI may, and a command typed in the developer's shell.
   rpc Set (TimeSetRequest) returns (TimeReply) {
     option (pnut.method) = 2;
   }

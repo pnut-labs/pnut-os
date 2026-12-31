@@ -14,16 +14,21 @@ config PNUT_COMMANDS
 		to list, read, change and reset settings (RFC 0025); telephony,
 		the modem's state, the SIM's PIN and an AT command passed
 		through (RFC 0030); messages, the messages store's
-		conversations, read, sent and deleted (RFC 0029); logs, the
-		log kept in files and the crash reports (RFC 0026); wifi,
-		Wi-Fi's state, a scan, a network joined and left (RFC 0031);
+		conversations, read, sent and deleted, and a first text into a
+		mesh's channel (RFC 0029); logs, the log kept in files and the
+		crash reports (RFC 0026); wifi, Wi-Fi's state, a scan, a network
+		joined and left (RFC 0031);
 		adbkeys, with adbd keeping the keys offered, the computers adb
 		lets in (RFC 0012); alarm, Time's alarms listed, set, removed,
-		stopped, snoozed and tried; contacts, with the data program,
+		stopped, snoozed and tried; clock, the time and its source, and
+		the time set (RFC 0028); contacts, with the data program,
 		contacts listed, shown, added, deleted and matched, and the call
-		history (RFC 0038); radiobench, with the Radio app's library
-		(PNUT_APP_NETRADIO), the directory's stations listed and
-		searched, and a station's stream fetched and decoded, measured;
+		history (RFC 0038); mesh, with the mesh program (PNUT_MESH), the
+		LoRa mesh that is on, the nodes heard, the channels joined and
+		left, the owner's node told of, and a new identity (RFC 0039);
+		radiobench, with the Radio app's library (PNUT_APP_NETRADIO), the
+		directory's stations listed and searched, and a station's stream
+		fetched and decoded, measured;
 		chessbench, with Chess's library (PNUT_APP_CHESS), its engine's
 		speed and each level's think measured on fixed positions.
 		A command typed in the developer's shell may do what the system

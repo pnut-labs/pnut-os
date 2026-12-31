@@ -33,8 +33,7 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
-#define HUB_ACCEL_US  100000      /* The accelerometer, read for a facing */
-#define HUB_STEPS_US  1000000     /* The step counter: at most each second */
+#define HUB_STEPS_MS  1000        /* The step counter: at most each second */
 #define KIND(k)       PNUT_MOTION_ACTIVITY_KIND_MOTION_ACTIVITY_##k
 
 /****************************************************************************
@@ -70,11 +69,20 @@ static const uint8_t g_hub_kinds[][2] =
  * Private Functions
  ****************************************************************************/
 
+/* NuttX takes the microseconds themselves, not a pointer to them as
+ * nuttx/sensors/ioctl.h says
+ */
+
 static int hub_batch(FAR void *arg, int sensor, int fd, uint32_t latency_ms)
 {
-  uint32_t us = latency_ms * 1000;
+  return ioctl(fd, SNIOC_BATCH, (unsigned long)latency_ms * 1000) < 0 ?
+         -errno : OK;
+}
 
-  return ioctl(fd, SNIOC_BATCH, (unsigned long)&us) < 0 ? -errno : OK;
+static int hub_interval(FAR void *arg, int sensor, int fd, uint32_t ms)
+{
+  return ioctl(fd, SNIOC_SET_INTERVAL, (unsigned long)ms * 1000) < 0 ?
+         -errno : OK;
 }
 
 static int hub_open(FAR void *arg, int sensor, uint32_t latency_ms)
@@ -93,10 +101,8 @@ static int hub_open(FAR void *arg, int sensor, uint32_t latency_ms)
 
   if (sensor == MOTION_SENSOR_ACCEL || sensor == MOTION_SENSOR_STEPS)
     {
-      uint32_t us = sensor == MOTION_SENSOR_ACCEL ? HUB_ACCEL_US :
-                    HUB_STEPS_US;
-
-      ioctl(fd, SNIOC_SET_INTERVAL, (unsigned long)&us);
+      hub_interval(arg, sensor, fd, sensor == MOTION_SENSOR_ACCEL ?
+                                    MOTION_SAMPLE_MS : HUB_STEPS_MS);
     }
 
   if (latency_ms > 0)
@@ -202,5 +208,6 @@ const struct motion_hub_ops_s g_motion_hub =
   hub_open,
   hub_close,
   hub_read,
-  hub_batch
+  hub_batch,
+  hub_interval
 };

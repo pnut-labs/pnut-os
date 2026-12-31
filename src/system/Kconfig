@@ -55,11 +55,25 @@ config PNUT_PROGRAMS_PATH
 
 config PNUT_STATES_SERVICES
 	int "NxInit's services, at most"
-	default 24
+	default 32
 	range 1 255
 	---help---
-		Service states keeps each one's name, state and task: about 40
-		bytes each.
+		Service states keeps each one's name, state and task: about 100
+		bytes each.  NxInit's own count too, beside pnut.rc's: the console
+		and adbd.  One that finds no room is left out of the list, with a
+		line in the log.
+
+config PNUT_STATES_CONNS
+	int "Connections Service states accepts at once"
+	default 12
+	range 1 255
+	---help---
+		Each part of a program that asks who calls it holds one: Telephony,
+		Wi-Fi, Radio, Audio, Messages, Contacts, the system UI's app host,
+		and the mesh layer.  One over the count is closed as it comes, and
+		its program cannot tell its callers until another has gone.  A
+		connection's buffers (about 12 KB) are taken as Service states
+		starts.
 
 config PNUT_STATES_READY_HOLD
 	int "Every program ready this long confirms the firmware, in ms"
@@ -180,17 +194,18 @@ config PNUT_SETTINGS_DEFAULTS
 
 config PNUT_SETTINGS_CONNS
 	int "Connections Settings accepts at once"
-	default 16
+	default 20
 	range 1 255
 	---help---
 		Every program holds one for all its settings (its modules' log
-		levels at least): eight so far.  The system UI holds one more
-		always, its call screen's watch of the call volume, and another
-		while a screen of settings is open; Telephony one more for the
-		call volume; and each settings command typed in a shell one.  One
-		over the count is closed as it comes, and its caller finds
-		Settings unavailable.  A connection's buffers (about 12 KB) are
-		taken only while it is open.
+		levels at least): ten with the mesh layer and its provider.  The
+		system UI holds one more always, its call screen's watch of the
+		call volume, and another while a screen of settings is open;
+		Telephony one more for the call volume; the mesh layer one more
+		for the owner's choice of what LoRa is for; and each settings
+		command typed in a shell one.  One over the count is closed as it
+		comes, and its caller finds Settings unavailable.  A connection's
+		buffers (about 12 KB) are taken as Settings starts.
 
 config PNUT_SETTINGS_PERCALLER
 	int "Connections one program holds to Settings"

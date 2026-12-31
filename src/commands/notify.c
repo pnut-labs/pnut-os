@@ -38,6 +38,7 @@
 #include <pnut/timer.h>
 
 #include "pnut/notifications.pnut.h"
+#include "outside.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -143,10 +144,11 @@ static void notify_page(FAR struct pnut_notifications_client_s *client,
   for (i = 0; i < out->lines_count; i++)
     {
       l = &out->lines[i];
-      printf("%lu %s/%s %s%s: %s%s\n", (unsigned long)l->id, l->app,
+      printf("%lu %s/%s %s%s: ", (unsigned long)l->id, l->app,
              l->channel, l->level < 4 ? g_notify_levels[l->level] : "?",
-             l->ongoing ? " ongoing" : "", l->title,
-             l->private ? " (private)" : "");
+             l->ongoing ? " ongoing" : "");
+      outside_print(l->title, sizeof(l->title), NULL);
+      printf("%s\n", l->private ? " (private)" : "");
     }
 
   if (out->next == 0)

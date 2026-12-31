@@ -44,8 +44,8 @@
  * Public Types
  ****************************************************************************/
 
-/* Who calls (RFC 0006): a task's program, or -EAGAIN when it cannot be
- * told now; as Settings' (settings.h)
+/* Who calls (RFC 0006): a task's program, -ESRCH for a task that is none,
+ * or -EAGAIN when it cannot be told now; as Settings' (settings.h)
  */
 
 typedef CODE int (*wallclock_who_t)(FAR void *arg, pid_t pid,
@@ -89,10 +89,17 @@ struct wallclock_config_s
 
   FAR const char *board;
 
-  /* Who calls; without it, every caller may set the time */
+  /* Who calls; without it, every caller may set the time.  The origin is
+   * the program that started a caller which is none: such a caller, whose
+   * origin is one of shells (separated by spaces), is the developer's
+   * shell, which may set the time as the system UI may (RFC 0028).  NULL
+   * for either: the system UI alone.
+   */
 
   wallclock_who_t who;
-  FAR void *identity;
+  wallclock_who_t origin;
+  FAR const char *shells;         /* Kept */
+  FAR void *identity;             /* Passed to who and origin */
 
   /* The clocks, CLOCK_REALTIME and CLOCK_MONOTONIC: the kernel's when
    * NULL (the tests give their own)

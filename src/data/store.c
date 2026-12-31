@@ -1813,7 +1813,8 @@ int store_plan_message(FAR struct store_s *store, FAR const char *transport,
     }
 
   /* What it is, only where it is said, and changed: an SMS's conversation
-   * keeps the records it always had
+   * keeps the records it always had.  Without its title, that anyone may
+   * read it stays too: who says it may have lost both.
    */
 
   if (about != NULL)
@@ -1822,6 +1823,7 @@ int store_plan_message(FAR struct store_s *store, FAR const char *transport,
       if (now.title[0] == '\0')
         {
           strlcpy(now.title, conv->about.title, sizeof(now.title));
+          now.public = now.public || conv->about.public;
         }
 
       about = store_about_same(&now, &conv->about) ? NULL : &now;

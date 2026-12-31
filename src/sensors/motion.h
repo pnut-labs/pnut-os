@@ -27,6 +27,7 @@
 #include "pnut/motion.pnut.h"
 #include "pnut/motion.settings.h"
 #include "pnut/motion.topics.h"
+#include "pnut/services.pnut.h"
 #include "pnut/time.topics.h"
 
 /****************************************************************************
@@ -38,6 +39,12 @@
 
 #define MOTION_WAITING     4      /* Calls waiting for the hub's start */
 #define MOTION_SAMPLES     3      /* Accelerometer readings for a facing */
+#define MOTION_SAMPLE_MS   100    /* And between them */
+#define MOTION_ASKS        8      /* Shakes waiting for who asks for them:
+                                   * one for each connection there may be
+                                   * (PNUT_LIB_CONNS) */
+#define MOTION_SHAKE_MS    20     /* Between readings while shaken: several
+                                   * in each turn of the hand */
 
 /* An activity event's value: bit k for MotionActivityKind k started,
  * bit 16 + k for k ended
@@ -100,6 +107,12 @@ struct motion_hub_ops_s
   /* How long its events may be held from now on */
 
   CODE int (*batch)(FAR void *arg, int sensor, int fd, uint32_t latency_ms);
+
+  /* The time between its readings from now on; opened, the accelerometer
+   * has MOTION_SAMPLE_MS
+   */
+
+  CODE int (*interval)(FAR void *arg, int sensor, int fd, uint32_t ms);
 };
 
 struct motion_config_s
@@ -111,6 +124,9 @@ struct motion_config_s
   uint32_t retry_ms;              /* After the hub failed, at first; 0 for
                                    * the default */
   CODE time_t (*now)(void);       /* The wall clock; NULL: time() */
+  FAR const char *services;       /* Service states' service, asked who
+                                   * wants the shake; NULL: nobody gets
+                                   * it */
 };
 
 /* A stream following steps or the activity */
@@ -128,6 +144,41 @@ struct motion_waiting_s
 {
   uint8_t method;                 /* 0: none */
   struct pnut_request_s req;
+};
+
+/* A shake whose caller Service states is asked about */
+
+struct motion_ask_s
+{
+  bool used;
+  FAR struct motion_s *mo;
+  struct pnut_request_s req;
+};
+
+/* The shake for a new key (RFC 0039), one at a time */
+
+enum motion_shake_e
+{
+  MOTION_SHAKE_NONE = 0,
+  MOTION_SHAKE_OPENING,           /* Answered once the accelerometer is on */
+  MOTION_SHAKE_ON                 /* Its stream is open */
+};
+
+struct motion_shake_s
+{
+  uint8_t state;                  /* enum motion_shake_e */
+  struct pnut_request_s req;
+  struct pnut_stream_s stream;
+  FAR struct pnut_timer_s *timer; /* Tells the caller */
+  uint64_t jolt;                  /* The last strong reading, CLOCK_MONOTONIC
+                                   * ms; 0, long ago: none */
+  uint64_t since;                 /* Still since, likewise */
+  uint32_t moved_ms;
+
+  /* What the others are told meanwhile: what was known before */
+
+  pnut_motion_steps_t steps;
+  pnut_motion_activity_t activity;
 };
 
 /* Today's steps, as kept */
@@ -179,7 +230,7 @@ struct motion_s
   uint8_t facing;                 /* MotionFacing */
   uint8_t samples;                /* Accelerometer readings taken: the
                                    * accelerometer is on while fewer than
-                                   * MOTION_SAMPLES */
+                                   * MOTION_SAMPLES, and for a shake */
   float sum[3];
   uint8_t activity;               /* MotionActivityKind */
   int64_t activity_since;
@@ -197,6 +248,11 @@ struct motion_s
   struct motion_follow_s follow_steps[MOTION_FOLLOWS];
   struct motion_follow_s follow_activity[MOTION_FOLLOWS];
   struct motion_waiting_s waiting[MOTION_WAITING];
+
+  struct pnut_services_client_s services;
+  bool services_open;
+  struct motion_ask_s asks[MOTION_ASKS];
+  struct motion_shake_s shake;
 
   /* A job on the worker: opening sensors (and reading the steps kept, the
    * first time), or saving the steps
