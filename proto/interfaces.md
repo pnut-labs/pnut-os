@@ -25,6 +25,8 @@ Every interface has a number, given in its `.proto` file with
 | 16 | `pnut.Notifications`, the notifications posted, the owner's answers, the alerts (RFC 0020) | `proto/pnut/notifications.proto` |
 | 17 | `pnut.Alarms`, Time's alarms for apps (RFC 0007, RFC 0037; before their RFC) | `proto/pnut/alarms.proto` |
 | 18 | `pnut.Contacts`, the address book and the call history (RFC 0038) | `proto/pnut/contacts.proto` |
+| 19 | `pnut.Mesh`, the mesh layer: nodes, channels, the owner's identities (RFC 0039) | `proto/pnut/mesh.proto` |
+| 20 | `pnut.MeshProvider`, between the mesh layer and a mesh's provider (RFC 0039) | `proto/pnut/mesh_provider.proto` |
 | 65000 | `pnut.test.Echo`, libpnut's tests | `tests/proto/pnut/test/echo.proto` |
 
 Numbers from 65000 are for tests.

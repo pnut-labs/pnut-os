@@ -1,0 +1,50 @@
+#
+# For a description of the syntax of this configuration file,
+# see the file kconfig-language.txt in the NuttX tools repository.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PNUT_MESH
+	bool "The mesh program"
+	default n
+	depends on PNUT_LIB && NETUTILS_NANOPB && PNUT_SYSTEM
+	depends on PNUT_DATA && PNUT_LIB_CRYPTO
+	---help---
+		The mesh layer (RFC 0039), between the programs that speak a
+		LoRa mesh on the air, its providers (PNUT_MESHCORE), and
+		Messages: it keeps the nodes heard, the channels and the owner's
+		identities, and carries the texts both ways.
+
+if PNUT_MESH
+
+config PNUT_MESH_STACKSIZE
+	int "The program's stack, in bytes"
+	default 8192
+
+config PNUT_MESH_WORKER_STACKSIZE
+	int "A worker's stack, in bytes"
+	default 6144
+	---help---
+		The worker reads and writes the layer's files: littlefs, and
+		nanopb's decoding of a record, deep under them.
+
+config PNUT_MESH_DIR
+	string "Where the mesh's files are"
+	default "/tmp/mesh"
+	---help---
+		The owner's keys, sealed, and for each mesh its nodes and its
+		channels: /var/lib/mesh on a device with a file system in flash
+		there (RFC 0010).  In /tmp, all of them are lost at a restart,
+		the owner's identities too.
+
+config PNUT_MESH_NODES
+	int "The nodes kept for each mesh, at most"
+	default 350
+	range 16 4096
+	---help---
+		Past it, the one heard longest ago makes room, never a
+		contact's.  The layer takes about 180 bytes for each at its
+		start, and as many in its file; a provider about 150.
+
+endif

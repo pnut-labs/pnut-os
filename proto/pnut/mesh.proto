@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// Mesh (RFC 0039): the mesh layer's interface for apps and the system UI,
+// in the mesh program.  The layer keeps what no mesh's protocol owns: the
+// nodes heard, the channels, the owner's identities.  It carries the
+// meshes' messages between the providers, the programs that speak a mesh
+// on the air (pnut/mesh_provider.proto), and Messages, one transport for
+// each mesh, named by its provider's id.  So a text is read and sent
+// through Messages (pnut/messages.proto), never here.
+//
+// One mesh is on at a time: the one the setting radio.lora.app names (the
+// Radio interface).  The nodes, channels and identity of the others stay,
+// and can be read.  A mesh is named by its provider's id
+// (org.pnut.mesh.mc); in a request, an empty mesh is the one that is on.
+//
+// Who may is a permission of the caller's program (the programs' table,
+// RFC 0007), which each method names:
+//
+//   mesh.nodes    see the nodes heard
+//   mesh.manage   the owner's node, the channels, adverts, a new identity:
+//                 the system UI and the Messages app
+//
+// A command typed in the developer's shell has both.
+//
+// Sharing the position, check-in and data for apps come with later steps
+// of RFC 0039, as methods of this interface.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/options.proto";
+
+service Mesh {
+  option (pnut.iface) = 19;
+
+  // A mesh's nodes, the one heard last first, a page at a time.  A node
+  // heard again meanwhile moves to the top; the pages after stay whole.
+  rpc Nodes (MeshNodesRequest) returns (MeshNodes) {
+    option (pnut.method) = 1;
+    option (pnut.permission) = "mesh.nodes";
+  }
+
+  // One node, by its whole id
+  rpc Node (MeshNodeRequest) returns (MeshNode) {
+    option (pnut.method) = 2;
+    option (pnut.permission) = "mesh.nodes";
+  }
+
+  // The owner's node on a mesh, and whether it has an identity there: the
+  // system UI asks this before it turns a mesh on for the first time
+  rpc MyNode (MeshMyNodeRequest) returns (MeshMyNode) {
+    option (pnut.method) = 3;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // The channels of a mesh, all of them: never their keys
+  rpc Channels (MeshChannelsRequest) returns (MeshChannels) {
+    option (pnut.method) = 4;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // Join a channel: by its #name, by its key with a name of the owner's
+  // choice, or by a link.  The mesh's provider reads what was given, so it
+  // has to be running, and the mesh need not be on.  Answered with the
+  // channel once its key is on flash; one joined already is answered as it
+  // is, or takes the name given where its own was lost.  Give the call 30 s:
+  // the first key of all waits for its seal.
+  rpc AddChannel (MeshAddChannelRequest) returns (MeshChannel) {
+    option (pnut.method) = 5;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // Leave a channel: its key goes, and nothing more is heard on it.  Its
+  // conversation stays in Messages.  A mesh's own public channel stays:
+  // refused (BUILT_IN).
+  rpc RemoveChannel (MeshRemoveChannelRequest) returns (MeshReply) {
+    option (pnut.method) = 6;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // Tell the mesh of the owner's node now, by hand: across the mesh, or to
+  // the nodes in range alone.  Answered once it is on the air, or refused:
+  // CHANNEL_BUSY, AIR_TIME (it fits again in wait_s seconds), NO_CLOCK.
+  // Give the call 30 s.
+  rpc Advertise (MeshAdvertiseRequest) returns (MeshReply) {
+    option (pnut.method) = 7;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // Make the owner's identity on a mesh now, of new random numbers.  Its
+  // caller has let the owner shake the phone first, or skip that, where
+  // the system UI shows that screen: the layer does not ask.  For a mesh
+  // that has one, replace has to say that the owner agreed to lose it: the
+  // old one is used until the new one is on flash, and is gone then.  So
+  // it is for keys that cannot be read any more (KEYS_LOST).  The provider
+  // has to be running; the mesh need not be on, so that the first identity
+  // is made before the choice is written.  Give the call 60 s.
+  rpc NewIdentity (MeshNewIdentityRequest) returns (MeshMyNode) {
+    option (pnut.method) = 8;
+    option (pnut.permission) = "mesh.manage";
+  }
+
+  // Kept for RFC 0039's later steps: 9 SetName, 10 AddNode, 11 RemoveNode,
+  // 12 Identity's export and import, 16 to 23 Share, StopShare and the
+  // check-in, 24 to 31 DataSend, DataTake, DataStatus and DataLimit
+}
+
+// The detail of an error answer (pnut.Error's code)
+message MeshError {
+  enum Code {
+    NONE = 0;
+    NOT_YET = 1;                  // The layer is starting: its files, its
+                                  // keys or who calls are not known yet;
+                                  // ask again in wait_s seconds
+    NO_MESH = 2;                  // No provider of that id, ever; or an
+                                  // empty mesh while none is on
+    NOT_RUNNING = 3;              // Its provider is not there now: it is
+                                  // starting, or starts again; ask again in
+                                  // wait_s seconds
+    NOT_ON = 4;                   // Another mesh or program has the radio,
+                                  // or LoRa is off
+    NO_IDENTITY = 5;              // The owner has none on this mesh yet
+    KEYS_LOST = 6;                // The file of the owner's keys cannot be
+                                  // opened: only NewIdentity, with replace,
+                                  // goes on from here
+    HAS_IDENTITY = 7;             // NewIdentity without replace
+    NOT_FOUND = 8;                // No such node or channel
+    BAD_CHANNEL = 9;              // Neither a name, a key nor a link of this
+                                  // mesh's
+    BUILT_IN = 10;                // The mesh's own public channel
+    FULL = 11;                    // As many channels as the mesh may have
+    STORE = 12;                   // The flash failed: nothing changed
+    BUSY = 13;                    // One before not finished: a channel being
+                                  // added, an identity being made
+    NO_REGION = 14;               // No region confirmed: nothing is sent
+    AIRPLANE = 15;                // Airplane mode
+    NO_CLOCK = 16;                // The clock is not set: an advert would be
+                                  // dropped by those who hear it
+    CHANNEL_BUSY = 17;            // Others were sending all the time
+    AIR_TIME = 18;                // The hour's air time is used up: wait_s
+    RADIO = 19;                   // The radio failed, or there is none
+    DENIED = 20;                  // Without the permission
+    NO_RANDOM = 21;               // No random numbers: no key was made
+    KEYS_NEWER = 22;              // The file of the owner's keys was written
+                                  // by a newer system: nothing is changed
+                                  // until that system runs again
+  }
+}
+
+message MeshReply {
+}
+
+// What a node is, as it says itself
+enum MeshNodeKind {
+  MESH_NODE_UNKNOWN = 0;
+  MESH_NODE_PERSON = 1;           // Somebody's phone or handheld
+  MESH_NODE_REPEATER = 2;         // It passes others' messages on
+  MESH_NODE_ROOM = 3;             // A shared board to write on
+  MESH_NODE_SENSOR = 4;           // Readings, such as a weather station's
+}
+
+message MeshNodesRequest {
+  string mesh = 1 [(nanopb).max_size = 64];      // Empty: the one on
+  uint32 after = 2;               // The order of the page before's last
+                                  // row; 0 for the first page
+}
+
+// A node heard, or one of a contact's not heard yet
+message MeshNode {
+  // Whole, as Contacts keeps it and Messages has it for a peer: a MeshCore
+  // node's public key, 64 hexadecimal digits in small letters
+  string id = 1 [(nanopb).max_size = 65];
+  string name = 2 [(nanopb).max_size = 41];      // The one it sent, not
+                                                 // checked by anybody;
+                                                 // empty: none yet
+  MeshNodeKind kind = 3;
+  int64 heard = 4;                // When last, by the device's clock,
+                                  // seconds since 1970; 0 for never
+  optional uint32 hops = 5;       // Nodes its last packet passed through;
+                                  // 0: heard directly
+  optional sint32 rssi_dbm = 6;   // That packet's signal
+  optional sint32 snr_cdb = 7;    // Signal to noise, hundredths of a dB
+  bool contact = 8;               // One of the contacts' nodes: whose is
+                                  // Contacts' Match
+  bool key_changed = 9;           // It came with another key for the same
+                                  // id, and was refused; never on MeshCore,
+                                  // where the key is the id
+  uint32 order = 10;              // Its place: the higher, the later heard
+
+  reserved 11 to 15;              // Its position and its readings
+}
+
+message MeshNodes {
+  repeated MeshNode nodes = 1 [(nanopb).max_count = 16];
+  bool more = 2;
+  uint32 count = 3;               // The mesh's nodes in all
+}
+
+message MeshNodeRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+  string id = 2 [(nanopb).max_size = 65];
+}
+
+message MeshMyNodeRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+}
+
+message MeshMyNode {
+  enum Identity {
+    NONE = 0;                     // None yet: NewIdentity makes one
+    READY = 1;
+    LOST = 2;                     // There was one, in a file that cannot be
+                                  // opened
+    NEWER = 3;                    // There may be one, in a file that a newer
+                                  // system wrote: it is kept as it is, and
+                                  // no new identity is made
+  }
+
+  string mesh = 1 [(nanopb).max_size = 64];
+  Identity identity = 2;
+  string id = 3 [(nanopb).max_size = 65];        // Empty without one
+  string name = 4 [(nanopb).max_size = 41];      // As others see it
+  string node = 5 [(nanopb).max_size = 13];      // The id written short, as
+                                                 // on the topic ("7F3A")
+  int64 advert_mesh = 6;          // When it last told the whole mesh of
+                                  // itself; 0 for never
+}
+
+message MeshChannelsRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+}
+
+message MeshChannel {
+  // Who may read it
+  enum Kind {
+    PUBLIC = 0;                   // Anyone: the mesh's own channel
+    NAMED = 1;                    // Anyone who knows its name (#name)
+    PRIVATE = 2;                  // Those who have its key
+  }
+
+  // Its conversation's peer in Messages; no key, and nothing to make one of.
+  // 22 characters at most: the key file names the channel's key by it
+  string id = 1 [(nanopb).max_size = 23];
+  string name = 2 [(nanopb).max_size = 33];
+  Kind kind = 3;
+}
+
+message MeshChannels {
+  repeated MeshChannel channels = 1 [(nanopb).max_count = 32];
+  uint32 max = 2;                 // As many as the mesh may have
+}
+
+// One of the three; with a key, a name too
+message MeshAddChannelRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+  string name = 2 [(nanopb).max_size = 33];      // "#name", or what the
+                                                 // owner calls one with a
+                                                 // key
+  string key = 3 [(nanopb).max_size = 65,
+                  (pnut.sensitive) = true];      // As typed, spaces and all
+  string link = 4 [(nanopb).max_size = 257,
+                   (pnut.sensitive) = true];     // As the mesh's own apps
+                                                 // share one
+}
+
+message MeshRemoveChannelRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+  string id = 2 [(nanopb).max_size = 23];
+}
+
+message MeshAdvertiseRequest {
+  string mesh = 1 [(nanopb).max_size = 64];
+  bool neighbours = 2;            // The nodes in range alone; else the
+                                  // whole mesh
+}
+
+message MeshNewIdentityRequest {
+  string mesh = 1 [(nanopb).max_size = 64];      // Named, never empty
+  bool replace = 2;               // The owner agreed to lose the one there
+}
+
+// The mesh that is on, on the mesh topic.  Any program may read a topic
+// (RFC 0005): no text, no position, no name.
+message MeshInfo {
+  option (pnut.topic) = "mesh";
+
+  // The first of these that is so
+  enum State {
+    OFF = 0;                      // LoRa is off
+    OTHER = 1;                    // A program that is no mesh has the radio
+    KEYS_LOST = 2;                // The owner's identity cannot be read:
+                                  // MyNode says whether it is lost, or a
+                                  // newer system's
+    NO_IDENTITY = 3;              // Chosen, but its identity is not made
+    AIRPLANE = 4;
+    NO_REGION = 5;                // No region confirmed: heard, not sent
+    STARTING = 6;                 // Its provider, or the radio, is not
+                                  // there yet; without a mesh, the layer is
+                                  // starting, or was stopped
+    ON = 7;
+  }
+
+  string mesh = 1 [(nanopb).max_size = 64];      // Its provider's id;
+                                                 // empty with OFF, OTHER
+  State state = 2;
+  string node = 3 [(nanopb).max_size = 13];      // The owner's, written
+                                                 // short: "7F3A"
+  uint32 heard = 4;               // Nodes heard, in its table
+  uint32 changes = 5;             // Moves when a node, a channel or the
+                                  // owner's node changed: a screen that
+                                  // shows them reads them again
+
+  reserved 6;                     // Whether a share of the position runs
+}
+
+// The layer's settings (RFC 0025).  What the owner chooses is Radio's: the
+// mesh (radio.lora.app) and the region (radio.region).
+message MeshSettings {
+  option (pnut.settings) = "mesh";
+
+  // What seals the file of the owner's keys (pnut/keyfile.h): made by the
+  // layer with the first key, and kept when the settings are reset, since
+  // every key would be lost with it
+  string keys = 1 [(nanopb).max_size = 65,
+                   (pnut.setting) = { secret: true, keep_on_reset: true }];
+}
+
+// What the layer keeps on flash, in /var/lib/mesh.  Two files for each
+// provider, named by the first 8 hexadecimal digits of the SHA-256 of its
+// id: <digits>.about is one MeshAboutRecord, <digits>.nodes a
+// MeshNodesHead and then its nodes.  Each record is framed by its length
+// and a checksum.  A new field does not raise a version: a reader passes
+// over what it does not know.  A file of a higher version is not read, and
+// not written over.  The keys are in a file of their own, sealed
+// (pnut/keyfile.h): "<digits>.id" is the owner's identity on that mesh,
+// "<digits>.<channel's id>" a channel's key.
+
+// A provider as it last described itself, so that its transport is there
+// before it is; the owner's node; and its channels
+message MeshAboutRecord {
+  uint32 version = 1;             // 1
+  string mesh = 2 [(nanopb).max_size = 64];
+  string network = 3 [(nanopb).max_size = 33];   // "MeshCore"
+  string tag = 4 [(nanopb).max_size = 13];       // "MC"
+  uint32 direct_max = 5;          // Bytes; 0: it has none of that kind
+  uint32 direct_receipt = 6;      // MessagesMessage.Receipt
+  uint32 group_max = 7;
+  uint32 group_receipt = 8;
+  uint32 channels_max = 9;
+  string id = 10 [(nanopb).max_size = 65];       // The owner's node; empty
+                                                 // before the first identity
+  string node = 11 [(nanopb).max_size = 13];
+  string name = 12 [(nanopb).max_size = 41];     // As the provider made it
+  string own_name = 13 [(nanopb).max_size = 41]; // As the owner set it; not
+                                                 // yet: empty
+  int64 advert_last = 14;         // As MeshProviderOwnNode told them
+  int64 advert_mesh = 15;
+  repeated MeshChannel channels = 16 [(nanopb).max_count = 32];
+  int64 text_last = 17;
+  int64 advert_before = 18;       // advert_mesh as the owner's node became
+                                  // another: as long as the two are the
+                                  // same, the one there now has never told
+                                  // the whole mesh of itself
+}
+
+message MeshNodesHead {
+  uint32 version = 1;             // 1
+  string mesh = 2 [(nanopb).max_size = 64];
+  uint32 count = 3;               // At least so many follow
+}
+
+// A node as kept: as it was heard, and the time its own last advert said,
+// so that an older one played again is known
+message MeshNodeRecord {
+  MeshNode node = 1;
+  int64 announced = 2;
+  int64 talked = 3;               // When the last text to it or from it was,
+                                  // by the device's clock, but always later
+                                  // than any before it; 0: none ever.  Such
+                                  // a node goes only after all others.
+}

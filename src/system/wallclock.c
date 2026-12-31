@@ -30,6 +30,7 @@
 #include <pnut/tz.h>
 #include <pnut/worker.h>
 
+#include "programs.h"
 #include "wallclock.h"
 
 /****************************************************************************
@@ -1331,11 +1332,52 @@ static void wallclock_get(FAR struct pnut_time_server_s *server,
 }
 
 /****************************************************************************
+ * Name: wallclock_allowed
+ *
+ * Description:
+ *   Who may set the owner's time: the system UI, and a command typed in one
+ *   of the developer's shells (RFC 0028): zero, -EPERM for anybody else, or
+ *   -EAGAIN when it cannot be told now.
+ *
+ ****************************************************************************/
+
+static int wallclock_allowed(FAR struct wallclock_s *wall,
+                             FAR const struct pnut_request_s *req)
+{
+  FAR const struct wallclock_config_s *config = &wall->config;
+  FAR const char *program;
+  int ret;
+
+  if (config->who == NULL)
+    {
+      return OK;
+    }
+
+  ret = config->who(config->identity, req->pid, &program);
+  if (ret == -ESRCH && config->origin != NULL && config->shells != NULL &&
+      config->shells[0] != '\0')
+    {
+      ret = config->origin(config->identity, req->pid, &program);
+      if (ret == OK)
+        {
+          return programs_listed(config->shells, program) ? OK : -EPERM;
+        }
+    }
+
+  if (ret < 0)
+    {
+      return ret == -EAGAIN ? -EAGAIN : -EPERM;
+    }
+
+  return strcmp(program, "ui") == 0 ? OK : -EPERM;
+}
+
+/****************************************************************************
  * Name: wallclock_set
  *
  * Description:
- *   The owner's own time, from the system UI alone; a fallback, which the
- *   next reading from a source replaces.
+ *   The owner's own time; a fallback, which the next reading from a source
+ *   replaces.
  *
  ****************************************************************************/
 
@@ -1345,24 +1387,15 @@ static void wallclock_set(FAR struct pnut_time_server_s *server,
                           FAR void *arg)
 {
   FAR struct wallclock_s *wall = arg;
-  FAR const char *program;
   struct timespec ts;
   int ret;
 
-  if (wall->config.who != NULL)
+  ret = wallclock_allowed(wall, req);
+  if (ret < 0)
     {
-      ret = wall->config.who(wall->config.identity, req->pid, &program);
-      if (ret == -EAGAIN)
-        {
-          pnut_time_fail(server, req, PNUT_STATUS_UNAVAILABLE, 0, NULL);
-          return;
-        }
-
-      if (ret < 0 || strcmp(program, "ui") != 0)
-        {
-          pnut_time_fail(server, req, PNUT_STATUS_DENIED, 0, NULL);
-          return;
-        }
+      pnut_time_fail(server, req, ret == -EAGAIN ? PNUT_STATUS_UNAVAILABLE :
+                     PNUT_STATUS_DENIED, 0, NULL);
+      return;
     }
 
   if (in->utc < WALLCLOCK_EARLIEST || in->utc > WALLCLOCK_LATEST)

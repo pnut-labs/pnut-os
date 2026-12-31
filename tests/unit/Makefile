@@ -22,6 +22,8 @@ NETWORK := $(ROOT)/src/network
 MEDIA  := $(ROOT)/src/media
 RADIOS := $(ROOT)/src/radios
 SENSORS := $(ROOT)/src/sensors
+MESH   := $(ROOT)/src/mesh
+MESHCORE := $(ROOT)/src/meshcore
 APPS_SRC := $(ROOT)/src/apps
 BOOT   := $(ROOT)/src/boot
 BUILD  := $(ROOT)/build/unit
@@ -43,6 +45,7 @@ CMOCKA_LIBS   ?= -lcmocka
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Werror -I$(LIB)/include -I$(LIB)
 CFLAGS  += -I$(SYSTEM) -I$(TELEPHONY) -I$(DATA) -I$(NETWORK) -I$(MEDIA)
 CFLAGS  += -I$(RADIOS) -I$(SENSORS) -I$(APPS_SRC)/messages -I$(BOOT)
+CFLAGS  += -I$(MESH) -I$(MESHCORE)
 CFLAGS  += -I$(GEN) -I$(NANOPB) -I$(MINIMP3) $(CMOCKA_CFLAGS)
 
 # Time's NTP, which the host's network can serve the tests
@@ -56,6 +59,10 @@ CFLAGS  += -DCONFIG_PNUT_AUDIO_STREAM=1
 # The files the system ships (etc), which tests read as they are
 
 CFLAGS  += -DETC_DIR=\"$(ROOT)/etc\"
+
+# Test vectors read from files (vectors/), each folder with its README
+
+CFLAGS  += -DVECTORS_DIR=\"$(CURDIR)/vectors\"
 
 # The native apps' headers, each app's folder
 
@@ -121,6 +128,11 @@ SRCS    += $(RADIOS)/sim_air.c $(RADIOS)/sim_radio.c
 
 SRCS    += $(SENSORS)/location.c $(SENSORS)/ubx.c $(SENSORS)/motion.c
 
+# The mesh layer and the MeshCore provider (RFC 0039), each a program of
+# its own
+
+SRCS    += $(filter-out %/main.c,$(wildcard $(MESH)/*.c $(MESHCORE)/*.c))
+
 # The native apps' logic (RFC 0037), each app a program of its own
 
 SRCS    += $(filter-out %/main.c,$(wildcard $(APPS_SRC)/*/*.c))
@@ -132,6 +144,7 @@ SRCS    += $(BOOT)/boot.c
 HDRS    := $(wildcard $(LIB)/*.h $(LIB)/include/pnut/*.h $(SYSTEM)/*.h)
 HDRS    += $(wildcard $(TELEPHONY)/*.h $(DATA)/*.h $(NETWORK)/*.h)
 HDRS    += $(wildcard $(MEDIA)/*.h $(RADIOS)/*.h $(SENSORS)/*.h)
+HDRS    += $(wildcard $(MESH)/*.h $(MESHCORE)/*.h)
 HDRS    += $(wildcard $(BOOT)/*.h)
 HDRS    += $(wildcard $(APPS_SRC)/*/*.h) $(wildcard $(MINIMP3)/minimp3.h)
 HDRS    += $(shell find $(GEN) -name '*.h' 2> /dev/null)
@@ -218,6 +231,10 @@ SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
 SCREEN_TESTS += $(BUILD)/test_ui_answers
 SCREEN_TESTS += $(BUILD)/test_ui_chess
+
+# The shake's screen (RFC 0019, RFC 0039), once its test is there
+
+SCREEN_TESTS += $(filter $(BUILD)/test_ui_shake,$(TESTS))
 
 run: $(TESTS)
 	@rm -rf $(BUILD)/screens
@@ -311,6 +328,14 @@ $(BUILD)/test_ui_notif_set: fake_gettext.c
 $(BUILD)/test_ui_notif_set: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# The shake's screen in the packs' languages, the same way
+
+$(BUILD)/test_ui_shake: fake_gettext.c
+$(BUILD)/test_ui_shake: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_shake: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-shake\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
 # The Weather app's screens in the packs' languages, the same way: its own
@@ -528,10 +553,13 @@ $(BUILD)/test_weather_app: TEST_CFLAGS := -I$(UI) \
 
 $(BUILD)/test_crypto: crypto_vectors.h
 
-# The settings command, which includes NuttX's configuration
+# The shell's commands, test_<command>_cmd: each test compiles its command
+# (src/commands/<command>.c), which includes NuttX's configuration
 
-$(BUILD)/test_settings_cmd: $(ROOT)/src/commands/settings.c
-$(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
+CMD_TESTS := $(filter $(BUILD)/test_%_cmd,$(TESTS))
+
+$(CMD_TESTS): $(BUILD)/test_%_cmd: $(ROOT)/src/commands/%.c
+$(CMD_TESTS): TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
 
 # Sealed key files: the system's calls that write a file fail for a test at
 # the step it asks for, as does the source of random bytes, and memory
@@ -539,6 +567,76 @@ $(BUILD)/test_settings_cmd: TEST_CFLAGS := -I$(CURDIR)/fake_nuttx
 
 $(BUILD)/test_keyfile: TEST_CFLAGS := \
   -Wl,--wrap=open,--wrap=write,--wrap=fsync,--wrap=rename,--wrap=free
+
+# The mesh layer's files, whose fsync() a test makes fail as a disk does;
+# and its texts to and from the real Messages, whose store's writes are
+# held, or fail, and whose pushes find no room, as test_transports has them
+
+$(BUILD)/test_mesh_files: LDLIBS += -Wl,--wrap=fsync
+$(BUILD)/test_mesh_files: LDLIBS += -Wl,--wrap=rename,--wrap=read
+$(BUILD)/test_mesh_carry: LDLIBS += \
+  -Wl,--wrap=store_write_run,--wrap=pnut_stream_push
+
+# ... and its providers' orders, whose pushes find no room, as the test asks
+
+$(BUILD)/test_mesh_link: LDLIBS += -Wl,--wrap=pnut_stream_push
+
+# ... and the layer whole and its parts whose loop is let run turn by turn
+
+$(BUILD)/test_mesh $(BUILD)/test_mesh_nets $(BUILD)/test_mesh_radio: \
+  mesh_turns.h
+
+# ... and its calls, whose answers are counted on their way; the developer's
+# command is among those who make them: the test compiles it, which includes
+# NuttX's configuration (in LDLIBS, so that the test shares the objects)
+
+$(BUILD)/test_mesh_calls: mesh_turns.h $(ROOT)/src/commands/mesh.c \
+                          $(ROOT)/src/commands/outside.h
+$(BUILD)/test_mesh_calls: LDLIBS += -I$(CURDIR)/fake_nuttx \
+  -Wl,--wrap=pnut_reply
+
+# The MeshCore provider's, which read MeshCore's test vectors (mc_vectors.c)
+
+MC_TESTS := $(BUILD)/test_mc_vectors $(BUILD)/test_mc_packet
+MC_TESTS += $(BUILD)/test_mc_text $(BUILD)/test_mc_advert
+MC_TESTS += $(BUILD)/test_mc_crypt $(BUILD)/test_mc_channel
+MC_TESTS += $(BUILD)/test_mc_fuzz $(BUILD)/test_meshcore
+MC_BENCH_TESTS := $(BUILD)/test_mc_traffic $(BUILD)/test_mc_hear
+MC_BENCH_TESTS += $(BUILD)/test_mc_say $(BUILD)/test_mc_announce
+MC_TESTS += $(MC_BENCH_TESTS)
+
+$(MC_TESTS): mc_vectors.c mc_vectors.h
+$(MC_TESTS): TEST_SRCS := mc_vectors.c
+
+# ... what it hears and sends, on a bench with the simulated radio; and
+# packets broken on purpose, for one of those and the test after them
+
+$(MC_BENCH_TESTS): mc_bench.c mc_bench.h
+$(MC_BENCH_TESTS): TEST_SRCS := mc_vectors.c mc_bench.c
+$(BUILD)/test_mc_traffic: mc_broken.c mc_broken.h
+$(BUILD)/test_mc_traffic: TEST_SRCS += mc_broken.c
+$(BUILD)/test_mc_fuzz: mc_broken.c mc_broken.h
+$(BUILD)/test_mc_fuzz: TEST_SRCS := mc_vectors.c mc_broken.c
+
+# ... and its broken packets, with the compiler's checks of memory and of
+# undefined behaviour on in every source.  With them GCC warns of what it
+# does not without, in a source that no packet reaches: that warning is no
+# error here.
+
+$(BUILD)/test_mc_fuzz: TEST_CFLAGS := \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -Wno-error=stringop-overflow
+
+# ... and its cryptography and channels, with the same checks, but only the
+# few sources these two need: all of them would take a minute and a half for
+# each.  What those sources have that no test calls is left out of the link.
+
+$(BUILD)/test_mc_crypt $(BUILD)/test_mc_channel: TEST_CFLAGS := \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -ffunction-sections -Wl,--gc-sections
+$(BUILD)/test_mc_crypt $(BUILD)/test_mc_channel: SRCS := \
+  $(MESHCORE)/mc_crypt.c $(MESHCORE)/mc_channel.c $(MESHCORE)/mc_presets.c \
+  $(LIB)/crypto.c $(RADIOS)/rules.c $(GEN)/pnut/meshcore.settings.c
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

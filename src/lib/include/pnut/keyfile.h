@@ -81,10 +81,14 @@ struct pnut_key_s
  *
  * The first time there is no file (-ENOENT) and no secret.  The program
  * makes one with pnut_keyfile_newsecret(), has Settings keep it, and once
- * Settings has answered, hands it to pnut_keyfile_secret().  Settings
- * writes it to the flash a second later, so the program waits a few
- * seconds before its first save: a power cut in between would leave a file
- * whose secret is lost.
+ * Settings has answered OK, hands it to pnut_keyfile_secret() and may save.
+ * Settings answers for a secret with keep_on_reset when it is on the flash,
+ * a second or more later, so that a power cut never leaves a file whose
+ * secret is lost.  An error: it was not written, and nothing is sealed with
+ * it.  No answer in time: the program sets the same secret again, which is
+ * answered in the same way, at once if it is on the flash.  It does so too
+ * before its first save with a secret that Settings had but no file: what
+ * Settings gives may not be on the flash yet.
  *
  * To keep a change it calls pnut_keyfile_seal() on its loop, then
  * pnut_keyfile_save() on a worker.  While that runs the list may change,

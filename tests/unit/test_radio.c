@@ -492,8 +492,9 @@ static void rad_sent(FAR struct pnut_radio_client_s *client, int status,
   t->waiting = false;
 }
 
-static void rad_send(FAR struct rad_s *t,
-                     FAR struct pnut_radio_client_s *client, size_t len)
+static void rad_send_spare(FAR struct rad_s *t,
+                           FAR struct pnut_radio_client_s *client,
+                           size_t len, bool spare)
 {
   pnut_radio_send_request_t req;
 
@@ -501,8 +502,15 @@ static void rad_send(FAR struct rad_s *t,
   strlcpy(req.radio, "lora", sizeof(req.radio));
   memset(req.data.bytes, 0x5a, len);
   req.data.size = len;
+  req.spare     = spare;
   t->waiting    = true;
   assert_int_equal(pnut_radio_send(client, &req, 0, rad_sent, t), 0);
+}
+
+static void rad_send(FAR struct rad_s *t,
+                     FAR struct pnut_radio_client_s *client, size_t len)
+{
+  rad_send_spare(t, client, len, false);
 }
 
 /* A send answered later, the test going on meanwhile */
@@ -2078,6 +2086,115 @@ static bool rad_air_again(FAR struct rad_s *t)
 }
 
 /****************************************************************************
+ * Name: rad_half
+ *
+ * Description:
+ *   Packets nobody waits for have half of the hour's share.  At 868.1 MHz
+ *   that is 18 s, and 255 bytes at SF12 take 9.28 s, 10 bytes 1.25 s: one
+ *   long one goes, not a second.  Another packet goes, past the half; then
+ *   not even a short spare one, until the first leaves the count, and a
+ *   long one only once both have.  At 868.9 MHz (0.1 %, 3.6 s an hour) a
+ *   spare packet of 2.24 s never fits in the half; another goes.
+ *
+ ****************************************************************************/
+
+static bool rad_half(FAR struct rad_s *t)
+{
+  pnut_radio_lora_t lora;
+
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:                     /* 15 s into minute 3000 */
+        g_now = 3000 * 60000 + 15000;
+        rad_lora(&lora, 868100000, 125000, 12, 14);
+        rad_open(t, &t->client, &lora, 4);
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        rad_send_spare(t, &t->client, 255, true);
+        break;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->air_us, 9281536);
+        g_now += 10 * 60000;
+        rad_send_spare(t, &t->client, 255, true);
+        break;
+
+      case 3:                     /* The same packet, not spare */
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_AIR_TIME);
+        assert_int_equal(t->wait_s, 51 * 60 - 15);
+        assert_int_equal(t->sends, 1);
+        rad_send(t, &t->client, 255);
+        break;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->sends, 2);
+        rad_send_spare(t, &t->client, 10, true);
+        break;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_AIR_TIME);
+        assert_int_equal(t->wait_s, 51 * 60 - 15);
+        rad_send_spare(t, &t->client, 255, true);
+        break;
+
+      case 6:                     /* A second before the first leaves */
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->wait_s, 61 * 60 - 15);
+        g_now += (51 * 60 - 15 - 1) * 1000;
+        rad_send_spare(t, &t->client, 10, true);
+        break;
+
+      case 7:
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_AIR_TIME);
+        assert_int_equal(t->wait_s, 1);
+        assert_int_equal(t->sends, 2);
+        g_now += 1000;
+        rad_send_spare(t, &t->client, 10, true);
+        break;
+
+      case 8:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->sends, 3);
+        rad_lora(&lora, 868900000, 125000, 12, 14);
+        rad_configure(t, &t->client, &lora);
+        break;
+
+      case 9:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        rad_send_spare(t, &t->client, 40, true);
+        break;
+
+      case 10:                    /* Never, by the wait's 0 */
+        assert_int_equal(t->status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->code, PNUT_RADIO_ERROR_CODE_AIR_TIME);
+        assert_int_equal(t->wait_s, 0);
+        assert_int_equal(t->sends, 3);
+        rad_send(t, &t->client, 40);
+        break;
+
+      case 11:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->air_us, 2236416);
+        assert_int_equal(t->sends, 4);
+        break;
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: rad_clear
  *
  * Description:
@@ -2986,6 +3103,11 @@ static void test_radio_air_again(void **state)
   rad_run(rad_air_again, 9);
 }
 
+static void test_radio_half(void **state)
+{
+  rad_run(rad_half, 11);
+}
+
 static void test_radio_clear(void **state)
 {
   rad_run(rad_clear, 10);
@@ -3041,6 +3163,7 @@ int main(void)
     cmocka_unit_test(test_radio_no_settings),
     cmocka_unit_test(test_radio_region_kept),
     cmocka_unit_test(test_radio_air_again),
+    cmocka_unit_test(test_radio_half),
     cmocka_unit_test(test_radio_clear),
     cmocka_unit_test(test_radio_clear_stops),
     cmocka_unit_test(test_radio_clear_region),

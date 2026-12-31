@@ -121,6 +121,9 @@ struct wall_test_s
   int64_t told_step;              /* The last one's step */
   FAR const char *program;        /* Who calls; NULL: nobody known */
   int who_ret;                    /* Or who cannot tell: -EAGAIN */
+  FAR const char *origin;         /* Whose shell it was typed in, where the
+                                   * caller is no program; NULL: nobody's */
+  int origin_ret;                 /* Or that cannot be told: -EAGAIN */
   wall_step_t steps;
   int step;
   int status;                     /* The last call's answer */
@@ -202,6 +205,25 @@ static int wall_test_who(FAR void *arg, pid_t pid,
     }
 
   *programp = t->program;
+  return 0;
+}
+
+static int wall_test_origin(FAR void *arg, pid_t pid,
+                            FAR const char **programp)
+{
+  FAR struct wall_test_s *t = arg;
+
+  if (t->origin_ret < 0)
+    {
+      return t->origin_ret;
+    }
+
+  if (t->origin == NULL)
+    {
+      return -ESRCH;
+    }
+
+  *programp = t->origin;
   return 0;
 }
 
@@ -558,6 +580,8 @@ static void wall_test_run(FAR struct wall_test_s *t, wall_step_t steps)
   wconfig.tolerance = 120;
   wconfig.who       = wall_test_who;
   wconfig.identity  = t;
+  wconfig.origin    = wall_test_origin;
+  wconfig.shells    = "console adbd";
   wconfig.gettime   = wall_test_gettime;
   wconfig.settime   = wall_test_settime;
   wconfig.clock     = t;
@@ -1012,7 +1036,7 @@ static void test_wallclock_zone(void **state)
   wall_test_free(t);
 }
 
-/* The owner's time: from the system UI alone, not before 2020 */
+/* The owner's time: from the system UI, not before 2020 */
 
 static bool wall_test_owner_steps(FAR struct wall_test_s *t)
 {
@@ -1115,6 +1139,80 @@ static void test_wallclock_owner(void **state)
 
   wall_test_run(t, wall_test_owner_steps);
   assert_int_equal(t->step, 10);
+  wall_test_free(t);
+}
+
+/* A command typed in one of the developer's shells sets it as the system UI
+ * does (RFC 0028); one that another program started does not, nor does a
+ * program, whoever started it
+ */
+
+static bool wall_test_shell_steps(FAR struct wall_test_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        t->program = NULL;
+        t->origin  = "org.example.app";
+        wall_test_set(t, T0 + 3600);
+        return true;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        t->program = "org.example.app";
+        t->origin  = "console";
+        wall_test_set(t, T0 + 3600);
+        return true;
+
+      case 2:
+        assert_int_equal(t->status, PNUT_STATUS_DENIED);
+        t->program    = NULL;
+        t->origin_ret = -EAGAIN;
+        wall_test_set(t, T0 + 3600);
+        return true;
+
+      case 3:
+        assert_int_equal(t->status, PNUT_STATUS_UNAVAILABLE);
+        t->origin_ret = 0;
+        wall_test_set(t, 1000);
+        return true;
+
+      case 4:
+        assert_int_equal(t->status, PNUT_STATUS_INVALID);
+        assert_int_equal(t->sets, 0);
+        wall_test_set(t, T0 + 3600);
+        return true;
+
+      case 5:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->sets, 1);
+        assert_true(t->clock == T0 + 3600);
+        t->origin = "adbd";
+        wall_test_set(t, T0 + 7200);
+        return true;
+
+      case 6:
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_true(t->clock == T0 + 7200);
+        wall_test_get(t);
+        return true;
+
+      case 7:
+        assert_int_equal(t->info.source, PNUT_TIME_INFO_SOURCE_OWNER);
+        pnut_loop_stop(t->loop, 0);
+        return true;
+
+      default:
+        return false;
+    }
+}
+
+static void test_wallclock_shell(void **state)
+{
+  FAR struct wall_test_s *t = wall_test_new(false);
+
+  wall_test_run(t, wall_test_shell_steps);
+  assert_int_equal(t->step, 8);
   wall_test_free(t);
 }
 
@@ -1865,6 +1963,7 @@ int main(void)
     cmocka_unit_test(test_wallclock_preference),
     cmocka_unit_test(test_wallclock_zone),
     cmocka_unit_test(test_wallclock_owner),
+    cmocka_unit_test(test_wallclock_shell),
     cmocka_unit_test(test_wallclock_state),
     cmocka_unit_test(test_wallclock_bad_state),
     cmocka_unit_test(test_wallclock_uncertain),

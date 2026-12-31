@@ -107,6 +107,7 @@ struct tp_post_s
   char group[65];
   char title[70];
   char text[65];
+  bool back;                      /* Taken back since */
 };
 
 struct tp_s
@@ -122,6 +123,8 @@ struct tp_s
   struct programs_s programs;
   char dir[64];
   char store[80];
+  uint32_t retry;                 /* messages_config_s's */
+  char unread[128];               /* In the way of the store's files */
 
   /* Who calls, as the fake Service states says: a program, or a shell */
 
@@ -158,6 +161,8 @@ struct tp_s
 
   struct tp_post_s posts[TP_POSTS];
   int nposts;
+  int backs;                      /* "Couldn't send"s taken back, whether
+                                   * up or not */
 
   uint64_t dm;                    /* The node's conversation */
   uint64_t channel;
@@ -180,6 +185,7 @@ static bool g_hold;
 static sem_t g_held;
 static sem_t g_let_go;
 static int g_fails;
+static int g_writes;              /* Tried, held and failed ones too */
 
 /* No room on a connection for what Messages pushes */
 
@@ -194,6 +200,7 @@ void __wrap_store_write_run(FAR struct store_write_s *w);
 
 void __wrap_store_write_run(FAR struct store_write_s *w)
 {
+  g_writes++;
   if (g_hold)
     {
       g_hold = false;
@@ -658,6 +665,15 @@ static FAR const struct tp_post_s *posted(FAR struct tp_s *t,
   return NULL;
 }
 
+/* Whether a conversation's "Couldn't send" is up */
+
+static bool failed_up(FAR struct tp_s *t, uint64_t conversation)
+{
+  FAR const struct tp_post_s *p = posted(t, "failed-", conversation);
+
+  return p != NULL && !p->back;
+}
+
 /* The fakes: Service states, by the table; Notifications, which keeps what
  * is posted
  */
@@ -717,7 +733,15 @@ static void fake_cancel(FAR struct pnut_notifications_server_s *server,
                         FAR const pnut_notifications_cancel_request_t *in,
                         FAR void *arg)
 {
+  FAR struct tp_s *t = arg;
   pnut_notifications_reply_t out;
+  int i;
+
+  t->backs += strncmp(in->group, "failed-", 7) == 0;
+  for (i = 0; i < t->nposts; i++)
+    {
+      t->posts[i].back |= strcmp(t->posts[i].group, in->group) == 0;
+    }
 
   memset(&out, 0, sizeof(out));
   pnut_notifications_cancel_reply(server, req, PNUT_STATUS_OK, &out);
@@ -837,6 +861,7 @@ static void tp_run(FAR struct tp_s *t, FAR const tp_step_t *steps)
   mconfig.limit         = 256 * 1024;
   mconfig.segmax        = STORE_SEGMENT_MAX;
   mconfig.later         = TP_LATER;
+  mconfig.retry         = t->retry;
   mconfig.services      = "services";
   mconfig.notifications = "notifications";
   messages_init(&t->messages, &mconfig);
@@ -1447,7 +1472,7 @@ static void ms_unknown(FAR struct tp_s *t)
 
 static void ms_list_again(FAR struct tp_s *t)
 {
-  tp_refused(t, PNUT_STATUS_NOTFOUND, PNUT_MESSAGES_ERROR_CODE_NOT_FOUND);
+  tp_ok(t);
   ask_list(t);
 }
 
@@ -3011,6 +3036,1143 @@ static void test_transports_room(void **state)
 }
 
 /****************************************************************************
+ * Name: test_transports_late
+ *
+ * Description:
+ *   A receipt that comes after the message failed: it is delivered then,
+ *   and its conversation's "Couldn't send" is taken back, but not while
+ *   another message there is failed; one deleted, and one of another
+ *   conversation, do not count.  A receipt in time takes nothing back.  One
+ *   that waits to be sent again is delivered too, and does not go again.
+ *
+ *   The same as a failed message is on the air after all, its owner's newer
+ *   try, which its older one's failure crossed; it takes nothing back again
+ *   once it arrives.  Nor does a receipt of one not known to be sent, which
+ *   had no notification.
+ *
+ ****************************************************************************/
+
+static void lt_second(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->dm    = t->sent.conversation;
+  t->first = t->sent.message;
+  ask_send(t, MC, NODE, false, "The second");
+}
+
+static void lt_third(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->second = t->sent.message;
+  ask_send(t, MC, NODE, false, "The third");
+}
+
+static void lt_group(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->third = t->sent.message;
+  ask_send(t, MC, CHANNEL, true, "To a channel");
+}
+
+static void lt_first(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  ask_send(t, MC, NODE, false, "The first");
+}
+
+static void lt_sent(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->channel = t->sent.conversation;
+  t->k       = (int)t->sent.message;
+  ask_report(t, MC, t->channel, (uint64_t)t->k, FAILED, NONE, "radio-busy");
+}
+
+static void lt_fail_first(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_report(t, MC, t->dm, t->first, FAILED, NONE, "no-answer");
+}
+
+static void lt_fail_second(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_report(t, MC, t->dm, t->second, FAILED, NONE, "no-answer");
+}
+
+static void lt_wait(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_wait(t);
+}
+
+static void lt_in_time(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->dm));
+  assert_true(failed_up(t, t->channel));
+  t->backs = 0;
+  ask_report(t, MC, t->dm, t->third, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_late(FAR struct tp_s *t)
+{
+  assert_int_equal(t->backs, 0);
+  ask_report(t, MC, t->dm, t->first, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_not_yet(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->dm));     /* The second is failed */
+  assert_int_equal(t->backs, 0);
+  ask_report(t, MC, t->dm, t->second, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_none_left(FAR struct tp_s *t)
+{
+  assert_false(failed_up(t, t->dm));
+  assert_true(failed_up(t, t->channel));
+  assert_int_equal(t->backs, 1);
+  ask_read(t, t->dm);
+}
+
+static void lt_two_more(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->second, DELIVERED, "");
+  assert_int_equal(msg_of(t, t->second)->receipt, ACKNOWLEDGED);
+  ask_send(t, MC, NODE, false, "One more");
+}
+
+static void lt_more_second(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->first = t->sent.message;
+  ask_send(t, MC, NODE, false, "And another");
+}
+
+static void lt_more_fail(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->second = t->sent.message;
+  ask_report(t, MC, t->dm, t->first, FAILED, NONE, "no-answer");
+}
+
+static void lt_delete(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->dm));
+  ask_delete(t, t->dm, t->first);
+}
+
+static void lt_late_again(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_true(failed_up(t, t->dm));
+  ask_report(t, MC, t->dm, t->second, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_back(FAR struct tp_s *t)
+{
+  assert_false(failed_up(t, t->dm));
+  assert_true(failed_up(t, t->channel));
+  ask_send(t, MC, NODE, false, "The last");
+}
+
+static void lt_last_fails(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->first = t->sent.message;
+  ask_report(t, MC, t->dm, t->first, FAILED, NONE, "no-answer");
+}
+
+static void lt_waiting(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_state(t, MC, WAITING, "");
+}
+
+static void lt_again(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_again(t, t->dm, t->first);
+}
+
+static void lt_queued(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, QUEUED);
+  ask_report(t, MC, t->dm, t->first, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_ready(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->k = t->taken[0];
+  ask_state(t, MC, READY, "");
+}
+
+static void lt_not_again(FAR struct tp_s *t)
+{
+  assert_int_equal(t->taken[0], t->k);
+  ask_read(t, t->dm);
+}
+
+static void lt_one_goes(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->first, DELIVERED, "");
+  assert_false(failed_up(t, t->dm));
+  ask_send(t, MC, NODE, false, "One that arrives");
+}
+
+static void lt_arrives(FAR struct tp_s *t)
+{
+  t->backs = 0;
+  ask_report(t, MC, t->dm, t->sent.message, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void lt_end(FAR struct tp_s *t)
+{
+  assert_int_equal(t->backs, 0);
+  tp_next(t);
+}
+
+static void ls_second(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->dm    = t->sent.conversation;
+  t->first = t->sent.message;
+  ask_send(t, MC, NODE, false, "Another one");
+}
+
+static void ls_on_air(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->second = t->sent.message;
+  tp_wait(t);
+}
+
+static void ls_first_time(FAR struct tp_s *t)
+{
+  t->backs = 0;
+  ask_report(t, MC, t->dm, t->first, SENT, NONE, "");
+}
+
+static void ls_after_all(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->dm));
+  assert_int_equal(t->backs, 0);
+  ask_report(t, MC, t->dm, t->first, SENT, NONE, "");
+}
+
+static void ls_other_too(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->dm));     /* The second is failed */
+  assert_int_equal(t->backs, 0);
+  ask_report(t, MC, t->dm, t->second, SENT, NONE, "");
+}
+
+static void ls_arrives(FAR struct tp_s *t)
+{
+  assert_false(failed_up(t, t->dm));
+  assert_int_equal(t->backs, 1);
+  ask_report(t, MC, t->dm, t->first, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void ls_once(FAR struct tp_s *t)
+{
+  assert_int_equal(t->backs, 1);
+  ask_send(t, MC, NODE, false, "Its mesh goes");
+}
+
+static void ls_goes(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->third = t->sent.message;
+  assert_int_equal(pnut_messages_take_cancel(&t->mesh, t->take[0]), 0);
+  tp_wait(t);
+}
+
+static void ls_read(FAR struct tp_s *t)
+{
+  t->backs = 0;
+  ask_read(t, t->dm);
+}
+
+static void ls_late(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  is_now(t, t->second, SENT, "");
+  is_now(t, t->third, UNCONFIRMED, "");
+  ask_report(t, MC, t->dm, t->third, DELIVERED, ACKNOWLEDGED, "");
+}
+
+static void test_transports_late(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, on_take_one, lt_first, lt_second, lt_third, lt_group, lt_sent,
+    lt_fail_first, lt_fail_second, lt_wait, lt_in_time, lt_wait, lt_late,
+    lt_wait, lt_not_yet, lt_wait, lt_none_left, lt_two_more, lt_more_second,
+    lt_more_fail, lt_fail_second, lt_wait, lt_delete, lt_late_again,
+    lt_wait, lt_back, lt_last_fails, lt_waiting, lt_again, lt_queued,
+    lt_ready, lt_wait, lt_not_again, lt_one_goes, lt_wait, lt_arrives,
+    lt_wait, lt_end, NULL
+  };
+
+  static const tp_step_t sent[] =
+  {
+    on_one, on_take_one, lt_first, ls_second, ls_on_air, ls_first_time,
+    lt_fail_first, lt_fail_second, lt_wait, ls_after_all, lt_wait,
+    ls_other_too, lt_wait, ls_arrives, lt_wait, ls_once, ls_goes, ls_read,
+    ls_late, lt_wait, lt_end, NULL
+  };
+
+  tp_run(*state, steps);
+  tp_run(*state, sent);
+}
+
+/****************************************************************************
+ * Name: test_transports_described
+ *
+ * Description:
+ *   What a transport says of a peer nobody has written with yet: nothing is
+ *   written for it, and its conversation is a group, titled and public from
+ *   its first message on, in that message's one write, whoever writes it:
+ *   the owner over a quiet transport, or one whose program is gone; or a
+ *   delivery that does not say it.  The last said counts, and it is of that
+ *   transport alone.  The kind counts though the sender does not say it, and
+ *   with it the limit.  A conversation deleted and begun again is what it
+ *   was.  What was said stays over the program's restart, and goes with the
+ *   transport.
+ *
+ ****************************************************************************/
+
+static void ask_describe(FAR struct tp_s *t, FAR const char *transport,
+                         FAR const char *peer, bool group,
+                         FAR const char *title, bool public)
+{
+  pnut_messages_describe_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strcpy(in.transport, transport);
+  strcpy(in.peer, peer);
+  strcpy(in.title, title);
+  in.group  = group;
+  in.public = public;
+  assert_int_equal(pnut_messages_describe(&t->mesh, &in, 0, done, t), 0);
+}
+
+/* A conversation as Messages has it now */
+
+static FAR const struct store_conv_s *talk(FAR struct tp_s *t,
+                                           FAR const char *transport,
+                                           FAR const char *peer)
+{
+  return store_find_peer(&t->messages.store, transport, peer);
+}
+
+static void talk_is(FAR struct tp_s *t, FAR const char *transport,
+                    FAR const char *peer, bool group, FAR const char *title,
+                    bool public)
+{
+  FAR const struct store_conv_s *conv = talk(t, transport, peer);
+
+  assert_non_null(conv);
+  assert_string_equal(conv->about.title, title);
+  assert_int_equal(conv->about.group, group);
+  assert_int_equal(conv->about.public, public);
+  assert_false(conv->about.closed);
+}
+
+static void dk_channel(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  g_writes = 0;
+  ask_describe(t, MC, CHANNEL, true, "#hiking", true);
+}
+
+static void dk_node(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, NODE, false, "Ada's node", false);
+}
+
+static void dk_once(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-renamed", true, "#before", true);
+}
+
+static void dk_renamed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-renamed", true, "Family", false);
+}
+
+static void dk_came(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-came", true, "#weather", true);
+}
+
+static void dk_changed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-changed", true, "#changed", true);
+}
+
+static void dk_later(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-later", true, "#later", true);
+}
+
+static void dk_silent(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-silent", true, "#silent", true);
+}
+
+static void dk_unsaid(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-unsaid", true, "#unsaid", true);
+}
+
+static void dk_nothing(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-unsaid", false, "", false);
+}
+
+static void dk_nobody(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "", true, "#nobody", true);
+}
+
+static void dk_quiet(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_INVALID);
+  assert_int_equal(t->messages.store.nconvs, 0);
+  assert_int_equal(t->messages.nknown, 7);
+  assert_int_equal(g_writes, 0);
+  ask_state(t, MC, QUIET, "airplane");
+}
+
+static void dk_first(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  ask_send(t, MC, CHANNEL, true, "Anyone up there?");
+}
+
+static void dk_failed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, FAILED);
+  assert_string_equal(t->sent.reason, "airplane");
+  t->channel = t->sent.conversation;
+  talk_is(t, MC, CHANNEL, true, "#hiking", true);
+  assert_int_equal(g_writes, 1);
+  assert_int_equal(t->messages.nknown, 6);      /* It has one now */
+  tp_wait(t);
+}
+
+static void dk_noted(FAR struct tp_s *t)
+{
+  assert_true(failed_up(t, t->channel));
+  assert_string_equal(posted(t, "failed-", t->channel)->title, "#hiking");
+  ask_send(t, MC, NODE, false, "Are you there?");
+}
+
+static void dk_other(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, NODE, false, "Ada's node", false);
+  ask_send(t, MT, CHANNEL, false, "Of the other's nothing was said");
+}
+
+static void dk_kind(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, CHANNEL, false, "", false);
+  ask_send(t, MC, "ch-renamed", false, long_text(151));
+}
+
+static void dk_limit(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_TOO_LONG);
+  assert_null(talk(t, MC, "ch-renamed"));
+  ask_send(t, MC, "ch-renamed", false, long_text(150));
+}
+
+/* A text in a private group, of the name given */
+
+static void deliver_group(FAR struct tp_s *t, FAR const char *peer,
+                          FAR const char *title)
+{
+  pnut_messages_deliver_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  strcpy(in.transport, MC);
+  strcpy(in.peer, peer);
+  strcpy(in.sender, NODE);
+  strcpy(in.title, title);
+  strcpy(in.text, "Rain by noon");
+  strcpy(in.key, "k1");
+  in.group = true;
+  assert_int_equal(pnut_messages_deliver(&t->mesh, &in, 0, delivered_done,
+                                         t), 0);
+}
+
+/* Its name is not said: as of a channel whose name was lost since */
+
+static void dk_deliver(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-renamed", true, "Family", false);
+  deliver_group(t, "ch-came", "");
+}
+
+/* And said, but not as before */
+
+static void dk_deliver_too(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-came", true, "#weather", true);
+  deliver_group(t, "ch-changed", "Forecasts");
+}
+
+static void dk_delivered(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-changed", true, "Forecasts", false);
+  ask_send(t, MC, "ch-unsaid", false, "Taken back");
+}
+
+/* Renamed while its conversation is there: what was said before is not
+ * taken for it again, neither for a text more nor as it is deleted
+ */
+
+static void dk_rename(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-unsaid", false, "", false);
+  ask_describe(t, MC, CHANNEL, true, "Hikers", false);
+}
+
+static void dk_more(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, CHANNEL, true, "Hikers", false);
+  ask_send(t, MC, CHANNEL, true, "Another one");
+}
+
+static void dk_delete(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, CHANNEL, true, "Hikers", false);
+  ask_delete(t, t->channel, 0);
+}
+
+static void dk_again(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_null(talk(t, MC, CHANNEL));
+  ask_send(t, MC, CHANNEL, true, "Once more");
+}
+
+static void dk_goes(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_true(t->sent.conversation != t->channel);
+  talk_is(t, MC, CHANNEL, true, "Hikers", false);
+  mesh_goes(t);
+}
+
+/* Its program gone */
+
+static void dk_while_gone(FAR struct tp_s *t)
+{
+  ask_send(t, MC, "ch-silent", true, "Nobody carries it now");
+}
+
+static void dk_back(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-silent", true, "#silent", true);
+  mesh_back(t);
+}
+
+/* Registered again, and nothing said again yet */
+
+static void dk_since(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  ask_send(t, MC, "ch-later", true, "Before it says it again");
+}
+
+static void dk_last(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-later", true, "#later", true);
+  ask_describe(t, MC, "ch-never", true, "#never", true);
+}
+
+static void dk_remove(FAR struct tp_s *t)
+{
+  /* What it says last still waits its turn as the transport goes */
+
+  tp_ok(t);
+  deliver_dm(t, "just before", "k2");
+  ask_describe(t, MC, "ch-never", true, "#never, again", true);
+  ask_describe(t, MC, CHANNEL, true, "Hikers still", false);
+  ask_remove(t, MC);
+}
+
+static void dk_removed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, 0);
+  assert_string_equal(talk(t, MC, CHANNEL)->about.title, "Hikers still");
+  assert_true(talk(t, MC, CHANNEL)->about.closed);
+  on_one(t);
+}
+
+static void dk_gone(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  ask_send(t, MC, "ch-never", true, "What was said went with it");
+}
+
+static void dk_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-never", true, "", false);
+  tp_next(t);
+}
+
+/* After a restart: what is on flash, and no more */
+
+static void dk_flash(FAR struct tp_s *t)
+{
+  assert_int_equal(t->messages.nknown, 0);
+  assert_int_equal(t->messages.store.nconvs, 10);
+  talk_is(t, MC, CHANNEL, true, "Hikers still", false);
+  talk_is(t, MC, NODE, false, "Ada's node", false);
+  talk_is(t, MC, "ch-renamed", true, "Family", false);
+  talk_is(t, MC, "ch-came", true, "#weather", true);
+  talk_is(t, MC, "ch-silent", true, "#silent", true);
+  talk_is(t, MC, "ch-later", true, "#later", true);
+  tp_next(t);
+}
+
+/* One deleted while it is still closed, the flash having failed as its
+ * transport came back: it is begun again open
+ */
+
+static void dk_close(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_remove(t, MC);
+}
+
+static void dk_closed(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  g_fails = 1;
+  on_one(t);
+}
+
+static void dk_not_open(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  assert_true(talk(t, MC, NODE)->about.closed);
+  ask_delete(t, talk(t, MC, NODE)->id, 0);
+}
+
+static void dk_begun(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(g_fails, 0);
+  assert_null(talk(t, MC, NODE));
+  assert_true(talk(t, MC, CHANNEL)->about.closed);
+  ask_send(t, MC, NODE, true, "Back again, but called a group");
+}
+
+static void dk_open(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, NODE, false, "Ada's node", false);
+  tp_next(t);
+}
+
+/* While the store cannot be read: refused, and remembered all the same */
+
+static void dk_unread(FAR struct tp_s *t)
+{
+  assert_true(t->messages.failed);
+  on_one(t);
+}
+
+static void dk_broken(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_describe(t, MC, "ch-broken", true, "#broken", true);
+}
+
+static void dk_not_written(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INTERNAL, PNUT_MESSAGES_ERROR_CODE_STORE);
+  assert_int_equal(rmdir(t->unread), 0);
+  tp_long(t);                     /* Until it is read again */
+}
+
+static void dk_read(FAR struct tp_s *t)
+{
+  assert_false(t->messages.failed);
+  as(t, "ui");
+  ask_send(t, MC, "ch-broken", true, "It reads again");
+}
+
+static void dk_read_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-broken", true, "#broken", true);
+  tp_next(t);
+}
+
+static void test_transports_described(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, on_two, dk_channel, dk_node, dk_once, dk_renamed, dk_came,
+    dk_changed, dk_later, dk_silent, dk_unsaid, dk_nothing, dk_nobody,
+    dk_quiet, dk_first, dk_failed, dk_noted, dk_other, dk_kind, dk_limit,
+    dk_deliver, dk_deliver_too, dk_delivered, dk_rename, dk_more,
+    dk_delete, dk_again, dk_goes, dk_while_gone, dk_back, on_one, dk_since,
+    dk_last, dk_remove, rm_answered, rm_answered, rm_answered, dk_removed,
+    dk_gone, dk_end, NULL
+  };
+
+  static const tp_step_t after[] =
+  {
+    dk_flash, on_one, dk_close, dk_closed, dk_not_open, dk_begun, dk_open,
+    NULL
+  };
+
+  static const tp_step_t unread[] =
+  {
+    dk_unread, dk_broken, dk_not_written, dk_read, dk_read_end, NULL
+  };
+
+  FAR struct tp_s *t = *state;
+
+  tp_run(t, steps);
+  tp_run(t, after);
+
+  /* A directory where a segment's file would be */
+
+  snprintf(t->unread, sizeof(t->unread), "%s/%016x-%08x.log", t->store, 99,
+           1);
+  assert_int_equal(mkdir(t->unread, 0700), 0);
+  t->retry = 1000;
+  tp_run(t, unread);
+}
+
+/****************************************************************************
+ * Name: test_transports_forgotten
+ *
+ * Description:
+ *   What is not remembered.  That a peer is a group by a Send's word alone
+ *   goes with its conversation: the next Send says it anew.  One that a
+ *   transport called public, though it has no title, stays public.  A
+ *   conversation whose files could not be removed is still there, and
+ *   takes no place among those remembered until it is gone.  What a
+ *   transport said before it was removed does not come back with it, though
+ *   it registers again before its removal is on flash.
+ *
+ ****************************************************************************/
+
+static void fg_send(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  ask_send(t, MC, NODE, true, "Not a group at all");
+}
+
+static void fg_delete(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, NODE, true, "", false);
+  ask_delete(t, t->sent.conversation, 0);
+}
+
+static void fg_again(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_null(talk(t, MC, NODE));
+  assert_int_equal(t->messages.nknown, 0);
+  ask_send(t, MC, NODE, false, "Now as it should be");
+}
+
+static void fg_public(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, NODE, false, "", false);
+  ask_describe(t, MC, CHANNEL, true, "", true);
+}
+
+static void fg_public_send(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_send(t, MC, CHANNEL, true, "Anyone up there?");
+}
+
+/* A directory where its file is: that cannot be unlinked, by root either */
+
+static void fg_stays(FAR struct tp_s *t)
+{
+  FAR const struct store_conv_s *conv = talk(t, MC, CHANNEL);
+
+  tp_ok(t);
+  talk_is(t, MC, CHANNEL, true, "", true);
+  assert_int_equal(t->messages.nknown, 0);
+  t->channel = conv->id;
+  snprintf(t->unread, sizeof(t->unread), "%s/%016x-%08x.log", t->store,
+           (unsigned)conv->id, (unsigned)conv->segs[0].number);
+  assert_int_equal(unlink(t->unread), 0);
+  assert_int_equal(mkdir(t->unread, 0700), 0);
+  ask_delete(t, t->channel, 0);
+}
+
+static void fg_not_gone(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INTERNAL, PNUT_MESSAGES_ERROR_CODE_STORE);
+  assert_non_null(talk(t, MC, CHANNEL));
+  assert_int_equal(t->messages.nknown, 0);
+  assert_int_equal(rmdir(t->unread), 0);
+  ask_delete(t, t->channel, 0);
+}
+
+static void fg_gone(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_null(talk(t, MC, CHANNEL));
+  assert_int_equal(t->messages.nknown, 1);
+  ask_send(t, MC, CHANNEL, false, "Once more");
+}
+
+static void fg_left(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, CHANNEL, true, "", true);
+  ask_describe(t, MC, "ch-left", true, "#left", true);
+}
+
+static void fg_remove(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, 1);
+  rv_over(t);
+}
+
+static void fg_registered(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  sem_post(&g_let_go);
+  as(t, "ui");
+  ask_send(t, MC, "ch-left", true, "Nothing was said since");
+}
+
+static void fg_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-left", true, "", false);
+  tp_next(t);
+}
+
+static void test_transports_forgotten(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, fg_send, fg_delete, fg_again, fg_public, fg_public_send,
+    fg_stays, fg_not_gone, fg_gone, fg_left, fg_remove, rv_register,
+    rv_refused, fg_registered, fg_end, NULL
+  };
+
+  tp_run(*state, steps);
+}
+
+/****************************************************************************
+ * Name: test_transports_most
+ *
+ * Description:
+ *   What is remembered of peers with no conversation is MESSAGES_KNOWN at
+ *   most, all transports' together.  Past that, the transport that has the
+ *   most loses the one it described longest ago, so that none can push out
+ *   another's.  And what a transport said is not taken for the words of the
+ *   one that gets its place.
+ *
+ ****************************************************************************/
+
+static void ask_groups(FAR struct tp_s *t, FAR const char *name)
+{
+  pnut_messages_register_request_t in;
+
+  memset(&in, 0, sizeof(in));
+  in.has_transport        = true;
+  in.transport.has_direct = true;
+  in.transport.has_group  = true;
+  strcpy(in.transport.name, name);
+  strcpy(in.transport.label, "Groups");
+  ask_register(t, &in);
+}
+
+static void on_groups(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  ask_groups(t, MT);
+}
+
+/* Groups of a transport's, ch-0 and on, up to n of them */
+
+static void mo_fill(FAR struct tp_s *t, FAR const char *transport, int n)
+{
+  char peer[16];
+
+  tp_ok(t);
+  if (t->k == n)
+    {
+      t->k = 0;
+      tp_next(t);
+      return;
+    }
+
+  snprintf(peer, sizeof(peer), "ch-%d", t->k++);
+  t->step--;                      /* This step again, with the answer */
+  ask_describe(t, transport, peer, true, transport, true);
+}
+
+static void mo_one(FAR struct tp_s *t)
+{
+  mo_fill(t, MC, 1);
+}
+
+static void mo_rest(FAR struct tp_s *t)
+{
+  mo_fill(t, MT, MESSAGES_KNOWN - 1);
+}
+
+/* Who has few of them gets room */
+
+static void mo_few(FAR struct tp_s *t)
+{
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  ask_describe(t, MC, "ch-1", true, "#few", true);
+}
+
+/* The other's oldest now said again, which is its newest then */
+
+static void mo_anew(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  ask_describe(t, MT, "ch-1", true, "#anew", true);
+}
+
+static void mo_more(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  ask_describe(t, MT, "ch-more", true, "#more", true);
+}
+
+static void mo_send(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  as(t, "ui");
+  ask_send(t, MC, "ch-0", true, "1");
+}
+
+static void mo_send_few(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-0", true, MC, true);
+  ask_send(t, MC, "ch-1", true, "2");
+}
+
+static void mo_send_lost(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MC, "ch-1", true, "#few", true);
+  ask_send(t, MT, "ch-0", false, "3");
+}
+
+static void mo_send_anew(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, "ch-0", false, "", false);
+  ask_send(t, MT, "ch-1", false, "4");
+}
+
+static void mo_send_lost_too(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, "ch-1", true, "#anew", true);
+  ask_send(t, MT, "ch-2", false, "5");
+}
+
+static void mo_send_next(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, "ch-2", false, "", false);
+  ask_send(t, MT, "ch-3", false, "6");
+}
+
+static void mo_send_more(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, "ch-3", true, MT, true);
+  ask_send(t, MT, "ch-more", false, "7");
+}
+
+static void mo_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, MT, "ch-more", true, "#more", true);
+  tp_next(t);
+}
+
+/* As many each: one more is at its own transport's cost */
+
+static void mo_half(FAR struct tp_s *t)
+{
+  mo_fill(t, MC, MESSAGES_KNOWN / 2);
+}
+
+static void mo_half_too(FAR struct tp_s *t)
+{
+  mo_fill(t, MT, MESSAGES_KNOWN / 2);
+}
+
+static void mo_half_more(FAR struct tp_s *t)
+{
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  ask_describe(t, MT, "ch-more", true, "#more", true);
+}
+
+static void mo_half_end(FAR struct tp_s *t)
+{
+  int counts[2] =
+  {
+    0, 0
+  };
+
+  int i;
+
+  tp_ok(t);
+  assert_int_equal(t->messages.nknown, MESSAGES_KNOWN);
+  for (i = 0; i < MESSAGES_KNOWN; i++)
+    {
+      counts[t->messages.known[i].transport]++;
+    }
+
+  assert_int_equal(counts[0], MESSAGES_KNOWN / 2);
+  assert_int_equal(counts[1], MESSAGES_KNOWN / 2);
+  tp_next(t);
+}
+
+/* A program that carries one, goes, and carries eight others: the last of
+ * them is in the first one's place
+ */
+
+static void mo_t1(FAR struct tp_s *t)
+{
+  as(t, "many");
+  ask_groups(t, "t1");
+}
+
+static void mo_t1_says(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  t->k = 2;
+  ask_describe(t, "t1", CHANNEL, true, "#the first's", true);
+}
+
+static void mo_t1_goes(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  mesh_goes(t);
+}
+
+static void mo_others(FAR struct tp_s *t)
+{
+  char name[8];
+
+  if (t->k > 2)
+    {
+      tp_ok(t);
+    }
+
+  if (t->k == 10)
+    {
+      tp_next(t);
+      return;
+    }
+
+  snprintf(name, sizeof(name), "t%d", t->k++);
+  t->step--;                      /* This step again, with the answer */
+  ask_groups(t, name);
+}
+
+static void mo_t9(FAR struct tp_s *t)
+{
+  assert_string_equal(t->messages.transports[0].about.name, "t9");
+  assert_int_equal(t->messages.nknown, 0);
+  as(t, "ui");
+  ask_send(t, "t9", CHANNEL, true, "7");
+}
+
+static void mo_t9_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  talk_is(t, "t9", CHANNEL, true, "", false);
+  tp_next(t);
+}
+
+static void test_transports_most(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    on_one, on_groups, mo_one, mo_rest, mo_few, mo_anew, mo_more, mo_send,
+    mo_send_few, mo_send_lost, mo_send_anew, mo_send_lost_too, mo_send_next,
+    mo_send_more, mo_end, NULL
+  };
+
+  static const tp_step_t halves[] =
+  {
+    on_one, on_groups, mo_half, mo_half_too, mo_half_more, mo_half_end, NULL
+  };
+
+  static const tp_step_t places[] =
+  {
+    mo_t1, mo_t1_says, mo_t1_goes, mesh_back, mo_others, mo_t9, mo_t9_end,
+    NULL
+  };
+
+  tp_run(*state, halves);         /* It writes nothing for the next */
+  tp_run(*state, steps);
+  tp_run(*state, places);
+}
+
+/****************************************************************************
  * Name: test_transports_callers
  *
  * Description:
@@ -3266,6 +4428,12 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_transports_stray, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_room, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_transports_late, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_transports_described, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_transports_forgotten, setup,
+                                    teardown),
+    cmocka_unit_test_setup_teardown(test_transports_most, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_callers, setup,
                                     teardown),
   };

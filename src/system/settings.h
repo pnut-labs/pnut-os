@@ -119,6 +119,19 @@ struct settings_load_s
   int error;                      /* An errno value; 0 when read or absent */
 };
 
+/* A new value of a secret that seals a file (keep_on_reset), its answer
+ * kept until the value is in its owner's file on flash
+ */
+
+struct settings_wait_s
+{
+  FAR struct settings_wait_s *next;
+  struct pnut_request_s req;      /* The SetSecret to answer */
+  char owner[SETTINGS_NAME_MAX + 1];
+  char key[SETTINGS_NAME_MAX + 1];
+  bool writing;                   /* The write under way has the value */
+};
+
 /* Settings (RFC 0025), a module of the system program.  The program fills
  * nothing in: settings_init() does.
  */
@@ -148,6 +161,7 @@ struct settings_s
   char owner[SETTINGS_NAME_MAX + 1];  /* Whose file is being written */
   bool writing;
   FAR struct settings_load_s *loads;  /* Files being read */
+  FAR struct settings_wait_s *waits;  /* Secrets not on flash yet */
   bool serving;
 
   /* The settings topic: its publisher, or NULL without one */

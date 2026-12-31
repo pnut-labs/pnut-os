@@ -62,7 +62,11 @@ service Settings {
 
   // A secret's new value: from its owner's program, or the system UI; an
   // empty one removes it.  Kept encrypted (RFC 0031: under Settings' own
-  // key until Security derives one).
+  // key until Security derives one).  Answered at once, and written a
+  // moment later; but one marked keep_on_reset, which seals a file, is
+  // answered once it is on flash, or with an error when it could not be
+  // written, so that nothing is sealed with a secret that a power cut would
+  // take.
   rpc SetSecret (SettingsSecretRequest) returns (SettingsReply) {
     option (pnut.method) = 8;
   }

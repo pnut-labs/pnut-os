@@ -96,6 +96,16 @@ struct settings_heap_s
   uint32_t used;                  /* Taken, not given back */
 };
 
+/* Where a secret's value is (settings_store_flash()) */
+
+enum settings_flash_e
+{
+  SETTINGS_FLASH_HAS = 0,         /* As in its owner's file */
+  SETTINGS_FLASH_WRITING,         /* In the write under way */
+  SETTINGS_FLASH_LACKS,           /* New: in no write yet */
+  SETTINGS_FLASH_DROPPED          /* The schema no longer allows it */
+};
+
 /* Random bytes, for a nonce: zero (OK), or a negated errno */
 
 typedef CODE int (*settings_random_t)(FAR void *arg, FAR uint8_t *buf,
@@ -261,7 +271,9 @@ void settings_store_key(FAR struct settings_store_s *store,
  *   who may: the store knows nothing of callers.
  *
  * Returned Value:
- *   A pnut status, as settings_store_get() and settings_store_set().
+ *   A pnut status, as settings_store_get() and settings_store_set().  A
+ *   secret that seals a file (settings_store_seals()) is not taken when its
+ *   owner's file is held, PNUT_STATUS_INTERNAL: a restart would lose it.
  *
  ****************************************************************************/
 
@@ -274,6 +286,18 @@ int settings_store_set_secret(FAR struct settings_store_s *store,
                               FAR const char *owner, FAR const char *key,
                               FAR const char *value, FAR bool *changedp,
                               FAR uint32_t *code);
+
+/****************************************************************************
+ * Name: settings_store_seals
+ *
+ * Description:
+ *   Whether a setting is a secret declared keep_on_reset, one that seals a
+ *   file: whoever sets it is answered once it is on flash.
+ *
+ ****************************************************************************/
+
+bool settings_store_seals(FAR struct settings_store_s *store,
+                          FAR const char *owner, FAR const char *key);
 
 /****************************************************************************
  * Name: settings_store_list, settings_store_describe
@@ -311,6 +335,22 @@ int settings_store_describe(FAR struct settings_store_s *store,
 
 FAR const char *settings_store_dirty(FAR struct settings_store_s *store,
                                      uint64_t now);
+
+/****************************************************************************
+ * Name: settings_store_flash
+ *
+ * Description:
+ *   How far a secret's value has come on its way to its owner's file.  It
+ *   moves on as the file is encoded and written, and back as a write fails.
+ *
+ * Returned Value:
+ *   One of enum settings_flash_e; SETTINGS_FLASH_DROPPED too when there is
+ *   no such secret.
+ *
+ ****************************************************************************/
+
+int settings_store_flash(FAR struct settings_store_s *store,
+                         FAR const char *owner, FAR const char *key);
 
 /****************************************************************************
  * Name: settings_store_due

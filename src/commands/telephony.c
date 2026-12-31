@@ -38,6 +38,7 @@
 #include <pnut/timer.h>
 
 #include "pnut/telephony.pnut.h"
+#include "outside.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -215,8 +216,9 @@ static void telephony_status_done(FAR struct pnut_telephony_client_s *client,
                                                   out->registration));
   if (out->operator_name[0] != '\0')
     {
-      printf("operator      %s %s\n", out->operator_name,
-             TELEPHONY_NAME(g_telephony_tech, out->tech));
+      printf("operator      ");
+      outside_print(out->operator_name, sizeof(out->operator_name), NULL);
+      printf(" %s\n", TELEPHONY_NAME(g_telephony_tech, out->tech));
     }
 
   if (out->dbm != 0)
@@ -289,7 +291,8 @@ static void telephony_at_done(FAR struct pnut_telephony_client_s *client,
       return;
     }
 
-  printf("%s%s\n", out->reply, out->ok ? "OK" : "");
+  outside_print(out->reply, sizeof(out->reply), "\n");
+  printf("%s\n", out->ok ? "OK" : "");
   telephony_end(cmd, out->ok ? OK : -EIO);
 }
 

@@ -145,6 +145,12 @@ uint32_t radio_air_used(FAR const struct radio_air_s *air, uint32_t now);
 
 void radio_air_add(FAR struct radio_air_s *air, uint32_t now, uint32_t ms);
 
+/* A sub-band's share of an hour, in ms; for a spare packet, one that nobody
+ * waits for, half of it
+ */
+
+uint32_t radio_air_budget(FAR const struct radio_band_s *band, bool spare);
+
 /* Minutes until a send of ms fits within a budget: 0 now, UINT32_MAX
  * never
  */

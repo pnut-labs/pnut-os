@@ -12,6 +12,12 @@
  * meanwhile; today's steps counted from the hub's count, kept across a
  * restart of Motion and of the hub, and started again at local midnight;
  * activity; gestures; the settings turning sensors off.
+ *
+ * And the shake for a new key (RFC 0039), a hand's readings said at every
+ * step: how long the device moved, its pauses left out, and how long it has
+ * been still; what the others are told meanwhile and right after; who may
+ * have it, one at a time, whatever another program asks; a caller that
+ * goes, or asks again; no accelerometer, or one that fails.
  */
 
 /****************************************************************************
@@ -40,6 +46,7 @@
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
+#include "pnut/services.pnut.h"
 #include "pnut/settings.pnut.h"
 
 #include "motion.h"
@@ -50,6 +57,7 @@
  ****************************************************************************/
 
 #define MOTION_SERVICE "motion"
+#define MOTION_STATES  "services"
 #define BIT(s)         (1u << (s))
 #define G              9.80665f
 
@@ -63,12 +71,43 @@
 #define SUMMER_DAY     20300      /* 2025-07-31, in CEST */
 #define SUMMER_EVENING (SUMMER_DAY * 86400 + 86390 - 7200)
 
+#define TICK           20         /* Between two of the test's steps, ms */
+#define SHAKES         5          /* The test's shakes at once */
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
 
 struct mot_s;
 typedef CODE bool (*mot_step_t)(FAR struct mot_s *t);
+
+/* What the hand that holds the device does: the accelerometer's readings,
+ * one a step while it is open
+ */
+
+enum hand_e
+{
+  HAND_NONE = 0,                  /* No readings */
+  HAND_REST,                      /* Held, turned over now and then */
+  HAND_SHAKE                      /* Back and forth: a strong reading at
+                                   * each turn, every fifth */
+};
+
+/* A shake, as its caller sees it */
+
+struct shake_s
+{
+  FAR struct mot_s *t;
+  FAR struct pnut_motion_client_s *client;
+  uint16_t stream;
+  bool hold;                      /* Give no credit back */
+  bool answered;
+  int status;
+  uint32_t code;
+  int items;
+  int ended;                      /* Its end's status, once it ended */
+  pnut_motion_shaking_t item;
+};
 
 struct mot_s
 {
@@ -98,16 +137,42 @@ struct mot_s
   bool set_done;
 
   pnut_motion_info_t info;
+  int infos;
   pnut_motion_gesture_t gesture;
   int gestures;
 
   /* A stream following steps or the activity */
 
   uint16_t stream;
+  uint16_t act_stream;
   int items;
   int ended;                      /* Its end's status, once it ended */
   pnut_motion_steps_t step_item;
   pnut_motion_activity_t act_item;
+
+  /* Who shakes: the system UI's connection, or the first one; the fake
+   * Service states; what the hand does
+   */
+
+  struct pnut_motion_client_s ui;
+  bool ui_open;
+  bool ui_connected;
+  struct shake_s shakes[SHAKES];
+  struct pnut_module_s states_module;
+  struct pnut_services_server_s states;
+  bool hold_who;                  /* Who is answered by the steps */
+  struct pnut_request_s who[SHAKES];
+  int nwho;
+  bool denied;
+  bool shell;
+  int who_status;
+  int asked;
+  uint8_t hand;                   /* enum hand_e */
+  int readings;
+  uint64_t from;                  /* Times the steps keep, ms */
+  uint64_t to;
+  uint32_t moved;
+  int seen;
 
   /* The fake hub: a pipe for each sensor open, written by the worker */
 
@@ -119,7 +184,18 @@ struct mot_s
   bool opened[MOTION_NSENSORS];
   int opens[MOTION_NSENSORS];
   uint32_t latency[MOTION_NSENSORS];
+  uint32_t interval[MOTION_NSENSORS];
+  bool gate;                      /* No sensor opens until it is off */
+  bool stopped;                   /* The step stopped Motion */
+  int save_fd;                    /* A held save's other end; 0: none */
 };
+
+/****************************************************************************
+ * Private Function Prototypes
+ ****************************************************************************/
+
+static void mot_ui_connected(FAR struct pnut_motion_client_s *client,
+                             bool connected, FAR void *arg);
 
 /****************************************************************************
  * Private Data
@@ -127,7 +203,9 @@ struct mot_s
 
 static time_t g_now;
 static uint32_t g_save_ms = 100;  /* Motion's saves of a changed count */
+static uint32_t g_retry_ms = 100; /* And its wait after the hub failed */
 static uint32_t g_fail_open;      /* The fake hub's next run's */
+static bool g_gate;
 
 /****************************************************************************
  * Private Functions
@@ -144,6 +222,13 @@ static int fake_open(FAR void *arg, int sensor, uint32_t latency_ms)
   int ret;
 
   pthread_mutex_lock(&t->lock);
+  while (t->gate)
+    {
+      pthread_mutex_unlock(&t->lock);
+      usleep(1000);
+      pthread_mutex_lock(&t->lock);
+    }
+
   if ((t->absent & BIT(sensor)) != 0)
     {
       ret = -ENODEV;
@@ -160,6 +245,7 @@ static int fake_open(FAR void *arg, int sensor, uint32_t latency_ms)
       assert_int_equal(fcntl(t->pipe[sensor][0], F_SETFL, O_NONBLOCK), 0);
       t->opened[sensor]  = true;
       t->latency[sensor] = latency_ms;
+      t->interval[sensor] = 0;
       t->opens[sensor]++;
       ret = t->pipe[sensor][0];
     }
@@ -211,12 +297,70 @@ static int fake_batch(FAR void *arg, int sensor, int fd, uint32_t latency_ms)
   return 0;
 }
 
+static int fake_interval(FAR void *arg, int sensor, int fd, uint32_t ms)
+{
+  FAR struct mot_s *t = arg;
+
+  pthread_mutex_lock(&t->lock);
+  assert_true(t->opened[sensor]);
+  t->interval[sensor] = ms;
+  pthread_mutex_unlock(&t->lock);
+  return 0;
+}
+
 static const struct motion_hub_ops_s g_fake =
 {
   fake_open,
   fake_close,
   fake_read,
-  fake_batch
+  fake_batch,
+  fake_interval
+};
+
+/* The fake Service states: Who alone, asked for the shake's permission */
+
+static void fake_say_who(FAR struct mot_s *t,
+                         FAR const struct pnut_request_s *req,
+                         bool permitted)
+{
+  pnut_services_who_reply_t out;
+
+  memset(&out, 0, sizeof(out));
+  strlcpy(out.name, t->shell ? "" : "ui", sizeof(out.name));
+  out.shell     = t->shell;
+  out.permitted = permitted;
+  pnut_services_who_reply(&t->states, req, PNUT_STATUS_OK, &out);
+}
+
+static void fake_who(FAR struct pnut_services_server_s *server,
+                     FAR const struct pnut_request_s *req,
+                     FAR const pnut_services_who_request_t *in,
+                     FAR void *arg)
+{
+  FAR struct mot_s *t = arg;
+
+  assert_int_equal(in->pid, getpid());
+  assert_string_equal(in->permission, "motion.shake");
+  t->asked++;
+  if (t->hold_who)
+    {
+      assert_true(t->nwho < SHAKES);
+      t->who[t->nwho++] = *req;
+      return;
+    }
+
+  if (t->who_status != PNUT_STATUS_OK)
+    {
+      pnut_services_fail(server, req, t->who_status, 0, "cannot tell");
+      return;
+    }
+
+  fake_say_who(t, req, !t->denied);
+}
+
+static const struct pnut_services_handlers_s g_states =
+{
+  .who = fake_who
 };
 
 static bool is_open(FAR struct mot_s *t, int sensor)
@@ -403,7 +547,7 @@ static void mot_act_item(FAR struct pnut_motion_client_s *client,
 
   t->act_item = *item;
   t->items++;
-  pnut_motion_follow_activity_credit(client, t->stream, 1);
+  pnut_motion_follow_activity_credit(client, t->act_stream, 1);
 }
 
 static void mot_follow_activity(FAR struct mot_s *t)
@@ -416,7 +560,145 @@ static void mot_follow_activity(FAR struct mot_s *t)
   t->ended    = 0;
   assert_int_equal(pnut_motion_follow_activity(&t->client, &req, 2, 5000,
                                                mot_opened, mot_act_item, t,
-                                               &t->stream), 0);
+                                               &t->act_stream), 0);
+}
+
+static uint64_t mono_ms(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+static void mot_shake_opened(FAR struct pnut_motion_client_s *client,
+                             int status, FAR const pnut_error_t *err,
+                             FAR void *arg)
+{
+  FAR struct shake_s *shake = arg;
+
+  shake->status   = status;
+  shake->code     = err != NULL ? err->code : 0;
+  shake->answered = true;
+}
+
+static void mot_shake_item(FAR struct pnut_motion_client_s *client,
+                           int status, FAR const pnut_motion_shaking_t *item,
+                           FAR void *arg)
+{
+  FAR struct shake_s *shake = arg;
+
+  if (item == NULL)
+    {
+      shake->ended = status;
+      return;
+    }
+
+  shake->item = *item;
+  shake->items++;
+  if (!shake->hold)
+    {
+      pnut_motion_shake_credit(client, shake->stream, 1);
+    }
+}
+
+/* Shake: the system UI (0), or another program (the others) */
+
+static FAR struct shake_s *mot_shake(FAR struct mot_s *t, int who)
+{
+  FAR struct shake_s *shake = &t->shakes[who];
+  pnut_motion_shake_request_t req;
+
+  memset(&req, 0, sizeof(req));
+  memset(shake, 0, sizeof(*shake));
+  shake->t      = t;
+  shake->client = who == 0 ? &t->ui : &t->client;
+  assert_int_equal(pnut_motion_shake(shake->client, &req, 1, 5000,
+                                     mot_shake_opened, mot_shake_item,
+                                     shake, &shake->stream), 0);
+  return shake;
+}
+
+static void mot_shake_cancel(FAR struct shake_s *shake)
+{
+  assert_int_equal(pnut_motion_shake_cancel(shake->client, shake->stream),
+                   0);
+}
+
+static void mot_gate(FAR struct mot_s *t, bool on)
+{
+  pthread_mutex_lock(&t->lock);
+  t->gate = on;
+  pthread_mutex_unlock(&t->lock);
+}
+
+/* The system UI's connection goes, and another comes: the steps wait for
+ * it
+ */
+
+static void mot_ui_goes(FAR struct mot_s *t)
+{
+  pnut_motion_disconnect(&t->ui);
+  t->ui_open = false;
+}
+
+static void mot_ui_comes(FAR struct mot_s *t)
+{
+  t->ui_connected = false;
+  t->ui_open      = true;
+  assert_int_equal(pnut_motion_connect(t->loop, MOTION_SERVICE,
+                                       mot_ui_connected, t, &t->ui), 0);
+}
+
+/* Motion's next save holds the worker until it is let go: the file it
+ * writes first is a pipe nobody reads yet.  It fails then, since a pipe
+ * cannot be synced.
+ */
+
+static void mot_hold_save(FAR struct mot_s *t)
+{
+  char path[96];
+
+  snprintf(path, sizeof(path), "%s/steps.new", t->dir);
+  assert_int_equal(mkfifo(path, 0600), 0);
+  t->save_fd = -1;
+}
+
+static void mot_let_save(FAR struct mot_s *t)
+{
+  char path[96];
+
+  if (t->save_fd < 0)
+    {
+      snprintf(path, sizeof(path), "%s/steps.new", t->dir);
+      t->save_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    }
+}
+
+/* The hand's reading of this step */
+
+static void mot_hand(FAR struct mot_s *t)
+{
+  int n;
+
+  if (t->hand == HAND_NONE || !is_open(t, MOTION_SENSOR_ACCEL))
+    {
+      return;
+    }
+
+  n = t->readings++;
+  if (t->hand == HAND_SHAKE && n % 5 == 0)
+    {
+      say(t, MOTION_SENSOR_ACCEL, 0, n % 10 == 0 ? 15.0f : -15.0f, 0.4f, G);
+    }
+  else if (n % 40 < 20)
+    {
+      say(t, MOTION_SENSOR_ACCEL, 0, 0.3f, -0.2f, G);
+    }
+  else
+    {
+      say(t, MOTION_SENSOR_ACCEL, 0, 0.2f, -G, 0.5f);
+    }
 }
 
 static void mot_set_done(FAR struct pnut_settings_client_s *client,
@@ -1155,6 +1437,1274 @@ static bool mot_nohub(FAR struct mot_s *t)
 }
 
 /****************************************************************************
+ * Name: mot_moves
+ *
+ * Description:
+ *   A shake: nothing counted while the device lies still or is turned over,
+ *   nor for a knock; then the time it is shaken, the time between two turns
+ *   too, without the pause in the middle; at most four items a second, and
+ *   the newest to a caller that had no credit.  Another shake, asked for as
+ *   soon as this one is given up, begins at nothing.
+ *
+ ****************************************************************************/
+
+static bool mot_moves(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        mot_shake(t, 0);
+        return true;
+
+      case 1:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_true(is_open(t, MOTION_SENSOR_ACCEL));
+        assert_int_equal(t->interval[MOTION_SENSOR_ACCEL], MOTION_SHAKE_MS);
+        t->from = mono_ms();
+        t->hand = HAND_REST;
+        return true;
+
+      case 2:
+        if (mono_ms() < t->from + 400)
+          {
+            return false;
+          }
+
+        say(t, MOTION_SENSOR_ACCEL, 0, 0, 0, 2.5f * G);
+        t->seen = shake->items;
+        return true;
+
+      case 3:
+        if (shake->items < t->seen + 3)
+          {
+            return false;
+          }
+
+        /* A knock is no movement, and does not start the rest again */
+
+        assert_int_equal(shake->item.moved_ms, 0);
+        t->moved = mono_ms() - t->from;
+        assert_in_range(shake->item.still_ms, t->moved - 200,
+                        t->moved + 200);
+        t->from     = mono_ms();
+        t->readings = 0;
+        t->hand     = HAND_SHAKE;
+        t->seen     = shake->items;
+        return true;
+
+      case 4:
+        if (mono_ms() < t->from + 1000)
+          {
+            return false;
+          }
+
+        /* What the last item said, up to 250 ms ago */
+
+        t->hand  = HAND_REST;
+        t->moved = mono_ms() - t->from;
+        assert_in_range(shake->item.moved_ms, t->moved - 500, t->moved);
+        assert_int_equal(shake->item.still_ms, 0);
+        assert_in_range(shake->items - t->seen, 3, 5);
+        t->from = mono_ms();
+        return true;
+
+      case 5:
+        if (mono_ms() < t->from + 1000)
+          {
+            return false;
+          }
+
+        /* The last turn was up to 100 ms before the rest */
+
+        assert_in_range(shake->item.moved_ms, t->moved - 200, t->moved);
+        assert_in_range(shake->item.still_ms, 600, 1300);
+        t->moved    = shake->item.moved_ms;
+        t->from     = mono_ms();
+        t->readings = 0;
+        t->hand     = HAND_SHAKE;
+        return true;
+
+      case 6:
+        if (mono_ms() < t->from + 600)
+          {
+            return false;
+          }
+
+        t->hand = HAND_NONE;      /* A silent sensor: still */
+        t->to   = mono_ms();
+        return true;
+
+      case 7:
+        if (mono_ms() < t->to + 800)
+          {
+            return false;
+          }
+
+        t->moved += t->to - t->from;
+        assert_in_range(shake->item.moved_ms, t->moved - 200, t->moved);
+        assert_in_range(shake->item.still_ms, 500, 1100);
+
+        /* The credit given back for the next item is its last */
+
+        shake->hold = true;
+        t->seen     = shake->items;
+        t->from     = mono_ms();
+        return true;
+
+      case 8:
+        if (mono_ms() < t->from + 800)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->items, t->seen + 1);
+        assert_int_equal(pnut_motion_shake_credit(shake->client,
+                                                  shake->stream, 1), 0);
+        return true;
+
+      case 9:
+        if (shake->items == t->seen + 1)
+          {
+            return false;
+          }
+
+        assert_true(shake->item.still_ms > 1300);
+        assert_int_equal(shake->ended, 0);
+        mot_shake_cancel(shake);
+        mot_shake(t, 0);
+        return true;
+
+      case 10:
+        if (shake->items < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_int_equal(shake->item.moved_ms, 0);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_hides
+ *
+ * Description:
+ *   While the owner shakes the device, the topic says unknown, once, and
+ *   who follows steps or the activity hears nothing; who asks is told what
+ *   was known before.  Right after, all of it as it is by then, and the
+ *   facing read anew.
+ *
+ ****************************************************************************/
+
+static bool mot_hides(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started || !is_open(t, MOTION_SENSOR_ACCEL))
+          {
+            return false;
+          }
+
+        say_accel(t, 0, 0, G);
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        say(t, MOTION_SENSOR_STEPS, 10, 0, 0, 0);
+        return true;
+
+      case 1:
+        if (t->info.facing != FACING(UP) || t->mo.steps.count != 10 ||
+            t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        mot_follow_activity(t);
+        mot_follow_steps(t);
+        return true;
+
+      case 2:
+        if (t->items < 2)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->step_item.count, 10);
+        mot_shake(t, 0);
+        return true;
+
+      case 3:
+        if (!shake->answered || t->info.movement != MOVEMENT(UNKNOWN))
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_int_equal(t->info.facing, FACING(UNKNOWN));
+        t->seen     = t->infos;
+        t->gestures = 0;
+        say(t, MOTION_SENSOR_STILL, 1, 0, 0, 0);
+        say(t, MOTION_SENSOR_TILT, 1, 0, 0, 0);
+        say(t, MOTION_SENSOR_PICKUP, 1, 0, 0, 0);
+        say(t, MOTION_SENSOR_GLANCE, 1, 0, 0, 0);
+        say(t, MOTION_SENSOR_STEPS, 40, 0, 0, 0);
+        say(t, MOTION_SENSOR_ACTIVITY, MOTION_STARTED(ACT(WALKING)), 0, 0,
+            0);
+        t->hand = HAND_SHAKE;
+        t->from = mono_ms();
+        mot_steps(t);
+        return true;
+
+      case 4:
+        if (!t->answered || mono_ms() < t->from + 400)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->steps_out.count, 10);
+        t->hand = HAND_NONE;
+        mot_activity(t);
+        return true;
+
+      case 5:
+        if (!t->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->act_out.kind, ACT(UNKNOWN));
+        assert_int_equal(t->mo.steps.count, 40);
+        assert_int_equal(t->infos, t->seen);
+        assert_int_equal(t->gestures, 0);
+        assert_int_equal(t->items, 2);
+
+        /* Another one, who follows from now on, waits too */
+
+        mot_follow_steps(t);
+        t->from = mono_ms();
+        return true;
+
+      case 6:
+        if (!t->answered || mono_ms() < t->from + 200)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->status, PNUT_STATUS_OK);
+        assert_int_equal(t->items, 0);
+        mot_shake_cancel(shake);
+        return true;
+
+      case 7:
+        if (t->infos == t->seen || t->items < 3 ||
+            t->interval[MOTION_SENSOR_ACCEL] == MOTION_SHAKE_MS)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.movement, MOVEMENT(STILL));
+        assert_int_equal(t->info.facing, FACING(UNKNOWN));
+        assert_int_equal(t->step_item.count, 40);
+        assert_int_equal(t->act_item.kind, ACT(WALKING));
+        assert_int_equal(t->items, 3);
+        assert_true(is_open(t, MOTION_SENSOR_ACCEL));
+        say_accel(t, 0, 0, -G);
+        say(t, MOTION_SENSOR_PICKUP, 1, 0, 0, 0);
+        return true;
+
+      case 8:
+        if (t->info.facing != FACING(DOWN) || t->gestures == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->gestures, 1);
+        assert_int_equal(t->info.movement, MOVEMENT(STILL));
+        assert_false(is_open(t, MOTION_SENSOR_ACCEL));
+        assert_null(t->mo.shake.timer);
+
+        /* Once more, and the hub says nothing meanwhile */
+
+        mot_shake(t, 0);
+        return true;
+
+      case 9:
+        if (shake->items < 1)
+          {
+            return false;
+          }
+
+        mot_shake_cancel(shake);
+        return true;
+
+      case 10:
+        if (t->info.movement != MOVEMENT(STILL))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->info.facing, FACING(UNKNOWN));
+        assert_true(is_open(t, MOTION_SENSOR_ACCEL));
+        say_accel(t, 0, G, 0);
+        return true;
+
+      case 11:
+        return t->info.facing == FACING(UPRIGHT) &&
+               !is_open(t, MOTION_SENSOR_ACCEL);
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_unable, mot_breaks
+ *
+ * Description:
+ *   No accelerometer: not able.  One that does not open: not able, until
+ *   it works again; one that fails in the middle ends the shake.
+ *
+ ****************************************************************************/
+
+static bool mot_unable(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        mot_shake(t, 0);
+        return true;
+
+      case 1:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NOT_ABLE);
+
+        /* The rest goes on */
+
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        return true;
+
+      case 2:
+        return t->info.movement == MOVEMENT(MOVING);
+    }
+
+  return false;
+}
+
+static bool mot_breaks(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started || !is_open(t, MOTION_SENSOR_ACCEL))
+          {
+            return false;
+          }
+
+        say_accel(t, 0, 0, G);
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        return true;
+
+      case 1:
+        if (is_open(t, MOTION_SENSOR_ACCEL) ||
+            t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        pthread_mutex_lock(&t->lock);
+        t->fail_open = BIT(MOTION_SENSOR_ACCEL);
+        pthread_mutex_unlock(&t->lock);
+        mot_shake(t, 0);
+        return true;
+
+      case 2:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NOT_ABLE);
+        assert_int_equal(t->info.movement, MOVEMENT(MOVING));
+
+        /* The hub is left alone for a while: not able meanwhile */
+
+        t->seen = 0;
+        mot_shake(t, 0);
+        return true;
+
+      case 3:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        if (shake->status != PNUT_STATUS_OK)
+          {
+            assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NOT_ABLE);
+            t->seen++;
+            mot_shake(t, 0);
+            return false;
+          }
+
+        assert_true(t->seen > 0);
+        assert_int_equal(opens(t, MOTION_SENSOR_ACCEL), 2);
+        pthread_mutex_lock(&t->lock);
+        t->fail_read = BIT(MOTION_SENSOR_ACCEL);
+        pthread_mutex_unlock(&t->lock);
+        say(t, MOTION_SENSOR_ACCEL, 0, 0, 0, G);
+        return true;
+
+      case 4:
+        if (shake->ended == 0 || t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->ended, PNUT_STATUS_UNAVAILABLE);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_alone
+ *
+ * Description:
+ *   One at a time: another is refused, until the first one's caller goes,
+ *   which ends it at once, not with the item that finds nobody there; so
+ *   too one whose caller goes before the hub was looked at.
+ *
+ ****************************************************************************/
+
+static bool mot_alone(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[1];
+
+  switch (t->step)
+    {
+      case 0:
+        assert_false(t->mo.started);
+        mot_shake(t, 0);
+        t->seen = 0;
+        return true;
+
+      case 1:
+
+        /* Both wait for the hub, the system UI's first */
+
+        if (++t->seen == 3)
+          {
+            mot_shake(t, 1);
+          }
+
+        if (t->seen < 6)
+          {
+            return false;
+          }
+
+        assert_false(t->shakes[0].answered || shake->answered);
+        mot_gate(t, false);
+        return true;
+
+      case 2:
+        if (!t->shakes[0].answered || !shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->shakes[0].status, PNUT_STATUS_OK);
+        assert_int_equal(shake->status, PNUT_STATUS_BUSY);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_BUSY);
+        assert_int_equal(t->info.movement, MOVEMENT(UNKNOWN));
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        t->seen = 0;
+        return true;
+
+      case 3:
+        if (++t->seen < 5)
+          {
+            return false;
+          }
+
+        /* The first goes on */
+
+        assert_int_equal(t->shakes[0].ended, 0);
+        assert_int_equal(t->info.movement, MOVEMENT(UNKNOWN));
+        t->seen = t->shakes[0].items;
+        return true;
+
+      case 4:
+        if (t->shakes[0].items == t->seen)
+          {
+            return false;
+          }
+
+        mot_ui_goes(t);             /* The next item: in 250 ms */
+        t->seen = 0;
+        return true;
+
+      case 5:
+        if (++t->seen < 3)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->mo.shake.state, MOTION_SHAKE_NONE);
+        return true;
+
+      case 6:
+        if (t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        mot_shake(t, 1);
+        return true;
+
+      case 7:
+        if (!shake->answered || shake->items < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        mot_shake_cancel(shake);
+        return true;
+
+      case 8:
+        if (t->info.movement != MOVEMENT(MOVING) ||
+            !is_open(t, MOTION_SENSOR_ACCEL))
+          {
+            return false;
+          }
+
+        say_accel(t, 0, 0, G);
+        return true;
+
+      case 9:
+        return !is_open(t, MOTION_SENSOR_ACCEL);
+    }
+
+  return false;
+}
+
+/* A caller gone while its shake waits for the hub: nothing is left of it */
+
+static bool mot_leaves(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[1];
+
+  switch (t->step)
+    {
+      case 0:
+        assert_false(t->mo.started);
+        mot_shake(t, 0);
+        t->seen = 0;
+        return true;
+
+      case 1:
+        if (++t->seen < 5)
+          {
+            return false;
+          }
+
+        mot_ui_goes(t);
+        return true;
+
+      case 2:
+        mot_gate(t, false);
+        return true;
+
+      case 3:
+        if (!t->mo.started || !is_open(t, MOTION_SENSOR_ACCEL))
+          {
+            return false;
+          }
+
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        return true;
+
+      case 4:
+        if (t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        mot_shake(t, 1);
+        return true;
+
+      case 5:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_allowed
+ *
+ * Description:
+ *   A program without the permission is denied, and disturbs nobody; one
+ *   that cannot be told apart yet is not let in either; the developer's
+ *   shell may.
+ *
+ ****************************************************************************/
+
+static bool mot_allowed(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started || !is_open(t, MOTION_SENSOR_ACCEL))
+          {
+            return false;
+          }
+
+        say_accel(t, 0, 0, G);
+        say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+        return true;
+
+      case 1:
+        if (is_open(t, MOTION_SENSOR_ACCEL) ||
+            t->info.movement != MOVEMENT(MOVING))
+          {
+            return false;
+          }
+
+        t->seen   = t->infos;
+        t->denied = true;
+        mot_shake(t, 0);
+        return true;
+
+      case 2:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_DENIED);
+        t->who_status = PNUT_STATUS_NOTFOUND;
+        mot_shake(t, 0);
+        return true;
+
+      case 3:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_DENIED);
+        t->who_status = PNUT_STATUS_UNAVAILABLE;
+        mot_shake(t, 0);
+        return true;
+
+      case 4:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NONE);
+        assert_int_equal(t->asked, 3);
+        assert_int_equal(opens(t, MOTION_SENSOR_ACCEL), 1);
+        assert_int_equal(t->infos, t->seen);
+        t->who_status = PNUT_STATUS_OK;
+        t->denied     = false;
+        t->shell      = true;
+        mot_shake(t, 0);
+        return true;
+
+      case 5:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_settled
+ *
+ * Description:
+ *   The first two steps of the cases below: the facing told, the device
+ *   moving, the accelerometer off.
+ *
+ ****************************************************************************/
+
+static bool mot_settled(FAR struct mot_s *t)
+{
+  if (t->step == 0)
+    {
+      if (!t->mo.started || !is_open(t, MOTION_SENSOR_ACCEL))
+        {
+          return false;
+        }
+
+      say_accel(t, 0, 0, G);
+      say(t, MOTION_SENSOR_MOVING, 1, 0, 0, 0);
+      return true;
+    }
+
+  return !is_open(t, MOTION_SENSOR_ACCEL) &&
+         t->info.facing == FACING(UP) &&
+         t->info.movement == MOVEMENT(MOVING);
+}
+
+/****************************************************************************
+ * Name: mot_crowd
+ *
+ * Description:
+ *   A program that asks many times at once keeps nobody else out, whatever
+ *   Service states takes to tell that it may not: it is asked about once,
+ *   for its newest call.
+ *
+ ****************************************************************************/
+
+static bool mot_crowd(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+  int i;
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        t->hold_who = true;
+        for (i = 1; i < SHAKES; i++)
+          {
+            mot_shake(t, i);
+          }
+
+        t->seen = 0;
+        return true;
+
+      case 1:
+        if (t->nwho < 1 || ++t->seen < 3)
+          {
+            return false;
+          }
+
+        mot_shake(t, 0);
+        t->seen = 0;
+        return true;
+
+      case 2:
+        if (++t->seen < 3)
+          {
+            return false;
+          }
+
+        assert_false(shake->answered);
+        assert_int_equal(t->nwho, 2);
+        fake_say_who(t, &t->who[1], true);
+        return true;
+
+      case 3:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        for (i = 1; i < SHAKES - 1; i++)
+          {
+            assert_int_equal(t->shakes[i].status, PNUT_STATUS_BUSY);
+            assert_int_equal(t->shakes[i].code,
+                             PNUT_MOTION_ERROR_CODE_BUSY);
+          }
+
+        assert_false(t->shakes[i].answered);
+        fake_say_who(t, &t->who[0], false);
+        return true;
+
+      case 4:
+        if (!t->shakes[SHAKES - 1].answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->shakes[SHAKES - 1].status,
+                         PNUT_STATUS_DENIED);
+        assert_int_equal(shake->ended, 0);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_again
+ *
+ * Description:
+ *   A shake given up before its answer, and asked for again at once: the
+ *   newer has it, while Service states is asked and while the sensor is
+ *   being opened; and once the older is open too, since its caller may have
+ *   given it up without the word having come.  Another program is refused.
+ *
+ ****************************************************************************/
+
+static bool mot_again(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+      case 1:
+        return mot_settled(t);
+
+      case 2:
+        mot_gate(t, true);
+        t->hold_who = true;
+        mot_shake(t, 0);
+        return true;
+
+      case 3:
+        if (t->nwho < 1)
+          {
+            return false;
+          }
+
+        mot_shake_cancel(shake);
+        mot_shake(t, 0);
+        t->seen = 0;
+        return true;
+
+      case 4:
+        if (++t->seen < 3)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->nwho, 1);
+        t->hold_who = false;
+        fake_say_who(t, &t->who[0], true);
+        return true;
+
+      case 5:
+        if (t->mo.shake.state != MOTION_SHAKE_OPENING)
+          {
+            return false;
+          }
+
+        assert_false(shake->answered);
+        mot_shake_cancel(shake);
+        mot_shake(t, 0);
+        mot_shake(t, 1);
+        return true;
+
+      case 6:
+        if (!t->shakes[1].answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->shakes[1].status, PNUT_STATUS_BUSY);
+        assert_int_equal(t->shakes[1].code, PNUT_MOTION_ERROR_CODE_BUSY);
+        assert_false(shake->answered);
+        mot_gate(t, false);
+        return true;
+
+      case 7:
+        if (shake->items < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_int_equal(t->info.movement, MOVEMENT(UNKNOWN));
+        assert_int_equal(shake->ended, 0);
+
+        /* The older's end comes to the same place as the newer's answer */
+
+        mot_shake(t, 0);
+        return true;
+
+      case 8:
+        if (shake->ended == 0 || !shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->ended, PNUT_STATUS_BUSY);
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        shake->items = 0;
+        return true;
+
+      case 9:
+        if (shake->items < 2)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->mo.shake.state, MOTION_SHAKE_ON);
+        assert_int_equal(t->info.movement, MOVEMENT(UNKNOWN));
+        assert_int_equal(t->interval[MOTION_SENSOR_ACCEL], MOTION_SHAKE_MS);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_gone
+ *
+ * Description:
+ *   A caller that goes before its shake begins leaves no trace: nothing on
+ *   the topic, the accelerometer off, not opened at all for one that went
+ *   while Service states was asked; and it is in nobody's way.
+ *
+ ****************************************************************************/
+
+static bool mot_gone(FAR struct mot_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+      case 1:
+        return mot_settled(t);
+
+      case 2:
+        t->seen     = t->infos;
+        t->hold_who = true;
+        mot_shake(t, 0);
+        return true;
+
+      case 3:
+        if (t->nwho < 1)
+          {
+            return false;
+          }
+
+        mot_ui_goes(t);
+        t->moved = 0;
+        return true;
+
+      case 4:
+        if (++t->moved == 3)
+          {
+            fake_say_who(t, &t->who[0], true);
+          }
+
+        if (t->moved < 8)
+          {
+            return false;
+          }
+
+        assert_int_equal(opens(t, MOTION_SENSOR_ACCEL), 1);
+        t->hold_who = false;
+        mot_gate(t, true);
+        mot_ui_comes(t);
+        return true;
+
+      case 5:
+        mot_shake(t, 0);
+        return true;
+
+      case 6:
+        if (t->mo.shake.state != MOTION_SHAKE_OPENING)
+          {
+            return false;
+          }
+
+        mot_ui_goes(t);
+        mot_gate(t, false);
+        return true;
+
+      case 7:
+        if (t->mo.shake.state != MOTION_SHAKE_NONE)
+          {
+            return false;
+          }
+
+        assert_int_equal(opens(t, MOTION_SENSOR_ACCEL), 2);
+        assert_false(is_open(t, MOTION_SENSOR_ACCEL));
+        assert_null(t->mo.shake.timer);
+        t->moved = 0;
+        return true;
+
+      case 8:
+        if (++t->moved < 3)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->infos, t->seen);
+        mot_gate(t, true);
+        mot_ui_comes(t);
+        return true;
+
+      case 9:
+        mot_shake(t, 0);
+        return true;
+
+      case 10:
+        if (t->mo.shake.state != MOTION_SHAKE_OPENING)
+          {
+            return false;
+          }
+
+        mot_ui_goes(t);
+        t->moved = 0;
+        return true;
+
+      case 11:
+        if (++t->moved == 3)
+          {
+            mot_shake(t, 1);
+          }
+
+        if (t->moved < 8)
+          {
+            return false;
+          }
+
+        assert_false(t->shakes[1].answered);
+        mot_gate(t, false);
+        return true;
+
+      case 12:
+        if (!t->shakes[1].answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->shakes[1].status, PNUT_STATUS_OK);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_unsaid
+ *
+ * Description:
+ *   Service states that never answers: the caller hears so before its own
+ *   time is over, and may ask again.
+ *
+ ****************************************************************************/
+
+static bool mot_unsaid(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        t->hold_who = true;
+        mot_shake(t, 0);
+        return true;
+
+      case 1:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->nwho, 1);
+        assert_int_equal(shake->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NONE);
+        t->hold_who = false;
+        mot_shake(t, 0);
+        return true;
+
+      case 2:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_busy
+ *
+ * Description:
+ *   A shake asked for while the steps are saved, and the hub fails before
+ *   that is done: not able, at once, not when the hub is tried again.
+ *
+ ****************************************************************************/
+
+static bool mot_busy(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+      case 1:
+        return mot_settled(t);
+
+      case 2:
+        mot_hold_save(t);
+        say(t, MOTION_SENSOR_STEPS, 5, 0, 0, 0);
+        return true;
+
+      case 3:
+        if (!t->mo.job_save)
+          {
+            return false;
+          }
+
+        mot_shake(t, 0);
+        return true;
+
+      case 4:
+        if (t->mo.shake.state != MOTION_SHAKE_OPENING)
+          {
+            return false;
+          }
+
+        pthread_mutex_lock(&t->lock);
+        t->fail_read = BIT(MOTION_SENSOR_TILT);
+        pthread_mutex_unlock(&t->lock);
+        say(t, MOTION_SENSOR_TILT, 1, 0, 0, 0);
+        return true;
+
+      case 5:
+        if (is_open(t, MOTION_SENSOR_TILT))
+          {
+            return false;
+          }
+
+        assert_true(t->mo.job_save);
+        assert_false(shake->answered);
+        mot_let_save(t);
+        return true;
+
+      case 6:
+        if (!shake->answered)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(shake->code, PNUT_MOTION_ERROR_CODE_NOT_ABLE);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
+ * Name: mot_stops
+ *
+ * Description:
+ *   Motion stops while the device is shaken: its caller hears that it
+ *   ended, and nothing stays on.
+ *
+ ****************************************************************************/
+
+static bool mot_stops(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+  int s;
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        mot_shake(t, 0);
+        return true;
+
+      case 1:
+        if (shake->items < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->ended, 0);
+        t->stopped           = true;
+        t->mo.module.started = false;
+        t->mo.module.stop(&t->mo.module, t->loop);
+        assert_null(t->mo.shake.timer);
+        for (s = 0; s < MOTION_NSENSORS; s++)
+          {
+            assert_false(is_open(t, s));
+          }
+
+        return true;
+
+      case 2:
+        if (shake->ended == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->ended, PNUT_STATUS_UNAVAILABLE);
+        return true;
+    }
+
+  return false;
+}
+
+/****************************************************************************
  * Name: mot_tick, mot_start, mot_stop, mot_run
  ****************************************************************************/
 
@@ -1163,7 +2713,10 @@ static void mot_tick(FAR struct pnut_loop_s *loop,
 {
   FAR struct mot_s *t = arg;
 
-  if (!t->connected || !t->set_connected || t->step > t->last ||
+  mot_hand(t);
+  if (!t->set_connected || t->step > t->last ||
+      (!t->stopped &&
+       (!t->connected || (t->ui_open && !t->ui_connected))) ||
       !t->steps(t))
     {
       return;
@@ -1181,6 +2734,7 @@ static void mot_info(FAR struct pnut_motion_info_reader_s *reader,
   FAR struct mot_s *t = arg;
 
   t->info = *msg;
+  t->infos++;
 }
 
 static void mot_gesture(FAR struct pnut_motion_gesture_reader_s *reader,
@@ -1198,6 +2752,14 @@ static void mot_connected(FAR struct pnut_motion_client_s *client,
   FAR struct mot_s *t = arg;
 
   t->connected = connected;
+}
+
+static void mot_ui_connected(FAR struct pnut_motion_client_s *client,
+                             bool connected, FAR void *arg)
+{
+  FAR struct mot_s *t = arg;
+
+  t->ui_connected = connected;
 }
 
 static void mot_set_connected(FAR struct pnut_settings_client_s *client,
@@ -1221,9 +2783,13 @@ static int mot_start(FAR struct pnut_module_s *module,
   assert_int_equal(pnut_time_change_advertise(loop, &t->time_pub), 0);
   assert_int_equal(pnut_motion_connect(loop, MOTION_SERVICE, mot_connected,
                                        t, &t->client), 0);
+  assert_int_equal(pnut_motion_connect(loop, MOTION_SERVICE,
+                                       mot_ui_connected, t, &t->ui), 0);
+  t->ui_open = true;
   assert_int_equal(pnut_settings_connect(loop, SETTINGS_SERVICE,
                                          mot_set_connected, t, &t->set), 0);
-  assert_int_equal(pnut_timer_start(loop, 20, 20, mot_tick, t, NULL), 0);
+  assert_int_equal(pnut_timer_start(loop, TICK, TICK, mot_tick, t, NULL),
+                   0);
   pnut_module_ready(module);
   return 0;
 }
@@ -1238,7 +2804,35 @@ static void mot_stop(FAR struct pnut_module_s *module,
   pnut_motion_gesture_unsubscribe(&t->greader);
   pnut_topic_unadvertise(t->time_pub);
   pnut_motion_disconnect(&t->client);
+  if (t->ui_open)
+    {
+      pnut_motion_disconnect(&t->ui);
+    }
+
   pnut_settings_disconnect(&t->set);
+}
+
+/* Service states runs before Motion asks it */
+
+static int mot_states_start(FAR struct pnut_module_s *module,
+                            FAR struct pnut_loop_s *loop)
+{
+  FAR struct mot_s *t = (FAR struct mot_s *)
+    ((FAR uint8_t *)module - offsetof(struct mot_s, states_module));
+
+  assert_int_equal(pnut_services_serve(loop, MOTION_STATES, 0, &g_states, t,
+                                       &t->states), 0);
+  pnut_module_ready(module);
+  return 0;
+}
+
+static void mot_states_stop(FAR struct pnut_module_s *module,
+                            FAR struct pnut_loop_s *loop)
+{
+  FAR struct mot_s *t = (FAR struct mot_s *)
+    ((FAR uint8_t *)module - offsetof(struct mot_s, states_module));
+
+  pnut_services_close(&t->states);
 }
 
 static void mot_timeout(FAR struct pnut_loop_s *loop,
@@ -1249,6 +2843,11 @@ static void mot_timeout(FAR struct pnut_loop_s *loop,
   print_error("Stuck at step %d (answered %d, started %d, items %d, "
               "connected %d %d)\n", t->step, t->answered, t->mo.started,
               t->items, t->connected, t->set_connected);
+
+  /* A sensor held is let go, or the loop would wait for its worker */
+
+  mot_gate(t, false);
+  mot_let_save(t);
   pnut_loop_stop(loop, -ETIMEDOUT);
 }
 
@@ -1293,6 +2892,8 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   t->absent    = absent;
   t->fail_open = g_fail_open;
   g_fail_open  = 0;
+  t->gate      = g_gate;
+  g_gate       = false;
   pthread_mutex_init(&t->lock, NULL);
   snprintf(t->dir, sizeof(t->dir), "/tmp/pnut-motion-%d", (int)getpid());
   snprintf(t->sdir, sizeof(t->sdir), "%s/s", t->dir);
@@ -1308,7 +2909,8 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   config.rundir  = t->dir;
   config.workers = 1;
   config.jobs    = 2;
-  config.fds    += MOTION_NSENSORS;
+  config.fds    += MOTION_NSENSORS + 6;
+  config.timers += 8;
   assert_int_equal(pnut_loop_create(&config, &t->loop), 0);
 
   memset(&sconfig, 0, sizeof(sconfig));
@@ -1320,13 +2922,19 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   settings_init(&t->settings, &sconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->settings.module), 0);
 
+  t->states_module.name  = "states";
+  t->states_module.start = mot_states_start;
+  t->states_module.stop  = mot_states_stop;
+  assert_int_equal(pnut_module_add(t->loop, &t->states_module), 0);
+
   memset(&mconfig, 0, sizeof(mconfig));
   mconfig.ops     = &g_fake;
   mconfig.arg     = t;
   mconfig.dir     = t->dir;
   mconfig.save_ms = g_save_ms;
-  mconfig.retry_ms = 100;
+  mconfig.retry_ms = g_retry_ms;
   mconfig.now     = fake_now;
+  mconfig.services = MOTION_STATES;
   motion_init(&t->mo, &mconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->mo.module), 0);
 
@@ -1345,6 +2953,11 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   for (s = 0; s < MOTION_NSENSORS; s++)
     {
       assert_false(t->opened[s]);
+    }
+
+  if (t->save_fd > 0)
+    {
+      close(t->save_fd);
     }
 
   pthread_mutex_destroy(&t->lock);
@@ -1412,6 +3025,78 @@ static void test_motion_nohub(void **state)
   mot_run(mot_nohub, 2, BIT(MOTION_NSENSORS) - 1, true);
 }
 
+static void test_motion_shake(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_moves, 10, 0, true);
+}
+
+static void test_motion_shake_hidden(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_hides, 11, 0, true);
+}
+
+static void test_motion_shake_unable(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_unable, 2, BIT(MOTION_SENSOR_ACCEL), true);
+  mot_run(mot_breaks, 4, 0, true);
+}
+
+static void test_motion_shake_alone(void **state)
+{
+  g_now  = EVENING;
+  g_gate = true;
+  mot_run(mot_alone, 9, 0, true);
+  g_gate = true;
+  mot_run(mot_leaves, 5, 0, true);
+}
+
+static void test_motion_shake_allowed(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_allowed, 5, 0, true);
+}
+
+static void test_motion_shake_crowd(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_crowd, 4, 0, true);
+}
+
+static void test_motion_shake_again(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_again, 9, 0, true);
+}
+
+static void test_motion_shake_gone(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_gone, 12, 0, true);
+}
+
+static void test_motion_shake_unsaid(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_unsaid, 2, 0, true);
+}
+
+static void test_motion_shake_busy(void **state)
+{
+  g_now      = EVENING;
+  g_retry_ms = 60000;
+  mot_run(mot_busy, 6, 0, true);
+  g_retry_ms = 100;
+}
+
+static void test_motion_shake_stops(void **state)
+{
+  g_now = EVENING;
+  mot_run(mot_stops, 2, 0, true);
+}
+
 static void test_motion_facing(void **state)
 {
   assert_int_equal(motion_facing(0, 0, G), FACING(UP));
@@ -1449,6 +3134,17 @@ int main(void)
     cmocka_unit_test(test_motion_activity),
     cmocka_unit_test(test_motion_settings),
     cmocka_unit_test(test_motion_nohub),
+    cmocka_unit_test(test_motion_shake),
+    cmocka_unit_test(test_motion_shake_hidden),
+    cmocka_unit_test(test_motion_shake_unable),
+    cmocka_unit_test(test_motion_shake_alone),
+    cmocka_unit_test(test_motion_shake_allowed),
+    cmocka_unit_test(test_motion_shake_crowd),
+    cmocka_unit_test(test_motion_shake_again),
+    cmocka_unit_test(test_motion_shake_gone),
+    cmocka_unit_test(test_motion_shake_unsaid),
+    cmocka_unit_test(test_motion_shake_busy),
+    cmocka_unit_test(test_motion_shake_stops),
   };
 
   return cmocka_run_group_tests(tests, NULL, NULL);

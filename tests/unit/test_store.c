@@ -1538,6 +1538,40 @@ static void test_store_about(void **state)
 }
 
 /****************************************************************************
+ * Name: test_store_about_public
+ *
+ * Description:
+ *   A delivery without a title says little of its conversation: that anyone
+ *   may read it stays as it was said, and may be said, but not taken back.
+ *   With a title it may.
+ *
+ ****************************************************************************/
+
+static void test_store_about_public(void **state)
+{
+  FAR struct st_s *s = st_new(S_LIMIT, STORE_SEGMENT_MAX);
+  pnut_messages_about_t about;
+  uint64_t c;
+
+  memset(&about, 0, sizeof(about));
+  about.group  = true;
+  about.public = true;
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "one", "k1"), 0);
+  c = s->w.conversation;
+  assert_true(store_find(&s->store, c)->about.public);
+  about.public = false;
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "two", "k2"), 0);
+  assert_true(store_find(&s->store, c)->about.public);
+  st_reload(s);
+  assert_true(store_find(&s->store, c)->about.public);
+
+  strcpy(about.title, "Example");
+  assert_int_equal(st_deliver(s, "ch-1", &about, "Ada", "three", "k3"), 0);
+  assert_false(store_find(&s->store, c)->about.public);
+  st_free(s);
+}
+
+/****************************************************************************
  * Name: test_store_about_kept
  *
  * Description:
@@ -1948,6 +1982,7 @@ int main(void)
     cmocka_unit_test(test_store_older),
     cmocka_unit_test(test_store_put_back),
     cmocka_unit_test(test_store_about),
+    cmocka_unit_test(test_store_about_public),
     cmocka_unit_test(test_store_about_kept),
     cmocka_unit_test(test_store_group),
     cmocka_unit_test(test_store_group_late),

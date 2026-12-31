@@ -234,6 +234,13 @@ void radio_air_add(FAR struct radio_air_s *air, uint32_t now, uint32_t ms)
   air->ms[i] += ms;
 }
 
+uint32_t radio_air_budget(FAR const struct radio_band_s *band, bool spare)
+{
+  uint32_t share = (uint32_t)band->duty_permille * 3600;
+
+  return spare ? share / 2 : share;
+}
+
 /* A minute's sends leave the count RADIO_MINUTES minutes on */
 
 uint32_t radio_air_wait(FAR const struct radio_air_s *air, uint32_t now,

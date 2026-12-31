@@ -1,0 +1,116 @@
+# UTF-8, version 1.  See README.md.  utf8 <bytes> <MeshCore takes it as a DM's text and padding>
+# <strict UTF-8, up to the first zero> <the length MeshCore would keep of it as a node's name>
+# Hello
+utf8 48656c6c6f 1 1 5
+# nothing
+utf8 - 1 1 0
+# a zero alone
+utf8 00 1 1 0
+# padded with zeros
+utf8 48690000000000 1 1 2
+# something after the padding began
+utf8 486900000078 0 1 2
+# a long try: number 4 after the zero
+utf8 48690004 1 1 2
+# number 3 there is not one
+utf8 48690003 0 1 2
+# number 254
+utf8 486900fe00 1 1 2
+# number 255 is refused
+utf8 486900ff 0 1 2
+# number 4, then padding
+utf8 4869000400 1 1 2
+# the number one place too late
+utf8 4869000004 0 1 2
+# two bytes after the zero
+utf8 4869000405 0 1 2
+# tab, space, new line
+utf8 41094220430a44 1 1 7
+# CR LF
+utf8 410d0a42 1 1 4
+# a bell
+utf8 4107 0 1 2
+# an escape sequence
+utf8 411b5b326a 0 1 5
+# a vertical tab
+utf8 410b 0 1 2
+# the first control character
+utf8 4101 0 1 2
+# the last below the space
+utf8 411f 0 1 2
+# DEL: allowed
+utf8 417f 1 1 2
+# a control character of the upper set (U+0085): allowed
+utf8 41c285 1 1 3
+# e acute, 2 bytes
+utf8 c3a9 1 1 2
+# the smallest of 2 bytes
+utf8 c280 1 1 2
+# the largest of 2
+utf8 dfbf 1 1 2
+# a zero in 2 bytes
+utf8 c080 0 0 0
+# overlong, 2 bytes
+utf8 c1bf 0 0 0
+# a slash in 2 bytes
+utf8 41c0af 0 0 1
+# euro sign, 3 bytes
+utf8 e282ac 1 1 3
+# the smallest of 3
+utf8 e0a080 1 1 3
+# the largest of 3
+utf8 efbfbf 1 1 3
+# overlong, 3 bytes: MeshCore lets it pass
+utf8 e09fbf 1 0 0
+# a zero in 3 bytes: the same
+utf8 e08080 1 0 0
+# the last before the surrogates
+utf8 ed9fbf 1 1 3
+# a surrogate: MeshCore lets it pass
+utf8 eda080 1 0 0
+# the last surrogate: the same
+utf8 edbfbf 1 0 0
+# the first after them
+utf8 ee8080 1 1 3
+# an emoji, 4 bytes
+utf8 f09f9983 1 1 4
+# the smallest of 4
+utf8 f0908080 1 1 4
+# the largest there is
+utf8 f48fbfbf 1 1 4
+# overlong, 4 bytes: MeshCore lets it pass
+utf8 f08fbfbf 1 0 0
+# over U+10FFFF: the same
+utf8 f4908080 1 0 0
+# a first byte that cannot be
+utf8 f5808080 0 0 0
+# the same
+utf8 ff 0 0 0
+# the same
+utf8 fe41 0 0 0
+# a middle byte alone
+utf8 80 0 0 0
+# the same after a letter
+utf8 4180 0 0 1
+# cut in the middle, of 2
+utf8 41c3 0 0 1
+# cut, of 3
+utf8 41e282 0 0 1
+# cut, of 4
+utf8 41f09f99 0 0 1
+# the second byte is a bracket
+utf8 c328 0 0 0
+# the second of 3 is
+utf8 e228a1 0 0 0
+# the third of 3 is
+utf8 e28228 0 0 0
+# the second of 4 is
+utf8 f0288cbc 0 0 0
+# cut by the padding
+utf8 41c30000 0 0 1
+# a byte order mark: allowed
+utf8 efbbbf4869 1 1 5
+# turns the writing direction: allowed
+utf8 e280ae41 1 1 4
+
+end 56

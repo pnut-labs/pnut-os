@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 AIR = os.path.join(TOOLS, "lora-air.py")
@@ -46,12 +47,26 @@ class Copy:
     """A running simulator, its console kept"""
 
     def __init__(self, binary, folder):
-        self.proc = subprocess.Popen([binary], cwd=folder,
+        self.binary = binary
+        self.folder = folder
+        self.console = ""
+        self.start()
+
+    def start(self):
+        self.proc = subprocess.Popen([self.binary], cwd=self.folder,
                                      stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
-        self.console = ""
-        self.until(b"nsh> ")
+        try:
+            self.until(b"nsh> ")
+        except AssertionError:
+            print(self.console)
+            self.kill()
+            raise
+
+    def kill(self):
+        self.proc.kill()
+        self.proc.wait()
 
     def until(self, marker):
         """The console's text up to a marker; what was printed so far is
@@ -144,10 +159,10 @@ def talk(first, second, air, path):
           "the first heard")
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    binary = os.path.abspath(sys.argv[1])
+def run(binary, test, kind=Copy):
+    """Run test(first, second, air, path) with two copies in a folder of
+    their own; its exit status.  When it fails, all they said is printed"""
+    binary = os.path.abspath(binary)
     copies = []
     failure = None
 
@@ -163,22 +178,30 @@ def main():
 
         try:
             for _ in range(2):
-                copies.append(Copy(binary, folder))
-            talk(*copies, air, path)
-        except (AssertionError, OSError, subprocess.TimeoutExpired) as e:
-            failure = e
+                copies.append(kind(binary, folder))
+            test(*copies, air, path)
+        except Exception:       # Whatever it is, all they said is wanted
+            failure = traceback.format_exc()
         finally:
             for copy in copies:
-                copy.proc.kill()
-                copy.proc.wait()
+                copy.kill()
 
         if failure is not None:
             for i, copy in enumerate(copies):
                 print(f"--- simulator {i + 1}'s console\n{copy.console}")
             if os.path.exists(path):
                 print(f"--- the air\n{read(path)}")
-            print(f"failed: {failure}")
+            print(f"failed: {failure}", end="")
             return 1
+
+    return 0
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    if run(sys.argv[1], talk) != 0:
+        return 1
 
     print("passed: two simulators hear each other")
     return 0

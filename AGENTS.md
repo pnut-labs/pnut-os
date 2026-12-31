@@ -66,17 +66,18 @@ under it. The whole site, listed for language models:
 | `src/data/` | `pnut_data`: Messages, Contacts and the call history, Storage |
 | `src/media/` | `pnut_media`: Haptics; Audio, the speaker: the built-in sounds, a stream of MP3, the volumes |
 | `src/radios/`, `src/sensors/` | `pnut_radios`: Radio (LoRa), and the simulator's stand-in for the LoRa radio (`sim_*.c`); `pnut_sensors`: Location and Motion |
+| `src/mesh/`, `src/meshcore/` | `pnut_mesh`: the mesh layer, between Messages and the meshes' providers: the nodes, the channels, the owner's identities; `pnut_meshcore`, the program `org.pnut.mesh.mc`: the provider that speaks MeshCore on the air through Radio. Being built (RFC 0039) |
 | `src/ui/` | `pnut_ui`: the system UI and Input; screens `scr_*.c`, templates `tpl_*.c`, app hosting `host.c`, fonts and icons in `theme/` |
 | `src/apps/<name>/` | a native app: its program and `manifest.toml`; `common/` is shared; `netradio/` is the Radio app, internet radio (LoRa is `src/radios/`) |
 | `src/boot/` | `pnut_boot`, the boot screen |
-| `src/commands/` | the developer shell's commands |
+| `src/commands/` | the developer shell's commands; one prints a name or a text from outside the phone with `outside_print()` (`outside.h`), never as it came |
 | `src/tests/` | builds libpnut's and the system program's tests, from `tests/unit`, as programs for the simulator |
 | `proto/pnut/` | the interfaces, one `.proto` each; their numbers in `proto/interfaces.md` |
 | `etc/init.d/pnut.rc` | what NxInit starts, and when |
 | `etc/pnut/programs` | which services each program runs |
 | `configs/<target>/` | `target.mk`, `fragment.config` (pnut-os's NuttX options), `board.toml`; `defaults.toml`, the settings' defaults, where the target has one (`sim`) |
 | `po/` | translations: `po/<domain>/<language>.po`, and `po/languages` |
-| `tests/unit/` | the unit tests (cmocka) and the shared fakes |
+| `tests/unit/` | the unit tests (cmocka) and the shared fakes; test vectors in `vectors/`, each folder's `README.md` with where they come from |
 | `tests/screens/` | the system UI's screens as images |
 | `tests/tools/` | the tests of the Python tools |
 | `tools/` | the build's tools: the generator (`protoc-gen-pnut`, `generate.sh`), `stage-etc.sh` (`/etc`), `stage-usr.sh` (`/usr`, with `gen-sounds`), `app-manifest`, `mkpictures.py` (a Board's pictures, from a drawing in text), `mkfont.py` and `mkicons.py` (the fonts and icons), `i18n.py`, `screens.py`, `ram_statics.py` and others; `lora-air.py`, the simulated LoRa radio's packets seen and sent |
@@ -191,9 +192,11 @@ the RFCs and CONTRIBUTING.md; this list gathers them.
   by tools: no `AT+ICF` (it cut the link until a power cycle), no
   `AT+CNMP` or `AT+CNBP` experiments. Telephony sets what it needs itself.
 - **Some shell commands act for real:** `messages send` and `messages
-  again` send, `radio send` transmits, `telephony at` reaches the modem; `contacts`,
-  `messages` and `location` print the owner's data. On a phone in use,
-  keep to made-up data and to commands that only read.
+  again` send, `radio send` and `mesh advert` transmit, `mesh identity
+  new` makes the owner another node, whom others have to add again;
+  `telephony at` reaches the modem; `contacts`, `messages` and `location`
+  print the owner's data. On a phone in use, keep to made-up data and to
+  commands that only read.
 - **Design first.** A new service, interface or setting the owner sees
   needs an accepted RFC, or an amendment, in pnut-labs/design first. A
   change within what an accepted RFC says needs an issue only, and a
@@ -286,13 +289,13 @@ docs site's Fonts page, `system-ui/fonts/`.
 ## Finishing a change
 
 1. Run `make style` and `make test`. After a UI change, `make screens`,
-   and look at the images. After a change to libpnut, the system program
-   or Radio, `make sim test`. `make test` compiles the system UI and the
-   apps on the computer, but not a program's `main.c`, a `Kconfig` or
-   `Makefile`, `pnut.rc` or a target's `fragment.config`: only a build of
-   the target does. CI builds every target on each pull request, and its
-   build is enough; run `make tdeck-max` yourself if you have its
-   toolchain.
+   and look at the images. After a change to libpnut, the system program,
+   Radio, Messages, Contacts or the mesh's two programs, `make sim
+   test`. `make test` compiles the system UI and the apps on the computer,
+   but not a program's `main.c`, a `Kconfig` or `Makefile`, `pnut.rc` or a
+   target's `fragment.config`: only a build of the target does. CI builds
+   every target on each pull request, and its build is enough; run `make
+   tdeck-max` yourself if you have its toolchain.
 2. Commit. The subject names the part, then what changed, as the log
    does: `Unit tests: each source compiled once, not once per test`. The
    body says what and why, and how it was tested. Name the issue it

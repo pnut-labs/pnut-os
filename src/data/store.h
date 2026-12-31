@@ -341,8 +341,9 @@ FAR const char *store_reason(FAR struct store_s *store, uint64_t message);
  *   there is none: msg's id is given, and its key hashed for the index.
  *   A message whose key is stored already in the conversation is not
  *   stored again.  sender may be NULL for none.  about is what the
- *   conversation is now, written before the message where it changed, an
- *   empty title leaving the one it has; NULL: as it was.
+ *   conversation is now, written before the message where it changed; an
+ *   empty title leaves the one it has, and with it that the conversation is
+ *   public; NULL: as it was.
  *
  * Returned Value:
  *   Zero (OK) when planned; -EEXIST when its key is stored already, and

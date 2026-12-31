@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Mateusz Pianka
+
+// The provider interface (RFC 0039), in the mesh program: what a mesh's
+// provider and the mesh layer say to each other.  A provider is a program
+// that speaks one mesh's protocol on the air, through Radio
+// (pnut/radio.proto).  It calls Radio and this, and reads its own settings:
+// never Messages, Contacts or Notifications.  The layer keeps its keys, its
+// channels and the nodes it heard, and carries its texts to and from
+// Messages.  Only text crosses: what is on the air is the provider's alone.
+//
+// The provider is the client.  In order:
+//
+//   1. Attach, with what it is.  The answer, Start, has the owner's
+//      identity on its mesh, or none.
+//   2. OwnNode, when it has an identity.
+//   3. KnownChannels and KnownNodes, a page at a time.
+//   4. Orders: the stream the layer's orders come on.  The first is always
+//      Run or Stop.
+//
+// Then, as they happen: Heard, Received, Report, Keys, Channels, OwnNode.
+//
+// The layer may start again: the connection is lost, and all of it begins
+// anew with Attach, at the next connection.  What the provider was at work
+// on then is over: it reports none of it, and sends no more tries of it.
+//
+// Without an identity a provider waits, however long: it makes one only
+// when it is ordered to (MakeKeys), never by itself, since the owner may
+// still be shaking the phone.
+//
+// Who may: a program with the permission mesh.provider (the programs'
+// table, RFC 0007), on the connection it attached on.  Its mesh is named by
+// its own program's name, and no other's.
+
+syntax = "proto3";
+
+package pnut;
+
+import "nanopb.proto";
+import "pnut/mesh.proto";
+import "pnut/options.proto";
+
+service MeshProvider {
+  option (pnut.iface) = 20;
+
+  // This connection is the provider from now on, in place of any before it
+  // of the same id: what that one was at work on is over first, as if it
+  // had gone.  Refused while the layer does not know yet what to answer:
+  // NOT_YET, and wait_s.
+  rpc Attach (MeshProviderAttachRequest) returns (MeshProviderStart) {
+    option (pnut.method) = 1;
+    option (pnut.permission) = "mesh.provider";
+  }
+
+  // The layer's orders, as the provider gives credit.  It gives one back as
+  // soon as it has taken an order in, not when it has done it: a receipt
+  // must not wait behind a text on its way.  The layer keeps to the texts
+  // at once that Attach said.  Ended when a newer Attach takes its place.
+  rpc Orders (MeshProviderOrdersRequest) returns (stream MeshProviderOrder) {
+    option (pnut.method) = 2;
+  }
+
+  // The owner's node, made of its keys: after Attach, after new keys, when
+  // its name changed, once an advert went out, and once a text went out, for
+  // the time it carried, at most once a minute
+  rpc OwnNode (MeshProviderOwnNodeRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 3;
+  }
+
+  // The channels the layer keeps, each with its key, a page at a time; or,
+  // with an order, what the owner gave for the channel that order adds
+  rpc KnownChannels (MeshProviderKnownRequest)
+      returns (MeshProviderKnownChannels) {
+    option (pnut.method) = 4;
+  }
+
+  // The nodes the layer keeps, the contacts' among them, a page at a time
+  rpc KnownNodes (MeshProviderKnownRequest)
+      returns (MeshProviderKnownNodes) {
+    option (pnut.method) = 5;
+  }
+
+  // A node told of itself, or was heard again: what it leaves out stays as
+  // it was.  The provider has checked what its protocol can check.
+  rpc Heard (MeshProviderHeardRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 6;
+  }
+
+  // A text came.  Answered at once: OK, the layer has it, and the order
+  // Stored says what became of it; FULL, the layer has no room, and the
+  // provider drops it, so that no receipt goes.  The same key again, as a
+  // sender's next try has, is right: it is kept once, and answered so each
+  // time.  A node that writes counts as heard, with no Heard beside it.
+  rpc Received (MeshProviderReceivedRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 7;
+  }
+
+  // What became of an order.  One the layer does not know (any more) is
+  // answered OK.
+  rpc Report (MeshProviderReportRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 8;
+  }
+
+  // A key for the layer to seal: the owner's new identity, or a channel's.
+  // Answered once it is on flash; the provider uses a new identity only
+  // then.  Give the call 60 s: before the first key of all, its seal has to
+  // be on flash too.
+  rpc Keys (MeshProviderKeysRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 9;
+  }
+
+  // The provider's channels, all of them, in place of those told before;
+  // never their keys.  A channel left out is gone, and its key with it.
+  // Answered once they are on flash.
+  rpc Channels (MeshProviderChannelsRequest) returns (MeshProviderReply) {
+    option (pnut.method) = 10;
+  }
+}
+
+// The detail of an error answer (pnut.Error's code)
+message MeshProviderError {
+  enum Code {
+    NONE = 0;
+    NOT_YET = 1;                  // Attach: the layer's files or keys are
+                                  // not read yet, or who calls is not known
+                                  // yet; ask again in wait_s seconds
+    PERMISSION = 2;               // Attach: without mesh.provider
+    BAD_ID = 3;                   // Attach: an id that is not the caller's;
+                                  // or one whose files another id has: the
+                                  // same first 8 digits of its SHA-256
+    BAD_DESCRIPTION = 4;          // Attach: neither texts to a node nor to a
+                                  // channel, or no network's name
+    NOT_ATTACHED = 5;             // Another call, on a connection that is
+                                  // not a provider's (any more)
+    FULL = 6;                     // Received: no room now
+    INVALID = 7;                  // A node without an id; a text without a
+                                  // key, or in a channel that was not told
+    STORE = 8;                    // Keys, Channels: the flash failed;
+                                  // nothing changed
+    KEYS_LOST = 9;                // Keys: the file of the owner's keys
+                                  // cannot be opened, or is a newer
+                                  // system's, and is not written over
+  }
+}
+
+message MeshProviderReply {
+}
+
+// Texts of one kind, to a node or into a channel
+message MeshProviderTexts {
+  uint32 max = 1;                 // The most one may hold, in bytes, 255 at
+                                  // most
+
+  // How the sender learns that one arrived, if ever
+  enum Receipt {
+    NONE = 0;
+    ACKNOWLEDGED = 1;             // The other node says so
+    REPEATED = 2;                 // Another node was heard passing it on
+  }
+
+  Receipt receipt = 2;
+}
+
+// What the provider is.  Nothing of the owner's yet: that follows from the
+// keys that Start has.
+message MeshProviderAttachRequest {
+  string id = 1 [(nanopb).max_size = 64];        // Its program's name, such
+                                                 // as org.pnut.mesh.mc
+  string network = 2 [(nanopb).max_size = 33];   // For the owner to read:
+                                                 // "MeshCore"
+  string tag = 3 [(nanopb).max_size = 13];       // Up to 3 letters: "MC"
+  optional MeshProviderTexts direct = 4;         // To a node; left out, it
+                                                 // has none
+  optional MeshProviderTexts group = 5;          // Into a channel
+  uint32 channels = 6;            // Channels it can have, 32 at most
+  uint32 texts = 7;               // Texts it works on at once, 1 at least
+  bool relays = 8;                // It passes other nodes' packets on
+}
+
+message MeshProviderStart {
+  // The owner's keys on this mesh, as Keys gave them; empty: none yet, and
+  // the provider waits for the order to make them
+  bytes identity = 1 [(nanopb).max_size = 64, (pnut.sensitive) = true];
+
+  // The node's name, as the owner set it; empty: the provider's own way of
+  // making one
+  string name = 2 [(nanopb).max_size = 41];
+
+  // As OwnNode told them last; 0 for none.  Seconds since 1970: the time
+  // the last advert carried, so that the next one's is later whatever the
+  // clock says; and that of the last one across the whole mesh, so that a
+  // restart does not send one anew.
+  int64 advert_last = 3;
+  int64 advert_mesh = 4;
+
+  // The latest time a text of the owner's carried, as OwnNode told it last:
+  // up to a minute's texts may have gone out since.  A text never carries a
+  // time used before, or the other side takes it for an old one.
+  int64 text_last = 5;
+}
+
+message MeshProviderOrdersRequest {
+}
+
+message MeshProviderOrder {
+  // The orders that Report answers have a number, never 0
+  oneof kind {
+    MeshProviderRun run = 1;
+    MeshProviderStop stop = 2;
+    MeshProviderText text = 3;
+    MeshProviderStored stored = 4;
+    MeshProviderAddChannel add_channel = 5;
+    MeshProviderRemoveChannel remove_channel = 6;
+    MeshProviderAdvertise advertise = 7;
+    MeshProviderMakeKeys make_keys = 8;
+    MeshProviderNodesChanged nodes_changed = 9;
+    MeshProviderGiveUp give_up = 10;
+  }
+
+  reserved 11 to 15;              // The node's name changed; diagnose
+}
+
+// The owner chose this mesh, and it has an identity: open the radio, listen
+// and send.  Radio still refuses a send without a region, and in airplane
+// mode.
+message MeshProviderRun {
+}
+
+// The owner chose another, or LoRa is off, or there is no identity: close
+// the radio and send nothing.  Every text ordered is over: the layer has
+// told Messages, and no Report follows.
+message MeshProviderStop {
+}
+
+// Send a text.  Reported SENT once it is on the air, then DELIVERED or
+// FAILED; or FAILED at once.
+message MeshProviderText {
+  uint32 order = 1;
+  string peer = 2 [(nanopb).max_size = 65];      // A node's id or a
+                                                 // channel's
+  bool group = 3;                                // A channel's
+  string text = 4 [(nanopb).max_size = 256];
+}
+
+// What became of a text that came (Received)
+message MeshProviderStored {
+  string key = 1 [(nanopb).max_size = 65];       // Received's
+  bool kept = 2;                  // It is on flash: send its receipt now.
+                                  // Not set: it could not be kept, and no
+                                  // receipt goes
+}
+
+// Add a channel: what the owner gave is asked with KnownChannels, naming
+// this order, since it may hold a key and a stream holds none.  The
+// provider then gives its key (Keys), its channels (Channels), and Report.
+message MeshProviderAddChannel {
+  uint32 order = 1;
+}
+
+message MeshProviderRemoveChannel {
+  uint32 order = 1;
+  string id = 2 [(nanopb).max_size = 23];
+}
+
+// Tell the mesh of the owner's node, by hand
+message MeshProviderAdvertise {
+  uint32 order = 1;
+  bool neighbours = 2;            // The nodes in range alone
+}
+
+// Make the owner's identity now, of random numbers (pnut/crypto.h), and
+// give it with Keys.  With one there already, it is replaced: the old one
+// is used until Keys is answered.  Then what was ordered before is over: no
+// more tries of a text, and no Report of it.
+message MeshProviderMakeKeys {
+  uint32 order = 1;
+}
+
+// The nodes kept changed other than by Heard, as when the owner gave a
+// contact a node: ask KnownNodes again
+message MeshProviderNodesChanged {
+}
+
+// Give a text up: no more tries.  Its owner sent it again, which comes as
+// an order of its own, or deleted it; or nothing is sent now, as in
+// airplane mode.  No Report follows.
+message MeshProviderGiveUp {
+  uint32 order = 1;
+}
+
+message MeshProviderOwnNodeRequest {
+  string id = 1 [(nanopb).max_size = 65];        // Public, as others know it
+  string node = 2 [(nanopb).max_size = 13];      // Written short: "7F3A".
+                                                 // A piece of the id, or it
+                                                 // is refused: every program
+                                                 // may read it
+  string name = 3 [(nanopb).max_size = 41];
+  uint32 group_max = 4;           // The bytes of the owner's own text a
+                                  // channel's message holds with this name;
+                                  // 0: as Attach said, and never more
+  int64 advert_last = 5;          // The time the last advert carried
+  int64 advert_mesh = 6;          // And the last across the whole mesh
+  int64 text_last = 7;            // The latest time a text carried
+}
+
+message MeshProviderKnownRequest {
+  uint32 from = 1;                // Where to go on: the next of the page
+                                  // before; 0 for the first page
+  uint32 order = 2;               // KnownChannels: AddChannel's; 0 for the
+                                  // channels kept
+}
+
+// A channel with its key: one kept, or, for an order, what the owner gave
+message MeshProviderKnownChannel {
+  MeshChannel channel = 1;        // For an order, only the name given
+  bytes key = 2 [(nanopb).max_size = 32, (pnut.sensitive) = true];
+                                  // As Keys gave it; empty for one that
+                                  // needs none kept
+
+  // For an order: as typed, or as shared
+  string typed = 3 [(nanopb).max_size = 65, (pnut.sensitive) = true];
+  string link = 4 [(nanopb).max_size = 257, (pnut.sensitive) = true];
+}
+
+message MeshProviderKnownChannels {
+  repeated MeshProviderKnownChannel channels = 1 [(nanopb).max_count = 4];
+  uint32 next = 2;                // Where the next page begins; 0: no more
+}
+
+message MeshProviderKnownNode {
+  string id = 1 [(nanopb).max_size = 65];
+  MeshNodeKind kind = 2;
+  int64 announced = 3;            // The time its last advert said; 0 none
+  bool kept = 4;                  // A contact's, or one the owner wrote
+                                  // with: a provider short of room lets
+                                  // others go first
+}
+
+// A node keeps its place in the layer's table for as long as it is there,
+// so a node heard or gone between two pages moves no other
+message MeshProviderKnownNodes {
+  repeated MeshProviderKnownNode nodes = 1 [(nanopb).max_count = 32];
+  uint32 next = 2;                // Where the next page begins; 0: no more
+}
+
+message MeshProviderHeardRequest {
+  string id = 1 [(nanopb).max_size = 65];
+  string name = 2 [(nanopb).max_size = 41];      // Empty: not said now
+  MeshNodeKind kind = 3;                         // UNKNOWN: not said now
+  int64 announced = 4;            // The time its advert says; 0: none came
+  optional uint32 hops = 5;       // Left out where nobody can know them, as
+                                  // for a packet that another node shared
+  optional sint32 rssi_dbm = 6;
+  optional sint32 snr_cdb = 7;
+  bool key_changed = 8;           // Another key for an id known: refused
+
+  reserved 9 to 15;               // Its position and its readings
+}
+
+message MeshProviderReceivedRequest {
+  string peer = 1 [(nanopb).max_size = 65];      // The conversation's: the
+                                                 // node, or the channel
+  bool group = 2;                                // A channel
+  string sender = 3 [(nanopb).max_size = 65];    // In a channel: the name
+                                                 // the message carries,
+                                                 // which nobody checked
+  string text = 4 [(nanopb).max_size = 256];     // Valid UTF-8: the provider
+                                                 // has put something in the
+                                                 // place of what was not
+  int64 sent = 5;                 // As its sender's clock said; 0: unknown
+  string key = 6 [(nanopb).max_size = 65];       // It names the message on
+                                                 // its mesh, whichever try
+                                                 // this is; in the clear in
+                                                 // Messages' store.  A form
+                                                 // of the mesh's own, never
+                                                 // changed: Messages keeps
+                                                 // the old ones
+  optional uint32 hops = 7;       // Left out where it is not known: 0 says
+                                  // that it was heard directly
+  optional sint32 rssi_dbm = 8;
+  optional sint32 snr_cdb = 9;
+}
+
+message MeshProviderReportRequest {
+  enum Result {
+    DONE = 0;                     // A channel added or removed, an advert on
+                                  // the air, an identity made
+    SENT = 1;                     // A text: on the air for the first time
+    DELIVERED = 2;                // A text: as its kind's receipt says
+    FAILED = 3;                   // Any order: why is reason
+  }
+
+  enum Reason {
+    NONE = 0;
+    NO_ANSWER = 1;                // No receipt after its tries
+    CHANNEL_BUSY = 2;             // Others were sending: not sent
+    AIR_TIME = 3;                 // The hour's air time: not sent; wait_s
+    NOT_ALLOWED = 4;              // Radio sends nothing now: no region,
+                                  // airplane mode
+    BAD_PEER = 5;                 // No node or channel of this mesh
+    BAD_TEXT = 6;                 // Too long, or not to be sent as it is
+    BAD_CHANNEL = 7;              // Neither a name, a key nor a link
+    FULL = 8;                     // As many channels as it can have
+    BUILT_IN = 9;                 // The mesh's own channel stays
+    NO_CLOCK = 10;                // An advert, with the clock not set
+    NO_RANDOM = 11;               // No random numbers: no key made
+    KEPT_NOT = 12;                // Keys or Channels was refused
+    RADIO = 13;                   // The radio failed
+  }
+
+  uint32 order = 1;
+  Result result = 2;
+  Reason reason = 3;
+  uint32 wait_s = 4;              // AIR_TIME: when it fits again
+  string channel = 5 [(nanopb).max_size = 23];   // A channel added: its id
+  MeshProviderTexts.Receipt how = 6;             // DELIVERED: how
+}
+
+message MeshProviderKeysRequest {
+  uint32 order = 1;               // MakeKeys' or AddChannel's
+  string channel = 2 [(nanopb).max_size = 23];   // Whose: a channel's id;
+                                                 // empty: the owner's
+                                                 // identity
+  bytes key = 3 [(nanopb).max_size = 64, (pnut.sensitive) = true];
+}
+
+message MeshProviderChannelsRequest {
+  repeated MeshChannel channels = 1 [(nanopb).max_count = 32];
+}

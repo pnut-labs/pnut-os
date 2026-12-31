@@ -137,8 +137,20 @@ service Messages {
   }
 
   // What a conversation of the transport's is: a channel renamed, or one
-  // the owner wrote to first.  A delivery says the same as it comes.  Not
-  // found while the peer has no conversation.
+  // the owner may write to first.  A delivery says the same as it comes.
+  //
+  // A peer that has no conversation yet may be described too: Messages
+  // remembers it, so that its conversation is a group, titled and public
+  // from its first message on, whoever writes that, and whatever the
+  // transport's state is then.  What a conversation was is remembered so
+  // too, as it is deleted, where it had a title or was public: only a
+  // transport says those, but a group may be one by a Send's word alone.
+  // It is kept in memory alone, while the transport is registered, also
+  // while its program is gone; and lost as Messages' program starts again.
+  // A peer described as nothing (no group, no title, not public) is
+  // forgotten.  128 peers are remembered, all transports' together: past
+  // that, the transport that has the most loses the one it described
+  // longest ago.
   //
   // For the transport: say it of each group at each registration.  It
   // writes nothing where nothing changed; and a firmware put back to one
@@ -297,7 +309,8 @@ message MessagesSendRequest {
 
   bool group = 5;                 // The peer is a group, such as a channel:
                                   // for its first message; a conversation
-                                  // there already is what it is
+                                  // there already is what it is, and one
+                                  // to come what its transport described
 }
 
 message MessagesSent {
@@ -410,7 +423,8 @@ message MessagesDeliverRequest {
   // What the conversation is, kept with it as each delivery says
   bool group = 7;
   string title = 8 [(nanopb).max_size = 65];     // Empty: as it was
-  bool public = 9;
+  bool public = 9;                // Without a title, one that was public
+                                  // stays so
 
   // For one that came over a mesh
   optional uint32 hops = 10;      // Nodes it passed through; 0: heard
@@ -442,7 +456,11 @@ message MessagesReportRequest {
   // "no-answer", no receipt after its tries; "radio-busy", the channel
   // stayed busy; "air-time", the hour's sending time is used up; "switched"
   // and a space and the name of the mesh or the program that has the radio,
-  // cut at a whole character to fit.  Messages' own: "too-long" and
+  // cut at a whole character to fit; "off", LoRa is off; "airplane";
+  // "no-region", none confirmed; "no-identity", the owner has none on this
+  // mesh yet; "keys-lost", their keys cannot be opened; "keys-newer", a
+  // newer system wrote them; "not-sent", it could not go for another cause,
+  // which the log says.  Messages' own: "too-long" and
   // "unsupported" (a group, for a transport that has none), of one queued
   // before its transport said so; "transport removed".
   string reason = 4 [(nanopb).max_size = 65];

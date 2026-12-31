@@ -11,11 +11,13 @@
  *
  *   messages                              the conversations
  *   messages show <conversation> [<n>]    its newest n messages (20)
- *   messages send <transport> <peer> <text>...
+ *   messages send [-g] <transport> <peer> <text>...
  *                                         a message queued to send, and
- *                                         how long the store took; a new
- *                                         conversation is with a peer, not
- *                                         a group
+ *                                         how long the store took; with -g
+ *                                         a new conversation is a group,
+ *                                         such as a mesh's channel, else
+ *                                         it is with a peer; one there
+ *                                         already stays what it is
  *   messages again <conversation> <message>
  *                                         one that failed, or is not known
  *                                         to be sent, sent again
@@ -45,6 +47,7 @@
 #include <pnut/timer.h>
 
 #include "pnut/messages.pnut.h"
+#include "outside.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -145,7 +148,8 @@ static void messages_usage(void)
   fprintf(stderr,
           "usage: messages                             the conversations\n"
           "       messages show <conversation> [<n>]   its newest n\n"
-          "       messages send <transport> <peer> <text>...\n"
+          "       messages send [-g] <transport> <peer> <text>...\n"
+          "                                            -g: into a group\n"
           "       messages again <conversation> <message>\n"
           "       messages transports\n"
           "       messages read <conversation>         mark it read\n"
@@ -205,12 +209,17 @@ static void messages_list_done(FAR struct pnut_messages_client_s *client,
   for (i = 0; i < out->conversations_count; i++)
     {
       c = &out->conversations[i];
-      printf("%-4" PRIu64 " %s %s%s%s%s%s%s  %" PRIu32 " messages, %" PRIu32
-             " unread  %s\n", c->id, c->transport, c->peer,
-             c->title[0] != '\0' ? " " : "", c->title,
+      printf("%-4" PRIu64 " ", c->id);
+      outside_print(c->transport, sizeof(c->transport), NULL);
+      printf(" ");
+      outside_print(c->peer, sizeof(c->peer), NULL);
+      printf("%s", c->title[0] != '\0' ? " " : "");
+      outside_print(c->title, sizeof(c->title), NULL);
+      printf("%s%s%s  %" PRIu32 " messages, %" PRIu32 " unread  ",
              c->group ? ", a group" : "", c->public ? ", public" : "",
-             c->read_only ? ", read-only" : "", c->count, c->unread,
-             c->latest);
+             c->read_only ? ", read-only" : "", c->count, c->unread);
+      outside_print(c->latest, sizeof(c->latest), NULL);
+      printf("\n");
       cmd->shown++;
     }
 
@@ -270,12 +279,13 @@ static void messages_show_done(FAR struct pnut_messages_client_s *client,
   for (i = 0; i < out->messages_count && cmd->shown < cmd->show; i++)
     {
       m = &out->messages[i];
-      printf("%-4" PRIu64 " %s %s%s%s%s%s%s", m->id,
-             m->out ? "out" : "in ",
+      printf("%-4" PRIu64 " %s %s%s%s", m->id, m->out ? "out" : "in ",
              MESSAGES_NAME(g_messages_state, (unsigned)m->status),
              MESSAGES_NAME(g_messages_receipt, (unsigned)m->receipt),
-             m->reason[0] != '\0' ? ": " : "", m->reason,
-             m->sender[0] != '\0' ? ", from " : "", m->sender);
+             m->reason[0] != '\0' ? ": " : "");
+      outside_print(m->reason, sizeof(m->reason), NULL);
+      printf("%s", m->sender[0] != '\0' ? ", from " : "");
+      outside_print(m->sender, sizeof(m->sender), NULL);
       if (m->has_hops)
         {
           printf(", %" PRIu32 " hops", m->hops);
@@ -294,7 +304,9 @@ static void messages_show_done(FAR struct pnut_messages_client_s *client,
                  m->snr_cdb < 0 ? "-" : "", snr / 100, snr % 100);
         }
 
-      printf("\n  %s\n", m->text);
+      printf("\n  ");
+      outside_print(m->text, sizeof(m->text), "\n  ");
+      printf("\n");
       cmd->shown++;
     }
 
@@ -340,11 +352,13 @@ static void messages_sent(FAR struct pnut_messages_client_s *client,
       return;
     }
 
-  printf("Now %s%s%s: message %" PRIu64 " in conversation %" PRIu64
-         ", stored in %" PRIu64 " ms\n",
+  printf("Now %s%s",
          MESSAGES_NAME(g_messages_state, (unsigned)out->status),
-         out->reason[0] != '\0' ? ", " : "", out->reason, out->message,
-         out->conversation, messages_now() - cmd->asked_at);
+         out->reason[0] != '\0' ? ", " : "");
+  outside_print(out->reason, sizeof(out->reason), NULL);
+  printf(": message %" PRIu64 " in conversation %" PRIu64
+         ", stored in %" PRIu64 " ms\n",
+         out->message, out->conversation, messages_now() - cmd->asked_at);
   messages_end(cmd, OK);
 }
 
@@ -394,10 +408,16 @@ messages_transports_done(FAR struct pnut_messages_client_s *client,
   for (i = 0; i < out->transports_count; i++)
     {
       t = &out->transports[i];
-      printf("%s  %s%s%s: %s%s%s\n", t->name, t->label,
-             t->tag[0] != '\0' ? ", " : "", t->tag,
+      outside_print(t->name, sizeof(t->name), NULL);
+      printf("  ");
+      outside_print(t->label, sizeof(t->label), NULL);
+      printf("%s", t->tag[0] != '\0' ? ", " : "");
+      outside_print(t->tag, sizeof(t->tag), NULL);
+      printf(": %s%s",
              MESSAGES_NAME(g_messages_transport, (unsigned)t->state),
-             t->reason[0] != '\0' ? ", " : "", t->reason);
+             t->reason[0] != '\0' ? ", " : "");
+      outside_print(t->reason, sizeof(t->reason), NULL);
+      printf("\n");
       messages_texts("to a peer", t->has_direct, &t->direct);
       messages_texts("to a group", t->has_group, &t->group);
     }
@@ -631,6 +651,18 @@ static int messages_args(FAR struct messages_cmd_s *cmd, int argc,
   if (strcmp(argv[1], "send") == 0 && argc >= 5)
     {
       cmd->op = MESSAGES_SEND;
+      if (strcmp(argv[2], "-g") == 0)
+        {
+          if (argc < 6)
+            {
+              return -EINVAL;
+            }
+
+          cmd->send.group = true;
+          argc--;
+          argv++;
+        }
+
       if (strlcpy(cmd->send.transport, argv[2],
                   sizeof(cmd->send.transport)) >=
           sizeof(cmd->send.transport) ||

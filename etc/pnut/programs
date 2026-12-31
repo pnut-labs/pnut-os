@@ -12,7 +12,10 @@
 # 0029, proto/pnut/messages.proto): messages.carry.<transport>, the one
 # program that carries that transport; messages.read, to read every
 # conversation; messages.send.<transport>, to send over a transport of
-# another's.
+# another's.  The mesh's (RFC 0039): mesh.nodes, to see the LoRa nodes
+# heard; mesh.manage, the owner's node and channels; mesh.provider, to
+# speak a mesh on the air for the layer.  motion.shake: to have the owner's
+# shake counted for a new key (RFC 0036).
 # A program or a service not running yet is harmless here.
 #
 # program     services, +permissions
@@ -25,14 +28,14 @@ sensors       location motion sensors health
 data          messages contacts packages storage calls-feed phone-notify
 media         audio camera haptics
 security      security
-ui            ui input +radio.lora +contacts.read +contacts.calls +contacts.write
+ui            ui input +radio.lora +contacts.read +contacts.calls +contacts.write +mesh.manage +mesh.nodes +motion.shake
 runtime       runtime
 
 # The apps (RFC 0037): a native app's program is its service, named by
 # the app's id; it owns no settings of the system's
 
-org.pnut.messages   org.pnut.messages +contacts.read +contacts.calls
-org.pnut.phone      org.pnut.phone +contacts.read +contacts.calls +contacts.write
+org.pnut.messages   org.pnut.messages +contacts.read +contacts.calls +mesh.manage +mesh.nodes
+org.pnut.phone      org.pnut.phone +contacts.read +contacts.calls +contacts.write +mesh.nodes
 org.pnut.calendar   org.pnut.calendar
 org.pnut.clock      org.pnut.clock
 org.pnut.notes      org.pnut.notes
@@ -41,7 +44,7 @@ org.pnut.reminders  org.pnut.reminders
 org.pnut.calculator org.pnut.calculator
 org.pnut.netradio   org.pnut.netradio
 org.pnut.twofold    org.pnut.twofold
-org.pnut.weather    org.pnut.weather
+org.pnut.weather    org.pnut.weather +mesh.nodes
 org.pnut.chess      org.pnut.chess
 
 # The mesh layer (RFC 0039), which asks Contacts whose a node is, and
@@ -50,5 +53,5 @@ org.pnut.chess      org.pnut.chess
 # not call Messages.
 
 mesh                mesh +contacts.read +messages.carry.org.pnut.mesh.mc +messages.carry.org.pnut.mesh.mt
-org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora
-org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora
+org.pnut.mesh.mc    org.pnut.mesh.mc +radio.lora +mesh.provider
+org.pnut.mesh.mt    org.pnut.mesh.mt +radio.lora +mesh.provider

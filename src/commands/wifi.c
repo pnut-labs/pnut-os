@@ -40,6 +40,7 @@
 
 #include "pnut/wifi.pnut.h"
 #include "pnut/wifi.topics.h"
+#include "outside.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -99,21 +100,6 @@ static FAR const char * const g_wifi_failures[] =
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
-
-/* A network's name, printed: any access point names itself, so control
- * bytes (a terminal's escapes) are shown as '?'.  The log cleans its own
- * lines (log.c); printf() to the console does not.
- */
-
-static void wifi_print_name(FAR const char *name, size_t size)
-{
-  size_t i;
-
-  for (i = 0; i < size && name[i] != '\0'; i++)
-    {
-      putchar((uint8_t)name[i] < 0x20 || name[i] == 0x7f ? '?' : name[i]);
-    }
-}
 
 static void wifi_usage(void)
 {
@@ -196,7 +182,7 @@ static void wifi_info(FAR struct pnut_wifi_info_reader_s *reader,
   if (msg->name[0] != '\0')
     {
       printf("network   ");
-      wifi_print_name(msg->name, sizeof(msg->name));
+      outside_print(msg->name, sizeof(msg->name), NULL);
       putchar('\n');
     }
 
@@ -236,7 +222,7 @@ static void wifi_item(FAR struct pnut_wifi_client_s *client, int status,
              (unsigned int)item->channel,
              item->security == PNUT_WIFI_SECURITY_WIFI_SECURITY_OPEN ?
              "open" : "secure");
-      wifi_print_name(item->name, sizeof(item->name));
+      outside_print(item->name, sizeof(item->name), NULL);
       putchar('\n');
       cmd->found++;
       return;
@@ -296,8 +282,8 @@ static void wifi_listed(FAR struct pnut_wifi_client_s *client, int status,
       printf("%2u  %-7s ", (unsigned)i,
              out->networks[i].security ==
              PNUT_WIFI_SECURITY_WIFI_SECURITY_SECURED ? "secured" : "open");
-      wifi_print_name(out->networks[i].name,
-                      sizeof(out->networks[i].name));
+      outside_print(out->networks[i].name,
+                    sizeof(out->networks[i].name), NULL);
       printf("%s\n", out->networks[i].refused ?
              "  (refused: join it to try again)" : "");
     }

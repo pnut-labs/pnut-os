@@ -42,6 +42,7 @@
 #include <pnut/timer.h>
 
 #include "pnut/contacts.pnut.h"
+#include "outside.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -188,8 +189,11 @@ static void contacts_list_done(FAR struct pnut_contacts_client_s *client,
   for (i = 0; i < out->rows_count; i++)
     {
       row = &out->rows[i];
-      printf("%-4" PRIu32 " %s%s  %s\n", row->id, row->favourite ? "* " :
-             "", row->name, row->number);
+      printf("%-4" PRIu32 " %s", row->id, row->favourite ? "* " : "");
+      outside_print(row->name, sizeof(row->name), NULL);
+      printf("  ");
+      outside_print(row->number, sizeof(row->number), NULL);
+      printf("\n");
       cmd->shown++;
     }
 
@@ -249,30 +253,44 @@ static void contacts_shown(FAR struct pnut_contacts_client_s *client,
 
   printf("Contact %" PRIu32 "%s\n", out->id,
          out->favourite ? ", a favourite" : "");
-  printf("  Show as:  %s\n", out->show_as);
-  printf("  Names:    %s / %s\n", out->first, out->last);
+  printf("  Show as:  ");
+  outside_print(out->show_as, sizeof(out->show_as), NULL);
+  printf("\n  Names:    ");
+  outside_print(out->first, sizeof(out->first), NULL);
+  printf(" / ");
+  outside_print(out->last, sizeof(out->last), NULL);
+  printf("\n");
   for (i = 0; i < out->numbers_count; i++)
     {
-      printf("  Number:   %s (%s)%s\n", out->numbers[i].number,
+      printf("  Number:   ");
+      outside_print(out->numbers[i].number, sizeof(out->numbers[i].number),
+                    NULL);
+      printf(" (%s)%s\n",
              CONTACTS_NAME(g_contacts_kind, (unsigned)out->numbers[i].kind),
              i == out->default_number ? ", the default" : "");
     }
 
   for (i = 0; i < out->emails_count; i++)
     {
-      printf("  Email:    %s (%s)\n", out->emails[i].address,
-             CONTACTS_NAME(g_contacts_email,
-                           (unsigned)out->emails[i].kind));
+      printf("  Email:    ");
+      outside_print(out->emails[i].address, sizeof(out->emails[i].address),
+                    NULL);
+      printf(" (%s)\n", CONTACTS_NAME(g_contacts_email,
+                                      (unsigned)out->emails[i].kind));
     }
 
   for (i = 0; i < out->nodes_count; i++)
     {
-      printf("  Node:     %s on %s\n", out->nodes[i].id,
-             out->nodes[i].mesh);
+      printf("  Node:     ");
+      outside_print(out->nodes[i].id, sizeof(out->nodes[i].id), NULL);
+      printf(" on ");
+      outside_print(out->nodes[i].mesh, sizeof(out->nodes[i].mesh), NULL);
+      printf("\n");
     }
 
-  printf("  UID:      %s\n", out->uid);
-  printf("  Revision: %" PRId64 "\n", out->revision);
+  printf("  UID:      ");
+  outside_print(out->uid, sizeof(out->uid), NULL);
+  printf("\n  Revision: %" PRId64 "\n", out->revision);
   contacts_end(cmd, OK);
 }
 
@@ -315,8 +333,9 @@ static void contacts_matched(FAR struct pnut_contacts_client_s *client,
     }
   else
     {
-      printf("%" PRIu32 " %s%s\n", out->id, out->name,
-             out->more ? "  (more contacts have it)" : "");
+      printf("%" PRIu32 " ", out->id);
+      outside_print(out->name, sizeof(out->name), NULL);
+      printf("%s\n", out->more ? "  (more contacts have it)" : "");
     }
 
   contacts_end(cmd, OK);
@@ -372,14 +391,17 @@ static void contacts_calls_done(FAR struct pnut_contacts_client_s *client,
           strlcpy(when, "?", sizeof(when));
         }
 
-      printf("%-4" PRIu32 " %s UTC  %s %s, %" PRIu32 " s  %s%s%s\n",
+      printf("%-4" PRIu32 " %s UTC  %s %s, %" PRIu32 " s  %s",
              call->id, when,
              call->direction == PNUT_CONTACTS_CALL_DIRECTION_OUT ?
              "out" : "in",
              CONTACTS_NAME(g_contacts_result, (unsigned)call->result),
              call->seconds,
-             call->number[0] != '\0' ? call->number : "hidden",
-             call->name[0] != '\0' ? ", " : "", call->name);
+             call->number[0] != '\0' ? "" : "hidden");
+      outside_print(call->number, sizeof(call->number), NULL);
+      printf("%s", call->name[0] != '\0' ? ", " : "");
+      outside_print(call->name, sizeof(call->name), NULL);
+      printf("\n");
       cmd->shown++;
     }
 

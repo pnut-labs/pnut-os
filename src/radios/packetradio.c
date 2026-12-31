@@ -11,8 +11,10 @@
  * way of listening, and receives the packets heard as a stream with credit
  * (a slow reader loses the oldest); its sends are checked against the
  * region's band plan (rules.c), and none goes before the owner confirmed
- * a region, nor while somebody else is sending on the channel.  The device
- * is open only while a caller holds the radio and airplane mode is off.
+ * a region, nor while somebody else is sending on the channel.  A spare
+ * packet, one that nobody waits for, has only half of the hour's air time,
+ * so that there is always room for what the owner sends.  The device is
+ * open only while a caller holds the radio and airplane mode is off.
  * Opening it, setting it up and sending take the chip milliseconds to
  * seconds: they run on a worker, one at a time, their requests answered
  * when they end.
@@ -276,8 +278,8 @@ static void radio_refuse(FAR struct radio_s *radio,
         break;
 
       case PNUT_RADIO_ERROR_CODE_AIR_TIME:
-        text   = wait_s > 0 ? "the hour's air time used up" :
-                 "longer than the hour's share";
+        text   = wait_s > 0 ? "its air time for the hour used up" :
+                 "longer than its share of the hour";
         status = PNUT_STATUS_BUSY;
         break;
 
@@ -1453,13 +1455,15 @@ static void radio_on_configure(FAR struct pnut_radio_server_s *server,
  * Description:
  *   A packet of len bytes against the region's rules: a region confirmed,
  *   the channel wholly in a sub-band, the power at the antenna within its
- *   limit, its air time within the sub-band's share of the last hour.
+ *   limit, its air time within the sub-band's share of the last hour, a
+ *   spare packet's within half of it, whatever used that half.
  *
  * Input Parameters:
+ *   spare  - Whether nobody waits for the packet.
  *   indexp - Where to return the sub-band's index.
  *   air_us - Where to return the packet's air time.
  *   wait_s - Where to return the seconds until it fits, for AIR_TIME; 0
- *            for a packet longer than the hour's whole share.
+ *            for a packet longer than all it may use of an hour.
  *
  * Returned Value:
  *   NONE when it may go, or the error's code.
@@ -1467,8 +1471,8 @@ static void radio_on_configure(FAR struct pnut_radio_server_s *server,
  ****************************************************************************/
 
 static uint32_t radio_lawful(FAR struct radio_s *radio, size_t len,
-                             FAR int *indexp, FAR uint32_t *air_us,
-                             FAR uint32_t *wait_s)
+                             bool spare, FAR int *indexp,
+                             FAR uint32_t *air_us, FAR uint32_t *wait_s)
 {
   FAR const struct radio_band_s *band;
   uint64_t now = radio_now(radio);
@@ -1497,7 +1501,7 @@ static uint32_t radio_lawful(FAR struct radio_s *radio, size_t len,
   *indexp = index;
   *air_us = radio_airtime_us(&radio->lora, len);
   wait    = radio_air_wait(&radio->air[index], (uint32_t)(now / 60000),
-                           (uint32_t)band->duty_permille * 3600,
+                           radio_air_budget(band, spare),
                            radio_air_ms(*air_us));
   if (wait > 0)
     {
@@ -1544,8 +1548,8 @@ static void radio_try(FAR struct pnut_loop_s *loop,
     }
 
   radio->again = NULL;
-  code = radio_lawful(radio, radio->job_len, &radio->job_band,
-                      &radio->job_air_us, &wait_s);
+  code = radio_lawful(radio, radio->job_len, radio->job_spare,
+                      &radio->job_band, &radio->job_air_us, &wait_s);
   if (code == PNUT_RADIO_ERROR_CODE_NONE)
     {
       radio->job_plan = radio->plan;
@@ -1613,6 +1617,7 @@ static void radio_on_send(FAR struct pnut_radio_server_s *server,
 
   radio->job_req    = *req;
   radio->job_len    = in->data.size;
+  radio->job_spare  = in->spare;
   radio->sending    = true;
   radio->send_until = radio_now(radio) + RADIO_CLEAR_MS;
   memcpy(radio->job_data, in->data.bytes, in->data.size);

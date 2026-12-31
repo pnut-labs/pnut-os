@@ -15,6 +15,11 @@
  * while its setting wants it (motion.steps: steps and activity;
  * motion.wake: the gestures).
  *
+ * While the owner shakes the device for a new key (RFC 0039), the
+ * accelerometer stays on, and the system UI alone hears of it: how long the
+ * device moved, never a reading.  Everybody else is told what was known
+ * before, or nothing, until it is over.
+ *
  * Opening the first sensor uploads the hub's firmware, seconds over I2C,
  * so sensors are opened on the worker; the first time, the worker also
  * reads today's steps as kept, and the calls that come meanwhile wait.
@@ -51,12 +56,27 @@
  ****************************************************************************/
 
 #define MOTION_SERVICE     "motion"
-#define MOTION_SAMPLE_MS   2000     /* For the accelerometer's readings */
+#define MOTION_SAMPLED_MS  2000     /* For the accelerometer's readings */
 #define MOTION_LATENCY     60000    /* ms the hub holds steps, unfollowed */
 #define MOTION_FOLLOWED    2000     /* And followed */
 #define MOTION_RETRY_MS    30000    /* After the hub failed, at first */
 #define MOTION_RETRY_MAX   600000   /* And at most */
 #define MOTION_G           9.80665f
+
+/* A shake: a reading is strong when its size is this far from gravity's,
+ * whichever way the device faces.  Along gravity 0.2 g is enough for that;
+ * across it, 0.66 g is.  The turns of a slow shake, about two a second, are
+ * strong, not the way between them: strong readings closer than the pause
+ * are one movement.  Both numbers are guesses, to be tried on the device.
+ */
+
+#define MOTION_JOLT        (0.2f * MOTION_G)
+#define MOTION_PAUSE_MS    500
+#define MOTION_TELL_MS     250      /* Between two items of its stream */
+#define MOTION_WHO_MS      2000     /* To learn who asks for it: less than a
+                                     * caller waits, so that it hears when
+                                     * nobody can tell */
+
 #define MOTION_PULL        (0.6f * MOTION_G)  /* Along the facing's axis */
 
 #define MOTION_FILE        "steps"
@@ -81,6 +101,10 @@ static void motion_reconcile(FAR struct motion_s *mo);
 static void motion_failed(FAR struct motion_s *mo);
 static void motion_answer(FAR struct motion_s *mo, uint8_t method,
                           FAR const struct pnut_request_s *req);
+static void motion_shake_reading(FAR struct motion_s *mo,
+                                 FAR const struct motion_event_s *ev);
+static void motion_shake_begin(FAR struct motion_s *mo);
+static void motion_shake_over(FAR struct motion_s *mo);
 
 /****************************************************************************
  * Private Functions
@@ -145,13 +169,18 @@ static bool motion_has(FAR struct motion_s *mo, int sensor)
   return (mo->absent & MOTION_BIT(sensor)) == 0;
 }
 
+static bool motion_shaken(FAR struct motion_s *mo)
+{
+  return mo->shake.state == MOTION_SHAKE_ON;
+}
+
 /****************************************************************************
  * Name: motion_wanted
  *
  * Description:
  *   The sensors to have open: all of them until the hub was looked at;
  *   then stillness and the angle always, steps and activity, gestures as
- *   the settings say, the accelerometer while it is read.
+ *   the settings say, the accelerometer while it is read or shaken.
  *
  ****************************************************************************/
 
@@ -184,7 +213,8 @@ static uint32_t motion_wanted(FAR struct motion_s *mo)
               MOTION_BIT(MOTION_SENSOR_GLANCE);
     }
 
-  if (mo->samples < MOTION_SAMPLES)
+  if (mo->samples < MOTION_SAMPLES ||
+      mo->shake.state != MOTION_SHAKE_NONE)
     {
       want |= MOTION_BIT(MOTION_SENSOR_ACCEL);
     }
@@ -215,9 +245,16 @@ static uint32_t motion_latency(FAR struct motion_s *mo)
 
 /****************************************************************************
  * Name: motion_publish
+ *
+ * Description:
+ *   Movement and facing on the topic.  While the device is shaken both are
+ *   unknown, published once as it begins: a change said even as unknown
+ *   would tell of the movement.
+ *
  ****************************************************************************/
 
-static void motion_publish(FAR struct motion_s *mo)
+static void motion_publish_as(FAR struct motion_s *mo, uint8_t movement,
+                              uint8_t facing)
 {
   pnut_motion_info_t msg;
 
@@ -227,19 +264,39 @@ static void motion_publish(FAR struct motion_s *mo)
     }
 
   memset(&msg, 0, sizeof(msg));
-  msg.movement = mo->movement;
-  msg.facing   = mo->facing;
+  msg.movement = movement;
+  msg.facing   = facing;
   pnut_motion_info_publish(mo->topic, &msg);
 }
 
+static void motion_publish(FAR struct motion_s *mo)
+{
+  if (!motion_shaken(mo))
+    {
+      motion_publish_as(mo, mo->movement, mo->facing);
+    }
+}
+
 /****************************************************************************
- * Name: motion_steps_now, motion_push_steps, motion_push_activity
+ * Name: motion_steps_now, motion_activity_now, motion_push,
+ *       motion_push_steps, motion_push_activity
+ *
+ * Description:
+ *   Steps and the activity as they are told: while the device is shaken,
+ *   as they were before.
+ *
  ****************************************************************************/
 
 static void motion_steps_now(FAR struct motion_s *mo,
                              FAR pnut_motion_steps_t *out)
 {
   int32_t today = motion_today(mo);
+
+  if (motion_shaken(mo))
+    {
+      *out = mo->shake.steps;
+      return;
+    }
 
   memset(out, 0, sizeof(*out));
   if (today < 0 || mo->steps.day == today)
@@ -249,8 +306,23 @@ static void motion_steps_now(FAR struct motion_s *mo,
     }
 }
 
+static void motion_activity_now(FAR struct motion_s *mo,
+                                FAR pnut_motion_activity_t *out)
+{
+  if (motion_shaken(mo))
+    {
+      *out = mo->shake.activity;
+      return;
+    }
+
+  memset(out, 0, sizeof(*out));
+  out->kind  = mo->activity;
+  out->since = mo->activity_since;
+}
+
 /* The present count or activity to one follower; one without credit
- * gets the latest when it has some again
+ * gets the latest when it has some again, and all wait for the end of a
+ * shake
  */
 
 static void motion_push(FAR struct motion_s *mo,
@@ -260,6 +332,12 @@ static void motion_push(FAR struct motion_s *mo,
 
   if (!f->used)
     {
+      return;
+    }
+
+  if (motion_shaken(mo))
+    {
+      f->pending = true;
       return;
     }
 
@@ -274,9 +352,7 @@ static void motion_push(FAR struct motion_s *mo,
     {
       pnut_motion_activity_t item;
 
-      memset(&item, 0, sizeof(item));
-      item.kind  = mo->activity;
-      item.since = mo->activity_since;
+      motion_activity_now(mo, &item);
       ret = pnut_motion_follow_activity_push(&mo->server, &f->stream,
                                              &item);
     }
@@ -411,7 +487,8 @@ static void motion_activity_event(FAR struct motion_s *mo, uint32_t bits)
  *
  * Description:
  *   Read the accelerometer a few times to tell the facing; given up when
- *   it says nothing in MOTION_SAMPLE_MS.
+ *   it says nothing in MOTION_SAMPLED_MS.  A shake takes the readings for
+ *   itself, and starts this again when it is over.
  *
  ****************************************************************************/
 
@@ -445,8 +522,8 @@ static void motion_sample(FAR struct motion_s *mo)
       mo->sample_timer = NULL;
     }
 
-  pnut_timer_start(mo->module.loop, MOTION_SAMPLE_MS, 0, motion_sample_late,
-                   mo, &mo->sample_timer);
+  pnut_timer_start(mo->module.loop, MOTION_SAMPLED_MS, 0,
+                   motion_sample_late, mo, &mo->sample_timer);
   motion_reconcile(mo);
 }
 
@@ -494,7 +571,8 @@ static void motion_gesture(FAR struct motion_s *mo, int kind)
 {
   pnut_motion_gesture_t msg;
 
-  if (mo->gestures == NULL || !mo->settings.values.wake)
+  if (mo->gestures == NULL || !mo->settings.values.wake ||
+      motion_shaken(mo))
     {
       return;
     }
@@ -554,7 +632,14 @@ static void motion_event(FAR struct motion_s *mo, int sensor,
         break;
 
       case MOTION_SENSOR_ACCEL:
-        motion_sampled(mo, ev);
+        if (motion_shaken(mo))
+          {
+            motion_shake_reading(mo, ev);
+          }
+        else
+          {
+            motion_sampled(mo, ev);
+          }
         break;
     }
 }
@@ -579,7 +664,7 @@ static void motion_readable(FAR struct pnut_loop_s *loop, int fd,
   FAR struct motion_s *mo = arg;
   struct motion_event_s ev;
   int sensor;
-  int ret;
+  int ret = 0;
 
   for (sensor = 0; sensor < MOTION_NSENSORS; sensor++)
     {
@@ -608,6 +693,12 @@ static void motion_readable(FAR struct pnut_loop_s *loop, int fd,
                sensor, ret);
       motion_close_sensor(mo, sensor);
       motion_failed(mo);
+      if (sensor == MOTION_SENSOR_ACCEL && motion_shaken(mo))
+        {
+          pnut_stream_end(&mo->shake.stream, PNUT_STATUS_UNAVAILABLE);
+          motion_shake_over(mo);
+        }
+
       motion_reconcile(mo);
     }
 }
@@ -812,6 +903,7 @@ static void motion_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
         }
 
       motion_reconcile(mo);
+      motion_shake_begin(mo);
       return;
     }
 
@@ -862,6 +954,7 @@ static void motion_job_done(FAR struct pnut_loop_s *loop, FAR void *arg)
     }
 
   motion_reconcile(mo);
+  motion_shake_begin(mo);
 }
 
 /****************************************************************************
@@ -1053,6 +1146,333 @@ static void motion_closed(FAR struct pnut_stream_s *stream, int status,
 }
 
 /****************************************************************************
+ * Name: motion_shake_reading
+ *
+ * Description:
+ *   A reading while the device is shaken: the time since the strong one
+ *   before is movement, unless there was a pause between them.  A knock,
+ *   strong alone, is none.
+ *
+ ****************************************************************************/
+
+static void motion_shake_reading(FAR struct motion_s *mo,
+                                 FAR const struct motion_event_s *ev)
+{
+  FAR struct motion_shake_s *shake = &mo->shake;
+  float size = sqrtf(ev->x * ev->x + ev->y * ev->y + ev->z * ev->z);
+  uint64_t now;
+
+  if (fabsf(size - MOTION_G) < MOTION_JOLT)
+    {
+      return;
+    }
+
+  now = motion_mono_ms();
+  if (now - shake->jolt < MOTION_PAUSE_MS)
+    {
+      shake->moved_ms += now - shake->jolt;
+      shake->since     = now;
+    }
+
+  shake->jolt = now;
+}
+
+/****************************************************************************
+ * Name: motion_shake_tell
+ *
+ * Description:
+ *   How long it moved, and how long it has been still: by the clock, so
+ *   that a silent accelerometer is still.  Without credit nothing is said;
+ *   the next item says all.
+ *
+ ****************************************************************************/
+
+static void motion_shake_tell(FAR struct pnut_loop_s *loop,
+                              FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct motion_s *mo = arg;
+  pnut_motion_shaking_t item;
+  uint64_t still = motion_mono_ms() - mo->shake.since;
+
+  memset(&item, 0, sizeof(item));
+  item.moved_ms = mo->shake.moved_ms;
+  item.still_ms = still < MOTION_PAUSE_MS ? 0 : (uint32_t)still;
+  if (pnut_motion_shake_push(&mo->server, &mo->shake.stream, &item) ==
+      -ENOTCONN && motion_shaken(mo))
+    {
+      motion_shake_over(mo);
+    }
+}
+
+/****************************************************************************
+ * Name: motion_shake_over, motion_shake_closed
+ *
+ * Description:
+ *   The stream is over: the others are told what changed meanwhile, and
+ *   the facing is read anew.
+ *
+ ****************************************************************************/
+
+static void motion_shake_over(FAR struct motion_s *mo)
+{
+  int i;
+
+  pnut_log(&mo->module, PNUT_LOG_INFO, "The shake is over");
+  mo->shake.state = MOTION_SHAKE_NONE;
+  pnut_timer_cancel(mo->module.loop, mo->shake.timer);
+  mo->shake.timer = NULL;
+  if (mo->fd[MOTION_SENSOR_ACCEL] >= 0)
+    {
+      mo->config.ops->interval(mo->config.arg, MOTION_SENSOR_ACCEL,
+                               mo->fd[MOTION_SENSOR_ACCEL],
+                               MOTION_SAMPLE_MS);
+    }
+
+  mo->facing = FACING(UNKNOWN);
+  motion_publish(mo);
+  for (i = 0; i < MOTION_FOLLOWS; i++)
+    {
+      if (mo->follow_steps[i].pending)
+        {
+          motion_push(mo, &mo->follow_steps[i], true);
+        }
+
+      if (mo->follow_activity[i].pending)
+        {
+          motion_push(mo, &mo->follow_activity[i], false);
+        }
+    }
+
+  motion_sample(mo);
+}
+
+static void motion_shake_closed(FAR struct pnut_stream_s *stream, int status,
+                                FAR void *arg)
+{
+  motion_shake_over(arg);
+}
+
+/****************************************************************************
+ * Name: motion_shake_begin
+ *
+ * Description:
+ *   The shake that waits for the accelerometer: its stream opened once
+ *   that is on, or refused when it will not be.  Nobody hears of one whose
+ *   caller went meanwhile.
+ *
+ ****************************************************************************/
+
+static void motion_shake_begin(FAR struct motion_s *mo)
+{
+  FAR struct motion_shake_s *shake = &mo->shake;
+
+  if (shake->state != MOTION_SHAKE_OPENING)
+    {
+      return;
+    }
+
+  if (mo->fd[MOTION_SENSOR_ACCEL] < 0)
+    {
+      if (mo->job && mo->retry_timer == NULL &&
+          motion_has(mo, MOTION_SENSOR_ACCEL))
+        {
+          return;                 /* The worker opens it, or is about to */
+        }
+
+      shake->state = MOTION_SHAKE_NONE;
+      pnut_motion_fail(&mo->server, &shake->req, PNUT_STATUS_UNAVAILABLE,
+                       PNUT_MOTION_ERROR_CODE_NOT_ABLE, "no accelerometer");
+      return;
+    }
+
+  if (pnut_timer_start(mo->module.loop, MOTION_TELL_MS, MOTION_TELL_MS,
+                       motion_shake_tell, mo, &shake->timer) < 0)
+    {
+      shake->state = MOTION_SHAKE_NONE;
+      shake->timer = NULL;
+      pnut_motion_fail(&mo->server, &shake->req, PNUT_STATUS_UNAVAILABLE,
+                       PNUT_MOTION_ERROR_CODE_NONE, "no timer left");
+      motion_reconcile(mo);
+      return;
+    }
+
+  memset(&shake->stream, 0, sizeof(shake->stream));
+  if (pnut_motion_shake_accept(&mo->server, &shake->req, &shake->stream,
+                               NULL, motion_shake_closed, mo) < 0)
+    {
+      pnut_timer_cancel(mo->module.loop, shake->timer);
+      shake->timer = NULL;
+      shake->state = MOTION_SHAKE_NONE;
+      motion_reconcile(mo);
+      return;
+    }
+
+  motion_steps_now(mo, &shake->steps);
+  motion_activity_now(mo, &shake->activity);
+  shake->jolt     = 0;
+  shake->since    = motion_mono_ms();
+  shake->moved_ms = 0;
+  shake->state    = MOTION_SHAKE_ON;
+
+  pnut_log(&mo->module, PNUT_LOG_INFO, "A shake begins");
+  motion_publish_as(mo, MOVEMENT(UNKNOWN), FACING(UNKNOWN));
+  mo->config.ops->interval(mo->config.arg, MOTION_SENSOR_ACCEL,
+                           mo->fd[MOTION_SENSOR_ACCEL], MOTION_SHAKE_MS);
+}
+
+/****************************************************************************
+ * Name: motion_shake_same, motion_shake_again
+ *
+ * Description:
+ *   A connection that asks again: its newer call takes the place of the one
+ *   before.  A caller that gave that one up, before it was answered, need
+ *   not wait for it to end; and a program that asks many times at once has
+ *   one place, not all of them.
+ *
+ ****************************************************************************/
+
+static bool motion_shake_same(FAR const struct pnut_request_s *a,
+                              FAR const struct pnut_request_s *b)
+{
+  return a->from.conn == b->from.conn && a->from.gen == b->from.gen;
+}
+
+static void motion_shake_again(FAR struct motion_s *mo,
+                               FAR struct pnut_request_s *waiting,
+                               FAR const struct pnut_request_s *req)
+{
+  struct pnut_request_s old = *waiting;
+
+  *waiting = *req;
+  pnut_motion_fail(&mo->server, &old, PNUT_STATUS_BUSY,
+                   PNUT_MOTION_ERROR_CODE_BUSY, "asked for again");
+}
+
+/****************************************************************************
+ * Name: motion_shake_told, motion_shake_ask
+ *
+ * Description:
+ *   A shake is asked for: by whom, Service states says, and whether that
+ *   program has the permission.  Only one who has it, and is still there,
+ *   takes the one place there is.
+ *
+ ****************************************************************************/
+
+static void motion_shake_told(FAR struct pnut_services_client_s *client,
+                              int status,
+                              FAR const pnut_services_who_reply_t *out,
+                              FAR const pnut_error_t *err, FAR void *arg)
+{
+  FAR struct motion_ask_s *ask = arg;
+  FAR struct motion_s *mo = ask->mo;
+  FAR struct motion_shake_s *shake = &mo->shake;
+
+  ask->used = false;
+  if ((status == PNUT_STATUS_OK && out != NULL && !out->permitted) ||
+      status == PNUT_STATUS_NOTFOUND)
+    {
+      pnut_log(&mo->module, PNUT_LOG_INFO,
+               "%s (%d) has not the permission "
+               PNUT_MOTION_SHAKE_PERMISSION,
+               out != NULL ? out->name : "No program", (int)ask->req.pid);
+      pnut_motion_fail(&mo->server, &ask->req, PNUT_STATUS_DENIED,
+                       PNUT_MOTION_ERROR_CODE_NONE,
+                       "for the system UI alone");
+      return;
+    }
+
+  if (status != PNUT_STATUS_OK || out == NULL)
+    {
+      pnut_motion_fail(&mo->server, &ask->req, PNUT_STATUS_UNAVAILABLE,
+                       PNUT_MOTION_ERROR_CODE_NONE,
+                       "who calls cannot be told now");
+      return;
+    }
+
+  if (!pnut_endpoint_open(&ask->req.from))
+    {
+      return;
+    }
+
+  if (shake->state == MOTION_SHAKE_OPENING &&
+      motion_shake_same(&shake->req, &ask->req))
+    {
+      motion_shake_again(mo, &shake->req, &ask->req);
+      return;                     /* The worker opens it, or is about to */
+    }
+
+  if (shake->state == MOTION_SHAKE_ON &&
+      motion_shake_same(&shake->req, &ask->req))
+    {
+      pnut_stream_end(&shake->stream, PNUT_STATUS_BUSY);
+      motion_shake_over(mo);
+    }
+
+  if (shake->state == MOTION_SHAKE_ON ||
+      (shake->state == MOTION_SHAKE_OPENING &&
+       pnut_endpoint_open(&shake->req.from)))
+    {
+      pnut_motion_fail(&mo->server, &ask->req, PNUT_STATUS_BUSY,
+                       PNUT_MOTION_ERROR_CODE_BUSY, "shaken already");
+      return;
+    }
+
+  shake->req   = ask->req;
+  shake->state = MOTION_SHAKE_OPENING;
+  motion_reconcile(mo);
+  motion_shake_begin(mo);
+}
+
+static void motion_shake_ask(FAR struct motion_s *mo,
+                             FAR const struct pnut_request_s *req)
+{
+  FAR struct motion_ask_s *ask = NULL;
+  pnut_services_who_request_t who;
+  int ret = -ENOTCONN;
+  int i;
+
+  /* Service states is asked about the program: its answer holds for the
+   * newer call as well
+   */
+
+  for (i = 0; i < MOTION_ASKS; i++)
+    {
+      if (!mo->asks[i].used)
+        {
+          ask = &mo->asks[i];
+        }
+      else if (motion_shake_same(&mo->asks[i].req, req))
+        {
+          motion_shake_again(mo, &mo->asks[i].req, req);
+          return;
+        }
+    }
+
+  if (ask != NULL && mo->services_open)
+    {
+      ask->mo  = mo;
+      ask->req = *req;
+
+      memset(&who, 0, sizeof(who));
+      who.pid = req->pid;
+      strlcpy(who.permission, PNUT_MOTION_SHAKE_PERMISSION,
+              sizeof(who.permission));
+      ret = pnut_services_who(&mo->services, &who, MOTION_WHO_MS,
+                              motion_shake_told, ask);
+    }
+
+  if (ret < 0)
+    {
+      pnut_motion_fail(&mo->server, req, PNUT_STATUS_UNAVAILABLE,
+                       PNUT_MOTION_ERROR_CODE_NONE,
+                       "who calls cannot be told now");
+      return;
+    }
+
+  ask->used = true;
+}
+
+/****************************************************************************
  * Name: motion_answer
  *
  * Description:
@@ -1100,6 +1520,12 @@ static void motion_answer(FAR struct motion_s *mo, uint8_t method,
       return;
     }
 
+  if (method == PNUT_MOTION_SHAKE)
+    {
+      motion_shake_ask(mo, req);
+      return;
+    }
+
   if (!motion_has(mo, sensor))
     {
       pnut_motion_fail(&mo->server, req, PNUT_STATUS_UNAVAILABLE,
@@ -1128,9 +1554,7 @@ static void motion_answer(FAR struct motion_s *mo, uint8_t method,
     {
       pnut_motion_activity_t out;
 
-      memset(&out, 0, sizeof(out));
-      out.kind  = mo->activity;
-      out.since = mo->activity_since;
+      motion_activity_now(mo, &out);
       pnut_motion_activity_reply(&mo->server, req, PNUT_STATUS_OK, &out);
       return;
     }
@@ -1236,13 +1660,22 @@ static void motion_on_abilities(FAR struct pnut_motion_server_s *server,
   motion_call(arg, PNUT_MOTION_ABILITIES, req);
 }
 
+static void motion_on_shake(FAR struct pnut_motion_server_s *server,
+                            FAR const struct pnut_request_s *req,
+                            FAR const pnut_motion_shake_request_t *in,
+                            FAR void *arg)
+{
+  motion_call(arg, PNUT_MOTION_SHAKE, req);
+}
+
 static const struct pnut_motion_handlers_s g_motion_handlers =
 {
   motion_on_steps,
   motion_on_follow_steps,
   motion_on_activity,
   motion_on_follow_activity,
-  motion_on_abilities
+  motion_on_abilities,
+  motion_on_shake
 };
 
 /****************************************************************************
@@ -1354,6 +1787,19 @@ static int motion_module_start(FAR struct pnut_module_s *module,
     }
 
   mo->serving = true;
+
+  if (mo->config.services != NULL)
+    {
+      ret = pnut_services_connect(loop, mo->config.services, NULL, NULL,
+                                  &mo->services);
+      mo->services_open = ret >= 0;
+      if (ret < 0)
+        {
+          pnut_log(module, PNUT_LOG_WARNING,
+                   "No Service states: %d; nobody gets the shake", ret);
+        }
+    }
+
   pnut_timer_start(loop, mo->config.save_ms, mo->config.save_ms,
                    motion_save_tick, mo, &mo->save_timer);
   motion_publish(mo);
@@ -1372,6 +1818,14 @@ static void motion_module_stop(FAR struct pnut_module_s *module,
   int s;
 
   mo->stopping = true;
+  if (motion_shaken(mo))
+    {
+      pnut_stream_end(&mo->shake.stream, PNUT_STATUS_UNAVAILABLE);
+      pnut_timer_cancel(loop, mo->shake.timer);
+      mo->shake.timer = NULL;
+    }
+
+  mo->shake.state = MOTION_SHAKE_NONE;
   motion_end_follows(mo, mo->follow_steps);
   motion_end_follows(mo, mo->follow_activity);
   memset(mo->waiting, 0, sizeof(mo->waiting));
@@ -1397,6 +1851,12 @@ static void motion_module_stop(FAR struct pnut_module_s *module,
   for (s = 0; s < MOTION_NSENSORS; s++)
     {
       motion_close_sensor(mo, s);
+    }
+
+  if (mo->services_open)
+    {
+      pnut_services_disconnect(&mo->services);
+      mo->services_open = false;
     }
 
   if (mo->serving)
