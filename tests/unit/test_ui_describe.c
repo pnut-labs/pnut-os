@@ -8,31 +8,84 @@
 
 /* What the system UI says of the device's state (describe.c): Wi-Fi's and
  * the mobile network's one-line states, a network's strength in a word,
- * the header's meters and the date; names and an app's text as shown.
+ * the header's meters and the date; names and an app's text as shown.  When
+ * a thing was, in the packs' languages too, read by a gettext of the tests'
+ * own (fake_gettext.c).
  */
 
 /****************************************************************************
  * Included Files
  ****************************************************************************/
 
+#include <libintl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cmocka.h>
 
 #include <pnut/msg.h>
+#include <pnut/tz.h>
 
 #include "describe.h"
 #include "theme.h"
 
 /****************************************************************************
+ * Pre-processor Definitions
+ ****************************************************************************/
+
+/* The zone of the times below: summer time from the last Sunday of March
+ * to the last of October
+ */
+
+#define DAYS_RULE  "CET-1CEST,M3.5.0,M10.5.0/3"
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* One of describe.c's that say when a thing was */
+
+typedef CODE size_t (*describe_t)(FAR const struct tm *now,
+                                  FAR const struct tm *at, FAR char *buf,
+                                  size_t size);
+
+/****************************************************************************
  * Private Functions
  ****************************************************************************/
+
+/* The slot holding the pack of lang (the top-level Makefile's `make
+ * packs`), LANG set to it; English, LANG unset, for NULL
+ */
+
+static void slot(FAR const char *lang)
+{
+  char path[256];
+  char pack[256];
+
+  mkdir(CONFIG_LIBC_LOCALE_PATH, 0755);
+  snprintf(path, sizeof(path), "rm -rf %s/pl %s/fr",
+           CONFIG_LIBC_LOCALE_PATH, CONFIG_LIBC_LOCALE_PATH);
+  assert_int_equal(system(path), 0);
+  if (lang == NULL)
+    {
+      unsetenv("LANG");
+      return;
+    }
+
+  snprintf(path, sizeof(path), "%s/%s", CONFIG_LIBC_LOCALE_PATH, lang);
+  snprintf(pack, sizeof(pack), "%s/%s", PACKS_DIR, lang);
+  assert_int_equal(symlink(pack, path), 0);
+  setenv("LANG", lang, 1);
+}
 
 static FAR const char *wifi(pnut_wifi_info_state_t state, const char *name)
 {
@@ -608,8 +661,8 @@ static void test_describe_sim_state(void **state)
   assert_string_equal(describe_sim_state(&t), "\xe2\x80\x94");
 }
 
-/* When a message was: the clock today; its day and clock this year, or
- * its day alone in a list; its date before
+/* When a message was: the clock today; its day and clock this year, in a
+ * headline its day alone, in a list its weekday; its date before
  */
 
 static void test_describe_stamp(void **state)
@@ -623,6 +676,7 @@ static void test_describe_stamp(void **state)
   now.tm_yday = 320;
   now.tm_mon  = 10;
   now.tm_mday = 17;
+  now.tm_wday = 2;
   now.tm_hour = 14;
   now.tm_min  = 7;
 
@@ -636,10 +690,13 @@ static void test_describe_stamp(void **state)
 
   at.tm_yday = 319;
   at.tm_mday = 16;
+  at.tm_wday = 1;
   describe_stamp(&now, &at, buf, sizeof(buf));
   assert_string_equal(buf, "16 Nov 09:05");
+  describe_at(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "16 Nov");           /* A headline's */
   describe_when(&now, &at, buf, sizeof(buf));
-  assert_string_equal(buf, "16 Nov");
+  assert_string_equal(buf, "Mon");
 
   at.tm_year = 125;
   at.tm_mon  = 2;
@@ -648,6 +705,233 @@ static void test_describe_stamp(void **state)
   assert_string_equal(buf, "3 Mar 2025");
   describe_when(&now, &at, buf, sizeof(buf));
   assert_string_equal(buf, "2025");
+}
+
+/* An instant, from its wall time in DAYS_RULE's zone (the first of the two
+ * an autumn's night has)
+ */
+
+static time_t wall(int year, int month, int day, int hour, int minute)
+{
+  struct pnut_tz_s tz;
+  struct tm tm;
+
+  memset(&tm, 0, sizeof(tm));
+  tm.tm_year = year - 1900;
+  tm.tm_mon  = month - 1;
+  tm.tm_mday = day;
+  tm.tm_hour = hour;
+  tm.tm_min  = minute;
+  assert_int_equal(pnut_tz_parse(DAYS_RULE, &tz), 0);
+  return pnut_tz_utc(&tz, &tm);
+}
+
+/* What is said at now of a thing that was at at, by one of describe.c's */
+
+static FAR const char *written(describe_t describe, time_t now, time_t at)
+{
+  static char buf[32];
+  struct pnut_tz_s tz;
+  struct tm n;
+  struct tm a;
+  size_t len;
+
+  assert_int_equal(pnut_tz_parse(DAYS_RULE, &tz), 0);
+  pnut_tz_local(&tz, now, &n, NULL);
+  pnut_tz_local(&tz, at, &a, NULL);
+  len = describe(&n, &a, buf, sizeof(buf));
+  assert_int_equal(len, strlen(buf));
+  return buf;
+}
+
+/* ... a list's row; and a message in a thread */
+
+static FAR const char *when(time_t now, time_t at)
+{
+  return written(describe_when, now, at);
+}
+
+static FAR const char *said(time_t now, time_t at)
+{
+  return written(describe_stamp_week, now, at);
+}
+
+/* A list's days: today the clock, the six days before it their weekday,
+ * older the date.  Days are the calendar's: one begins at midnight,
+ * whatever the hours since.
+ */
+
+static void test_describe_when_days(void **state)
+{
+  time_t now = wall(2026, 11, 17, 14, 7);       /* A Tuesday */
+
+  assert_string_equal(when(now, now), "14:07");
+  assert_string_equal(when(now, wall(2026, 11, 17, 0, 0)), "00:00");
+  assert_string_equal(when(now, wall(2026, 11, 16, 23, 59)), "Mon");
+  assert_string_equal(when(now, wall(2026, 11, 15, 12, 0)), "Sun");
+  assert_string_equal(when(now, wall(2026, 11, 14, 12, 0)), "Sat");
+  assert_string_equal(when(now, wall(2026, 11, 13, 12, 0)), "Fri");
+  assert_string_equal(when(now, wall(2026, 11, 12, 12, 0)), "Thu");
+  assert_string_equal(when(now, wall(2026, 11, 11, 0, 0)), "Wed");
+
+  /* Seven days back its weekday would be today's */
+
+  assert_string_equal(when(now, wall(2026, 11, 10, 23, 59)), "10 Nov");
+  assert_string_equal(when(now, wall(2026, 9, 14, 12, 0)), "14 Sep");
+  assert_string_equal(when(now, wall(2025, 11, 16, 12, 0)), "2025");
+
+  /* As the day begins, and as it ends */
+
+  now = wall(2026, 11, 17, 0, 0);
+  assert_string_equal(when(now, now), "00:00");
+  assert_string_equal(when(now, now - 60), "Mon");
+  assert_string_equal(when(now, wall(2026, 11, 11, 0, 0)), "Wed");
+  assert_string_equal(when(now, wall(2026, 11, 10, 23, 59)), "10 Nov");
+
+  now = wall(2026, 11, 17, 23, 59);
+  assert_string_equal(when(now, wall(2026, 11, 17, 0, 0)), "00:00");
+  assert_string_equal(when(now, wall(2026, 11, 11, 0, 0)), "Wed");
+  assert_string_equal(when(now, wall(2026, 11, 10, 23, 59)), "10 Nov");
+}
+
+/* ... over New Year, after a year of 365 days and one of 366: the weekday
+ * still, six days back; and over a 29 February
+ */
+
+static void test_describe_when_years(void **state)
+{
+  time_t now = wall(2027, 1, 1, 0, 5);          /* A Friday */
+
+  assert_string_equal(when(now, wall(2026, 12, 31, 23, 55)), "Thu");
+  assert_string_equal(when(now, wall(2026, 12, 26, 0, 0)), "Sat");
+  assert_string_equal(when(now, wall(2026, 12, 25, 23, 59)), "2026");
+
+  now = wall(2027, 1, 6, 12, 0);
+  assert_string_equal(when(now, wall(2026, 12, 31, 12, 0)), "Thu");
+  assert_string_equal(when(now, wall(2026, 12, 30, 12, 0)), "2026");
+  assert_string_equal(when(now, wall(2025, 12, 31, 12, 0)), "2025");
+
+  now = wall(2025, 1, 2, 12, 0);                /* After 2024's 366 */
+  assert_string_equal(when(now, wall(2024, 12, 27, 0, 0)), "Fri");
+  assert_string_equal(when(now, wall(2024, 12, 26, 23, 59)), "2024");
+
+  now = wall(2028, 3, 3, 12, 0);
+  assert_string_equal(when(now, wall(2028, 2, 29, 12, 0)), "Tue");
+  assert_string_equal(when(now, wall(2028, 2, 26, 0, 0)), "Sat");
+  assert_string_equal(when(now, wall(2028, 2, 25, 23, 59)), "25 Feb");
+}
+
+/* ... over a change of the clocks: a day of 23 hours and one of 25 are a
+ * day each.  Six days back may be under 144 hours ago, or over 168.
+ */
+
+static void test_describe_when_clocks(void **state)
+{
+  time_t now = wall(2027, 3, 29, 0, 10);        /* After the 23 hours */
+
+  assert_true(now - wall(2027, 3, 22, 23, 59) < 6 * 86400);
+  assert_string_equal(when(now, wall(2027, 3, 28, 23, 50)), "Sun");
+  assert_string_equal(when(now, wall(2027, 3, 28, 0, 0)), "Sun");
+  assert_string_equal(when(now, wall(2027, 3, 23, 0, 0)), "Tue");
+  assert_string_equal(when(now, wall(2027, 3, 22, 23, 59)), "22 Mar");
+
+  now = wall(2026, 10, 26, 23, 50);             /* After the 25 */
+  assert_true(now - wall(2026, 10, 20, 0, 0) > 7 * 86400);
+  assert_string_equal(when(now, wall(2026, 10, 25, 2, 30)), "Sun");
+  assert_string_equal(when(now, wall(2026, 10, 25, 2, 30) + 3600), "Sun");
+  assert_string_equal(when(now, wall(2026, 10, 20, 0, 0)), "Tue");
+  assert_string_equal(when(now, wall(2026, 10, 19, 23, 59)), "19 Oct");
+}
+
+/* No weekday where it would mislead: a time to come (the clock was wrong
+ * then, or is now) reads as its date, and so does one taken before the
+ * clock was set, or read while it is not
+ */
+
+static void test_describe_when_misled(void **state)
+{
+  time_t now = wall(2026, 11, 17, 14, 7);
+
+  assert_string_equal(when(now, wall(2026, 11, 17, 23, 0)), "23:00");
+  assert_string_equal(when(now, wall(2026, 11, 18, 0, 0)), "18 Nov");
+  assert_string_equal(when(now, wall(2026, 11, 23, 12, 0)), "23 Nov");
+  assert_string_equal(when(now, wall(2027, 1, 1, 12, 0)), "2027");
+  assert_string_equal(when(wall(2026, 12, 31, 12, 0),
+                           wall(2027, 1, 1, 12, 0)), "2027");
+  assert_string_equal(when(wall(2026, 1, 2, 12, 0),
+                           wall(2027, 12, 31, 12, 0)), "2027");
+
+  /* From 1970 on, or from the year a board starts with */
+
+  assert_string_equal(when(now, 3600), "1970");
+  assert_string_equal(when(3 * 86400, now), "2026");
+  assert_string_equal(when(3 * 86400, 86400), "2 Jan");
+  assert_string_equal(when(wall(2011, 1, 4, 12, 0),
+                           wall(2011, 1, 2, 12, 0)), "2 Jan");
+  assert_string_equal(when(wall(2024, 1, 2, 12, 0),
+                           wall(2023, 12, 31, 12, 0)), "2023");
+}
+
+/* A message in a thread: the clock on any day of this year, after the
+ * weekday on the six days before today, after the date before them
+ */
+
+static void test_describe_stamp_week(void **state)
+{
+  time_t now = wall(2026, 11, 17, 14, 7);
+
+  assert_string_equal(said(now, wall(2026, 11, 17, 0, 0)), "00:00");
+  assert_string_equal(said(now, wall(2026, 11, 16, 23, 59)), "Mon 23:59");
+  assert_string_equal(said(now, wall(2026, 11, 11, 0, 0)), "Wed 00:00");
+  assert_string_equal(said(now, wall(2026, 11, 10, 23, 59)),
+                      "10 Nov 23:59");
+  assert_string_equal(said(now, wall(2026, 11, 18, 9, 5)), "18 Nov 09:05");
+  assert_string_equal(said(now, wall(2025, 9, 14, 9, 5)), "14 Sep 2025");
+  assert_string_equal(said(3 * 86400, 86400), "2 Jan 01:00");
+
+  now = wall(2027, 1, 1, 0, 5);
+  assert_string_equal(said(now, wall(2026, 12, 31, 23, 55)), "Thu 23:55");
+  assert_string_equal(said(now, wall(2026, 12, 25, 23, 59)),
+                      "25 Dec 2026");
+}
+
+/* ... in Polish and in French, the library's short names */
+
+static void test_describe_when_languages(void **state)
+{
+  time_t now = wall(2026, 11, 17, 14, 7);
+
+  slot("pl");
+  assert_string_equal(when(now, wall(2026, 11, 17, 9, 5)), "09:05");
+  assert_string_equal(when(now, wall(2026, 11, 16, 9, 5)), "pon.");
+  assert_string_equal(when(now, wall(2026, 11, 15, 9, 5)), "niedz.");
+  assert_string_equal(when(now, wall(2026, 11, 11, 9, 5)),
+                      "\xc5\x9br.");
+  assert_string_equal(when(now, wall(2026, 11, 10, 9, 5)), "10 lis");
+  assert_string_equal(when(wall(2027, 1, 1, 12, 0),
+                           wall(2026, 12, 31, 9, 5)), "czw.");
+  assert_string_equal(said(now, wall(2026, 11, 16, 9, 5)), "pon. 09:05");
+  assert_string_equal(said(now, wall(2026, 11, 10, 9, 5)), "10 lis 09:05");
+
+  slot("fr");
+  assert_string_equal(when(now, wall(2026, 11, 17, 9, 5)), "09:05");
+  assert_string_equal(when(now, wall(2026, 11, 16, 9, 5)), "lun.");
+  assert_string_equal(when(now, wall(2026, 11, 15, 9, 5)), "dim.");
+  assert_string_equal(when(now, wall(2026, 11, 11, 9, 5)), "mer.");
+  assert_string_equal(when(now, wall(2026, 11, 10, 9, 5)), "10 nov.");
+  assert_string_equal(when(wall(2027, 1, 1, 12, 0),
+                           wall(2026, 12, 31, 9, 5)), "jeu.");
+  assert_string_equal(said(now, wall(2026, 11, 16, 9, 5)), "lun. 09:05");
+  assert_string_equal(said(now, wall(2026, 11, 10, 9, 5)),
+                      "10 nov. 09:05");
+}
+
+/* English again, whether the test passed or not */
+
+static int english(void **state)
+{
+  slot(NULL);
+  return 0;
 }
 
 /* An app's numbers: the decimals it gives, kept; a minus sign, on a value
@@ -847,6 +1131,12 @@ int main(void)
     cmocka_unit_test(test_describe_wifi_failure),
     cmocka_unit_test(test_describe_sim_state),
     cmocka_unit_test(test_describe_stamp),
+    cmocka_unit_test(test_describe_when_days),
+    cmocka_unit_test(test_describe_when_years),
+    cmocka_unit_test(test_describe_when_clocks),
+    cmocka_unit_test(test_describe_when_misled),
+    cmocka_unit_test(test_describe_stamp_week),
+    cmocka_unit_test_teardown(test_describe_when_languages, english),
     cmocka_unit_test(test_describe_number),
     cmocka_unit_test(test_describe_days),
     cmocka_unit_test(test_describe_time_ok),
@@ -854,5 +1144,7 @@ int main(void)
     cmocka_unit_test(test_describe_order),
   };
 
+  slot(NULL);
+  textdomain("pnut-ui");
   return cmocka_run_group_tests_name("ui_describe", tests, NULL, NULL);
 }

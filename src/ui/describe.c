@@ -37,6 +37,12 @@
 #define DESCRIBE_STRONG  (-60)
 #define DESCRIBE_FAIR    (-75)
 
+/* 2024, as a struct tm's year: a time before it was taken before the clock
+ * was set (NOTIF_TIME_KNOWN), so its weekday says nothing
+ */
+
+#define DESCRIBE_YEAR    124
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -60,6 +66,33 @@ static FAR const char *describe_weekday(int wday)
 static FAR const char *describe_month(int mon)
 {
   return pnut_month_name(mon, PNUT_DAYNAME_SHORT);
+}
+
+/* Whether a time was on one of the six days before now's, where its
+ * weekday alone says which day it was: the seventh has today's.  The days
+ * are the calendar's, over New Year too, never 86400 s each: a day when
+ * the clocks change has 23 or 25 hours.  A time to come is on none of
+ * them.
+ */
+
+static bool describe_week(FAR const struct tm *now, FAR const struct tm *at)
+{
+  int days = now->tm_yday - at->tm_yday;
+
+  if (at->tm_year < DESCRIBE_YEAR || at->tm_year > now->tm_year ||
+      now->tm_year - at->tm_year > 1)
+    {
+      return false;
+    }
+
+  if (at->tm_year != now->tm_year)
+    {
+      /* The year before's own days: 366 with a 29 February */
+
+      days += 337 + describe_days_in((unsigned int)at->tm_year + 1900, 2);
+    }
+
+  return days >= 1 && days <= 6;
 }
 
 static FAR const char *describe_data(pnut_telephony_info_data_t data)
@@ -686,8 +719,24 @@ size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
-size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
-                     FAR char *buf, size_t size)
+size_t describe_stamp_week(FAR const struct tm *now,
+                           FAR const struct tm *at, FAR char *buf,
+                           size_t size)
+{
+  int n;
+
+  if (!describe_week(now, at))
+    {
+      return describe_stamp(now, at, buf, size);
+    }
+
+  n = snprintf(buf, size, UI_T_STAMP_WEEKDAY, describe_weekday(at->tm_wday),
+               at->tm_hour, at->tm_min);
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+size_t describe_at(FAR const struct tm *now, FAR const struct tm *at,
+                   FAR char *buf, size_t size)
 {
   int n;
 
@@ -701,6 +750,15 @@ size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
                describe_month(at->tm_mon)) :
       snprintf(buf, size, "%d", at->tm_year + 1900);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
+                     FAR char *buf, size_t size)
+{
+  return describe_week(now, at) ?
+         describe_put(buf, size, describe_weekday(at->tm_wday), NULL,
+                      NULL) :
+         describe_at(now, at, buf, size);
 }
 
 size_t describe_days(FAR const struct tm *from, FAR const struct tm *to,

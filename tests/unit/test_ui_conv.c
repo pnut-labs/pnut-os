@@ -292,6 +292,79 @@ static void test_conv_shown(void **state)
 }
 
 /****************************************************************************
+ * Name: test_conv_days
+ *
+ * Description:
+ *   When each message was: today its clock, on one of the six days before
+ *   its weekday too, earlier its date.
+ ****************************************************************************/
+
+static char g_whens[4][16];
+
+static void show_days(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_conversation_t *c = &in.content.conversation;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD;
+  strcpy(in.title, "Ola");
+  strcpy(in.middle, "Send");
+  in.which_content = PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG;
+  c->bubbles_count = 4;
+  bubble(&c->bubbles[0], 1, false, "The hut opens on Friday",
+         7 * 24 * 60 + 15, PNUT_UI_BUBBLE_MARK_NONE);
+  bubble(&c->bubbles[1], 2, true, "I have the keys", 6 * 24 * 60 + 5,
+         PNUT_UI_BUBBLE_MARK_DELIVERED);
+  bubble(&c->bubbles[2], 3, false, "Are we still on for Thursday?",
+         20 * 60, PNUT_UI_BUBBLE_MARK_NONE);
+  bubble(&c->bubbles[3], 4, true, "Yes, 18:00 at the station", 12,
+         PNUT_UI_BUBBLE_MARK_DELIVERED);
+  c->has_field = true;
+  strcpy(c->field.placeholder, "Message");
+  strcpy(c->field.via, "SMS");
+  strcpy(c->field.via_icon, "messages");
+  app_send_show(&g_app, &in);
+}
+
+static void days_look(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  FAR lv_obj_t *meta;
+  int i;
+
+  for (i = 0; i < 4; i++)
+    {
+      /* The line under it: the network's icon, the time, the mark */
+
+      meta = lv_obj_get_child(st->t.conv.items[i], -1);
+      strlcpy(g_whens[i], lv_label_get_text(lv_obj_get_child(meta, 1)),
+              sizeof(g_whens[i]));
+    }
+
+  save("app-conversation-days");
+}
+
+static void test_conv_days(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_days },
+    { 300, days_look },
+    { 400, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_whens[0], "15 Sep 13:52");
+  assert_string_equal(g_whens[1], "Wed 14:02");
+  assert_string_equal(g_whens[2], "Mon 18:07");
+  assert_string_equal(g_whens[3], "13:55");
+}
+
+/****************************************************************************
  * Name: test_conv_send
  *
  * Description:
@@ -1431,6 +1504,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_conv_shown, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_days, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_send, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_live, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_echo_drops, setup,

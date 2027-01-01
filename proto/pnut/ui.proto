@@ -644,8 +644,9 @@ message UiRow {
   string detail = 5 [(nanopb).max_size = 49];
 
   // At the right: text, or a typed value the system UI formats (RFC
-  // 0037): a time, UTC seconds (the clock today, the day this year, the
-  // year before); others join it as other members
+  // 0037): a time, UTC seconds ("13:52" today, "Mon" on one of the six
+  // days before, over New Year too; otherwise "14 Sep" in this year, and
+  // only the year in another); others join it as other members
   oneof value {
     string text = 6 [(nanopb).max_size = 17];
     int64 at = 9;
@@ -757,11 +758,11 @@ message UiHeadline {
   oneof value {
     string text = 2 [(nanopb).max_size = 33];
     int64 at = 3;                 // A time, UTC seconds, from 1970 to
-                                  // 9999 (MALFORMED otherwise), as a
-                                  // row's: "13:40" today, "22 Sep" on
-                                  // another day of this year, in another
-                                  // year only the year; kept right as the
-                                  // days pass, with no Show
+                                  // 9999 (MALFORMED otherwise): "13:40"
+                                  // today, "22 Sep" on another day of
+                                  // this year, in another year only the
+                                  // year; kept right as the days pass,
+                                  // with no Show
     UiQuantity number = 4;
     uint32 duration = 5;          // Seconds: "3:42", "1:02:05"
   }
@@ -1005,7 +1006,9 @@ message UiEmpty {
 // A message in a Conversation (Cat-Conversation): the owner's on the
 // right, framed solid, others' on the left, dotted; a sender's name over
 // it in a group (Msg-Thread-Quiet); under it the network's icon, its time
-// (formatted by the system UI), a few words more ("1 hop"), and for the
+// (formatted by the system UI: "13:52" today, "Mon 18:20" on one of the
+// six days before, over New Year too; otherwise "14 Sep 18:20" in this
+// year, "14 Sep 2025" in another), a few words more ("1 hop"), and for the
 // owner's the mark of how it went
 message UiBubble {
   enum Mark {

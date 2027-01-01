@@ -247,7 +247,7 @@ static FAR lv_obj_t *conv_make(FAR struct screen_s *s,
     {
       status_local(&s->ui->status, status_now(&s->ui->status), &now);
       status_local(&s->ui->status, (time_t)b->at, &at);
-      describe_stamp(&now, &at, line, UI_TEXT_MAX);
+      describe_stamp_week(&now, &at, line, UI_TEXT_MAX);
       conv_label(meta, &g_ui_small, line);
     }
 

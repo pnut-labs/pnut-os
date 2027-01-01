@@ -1383,6 +1383,72 @@ static void test_readout_update(void **state)
 }
 
 /****************************************************************************
+ * Name: test_readout_times
+ *
+ * Description:
+ *   A row's value as a time, by the List's rule: its clock today, its
+ *   weekday on one of the six days before, then its date.
+ ****************************************************************************/
+
+static char g_times_at[3][16];
+
+static void show_times(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_readout_t *r = &in.content.readout;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = DIAL;
+  strcpy(in.title, "Dial");
+  in.which_content = PNUT_UI_SHOW_REQUEST_READOUT_TAG;
+  r->rows_count = 3;
+  dial_row(&r->rows[0], ROW_ADA, "AE", true, "Ada Example", "mobile");
+  dial_row(&r->rows[1], ROW_BEN, "BE", true, "Ben Example", "work");
+  dial_row(&r->rows[2], ROW_CY, "CE", true, "Cy Example", "home");
+  for (i = 0; i < 3; i++)
+    {
+      r->rows[i].which_value = PNUT_UI_ROW_AT_TAG;
+    }
+
+  r->rows[0].value.at = FAKE_NOW - 15 * 60;
+  r->rows[1].value.at = FAKE_NOW - 24 * 3600;
+  r->rows[2].value.at = FAKE_NOW - 7 * 24 * 3600;
+  app_send_show(&g_app, &in);
+}
+
+static void times_look(void)
+{
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      strlcpy(g_times_at[i], block_row_value(readout()->rows[i]),
+              sizeof(g_times_at[i]));
+    }
+}
+
+static void test_readout_times(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_times },
+    { 400, times_look },
+    { 500, NULL },
+  };
+
+  g_manifest_name = "Phone";
+  write_manifest(FAKE_NOTES, "phone", 2, g_all);
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_times_at[0], "13:52");   /* FAKE_NOW: 14:07 */
+  assert_string_equal(g_times_at[1], "Mon");     /* ... a Tuesday */
+  assert_string_equal(g_times_at[2], "15 Sep");
+}
+
+/****************************************************************************
  * Name: test_readout_hold
  *
  * Description:
@@ -2183,6 +2249,7 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_readout_grouped, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_readout_update, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_readout_times, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_hold, setup, teardown),
     cmocka_unit_test_setup_teardown(test_readout_hold_any, setup,
                                     teardown),
