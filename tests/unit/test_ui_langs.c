@@ -808,6 +808,43 @@ static void img_perm_longest(void)
   img_sheet(&m, PERM_LOCATION, 1, NULL);
 }
 
+/* The longest name shown as its bytes, one that could pass for a Latin
+ * one: the title holds the whole sentence, whether the sheet has room for
+ * it or not
+ */
+
+static void img_perm_bytes(void)
+{
+  static struct perm_words_s w;
+  static pnut_app_manifest_t m;
+  char want[2 * UI_TEXT_MAX];
+  char name[UI_TEXT_MAX];
+  int i;
+
+  perm_manifest(&m, 1, 2);
+  m.has_notifications = true;
+  m.notifications.reasons_count = 1;
+  strcpy(m.notifications.reasons[0], g_perm_en[1]);
+  m.name[0] = '\0';
+  for (i = 0; i < (int)(sizeof(m.name) - 1) / 2; i++)
+    {
+      strcat(m.name, "\xd0\x90");         /* The Cyrillic A */
+    }
+
+  describe_name(m.name, name, sizeof(name));
+  assert_int_equal(strlen(name), DESCRIBE_NAME_MAX - 1);
+
+  perm_words(&m, PERM_APP, PERM_INTERNET, &w);
+  snprintf(want, sizeof(want), UI_T_NET_FOR, name);
+  assert_string_equal(w.title, want);
+  perm_words(&m, PERM_APP, PERM_LOCATION, &w);
+  snprintf(want, sizeof(want), UI_T_LOC_FOR, name);
+  assert_string_equal(w.title, want);
+  perm_words(&m, PERM_APP, PERM_NOTIFY, &w);
+  snprintf(want, sizeof(want), UI_T_NOTIFY_FOR, name);
+  assert_string_equal(w.title, want);
+}
+
 static void test_langs_perm(void **state)
 {
   static const struct step_s steps[] =
@@ -818,6 +855,7 @@ static void test_langs_perm(void **state)
     { 2400, img_perm_many },
     { 3000, img_perm_hosts },
     { 3600, img_perm_longest },
+    { 3800, img_perm_bytes },
     { 4000, NULL },
   };
 
@@ -833,7 +871,7 @@ static void test_langs_perm(void **state)
       g_lang = langs[i];
       slot(g_lang);
       perm_catalogue(i == 0 ? g_perm_pl : g_perm_fr);
-      run(steps, 7);
+      run(steps, 8);
     }
 
   slot(NULL);
@@ -844,35 +882,45 @@ static void test_langs_perm(void **state)
  *
  * Description:
  *   The built-in apps' permission sheets, from their own manifests: in
- *   English, and in Polish and French from their own catalogues.  Every
- *   reason is there on a line of its own, and translated; the sheet keeps
- *   off the status bar.
+ *   English, and in Polish and French from their own catalogues: the
+ *   app's name in the system's sentence, and every reason on a line of its
+ *   own; the sheet keeps off the status bar.
  ****************************************************************************/
 
 struct app_sheet_s
 {
   FAR const char *app;
   int kind;
-  FAR const char *name;           /* Its image's */
+  FAR const char *image;          /* Its name */
   bool drawn;                     /* In Polish and French too */
+  FAR const char *english;        /* The app's name in each language */
+  FAR const char *polish;
+  FAR const char *french;
 };
 
 static void img_apps(void)
 {
   static const struct app_sheet_s sheets[] =
   {
-    { "org.pnut.calendar", PERM_NOTIFY, "perm-calendar", false },
-    { "org.pnut.clock", PERM_NOTIFY, "perm-clock", true },
-    { "org.pnut.messages", PERM_NOTIFY, "perm-messages", true },
-    { "org.pnut.phone", PERM_NOTIFY, "perm-phone", false },
-    { "org.pnut.reminders", PERM_NOTIFY, "perm-reminders", false },
-    { "org.pnut.netradio", PERM_INTERNET, "perm-radio", true },
+    { "org.pnut.calendar", PERM_NOTIFY, "perm-calendar", false,
+      "Calendar", "Kalendarz", "Calendrier" },
+    { "org.pnut.clock", PERM_NOTIFY, "perm-clock", true,
+      "Clock", "Zegar", "Horloge" },
+    { "org.pnut.messages", PERM_NOTIFY, "perm-messages", true,
+      "Messages", "Wiadomo\xc5\x9b" "ci", "Messages" },
+    { "org.pnut.phone", PERM_NOTIFY, "perm-phone", false,
+      "Phone", "Telefon", "T\xc3\xa9l\xc3\xa9phone" },
+    { "org.pnut.reminders", PERM_NOTIFY, "perm-reminders", false,
+      "Reminders", "Przypomnienia", "Rappels" },
+    { "org.pnut.netradio", PERM_INTERNET, "perm-radio", true,
+      "Radio", "Radio", "Radio" },
   };
 
   static pnut_app_manifest_t m;
   FAR const struct perm_words_s *w = &g_ui.perm.words;
   FAR const struct app_sheet_s *a;
   FAR char (*reasons)[65];
+  char title[PERM_TITLE_MAX];
   size_t i;
   int n;
   int k;
@@ -888,6 +936,11 @@ static void img_apps(void)
       assert_true(n > 0);
       assert_int_equal(perm_sheet(&g_ui.perm, ui_top(&g_ui), a->app,
                                   a->kind, NULL, NULL), 0);
+      snprintf(title, sizeof(title), a->kind == PERM_NOTIFY ?
+               UI_T_NOTIFY_FOR : UI_T_NET_FOR,
+               g_lang == NULL ? a->english :
+               strcmp(g_lang, "pl") == 0 ? a->polish : a->french);
+      assert_string_equal(w->title, title);
       assert_int_equal(w->nreasons, n);
       for (k = 0; k < n; k++)
         {
@@ -900,7 +953,7 @@ static void img_apps(void)
       assert_true(lv_obj_get_y(g_ui.options.box) >= 30);
       if (g_lang == NULL || a->drawn)
         {
-          save(a->name);
+          save(a->image);
         }
 
       ui_options_shut(&g_ui, ui_top(&g_ui));

@@ -33,6 +33,7 @@
 
 #include <cmocka.h>
 
+#include <pnut/language.h>
 #include <pnut/loop.h>
 #include <pnut/module.h>
 #include <pnut/timer.h>
@@ -2245,6 +2246,71 @@ static void test_messages_notify_full(void **state)
 }
 
 /****************************************************************************
+ * Name: test_messages_notify_full_polish
+ *
+ * Description:
+ *   The store full on a phone in Polish: the notification's title, which is
+ *   the app's name, and its text, both in Polish.
+ *
+ ****************************************************************************/
+
+/* The slot holding the Polish pack (the top-level Makefile's `make
+ * packs`), Polish chosen; empty, English chosen, for false
+ */
+
+static void nf_polish_slot(bool polish)
+{
+  FAR const char *slot = CONFIG_LIBC_LOCALE_PATH;
+  FAR const char *pack = CONFIG_LIBC_LOCALE_PATH "/pl";
+
+  mkdir(slot, 0755);
+  unlink(pack);
+  if (polish)
+    {
+      assert_int_equal(symlink(PACKS_DIR "/pl", pack), 0);
+    }
+
+  assert_int_equal(pnut_language_choose(slot, polish ? "pl" : NULL), 0);
+}
+
+static int nf_polish_setup(void **state)
+{
+  nf_polish_slot(true);
+  return 0;
+}
+
+static int nf_polish_teardown(void **state)
+{
+  nf_polish_slot(false);
+  return 0;
+}
+
+static void nf_polish(FAR struct msgt_s *t)
+{
+  FAR const struct msgt_call_s *c = fake_last(t, "full");
+
+  assert_non_null(c);
+  assert_true(c->post);
+  assert_string_equal(c->title, "Wiadomo\xc5\x9b" "ci");
+  assert_string_equal(c->text, "Nie zachowano wiadomo\xc5\x9b" "ci");
+  msgt_next(t);
+}
+
+static const msgt_step_t g_nfull_polish[] =
+{
+  full_send, full_end, full_told, nf_polish, NULL
+};
+
+static void test_messages_notify_full_polish(void **state)
+{
+  FAR struct msgt_s *t = msgt_new(600, 300);
+
+  t->notify = true;
+  assert_int_equal(msgt_run(t, g_nfull_polish), 0);
+  msgt_free(t);
+}
+
+/****************************************************************************
  * Name: test_messages_notify_failed
  *
  * Description:
@@ -3650,6 +3716,8 @@ int main(void)
     cmocka_unit_test(test_messages_notify_away),
     cmocka_unit_test(test_messages_notify_busy_away),
     cmocka_unit_test(test_messages_notify_full),
+    cmocka_unit_test_setup_teardown(test_messages_notify_full_polish,
+                                    nf_polish_setup, nf_polish_teardown),
     cmocka_unit_test(test_messages_notify_full_busy),
     cmocka_unit_test(test_messages_notify_failed),
     cmocka_unit_test(test_messages_notify_failed_away),

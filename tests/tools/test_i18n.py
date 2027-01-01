@@ -8,16 +8,21 @@
 
 """tools/i18n.py: the marked strings found in C, a catalogue checked
 against them, and compiled as GNU gettext's .mo, which NuttX's gettext
-reads (binary search over originals sorted bytewise)."""
+reads (binary search over originals sorted bytewise); and the Makefile's
+list of the catalogues."""
 
+import glob
 import importlib.machinery
 import importlib.util
 import os
+import re
 import struct
 import tempfile
+import tomllib
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 _loader = importlib.machinery.SourceFileLoader(
     "i18n", os.path.join(HERE, "..", "..", "tools", "i18n.py"))
 _spec = importlib.util.spec_from_loader("i18n", _loader)
@@ -78,8 +83,9 @@ class Extract(unittest.TestCase):
 
 
 class Manifest(unittest.TestCase):
-    """The reasons for an app's permissions, in its manifest beside its
-    sources: strings of its catalogue, which the system's sheet shows."""
+    """An app's name, the reasons for its permissions, and the names and
+    descriptions of its notification channels, in its manifest beside its
+    sources: strings of its catalogue, which the system shows."""
 
     TOML = '''
 id = "org.example.forecast"
@@ -95,35 +101,104 @@ precise = ["the forecast at your height"]
 
 [notifications]
 reasons = ["storm warnings"]
+
+[[channels]]
+id = "storms"
+name = "Storms"
+description = "The day before one"
+level = "notification_level_normal"
+
+[[channels]]
+id = "frost"
+name = "Frost"
+level = "notification_level_quiet"
 '''
 
-    def test_reasons(self):
+    def test_strings(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "manifest.toml"), "w",
                       encoding="utf-8") as f:
                 f.write(self.TOML)
             with open(os.path.join(d, "main.c"), "w",
                       encoding="utf-8") as f:
-                f.write('s = _("storm warnings");\nt = _("Forecast");\n')
+                f.write('s = _("storm warnings");\nt = _("Hours");\n')
             with open(os.path.join(d, "other.toml"), "w",
                       encoding="utf-8") as f:
                 f.write("not a manifest")
             found = i18n.extract([d])
             self.assertEqual({e.msgid for e in found},
-                             {"fetching the forecast",
+                             {"Forecast", "fetching the forecast",
                               "finding a place by name",
                               "the forecast where you are",
                               "the forecast at your height",
-                              "storm warnings", "Forecast"})
+                              "storm warnings", "Storms",
+                              "The day before one", "Frost", "Hours"})
             po = os.path.join(d, "pl.po")
             i18n.update_po(po, found)
             missing, stale = i18n.check_po(po, found)
-            self.assertEqual(len(missing), 6)
+            self.assertEqual(len(missing), 10)
             self.assertEqual(stale, [])
+
+    def test_long_name(self):
+        """An app's name has 32 bytes, as a manifest's, translated too: the
+        system cuts what is longer.  Bytes, not letters; the name alone,
+        whether the app's own code has the same string or not."""
+        name = "Prognoza na najbliższy tydzień"
+        self.assertEqual((len(name), len(name.encode())), (30, 32))
+        for code in ('t = _("Forecast");\n', ""):
+            with self.subTest(code=code), \
+                    tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "a.c"), "w",
+                          encoding="utf-8") as f:
+                    f.write(code)
+                with open(os.path.join(d, "manifest.toml"), "w",
+                          encoding="utf-8") as f:
+                    f.write(self.TOML)
+                found = i18n.extract([d])
+                po = os.path.join(d, "pl.po")
+
+                def long_names(translation):
+                    with open(po, "w", encoding="utf-8") as f:
+                        f.write('msgid "Forecast"\n'
+                                f'msgstr "{translation}"\n\n'
+                                'msgid "storm warnings"\n'
+                                f'msgstr "{translation}"\n')
+                    return i18n.long_names(po, found)
+
+                self.assertEqual(long_names(name + "!"), ["Forecast"])
+                self.assertEqual(long_names(name), [])
+                self.assertEqual(long_names(""), [])
 
     def test_none(self):
         self.assertEqual(i18n.extract_manifest('id = "org.example.a"', "m"),
                          [])
+
+
+class Domains(unittest.TestCase):
+    """The Makefile's I18N_DOMAINS, the catalogues that `make po` writes,
+    `make test` checks and `make packs` builds."""
+
+    def test_every_app(self):
+        """Each app of the tree has its catalogue there, by its id, from its
+        folder: one left out would show its name, its reasons and its
+        channels in English, and no check would say so."""
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            makefile = f.read().replace("\\\n", " ")
+        domains = dict(domain.split(":", 1) for value in
+                       re.findall(r"^I18N_DOMAINS\s*[:+]?=(.*)$", makefile,
+                                  re.MULTILINE)
+                       for domain in value.split())
+        manifests = glob.glob(os.path.join(ROOT, "src", "apps", "*",
+                                           "manifest.toml"))
+        self.assertTrue(manifests)
+        for path in sorted(manifests):
+            folder = os.path.relpath(os.path.dirname(path), ROOT)
+            with open(path, "rb") as f:
+                app = tomllib.load(f)["id"]
+            with self.subTest(folder=folder):
+                self.assertIn(folder, domains.get(app, "").split(","),
+                              f"{app} is not in the Makefile's "
+                              "I18N_DOMAINS")
 
 
 class Compile(unittest.TestCase):

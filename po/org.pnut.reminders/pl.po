@@ -5,8 +5,21 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: src/apps/reminders/manifest.toml
+#: src/apps/reminders/remapp.c
+msgid "Reminders"
+msgstr "Przypomnienia"
+
+#: src/apps/reminders/manifest.toml
 msgid "reminding you when something is due"
 msgstr "przypominać o terminach"
+
+#: src/apps/reminders/manifest.toml
+msgid "Due reminders"
+msgstr "Terminy przypomnień"
+
+#: src/apps/reminders/manifest.toml
+msgid "When a reminder is due"
+msgstr "Gdy nadejdzie termin"
 
 #: src/apps/reminders/remapp.c
 msgid "Done today · %u"
@@ -74,10 +87,6 @@ msgstr[2] "%lu zrobionych przypomnień zostanie usuniętych z tego telefonu."
 #: src/apps/reminders/remapp.c
 msgid "Delete all done?"
 msgstr "Usunąć wszystkie zrobione?"
-
-#: src/apps/reminders/remapp.c
-msgid "Reminders"
-msgstr "Przypomnienia"
 
 #: src/apps/reminders/remapp.c
 msgid "Couldn’t read reminders"

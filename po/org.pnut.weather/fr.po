@@ -5,6 +5,11 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #: src/apps/weather/manifest.toml
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather"
+msgstr "Météo"
+
+#: src/apps/weather/manifest.toml
 msgid "fetching the forecast"
 msgstr "récupérer les prévisions"
 
@@ -520,7 +525,7 @@ msgstr "Position : voir Réglages"
 
 #: src/apps/weather/weatherapp_now.c
 msgid "Notifications, then Weather"
-msgstr "Notifications, puis Weather"
+msgstr "Notifications, puis Météo"
 
 #: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
@@ -637,7 +642,7 @@ msgstr "Météo n’a pas accès à votre position"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Allow it in Settings: Notifications, then Weather."
-msgstr "Autorisez-le dans Réglages : Notifications, puis Weather."
+msgstr "Autorisez-le dans Réglages : Notifications, puis Météo."
 
 #: src/apps/weather/weatherapp_show.c
 msgid "My area"
@@ -706,10 +711,6 @@ msgstr "moins sûr"
 #: src/apps/weather/weatherapp_show.c
 msgid "High, low"
 msgstr "Maximum, minimum"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather"
-msgstr "Météo"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Use my area"

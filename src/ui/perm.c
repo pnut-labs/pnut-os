@@ -1070,7 +1070,7 @@ int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,
         break;
     }
 
-  app_name(m->name[0] != '\0' ? m->name : app, name, sizeof(name));
+  app_name(app, m->name, name, sizeof(name));
   snprintf(w->title, sizeof(w->title), title, name);
   return perm_fit(w, kind == PERM_NOTIFY ? 3 : 2);
 }

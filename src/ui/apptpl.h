@@ -825,13 +825,23 @@ bool app_primary_on(FAR struct screen_s *s);
 void app_primary_off(FAR struct screen_s *s, bool off);
 
 /* An app's words as shown, into out, which is returned: its text, the
- * titles it gives its screens among them, as describe_text() shows it;
- * its own name as describe_name() shows a network's (a word in Cyrillic
- * drawn as Latin is, its bytes)
+ * titles it gives its screens among them, as describe_text() shows it
  */
 
 FAR const char *app_text(FAR const char *in, FAR char *out, size_t size);
-FAR const char *app_name(FAR const char *in, FAR char *out, size_t size);
+
+/* An app's name as shown, wherever the system says it: app its id, name
+ * its manifest's, which its own catalogue translates (RFC 0008, RFC 0017)
+ * as it does the reasons for its permissions; the English where it has no
+ * translation; the id where there is no name, or no manifest (NULL or
+ * "").  A translation is kept to what a manifest's name may hold, so that
+ * what has room for the one has room for the other, and is shown as
+ * describe_name() shows a network's (a word in Cyrillic drawn as Latin
+ * is, its bytes).
+ */
+
+FAR const char *app_name(FAR const char *app, FAR const char *name,
+                         FAR char *out, size_t size);
 FAR const char *app_icon(FAR const char *name);
 
 /* A Busy's parts made in a column (its screen's, or its sheet's), and set

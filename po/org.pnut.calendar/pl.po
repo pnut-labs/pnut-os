@@ -30,6 +30,7 @@ msgid "New event"
 msgstr "Nowe wydarzenie"
 
 #: src/apps/calendar/calapp.c
+#: src/apps/calendar/manifest.toml
 msgid "Calendar"
 msgstr "Kalendarz"
 
@@ -500,3 +501,11 @@ msgstr[2] "Za %d godzin"
 #: src/apps/calendar/manifest.toml
 msgid "reminding you before an event starts"
 msgstr "przypominać o wydarzeniach"
+
+#: src/apps/calendar/manifest.toml
+msgid "Reminders"
+msgstr "Przypomnienia"
+
+#: src/apps/calendar/manifest.toml
+msgid "Before an event starts"
+msgstr "Przed wydarzeniem"

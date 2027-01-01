@@ -295,6 +295,7 @@ msgid "You play"
 msgstr "Vous jouez"
 
 #: src/apps/chess/chesswords.c
+#: src/apps/chess/manifest.toml
 msgid "Chess"
 msgstr "Échecs"
 

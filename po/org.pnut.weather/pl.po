@@ -5,6 +5,11 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: src/apps/weather/manifest.toml
+#: src/apps/weather/weatherapp_show.c
+msgid "Weather"
+msgstr "Pogoda"
+
+#: src/apps/weather/manifest.toml
 msgid "fetching the forecast"
 msgstr "pobierać prognozę"
 
@@ -522,7 +527,7 @@ msgstr "Zgoda na pozycję: Ustawienia"
 
 #: src/apps/weather/weatherapp_now.c
 msgid "Notifications, then Weather"
-msgstr "Powiadomienia, potem Weather"
+msgstr "Powiadomienia, potem Pogoda"
 
 #: src/apps/weather/weatherapp_now.c
 #: src/apps/weather/weatherapp_show.c
@@ -639,7 +644,7 @@ msgstr "Pogoda nie ma zgody na lokalizację"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Allow it in Settings: Notifications, then Weather."
-msgstr "Zezwól na to w Ustawieniach: Powiadomienia, potem Weather."
+msgstr "Zezwól na to w Ustawieniach: Powiadomienia, potem Pogoda."
 
 #: src/apps/weather/weatherapp_show.c
 msgid "My area"
@@ -708,10 +713,6 @@ msgstr "mniej pewne"
 #: src/apps/weather/weatherapp_show.c
 msgid "High, low"
 msgstr "Najwyższa, najniższa"
-
-#: src/apps/weather/weatherapp_show.c
-msgid "Weather"
-msgstr "Pogoda"
 
 #: src/apps/weather/weatherapp_show.c
 msgid "Use my area"

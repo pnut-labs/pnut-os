@@ -753,6 +753,80 @@ static void test_describe_text_draws(void **state)
   assert_true(describe_text_draws(&g_ui_num_m, ""));
 }
 
+/* The order of names in a list: each before all that follow it, either way
+ * asked, and as itself
+ */
+
+static void in_order(FAR const char * const *names, int n)
+{
+  int i;
+  int j;
+
+  for (i = 0; i < n; i++)
+    {
+      assert_int_equal(describe_order(names[i], names[i]), 0);
+      for (j = i + 1; j < n; j++)
+        {
+          if (describe_order(names[i], names[j]) >= 0 ||
+              describe_order(names[j], names[i]) <= 0)
+            {
+              fail_msg("%s is not before %s", names[i], names[j]);
+            }
+        }
+    }
+}
+
+#define IN_ORDER(names)  in_order(names, sizeof(names) / sizeof(names[0]))
+
+static void test_describe_order(void **state)
+{
+  /* The Polish alphabet: its nine letters each after the plain one, in
+   * capitals and small, at a word's start and inside
+   */
+
+  static FAR const char * const polish[] =
+  {
+    "Azyl", "Ąka", "Bak", "bąk", "Bez", "Cztery", "Ćma", "Dom", "Ezop",
+    "Ęsy", "Film", "Las", "Lód", "Luty", "Łan", "łąka", "Łzy", "Mapa",
+    "Nuty", "Ńka", "Ozon", "Ósemka", "Pliki", "Szachy", "Ścieżki", "Tor",
+    "Zegar", "Zwoje", "Źródła", "Żaby"
+  };
+
+  /* French: a letter with a mark as the plain one, a ligature as its two;
+   * the marks count only between names otherwise the same
+   */
+
+  static FAR const char * const french[] =
+  {
+    "Âge d’or", "Agenda", "Ça va", "Calculatrice", "Calendrier",
+    "Cote", "Coté", "Côte", "Côté", "Échecs", "Écran", "Editeur",
+    "Été", "Évier", "Fichiers", "Messages", "Météo", "Minuteur",
+    "Noël", "Note", "Œuvre", "Où", "Ouvert"
+  };
+
+  /* Digits before letters, a name before a longer one; a capital does not
+   * count but between names otherwise the same
+   */
+
+  static FAR const char * const plain[] =
+  {
+    "", "2048", "Radio", "radio", "Radio 2", "Radiology", "rADIUS",
+    "Zebra"
+  };
+
+  /* The Dutch ligature, its two letters too */
+
+  static FAR const char * const dutch[] =
+  {
+    "Iglo", "Ĳs", "Ijzer", "Jas"
+  };
+
+  IN_ORDER(polish);
+  IN_ORDER(french);
+  IN_ORDER(dutch);
+  IN_ORDER(plain);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -777,6 +851,7 @@ int main(void)
     cmocka_unit_test(test_describe_days),
     cmocka_unit_test(test_describe_time_ok),
     cmocka_unit_test(test_describe_text_draws),
+    cmocka_unit_test(test_describe_order),
   };
 
   return cmocka_run_group_tests_name("ui_describe", tests, NULL, NULL);

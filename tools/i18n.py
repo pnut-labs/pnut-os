@@ -23,8 +23,9 @@ other join, and C's escapes (\\xNN for UTF-8 among them) are read as C
 reads them.
 
 An app's manifest.toml beside its sources gives strings too, unmarked: the
-reasons for its permissions, which the system's sheet shows from the app's
-own catalogue (RFC 0008).
+app's name, the reasons for its permissions, and the names and descriptions
+of its notification channels, which the system shows from the app's own
+catalogue (RFC 0008, RFC 0020).
 
 update writes every marked string into the catalogue, keeping what is
 translated and the header's Plural-Forms, and moves strings no longer
@@ -32,7 +33,10 @@ marked to the end as obsolete (#~).  check names the strings without a
 translation and the ones no longer marked, and fails for either.
 check also names translations taking other arguments than the English
 (printf's conversions), and compile leaves them out, as a wrong one
-would read the wrong argument.  compile writes GNU gettext's .mo: the originals sorted bytewise, as NuttX's
+would read the wrong argument; and an app's name longer, translated, than a
+manifest's may be, which the system would cut.
+
+compile writes GNU gettext's .mo: the originals sorted bytewise, as NuttX's
 gettext looks them up by binary search; a context before its text with
 \\004, a plural's forms after \\0; untranslated strings left out, so the
 English text shows.  No gettext tools are needed (none are in CI).
@@ -48,21 +52,28 @@ from dataclasses import dataclass, field
 MARKS = {"_": 1, "N_": 1, "NG_": 2, "C_": 2, "NC_": 2}
 SOURCES = (".c", ".h")
 
-# An app's manifest, and where its permissions' reasons are in it
-# (tools/app-manifest checks them)
+# An app's manifest, where its permissions' reasons are in it
+# (tools/app-manifest checks them), and a notification channel's texts; the
+# most bytes of the app's name (RFC 0008; its max_size in
+# proto/pnut/manifest.proto, less the NUL), which the system keeps its
+# translation to (src/ui/app.c)
 
 MANIFEST = "manifest.toml"
 REASONS = (("internet", "reasons"), ("location", "approximate"),
            ("location", "precise"), ("notifications", "reasons"))
+CHANNEL = ("name", "description")
+NAME_MAX = 32
 
 
 @dataclass
 class Entry:
-    """A marked string: its context, text and plural, where it is"""
+    """A marked string: its context, text and plural, where it is; whether
+    it is an app's name"""
     context: object
     msgid: str
     plural: object = None
     refs: list = field(default_factory=list)
+    name: bool = False
 
 
 @dataclass
@@ -202,11 +213,18 @@ def extract_text(text, name):
 
 
 def extract_manifest(text, name):
-    """The reasons in an app's manifest"""
+    """The app's name, the reasons and the channels in its manifest"""
     toml = tomllib.loads(text)
-    return [Entry(None, reason, None, [f"{name}:1"])
-            for table, key in REASONS
-            for reason in toml.get(table, {}).get(key, [])]
+    ref = f"{name}:1"
+    found = [Entry(None, reason, None, [ref])
+             for table, key in REASONS
+             for reason in toml.get(table, {}).get(key, [])]
+    found += [Entry(None, channel[key], None, [ref])
+              for channel in toml.get("channels", [])
+              for key in CHANNEL if channel.get(key)]
+    if toml.get("name"):
+        found.insert(0, Entry(None, toml["name"], None, [ref], True))
+    return found
 
 
 def sources(paths):
@@ -235,6 +253,7 @@ def extract(paths):
                 if key in merged:
                     merged[key].refs += e.refs
                     merged[key].plural = merged[key].plural or e.plural
+                    merged[key].name |= e.name
                 else:
                     merged[key] = e
     return list(merged.values())
@@ -380,6 +399,15 @@ def check_po(path, found):
                not all(have[(f.context, f.msgid)].strs)]
     stale = [k for k in have if k not in keys]
     return missing, stale
+
+
+def long_names(path, found):
+    """The apps' names among the strings found whose translation is longer
+    than a manifest's name may be"""
+    names = {f.msgid for f in found if f.name}
+    return [e.msgid for e in read_po(path)
+            if not e.obsolete and e.context is None and e.msgid in names and
+            any(len(s.encode()) > NAME_MAX for s in e.strs)]
 
 
 # Formats ##################################################################
@@ -577,6 +605,7 @@ def main(argv):
         update_po(po, found)
         return
     missing, stale = check_po(po, found)
+    long = long_names(po, found)
     bad = bad_formats(po)
     for context, msgid in bad:
         why = ("arguments differ from the English's"
@@ -590,7 +619,10 @@ def main(argv):
     for context, msgid in stale:
         print(f"{po}: no longer marked: {msgid!r}"
               + (f" ({context})" if context else ""))
-    if missing or stale or bad:
+    for msgid in long:
+        print(f"{po}: an app's name of more than {NAME_MAX} bytes: "
+              f"{msgid!r}")
+    if missing or stale or bad or long:
         sys.exit(1)
 
 

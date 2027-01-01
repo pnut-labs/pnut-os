@@ -298,6 +298,7 @@ msgid "You play"
 msgstr "Twój kolor"
 
 #: src/apps/chess/chesswords.c
+#: src/apps/chess/manifest.toml
 msgid "Chess"
 msgstr "Szachy"
 

@@ -239,42 +239,6 @@ int manifest_load(FAR const char *dir, FAR const char *id,
   return ret;
 }
 
-int manifest_channel(FAR const char *dir, FAR const char *id,
-                     FAR const char *channel, FAR char *name, size_t nsize,
-                     FAR char *desc, size_t dsize)
-{
-  FAR pnut_app_manifest_t *in;
-  pb_size_t i;
-  int ret;
-
-  name[0] = '\0';
-  desc[0] = '\0';
-  in = malloc(sizeof(*in));
-  if (in == NULL)
-    {
-      return -ENOMEM;
-    }
-
-  ret = manifest_decode(dir, id, in);
-  for (i = 0; ret == 0 && i < in->channels_count; i++)
-    {
-      if (strcmp(in->channels[i].id, channel) == 0)
-        {
-          strlcpy(name, in->channels[i].name, nsize);
-          strlcpy(desc, in->channels[i].description, dsize);
-          break;
-        }
-    }
-
-  if (ret == 0 && i == in->channels_count)
-    {
-      ret = -ENOENT;
-    }
-
-  free(in);
-  return ret;
-}
-
 bool manifest_allows(FAR const struct manifest_s *m, int tmpl)
 {
   return tmpl >= 0 && tmpl < 32 &&

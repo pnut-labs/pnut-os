@@ -1882,13 +1882,15 @@ static void host_failed(FAR struct host_s *h,
                         FAR const char *id,
                         FAR const struct manifest_s *manifest)
 {
+  char name[UI_TEXT_MAX];
+
   if (app != NULL && app->opening != 0)
     {
       return;                     /* The centre says it */
     }
 
   app_failed(h->ui, app, app_icon(manifest->icon),
-             manifest->name[0] != '\0' ? manifest->name : id);
+             app_name(id, manifest->name, name, sizeof(name)));
 }
 
 /* Service states answered a Start, which may be late (it answers when

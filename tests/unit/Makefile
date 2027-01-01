@@ -231,6 +231,7 @@ SCREEN_TESTS += $(BUILD)/test_ui_chart $(BUILD)/test_ui_tag
 SCREEN_TESTS += $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line
 SCREEN_TESTS += $(BUILD)/test_ui_answers
 SCREEN_TESTS += $(BUILD)/test_ui_chess
+SCREEN_TESTS += $(BUILD)/test_ui_names
 
 # The shake's screen (RFC 0019, RFC 0039), once its test is there
 
@@ -330,6 +331,15 @@ $(BUILD)/test_ui_notif_set: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-notif-set\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# The apps' names in the packs' languages, the same way, the built-in
+# apps' from their own manifests
+
+$(BUILD)/test_ui_names: fake_gettext.c $(BUILD)/apps/.stamp
+$(BUILD)/test_ui_names: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_names: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-names\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # The shake's screen in the packs' languages, the same way
 
 $(BUILD)/test_ui_shake: fake_gettext.c
@@ -373,6 +383,14 @@ $(BUILD)/test_units: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-units\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
+# Messages' notifications, the same way: one in Polish, the others English
+
+$(BUILD)/test_messages: fake_gettext.c
+$(BUILD)/test_messages: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_messages: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-messages\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
 # The Board's pictures: made-up apps' sets, drawn in text in pictures/,
 # their files made as a built-in app's are (tools/mkpictures.py)
 
@@ -388,21 +406,19 @@ $(PICTURES): $(BUILD)/pictures/%.pic: pictures/%.txt \
 $(BUILD)/test_ui_board $(BUILD)/test_ui_board_line: $(PICTURES)
 $(BUILD)/test_ui_pictures: $(PICTURES)
 
-# The Chess app's own manifest and pieces, made as the device's build makes
-# them (tools/stage-etc.sh, tools/stage-usr.sh): $(BUILD)/apps/<id>.manifest
-# and $(BUILD)/apps/<id>/
+# The Chess app's pieces, made as the device's build makes them
+# (tools/stage-usr.sh), beside the manifests: a rule of their own, so that
+# manifests already there do not pass for them
 
-CHESS := $(BUILD)/apps/org.pnut.chess.manifest
+CHESS := $(BUILD)/apps/org.pnut.chess/chess.pic
 
 $(CHESS): $(APPS_SRC)/chess/manifest.toml $(APPS_SRC)/chess/chess.txt \
-          $(ROOT)/tools/app-manifest $(ROOT)/tools/mkpictures.py \
-          $(wildcard $(GEN)/descriptors.pb)
+          $(ROOT)/tools/mkpictures.py
 	@mkdir -p $(dir $@)
-	@$(PYTHON) $(ROOT)/tools/mkpictures.py --manifest $< $(dir $@)
-	@PYTHONPATH="$(GEN)/py$${PYTHONPATH:+:$$PYTHONPATH}" \
-	  $(PYTHON) $(ROOT)/tools/app-manifest $(GEN)/descriptors.pb $< $(dir $@)
+	@$(PYTHON) $(ROOT)/tools/mkpictures.py --manifest $< $(BUILD)/apps
 
-$(BUILD)/test_ui_chess $(BUILD)/test_ui_langs: $(CHESS)
+$(BUILD)/test_ui_chess: $(BUILD)/apps/.stamp $(CHESS)
+$(BUILD)/test_ui_langs: $(CHESS)
 
 # Memory that runs out, and what is freed: the linker's --wrap of malloc()
 # and free(), for the link alone, so that these tests share the objects

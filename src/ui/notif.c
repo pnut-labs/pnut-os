@@ -548,7 +548,9 @@ static void notif_state(FAR struct pnut_notifications_client_s *client,
   notif_list(n, 0);
 }
 
-/* An app's icon and name: kept, or read from its manifest once */
+/* An app's icon and its manifest's name (none without one): kept, or read
+ * from its manifest once
+ */
 
 static FAR const struct notif_app_s *notif_app(FAR struct notif_s *n,
                                                FAR const char *app)
@@ -570,7 +572,6 @@ static FAR const struct notif_app_s *notif_app(FAR struct notif_s *n,
   n->apps_next = (n->apps_next + 1) % NOTIF_APPS_KEPT;
   memset(a, 0, sizeof(*a));
   strlcpy(a->app, app, sizeof(a->app));
-  strlcpy(a->name, app, sizeof(a->name));
   if (n->ui->config.apps != NULL &&
       manifest_load(n->ui->config.apps, app, &m) == 0)
     {
@@ -707,5 +708,5 @@ FAR const char *notif_icon(FAR struct notif_s *n, FAR const char *app)
 void notif_app_name(FAR struct notif_s *n, FAR const char *app,
                     FAR char *buf, size_t size)
 {
-  app_name(notif_app(n, app)->name, buf, size);
+  app_name(app, notif_app(n, app)->name, buf, size);
 }

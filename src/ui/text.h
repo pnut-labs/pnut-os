@@ -443,7 +443,7 @@ FAR const char *ui_trc(FAR const char *key, FAR const char *s)
 FAR const char *ui_trk(FAR const char *key);
 
 /* An app's own words, from its manifest, in its own catalogue (RFC 0017):
- * the English where it has none
+ * the English where it has none.  Its name is shown by app_name().
  */
 
 FAR const char *ui_trd(FAR const char *app, FAR const char *s);

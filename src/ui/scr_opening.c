@@ -44,7 +44,7 @@ struct opening_s
 };
 
 /* What "Couldn't open <app>" is built with: the caller's, for the build
- * alone
+ * alone; the app's name as it is shown
  */
 
 struct failed_s
@@ -94,8 +94,7 @@ static void opening_build(FAR struct screen_s *s)
 
   /* A developer's program without a manifest has its id for a name */
 
-  app_name(app->manifest.name[0] != '\0' ? app->manifest.name : app->id,
-           name, UI_TEXT_MAX);
+  app_name(app->id, app->manifest.name, name, UI_TEXT_MAX);
   o->app = app;
   ui_header(s, app_icon(app->manifest.icon), name);
   opening_parts(s, &o->busy,
@@ -192,13 +191,9 @@ static void failed_tapped(FAR lv_event_t *e)
 static void failed_build(FAR struct screen_s *s)
 {
   FAR const struct failed_s *f = s->arg;
-  FAR char *name = s->ui->texts[0];
 
-  /* Menu's tile's name, or a manifest's: shown as an app's name is */
-
-  app_name(_(f->name), name, UI_TEXT_MAX);
-  ui_header(s, f->icon, name);
-  opening_parts(s, s->state, UI_T_OPEN_FAILED, name, "");
+  ui_header(s, f->icon, f->name);
+  opening_parts(s, s->state, UI_T_OPEN_FAILED, f->name, "");
   block_softkeys(s->root, "", "", UI_T_CLOSE);
   lv_obj_add_flag(s->root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(s->root, failed_tapped, LV_EVENT_CLICKED, s);

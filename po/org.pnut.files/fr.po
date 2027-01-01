@@ -188,6 +188,7 @@ msgid "Folder"
 msgstr "Dossier"
 
 #: src/apps/files/filesapp.c
+#: src/apps/files/manifest.toml
 msgid "Files"
 msgstr "Fichiers"
 

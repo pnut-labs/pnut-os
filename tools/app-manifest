@@ -47,15 +47,18 @@ tools/mkpictures.py makes and prints most of the entry of:
     keep_colours = true     # the board stays light in a dark theme
 
 Every field is checked against the message and nanopb's sizes, as
-tools/board-description checks a target's description.  The Internet's
-hosts are domains, up to eight, each covering the names under it, or "any"
-alone (RFC 0015).  Each permission has its reasons, one to three, a list
-that ends the sentence on the system's sheet ("Notes wants to use the
-internet for:"): each at most 40 characters, starting with a small letter,
-with no full stop and no line break.  An app with notification channels
-gives its reasons for notifying.  Each scheduled run has its reason, and
-comes every 15 minutes at most (RFC 0008).  The pictures are checked
-against what the system UI takes (src/ui/pictures.c).
+tools/board-description checks a target's description.  The name, up to 32
+bytes, the reasons, and the notification channels' names and descriptions
+are English, which the app's own catalogue translates (tools/i18n.py finds
+them here, unmarked).  The Internet's hosts are domains, up to eight, each
+covering the names under it, or "any" alone (RFC 0015).  Each permission
+has its reasons, one to three, a list that ends the sentence on the
+system's sheet ("Notes wants to use the internet for:"): each at most 40
+characters, starting with a small letter, with no full stop and no line
+break.  An app with notification channels gives its reasons for notifying.
+Each scheduled run has its reason, and comes every 15 minutes at most (RFC
+0008).  The pictures are checked against what the system UI takes
+(src/ui/pictures.c).
 """
 
 import importlib.machinery
