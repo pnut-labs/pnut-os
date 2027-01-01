@@ -151,7 +151,8 @@ service Ui {
   // nothing of the movement and Back always leaves the screen.  Answered at
   // once: coming, and Shaken brings how it ended; or how it ended, where the
   // screen is not shown, as on a device without a motion sensor (NOT_SHOWN:
-  // make the key).
+  // make the key).  It is not shown either where the movement would not get
+  // into the device's random numbers: no screen claims that it helps then.
   //
   // Only after a person's own key or tap in the app, as for a message sent:
   // the last UiInput, or UiText submitted, that the app was told since it
@@ -228,8 +229,9 @@ enum UiShakeEnd {
                                   // it from being seen: make nothing
   UI_SHAKE_DONE = 1;
   UI_SHAKE_SKIPPED = 2;
-  UI_SHAKE_NOT_SHOWN = 3;         // No motion sensor that works; as
-                                  // Shaken, it failed on the way
+  UI_SHAKE_NOT_SHOWN = 3;         // No motion sensor that works, or no
+                                  // use for the movement; as Shaken, the
+                                  // sensor failed on the way
 }
 
 message UiShakeRequest {

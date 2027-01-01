@@ -14,9 +14,10 @@
  * until the glass shows that; Skip after a time in a row without movement;
  * under a call, the SIM PIN and the centre; each of Motion's refusals, and
  * both ways its stream ends; an app that goes; only after a person's own
- * key, and soon after it; a page of the system UI's own that asks.  The
- * approved pictures, and those of the other keys, in English, Polish and
- * French, go to SCREENS_DIR.  The names are made up.
+ * key, and soon after it; a page of the system UI's own that asks; a build
+ * without the shake, where nothing of it shows.  The approved pictures, and
+ * those of the other keys, in English, Polish and French, go to
+ * SCREENS_DIR.  The names are made up.
  */
 
 /****************************************************************************
@@ -3222,6 +3223,164 @@ static void test_shake_page(void **state)
 }
 
 /****************************************************************************
+ * Name: test_shake_off, test_shake_off_page
+ *
+ * Description:
+ *   A system UI told that no movement gets into the random numbers
+ *   (ui_config_s, shake), on a phone whose Motion works: nothing shown,
+ *   Motion not asked, NOT_SHOWN in Shake's answer, for every key and with
+ *   every press; an unknown key and no press are refused as ever.  A page
+ *   of the system UI's own hears it too, from the loop, once, before a
+ *   timer of no time at all that is started after its asking; neither
+ *   Motion nor Haptics is connected to for it.  One that takes its shake
+ *   back before that hears CANCELLED alone; and the system UI may stop
+ *   before it.
+ ****************************************************************************/
+
+static void off_told(void)
+{
+  not_shown();
+  assert_int_equal(g_shakes, 0);
+  assert_null(g_ui.shake.motion.client);
+  assert_false(g_ui.shake.haptics_open);
+  assert_int_equal(g_ui.shake.state, UI_SHAKE_NONE);
+  no_timers();
+  g_replies = 0;
+  ask();                          /* The same press again */
+}
+
+static void off_press_used(void)
+{
+  assert_int_equal(g_replies, 1);
+  assert_int_equal(g_reply_code, PNUT_UI_ERROR_CODE_NOT_BY_HAND);
+  g_replies = 0;
+  before_press();
+}
+
+static void off_unknown(void)
+{
+  ask_for(PASSWORD + 1);
+}
+
+static void off_malformed(void)
+{
+  assert_int_equal(g_replies, 1);
+  assert_int_equal(g_reply_code, PNUT_UI_ERROR_CODE_MALFORMED);
+  g_replies = 0;
+  g_end     = -1;
+  ask();                          /* The press was not used up by that */
+}
+
+static void test_shake_off(void **state)
+{
+  static const int keys[] =
+  {
+    IDENTITY, A_KEY, PASSWORD
+  };
+
+  static const struct step_s steps[] =
+  {
+    { 10, connect_app },
+    { 40, open_app },
+    { 80, show_node },
+    { 300, before_press },
+    { 320, ask },
+    { 500, off_told },
+    { 600, off_press_used },
+    { 620, off_unknown },
+    { 700, off_malformed },
+    { 880, not_shown },
+    { 900, NULL },
+  };
+
+  int i;
+
+  for (i = 0; i < (int)(sizeof(keys) / sizeof(keys[0])); i++)
+    {
+      teardown(state);
+      setup(state);
+      g_no_shake = true;
+      g_key      = keys[i];
+      run(STEPS(steps));
+      assert_int_equal(g_shakes, 0);
+    }
+}
+
+static void off_page_next(FAR struct pnut_loop_s *loop,
+                          FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  assert_int_equal(g_page_ends, 1);
+  assert_int_equal(g_page_end, NOT_SHOWN);
+}
+
+/* Looked at before the loop turns: the end of a shake lets go of both.  The
+ * timer comes after the shake's own only if that one waits for nothing.
+ */
+
+static void off_page_asks(void)
+{
+  page_asks();
+  assert_null(g_ui.shake.motion.client);
+  assert_false(g_ui.shake.haptics_open);
+  assert_int_equal(pnut_timer_start(g_loop, 0, 0, off_page_next, NULL,
+                                    NULL), 0);
+}
+
+static void off_page_told(void)
+{
+  assert_int_equal(g_page_coming, 0);
+  assert_int_equal(g_page_ends, 1);
+  assert_int_equal(g_page_end, NOT_SHOWN);
+  assert_true(g_page_there);
+  assert_int_equal(ui_top(&g_ui)->serial, g_page);
+  assert_int_equal(g_updates, g_marked);
+  assert_int_equal(g_shakes, 0);
+  no_timers();
+}
+
+static void off_page_takes_back(void)
+{
+  g_page_ends = 0;
+  page_asks();
+  scr_shake_gone(&g_ui, &g_page, true);
+  assert_int_equal(g_page_ends, 1);
+  assert_int_equal(g_page_end, CANCELLED);
+}
+
+static void off_page_took_back(void)
+{
+  assert_int_equal(g_page_coming, 0);
+  assert_int_equal(g_page_ends, 1);
+  no_timers();
+}
+
+static void off_page_stops(void)
+{
+  g_page_ends = 0;
+  page_asks();
+  pnut_loop_stop(g_loop, 0);
+}
+
+static void test_shake_off_page(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, page_open },
+    { 600, mark },
+    { 620, off_page_asks },
+    { 800, off_page_told },
+    { 820, off_page_takes_back },
+    { 1000, off_page_took_back },
+    { 1020, off_page_stops },
+  };
+
+  g_no_shake = true;
+  run(STEPS(steps));
+  assert_int_equal(g_page_ends, 0);
+  assert_int_equal(g_ui.shake.state, UI_SHAKE_NONE);
+}
+
+/****************************************************************************
  * Name: test_shake_stops
  *
  * Description:
@@ -3336,6 +3495,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_shake_owed, setup, teardown),
     cmocka_unit_test_setup_teardown(test_shake_question, setup, teardown),
     cmocka_unit_test_setup_teardown(test_shake_page, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_shake_off, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_shake_off_page, setup, teardown),
     cmocka_unit_test_setup_teardown(test_shake_stops, setup, teardown),
   };
 

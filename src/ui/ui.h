@@ -270,6 +270,13 @@ struct ui_config_s
    */
 
   uint32_t still;
+
+  /* Whether the owner is asked to shake the phone for a new key: only
+   * where NuttX mixes the movement into its random numbers
+   * (CONFIG_PNUT_UI_SHAKE).  If not, every shake ends NOT_SHOWN, at once.
+   */
+
+  bool shake;
 };
 
 /* The system UI (RFC 0019): its screens, on LVGL, on the program's loop.
@@ -725,7 +732,8 @@ void scr_notif_opened(FAR struct ui_s *ui, FAR const char *app,
  * screen that comes under another (a call's): not seen by then (ms,
  * monotonic), it is cancelled; 0: it waits.  -EBUSY while there is one;
  * -EINVAL for a key not known; another error when it cannot be asked: told
- * hears nothing after an error.
+ * hears nothing after an error.  In a build without the shake
+ * (ui_config_s, shake) told hears NOT_SHOWN alone, from the loop too.
  */
 
 bool scr_shake_known(int key);

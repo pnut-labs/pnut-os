@@ -173,6 +173,10 @@ static uint32_t g_question_armed;
 
 static uint32_t g_still;
 
+/* A NuttX that mixes no movement into its random numbers: no shake */
+
+static bool g_no_shake;
+
 /* The glass shows a draw after so long, full or not (0: the e-paper's) */
 
 static uint32_t g_glass;
@@ -1175,6 +1179,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.perms    = g_perms;
   uconfig.armed    = g_question_armed;
   uconfig.still    = g_still;
+  uconfig.shake    = !g_no_shake;
   uconfig.glass    = g_glass;
   uconfig.glass_full = g_glass;
   if (g_pack != NULL)
@@ -1241,6 +1246,7 @@ static int fake_setup(void **state)
   g_perms = NULL;
   g_question_armed = 0;
   g_still = 0;
+  g_no_shake = false;
   g_glass = 0;
   return 0;
 }
