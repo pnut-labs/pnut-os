@@ -30,6 +30,7 @@
 #include <cmocka.h>
 
 #include <pnut/crypto.h>
+#include <pnut/node.h>
 
 #include "mc_channel.h"
 #include "mc_crypt.h"
@@ -37,6 +38,10 @@
 #include "mc_vectors.h"
 #include "pnut/meshcore.settings.h"
 #include "rules.h"
+
+/* What writes links to nodes, which this test is not linked with */
+
+#include "../../src/lib/node.c"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -752,6 +757,42 @@ static void test_channel_links(void **state)
 }
 
 /****************************************************************************
+ * Name: test_channel_links_node
+ *
+ * Description:
+ *   A name as it is written into a link to a node (pnut/node.h), in a
+ *   channel's link: read as it was, whatever is in it.
+ *
+ ****************************************************************************/
+
+static void test_channel_links_node(void **state)
+{
+  static FAR const char * const names[] =
+    {
+      "Rain", "Rain radar", "1+1=2&%?", "50%25", "#rain & sun", "a/b:c;d,e",
+      "&secret=0011&name=Sun", "\xc5\xbb\xc3\xb3\xc5\x82w", "\"'<>\\^`{|}~",
+      "\xf0\x9f\x8c\xa7 rain"
+    };
+
+  char node[PNUT_NODE_LINK_MAX];
+  char link[PNUT_NODE_LINK_MAX + sizeof(KEY)];
+  FAR const char *start;
+  FAR const char *end;
+  int i;
+
+  for (i = 0; i < (int)COUNT(names); i++)
+    {
+      assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY KEY, names[i],
+                                      1, node, sizeof(node)), 0);
+      start = strstr(node, "name=");
+      end   = strchr(start, '&');
+      snprintf(link, sizeof(link), LINK "%.*s&secret=" KEY,
+               (int)(end - start), start);
+      linked(link, names[i]);
+    }
+}
+
+/****************************************************************************
  * Name: test_channel_links_wrong
  *
  * Description:
@@ -992,6 +1033,7 @@ int main(void)
     cmocka_unit_test(test_channel_names_hidden),
     cmocka_unit_test(test_channel_keys),
     cmocka_unit_test(test_channel_links),
+    cmocka_unit_test(test_channel_links_node),
     cmocka_unit_test(test_channel_links_wrong),
     cmocka_unit_test(test_channel_leaves_nothing),
     cmocka_unit_test(test_preset_choices),

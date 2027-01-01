@@ -41,11 +41,19 @@
 #define PNUT_NODE_MESHCORE   "org.pnut.mesh.mc"
 
 /* An id with a space after every fourth digit, with its NUL
- * (pnut_node_spaced()); one written short (pnut_node_short())
+ * (pnut_node_spaced()); one written short (pnut_node_short()); its first
+ * four digits (pnut_node_brief())
  */
 
 #define PNUT_NODE_SPACED_MAX (PNUT_NODE_ID_MAX + PNUT_NODE_ID_MAX / 4)
 #define PNUT_NODE_SHORT_MAX  24
+#define PNUT_NODE_BRIEF_MAX  5
+
+/* A link to a node (pnut_node_link()) with a name of 40 bytes, as long as
+ * the Mesh interface has them, each written as three; with its NUL
+ */
+
+#define PNUT_NODE_LINK_MAX   232
 
 /****************************************************************************
  * Public Types
@@ -143,6 +151,97 @@ size_t pnut_node_spaced(FAR const char *mesh, FAR const char *id,
                         FAR char *out, size_t size);
 size_t pnut_node_short(FAR const char *mesh, FAR const char *id,
                        FAR char *out, size_t size);
+
+/****************************************************************************
+ * Name: pnut_node_brief
+ *
+ * Description:
+ *   An id's first four digits in capitals ("2B91"), to put beside the name
+ *   that a node sent, so that two of one name are told apart; or in place of
+ *   a name.  They prove even less than a short id: a key that begins with
+ *   any four digits is made in no time.  Where the owner decides whom to
+ *   trust, the whole id is shown (pnut_node_spaced()).
+ *
+ * Returned Value:
+ *   Four; or 0, with an empty text in out, for an id that does not begin
+ *   with four digits, such as a channel's, for a mesh whose ids are opaque,
+ *   and for an out with no room for all four (PNUT_NODE_BRIEF_MAX).
+ *
+ ****************************************************************************/
+
+size_t pnut_node_brief(FAR const char *mesh, FAR const char *id,
+                       FAR char *out, size_t size);
+
+/****************************************************************************
+ * Name: pnut_node_has_key
+ *
+ * Description:
+ *   Whether an id is the node's public key, whole, and so what the owner can
+ *   compare with the other phone's to be sure whose node it is.  Not so for
+ *   half a key, for a channel's id, nor for any id of a mesh whose ids are
+ *   opaque.
+ *
+ ****************************************************************************/
+
+bool pnut_node_has_key(FAR const char *mesh, FAR const char *id);
+
+/****************************************************************************
+ * Name: pnut_node_link
+ *
+ * Description:
+ *   A link to a node, for somebody else's phone to add it from, in the
+ *   form that MeshCore's documentation gives:
+ *   "meshcore://contact/add?name=Ridge%20hut&public_key=...&type=2".
+ *   pnut_node_typed() reads the key back, and nothing else.  The whole id is
+ *   in it, so it is never written to a log either.
+ *
+ *   The name is written so that none of it is taken for a part of the link:
+ *   every byte but ASCII's letters, digits and - . _ ~ as %XX.  It need not
+ *   be one that can be read, nor valid UTF-8.  Whether the link fits a
+ *   message is the caller's to look at: a byte of the name may take three,
+ *   and a mesh's message may have room for fewer than PNUT_NODE_LINK_MAX.
+ *
+ *   What is not known is left out: an empty name, a kind of 0.  Such a link
+ *   leaves the documented form, which lists both and calls neither optional:
+ *   pnut-os reads it; whether MeshCore's own app does was not tried.
+ *
+ * Input Parameters:
+ *   mesh, id - The node; its id in any letters.
+ *   name     - Its name, or "".
+ *   kind     - What it is, a MeshNodeKind (pnut/mesh.proto), whose numbers
+ *              are MeshCore's own; or 0.
+ *   out      - May be neither id nor name.
+ *
+ * Returned Value:
+ *   Zero (OK), the link in out; -ENOTSUP for a mesh that has no links, or
+ *   none known here: nothing to share is offered then; -EINVAL for an id
+ *   that is not one of the mesh's, or a kind its links do not know; -E2BIG
+ *   for a link longer than out.  An error leaves out as it was.
+ *
+ ****************************************************************************/
+
+int pnut_node_link(FAR const char *mesh, FAR const char *id,
+                   FAR const char *name, unsigned int kind, FAR char *out,
+                   size_t size);
+
+/****************************************************************************
+ * Name: pnut_node_which
+ *
+ * Description:
+ *   The mesh that a text typed or pasted is of, where nothing else says it:
+ *   the one whose whole key or link it is, as pnut_node_typed() reads them,
+ *   which then gives the id.  One of a mesh whose ids are opaque is never
+ *   found so, as any text could be one.
+ *
+ * Returned Value:
+ *   How many meshes it could be of: 0 for none, and for a key that is not
+ *   whole yet; 1; or more, where only the owner knows which.  For 1, *mesh
+ *   points to that mesh's id, a constant that is never freed; for any other
+ *   number it is NULL.  mesh itself may not be NULL.
+ *
+ ****************************************************************************/
+
+int pnut_node_which(FAR const char *text, FAR const char **mesh);
 
 #ifdef __cplusplus
 }

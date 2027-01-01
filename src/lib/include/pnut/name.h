@@ -87,6 +87,48 @@ extern "C"
 
 bool pnut_name_readable(FAR const char *name);
 
+/****************************************************************************
+ * Name: pnut_name_same
+ *
+ * Description:
+ *   Whether two names are the same to somebody who writes them: with the
+ *   spaces around them left out, tabs and new lines too, and a capital the
+ *   same as its small letter.  "Rowan", "rowan" and "ROWAN " are one name.
+ *   For a name that a stranger sent beside one of the owner's own, or one
+ *   typed beside one that is there.
+ *
+ *   Capitals are known of every letter that the system's fonts have: Latin
+ *   up to U+017F, its letters with accents too, and Cyrillic from U+0400 to
+ *   U+045F, with U+0490 and U+0491.  The letters i, with its dot and
+ *   without, and both of their capitals are one letter, since which is whose
+ *   capital is another thing in Turkish; the German sharp s is "ss", as in
+ *   capitals.  All other letters are the same only as they are: those of
+ *   other scripts, Greek among them, and Cyrillic's others, such as
+ *   Kazakh's and Tatar's own.
+ *
+ *   Nothing else is left out or put right:
+ *
+ *   - an accent counts: "Lucja" is another name than one with a stroke
+ *     through its L.  An accent that is a character of its own, after its
+ *     letter, is another than the letter that has it, though both may be
+ *     drawn alike;
+ *   - a space between two words counts, and so does its kind;
+ *   - letters are compared, not their looks: a Cyrillic letter in a Latin
+ *     name makes another name, and so does a character that is not seen
+ *     (pnut_name_readable()).  That two names are not the same does not say
+ *     that the owner can tell them apart, and that they are the same says
+ *     nothing of whose they are.
+ *
+ *   Bytes that are no UTF-8 are the same as the same bytes.
+ *
+ * Returned Value:
+ *   Whether they are the same; false where either has nothing in it, or
+ *   spaces alone: two that have no name do not share one.
+ *
+ ****************************************************************************/
+
+bool pnut_name_same(FAR const char *a, FAR const char *b);
+
 #ifdef __cplusplus
 }
 #endif
