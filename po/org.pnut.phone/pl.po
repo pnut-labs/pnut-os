@@ -21,7 +21,7 @@ msgid "Calls nobody answered"
 msgstr "Nikt ich nie odebrał"
 
 #: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_node.c
+#: src/apps/common/nodepage.c
 msgid "LoRa node"
 msgstr "Węzeł LoRa"
 
@@ -247,42 +247,6 @@ msgstr "Odrzucić zmiany?"
 msgid "Discard"
 msgstr "Odrzuć"
 
-#: src/apps/phone/phone_node.c
-msgid "Whole key · they need yours too"
-msgstr "Cały klucz · potrzebują też twojego"
-
-#: src/apps/phone/phone_node.c
-msgid "Not a whole link: its key has %u digits, not %u"
-msgstr "Link niepełny: cyfr w kluczu %u, nie %u"
-
-#: src/apps/phone/phone_node.c
-msgid "Not a key: only 0–9 and A–F"
-msgstr "To nie klucz: tylko 0–9 i A–F"
-
-#: src/apps/phone/phone_node.c
-msgid "Key has %u digits, not %u"
-msgstr "Cyfr w kluczu: %u, nie %u"
-
-#: src/apps/phone/phone_node.c
-msgid "%u of %u digits · or a meshcore:// link"
-msgstr "%u z %u cyfr · albo link meshcore://"
-
-#: src/apps/phone/phone_node.c
-msgid "Next"
-msgstr "Dalej"
-
-#: src/apps/phone/phone_node.c
-msgid "%s node"
-msgstr "Węzeł %s"
-
-#: src/apps/phone/phone_node.c
-msgid "Add by key or link"
-msgstr "Dodaj kluczem lub linkiem"
-
-#: src/apps/phone/phone_node.c
-msgid "Whole key"
-msgstr "Cały klucz"
-
 #: src/apps/phone/phone_recent.c
 #: src/data/contacts_notify.c
 msgid "Unknown caller"
@@ -342,22 +306,6 @@ msgid "Clear"
 msgstr "Wyczyść"
 
 #: src/apps/phone/phone_words.c
-msgid "Mobile"
-msgstr "Komórkowy"
-
-#: src/apps/phone/phone_words.c
-msgid "Home"
-msgstr "Domowy"
-
-#: src/apps/phone/phone_words.c
-msgid "Work"
-msgstr "Służbowy"
-
-#: src/apps/phone/phone_words.c
-msgid "Other"
-msgstr "Inny"
-
-#: src/apps/phone/phone_words.c
 msgid "Missed"
 msgstr "Nieodebrane"
 
@@ -396,3 +344,55 @@ msgstr "To połączenie z numerem alarmowym."
 #: src/data/contacts_notify.c
 msgid "Missed call"
 msgstr "Nieodebrane połączenie"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key · they need yours too"
+msgstr "Cały klucz · potrzebują też twojego"
+
+#: src/apps/common/nodepage.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Link niepełny: cyfr w kluczu %u, nie %u"
+
+#: src/apps/common/nodepage.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "To nie klucz: tylko 0–9 i A–F"
+
+#: src/apps/common/nodepage.c
+msgid "Key has %u digits, not %u"
+msgstr "Cyfr w kluczu: %u, nie %u"
+
+#: src/apps/common/nodepage.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u z %u cyfr · albo link meshcore://"
+
+#: src/apps/common/nodepage.c
+msgid "%s node"
+msgstr "Węzeł %s"
+
+#: src/apps/common/nodepage.c
+msgid "Add by key or link"
+msgstr "Dodaj kluczem lub linkiem"
+
+#: src/apps/common/nodepage.c
+msgid "Next"
+msgstr "Dalej"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key"
+msgstr "Cały klucz"
+
+#: src/apps/common/words.c
+msgid "Mobile"
+msgstr "Komórkowy"
+
+#: src/apps/common/words.c
+msgid "Home"
+msgstr "Domowy"
+
+#: src/apps/common/words.c
+msgid "Work"
+msgstr "Służbowy"
+
+#: src/apps/common/words.c
+msgid "Other"
+msgstr "Inny"

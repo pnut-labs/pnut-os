@@ -5,7 +5,7 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: src/apps/messages/manifest.toml
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 #: src/data/messages.c
 msgid "Messages"
 msgstr "Wiadomości"
@@ -55,88 +55,144 @@ msgstr "Brak miejsca"
 msgid "A message could not be kept"
 msgstr "Nie zachowano wiadomości"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "No messages"
 msgstr "Brak wiadomości"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Messages that come by SMS show here."
 msgstr "Tu pojawiają się wiadomości SMS."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Mark read"
 msgstr "Oznacz jako przeczytane"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Delete conversation"
 msgstr "Usuń rozmowę"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Couldn’t read messages"
 msgstr "Nie udało się odczytać wiadomości"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Trying again in a moment."
 msgstr "Ponowna próba za chwilę."
 
-#: src/apps/messages/msgapp.c
-msgid "Message"
-msgstr "Wiadomość"
-
-#: src/apps/messages/msgapp.c
-msgid "SMS"
-msgstr "SMS"
-
-#: src/apps/messages/msgapp.c
-msgid "Send"
-msgstr "Wyślij"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete message"
-msgstr "Usuń wiadomość"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete"
-msgstr "Usuń"
-
-#: src/apps/messages/msgapp.c
-msgid "Not confirmed"
-msgstr "Nie potwierdzono"
-
-#: src/apps/messages/msgapp.c
-msgid "Not sent: character not allowed"
-msgstr "Nie wysłano: niedozwolony znak"
-
-#: src/apps/messages/msgapp.c
-msgid "Not sent"
-msgstr "Nie wysłano"
-
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Delete the conversation with %s?"
 msgstr "Usunąć rozmowę z %s?"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "%lu message is removed from this phone."
 msgid_plural "All %lu messages are removed from this phone."
 msgstr[0] "%lu wiadomość zostanie usunięta z tego telefonu."
 msgstr[1] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
 msgstr[2] "Wszystkie %lu wiadomości zostaną usunięte z tego telefonu."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
+msgid "Message"
+msgstr "Wiadomość"
+
+#: src/apps/messages/msg_thread.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/apps/messages/msg_thread.c
+msgid "Send"
+msgstr "Wyślij"
+
+#: src/apps/messages/msg_thread.c
+msgid "Delete message"
+msgstr "Usuń wiadomość"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not confirmed"
+msgstr "Nie potwierdzono"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not sent: character not allowed"
+msgstr "Nie wysłano: niedozwolony znak"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not sent"
+msgstr "Nie wysłano"
+
+#: src/apps/messages/msg_thread.c
 msgid "Delete this message?"
 msgstr "Usunąć tę wiadomość?"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
 msgid "It is removed from this phone."
 msgstr "Zostanie usunięta z tego telefonu."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
 msgid "“%s” is removed from this phone."
 msgstr "Wiadomość „%s” zostanie usunięta z tego telefonu."
+
+#: src/apps/messages/msgapp.c
+msgid "Delete"
+msgstr "Usuń"
 
 #: src/data/messages.c
 msgid "Couldn’t send"
 msgstr "Nie udało się wysłać"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key · they need yours too"
+msgstr "Cały klucz · potrzebują też twojego"
+
+#: src/apps/common/nodepage.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Link niepełny: cyfr w kluczu %u, nie %u"
+
+#: src/apps/common/nodepage.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "To nie klucz: tylko 0–9 i A–F"
+
+#: src/apps/common/nodepage.c
+msgid "Key has %u digits, not %u"
+msgstr "Cyfr w kluczu: %u, nie %u"
+
+#: src/apps/common/nodepage.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u z %u cyfr · albo link meshcore://"
+
+#: src/apps/common/nodepage.c
+msgid "LoRa node"
+msgstr "Węzeł LoRa"
+
+#: src/apps/common/nodepage.c
+msgid "%s node"
+msgstr "Węzeł %s"
+
+#: src/apps/common/nodepage.c
+msgid "Add by key or link"
+msgstr "Dodaj kluczem lub linkiem"
+
+#: src/apps/common/nodepage.c
+msgid "Next"
+msgstr "Dalej"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key"
+msgstr "Cały klucz"
+
+#: src/apps/common/words.c
+msgid "Mobile"
+msgstr "Komórkowy"
+
+#: src/apps/common/words.c
+msgid "Home"
+msgstr "Domowy"
+
+#: src/apps/common/words.c
+msgid "Work"
+msgstr "Służbowy"
+
+#: src/apps/common/words.c
+msgid "Other"
+msgstr "Inny"
 
 #~ msgid "Delete this conversation?"
 #~ msgstr "Usunąć tę rozmowę?"

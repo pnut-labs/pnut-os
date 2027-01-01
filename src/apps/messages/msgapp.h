@@ -25,6 +25,7 @@
 #include "pnut/ui.pnut.h"
 
 #include "edtext.h"
+#include "words.h"
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT   /* The configuration: pnut/module.h's */
 #  include <libintl.h>
@@ -54,6 +55,8 @@
 #endif
 
 #define NG_(s, p, n)    pnut_language_ngettext(s, p, n)
+
+#define MSGAPP_TIMEOUT   5000     /* A call's, ms */
 
 /* The inbox's conversations, at most: the rows the system UI keeps
  * (RFC 0037); a page of bubbles; a bubble's text as sent to the system
@@ -86,6 +89,14 @@
  */
 
 #define MSGAPP_WHOLE_PAGES  20
+
+/* What a page of messages is read for */
+
+#define MSGAPP_READ_SHOW   1      /* The thread's first screen */
+#define MSGAPP_READ_OLDER  2      /* An older page the system UI asked */
+#define MSGAPP_READ_FRESH  3      /* The newest again: something changed */
+#define MSGAPP_READ_MARK   4      /* The newest's id, to mark read */
+#define MSGAPP_READ_WHOLE  5      /* A message to read whole */
 
 /* Options' ids */
 
@@ -240,6 +251,8 @@ struct msgapp_s
   pnut_ui_bubbles_request_t bubbles;
   pnut_ui_resume_request_t resume;
   pnut_messages_send_request_t send;
+  pnut_messages_message_t sent;   /* What send's answer makes of it, for
+                                   * its bubble (1.7 KB) */
 };
 
 /****************************************************************************
@@ -273,5 +286,67 @@ size_t msgapp_sms_count(FAR const char *text, FAR char *buf, size_t size);
 
 void msgapp_count(FAR struct msgapp_s *d, FAR const char *text,
                   FAR char *buf, size_t size);
+
+/* Between the app's files.  The core (msgapp.c): a status logged, never
+ * what was sent; the answer to a request of the system UI, a refusal
+ * logged; d->show and d->update sent; the place for the system UI to keep;
+ * what a conversation is called; a Confirm sheet, for an option on a
+ * conversation or a message
+ */
+
+void msgapp_log(FAR struct msgapp_s *d, int level, FAR const char *what,
+                int status);
+void msgapp_done(FAR struct pnut_ui_client_s *client, int status,
+                 FAR const pnut_ui_reply_t *out, FAR const pnut_error_t *err,
+                 FAR void *arg);
+void msgapp_show(FAR struct msgapp_s *d);
+void msgapp_change(FAR struct msgapp_s *d);
+void msgapp_place(FAR struct msgapp_s *d);
+FAR const char *msgapp_name(FAR const struct msgapp_conv_s *c);
+void msgapp_confirm(FAR struct msgapp_s *d, uint32_t option,
+                    uint64_t subject, FAR const char *question,
+                    FAR const char *detail);
+
+/* The inbox (msg_inbox.c): read again, then shown; a page of rows; its keys,
+ * but for Back, which leaves the app
+ */
+
+void msgapp_inbox(FAR struct msgapp_s *d);
+void msgapp_rows(FAR struct msgapp_s *d, uint32_t first);
+void msgapp_inbox_input(FAR struct msgapp_s *d,
+                        FAR const pnut_ui_input_t *in);
+
+/* A thread (msg_thread.c): opened; its messages read, for MSGAPP_READ_*,
+ * and the read out dropped; an older page; the composer's text, and the
+ * reply kept forgotten; its bubbles on the screen, by a bubble's id, and one
+ * of them gone; its keys
+ */
+
+void msgapp_open_thread(FAR struct msgapp_s *d,
+                        FAR const struct msgapp_conv_s *c);
+void msgapp_read(FAR struct msgapp_s *d, uint8_t what, uint64_t after);
+void msgapp_read_page(FAR struct msgapp_s *d, uint64_t after);
+void msgapp_drop_read(FAR struct msgapp_s *d);
+void msgapp_older(FAR struct msgapp_s *d, uint32_t first);
+void msgapp_text(FAR struct msgapp_s *d, FAR const pnut_ui_text_t *t);
+void msgapp_undraft(FAR struct msgapp_s *d);
+int msgapp_seen_find(FAR struct msgapp_s *d, uint32_t id);
+void msgapp_seen_drop(FAR struct msgapp_s *d, int i);
+void msgapp_thread_input(FAR struct msgapp_s *d,
+                         FAR const pnut_ui_input_t *in);
+
+/* A message read whole (msg_whole.c): asked for, by its bubble; read, once
+ * no other read is out; a page read for it; shown; its text written down
+ * (edtext.h's written); its keys
+ */
+
+void msgapp_open_whole(FAR struct msgapp_s *d, uint32_t row);
+void msgapp_whole_next(FAR struct msgapp_s *d);
+void msgapp_whole_page(FAR struct msgapp_s *d,
+                       FAR const pnut_messages_page_t *out);
+void msgapp_show_whole(FAR struct msgapp_s *d);
+void msgapp_written(FAR struct edtext_s *ed, int status);
+void msgapp_whole_input(FAR struct msgapp_s *d,
+                        FAR const pnut_ui_input_t *in);
 
 #endif /* __PNUT_OS_APPS_MESSAGES_MSGAPP_H */

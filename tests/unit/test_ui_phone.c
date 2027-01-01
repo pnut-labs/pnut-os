@@ -95,8 +95,8 @@ static void written(FAR struct edtext_s *ed, int status)
 static void send_text(void)
 {
   edtext_init(&g_ed, &g_app.client, NULL, 0, written, NULL, NULL);
-  assert_int_equal(edtext_show(&g_ed, &g_d->show, g_d->node_text,
-                               strlen(g_d->node_text)), 0);
+  assert_int_equal(edtext_show(&g_ed, &g_d->show, g_d->node_page.text,
+                               strlen(g_d->node_page.text)), 0);
 }
 
 static void node(FAR pnut_contacts_contact_t *c, FAR const char *id)
@@ -231,8 +231,8 @@ static void node_page(FAR const char *text)
 {
   memset(&g_d->edit, 0, sizeof(g_d->edit));
   g_d->node = 0;
-  strcpy(g_d->node_text, text);
-  g_d->node_cursor = strlen(text);
+  strcpy(g_d->node_page.text, text);
+  g_d->node_page.cursor = strlen(text);
   phoneapp_build_node(g_d);
   send_text();
 }

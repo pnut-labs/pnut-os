@@ -19,7 +19,7 @@
  *
  * This file: the connections, the events, the views and the screens'
  * order; phone_contacts.c, phone_edit.c, phone_node.c and phone_recent.c
- * have each part's screens, phone_words.c the words.
+ * have each part's screens, phone_words.c and ../common/words.c the words.
  */
 
 /****************************************************************************

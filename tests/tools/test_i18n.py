@@ -178,27 +178,59 @@ class Domains(unittest.TestCase):
     """The Makefile's I18N_DOMAINS, the catalogues that `make po` writes,
     `make test` checks and `make packs` builds."""
 
+    def setUp(self):
+        """The sources of each catalogue, by its domain; each app's folder
+        and id"""
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            makefile = f.read().replace("\\\n", " ")
+        common = re.search(r"^I18N_COMMON\s*:=\s*(\S+)$", makefile,
+                           re.MULTILINE).group(1)
+        self.domains = {
+            name: paths.replace("$(I18N_COMMON)", common).split(",")
+            for value in re.findall(r"^I18N_DOMAINS\s*[:+]?=(.*)$", makefile,
+                                    re.MULTILINE)
+            for name, paths in (d.split(":", 1) for d in value.split())}
+        self.apps = {}
+        for path in sorted(glob.glob(os.path.join(ROOT, "src", "apps", "*",
+                                                  "manifest.toml"))):
+            with open(path, "rb") as f:
+                self.apps[os.path.relpath(os.path.dirname(path),
+                                          ROOT)] = tomllib.load(f)["id"]
+        self.assertTrue(self.apps)
+
     def test_every_app(self):
         """Each app of the tree has its catalogue there, by its id, from its
         folder: one left out would show its name, its reasons and its
         channels in English, and no check would say so."""
-        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
-            makefile = f.read().replace("\\\n", " ")
-        domains = dict(domain.split(":", 1) for value in
-                       re.findall(r"^I18N_DOMAINS\s*[:+]?=(.*)$", makefile,
-                                  re.MULTILINE)
-                       for domain in value.split())
-        manifests = glob.glob(os.path.join(ROOT, "src", "apps", "*",
-                                           "manifest.toml"))
-        self.assertTrue(manifests)
-        for path in sorted(manifests):
-            folder = os.path.relpath(os.path.dirname(path), ROOT)
-            with open(path, "rb") as f:
-                app = tomllib.load(f)["id"]
+        for folder, app in self.apps.items():
             with self.subTest(folder=folder):
-                self.assertIn(folder, domains.get(app, "").split(","),
+                self.assertIn(folder, self.domains.get(app, []),
                               f"{app} is not in the Makefile's "
                               "I18N_DOMAINS")
+
+    def test_common(self):
+        """A file of src/apps/common that an app builds (its Makefile's
+        CSRCS) and that has strings is in the app's catalogue too: its
+        strings are looked up in the domain of the app that says them, and
+        would show in English there."""
+        said = 0
+        for folder, app in self.apps.items():
+            with open(os.path.join(ROOT, folder, "Makefile"),
+                      encoding="utf-8") as f:
+                names = re.findall(r"[\w-]+\.c", " ".join(
+                    re.findall(r"^CSRCS\s*\+?=(.*)$", f.read(),
+                               re.MULTILINE)))
+            for name in names:
+                path = f"src/apps/common/{name}"
+                if (not os.path.exists(os.path.join(ROOT, path)) or
+                        not i18n.extract([os.path.join(ROOT, path)])):
+                    continue
+                said += 1
+                with self.subTest(app=app, path=path):
+                    self.assertIn(path, self.domains.get(app, []),
+                                  f"{path} is not in {app}'s sources in "
+                                  "the Makefile's I18N_DOMAINS")
+        self.assertTrue(said)
 
 
 class Compile(unittest.TestCase):

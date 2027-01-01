@@ -5,7 +5,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #: src/apps/messages/manifest.toml
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 #: src/data/messages.c
 msgid "Messages"
 msgstr "Messages"
@@ -55,87 +55,143 @@ msgstr "Mémoire pleine"
 msgid "A message could not be kept"
 msgstr "Message non conservé"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "No messages"
 msgstr "Aucun message"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Messages that come by SMS show here."
 msgstr "Les messages reçus par SMS s’affichent ici."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Mark read"
 msgstr "Marquer comme lu"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Delete conversation"
 msgstr "Supprimer la conversation"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Couldn’t read messages"
 msgstr "Impossible de lire les messages"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Trying again in a moment."
 msgstr "Nouvel essai dans un instant."
 
-#: src/apps/messages/msgapp.c
-msgid "Message"
-msgstr "Message"
-
-#: src/apps/messages/msgapp.c
-msgid "SMS"
-msgstr "SMS"
-
-#: src/apps/messages/msgapp.c
-msgid "Send"
-msgstr "Envoyer"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete message"
-msgstr "Supprimer le message"
-
-#: src/apps/messages/msgapp.c
-msgid "Delete"
-msgstr "Supprimer"
-
-#: src/apps/messages/msgapp.c
-msgid "Not confirmed"
-msgstr "Non confirmé"
-
-#: src/apps/messages/msgapp.c
-msgid "Not sent: character not allowed"
-msgstr "Non envoyé : caractère refusé"
-
-#: src/apps/messages/msgapp.c
-msgid "Not sent"
-msgstr "Non envoyé"
-
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "Delete the conversation with %s?"
 msgstr "Supprimer la conversation avec %s ?"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_inbox.c
 msgid "%lu message is removed from this phone."
 msgid_plural "All %lu messages are removed from this phone."
 msgstr[0] "%lu message est supprimé de ce téléphone."
 msgstr[1] "Les %lu messages sont supprimés de ce téléphone."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
+msgid "Message"
+msgstr "Message"
+
+#: src/apps/messages/msg_thread.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/apps/messages/msg_thread.c
+msgid "Send"
+msgstr "Envoyer"
+
+#: src/apps/messages/msg_thread.c
+msgid "Delete message"
+msgstr "Supprimer le message"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not confirmed"
+msgstr "Non confirmé"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not sent: character not allowed"
+msgstr "Non envoyé : caractère refusé"
+
+#: src/apps/messages/msg_thread.c
+msgid "Not sent"
+msgstr "Non envoyé"
+
+#: src/apps/messages/msg_thread.c
 msgid "Delete this message?"
 msgstr "Supprimer ce message ?"
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
 msgid "It is removed from this phone."
 msgstr "Il est supprimé de ce téléphone."
 
-#: src/apps/messages/msgapp.c
+#: src/apps/messages/msg_thread.c
 msgid "“%s” is removed from this phone."
 msgstr "« %s » est supprimé de ce téléphone."
+
+#: src/apps/messages/msgapp.c
+msgid "Delete"
+msgstr "Supprimer"
 
 #: src/data/messages.c
 msgid "Couldn’t send"
 msgstr "Échec de l’envoi"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key · they need yours too"
+msgstr "Clé complète · il leur faut aussi la vôtre"
+
+#: src/apps/common/nodepage.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Lien incomplet : %u chiffres au lieu de %u"
+
+#: src/apps/common/nodepage.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "Pas une clé : seulement 0–9 et A–F"
+
+#: src/apps/common/nodepage.c
+msgid "Key has %u digits, not %u"
+msgstr "Clé : %u chiffres au lieu de %u"
+
+#: src/apps/common/nodepage.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u chiffres sur %u · ou un lien meshcore://"
+
+#: src/apps/common/nodepage.c
+msgid "LoRa node"
+msgstr "Noeud LoRa"
+
+#: src/apps/common/nodepage.c
+msgid "%s node"
+msgstr "Noeud %s"
+
+#: src/apps/common/nodepage.c
+msgid "Add by key or link"
+msgstr "Ajouter par clé ou lien"
+
+#: src/apps/common/nodepage.c
+msgid "Next"
+msgstr "Suivant"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key"
+msgstr "Clé complète"
+
+#: src/apps/common/words.c
+msgid "Mobile"
+msgstr "Mobile"
+
+#: src/apps/common/words.c
+msgid "Home"
+msgstr "Domicile"
+
+#: src/apps/common/words.c
+msgid "Work"
+msgstr "Travail"
+
+#: src/apps/common/words.c
+msgid "Other"
+msgstr "Autre"
 
 #~ msgid "Delete this conversation?"
 #~ msgstr "Supprimer cette conversation ?"
