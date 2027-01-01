@@ -253,8 +253,10 @@ screens: $(SCREEN_TESTS)
 # that an edit compiles it again and links the tests again.  A test with
 # flags of its own (TEST_CFLAGS: gettext on) compiles the sources itself,
 # with them; a test's own files (TEST_SRCS) are compiled with it.  A
-# test's flags go in TEST_CFLAGS, never in a CFLAGS of its target: the
-# objects it links would take them up.
+# system UI's test that names the sources its flags matter to (TEST_OWN)
+# compiles those alone, and links the objects of the others.  A test's
+# flags go in TEST_CFLAGS, never in a CFLAGS of its target: the objects it
+# links would take them up.
 
 UI_CFLAGS := -I$(UI) -I$(UIGEN) -DSCREENS_DIR=\"$(BUILD)/screens\"
 UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
@@ -263,6 +265,9 @@ UI_CFLAGS += -DAPPS_DIR=\"$(BUILD)/apps\"
 OBJS      := $(patsubst /%.c,$(BUILD)/obj/plain/%.o,$(abspath $(SRCS)))
 UI_OBJS   := $(patsubst /%.c,$(BUILD)/obj/ui/%.o, \
                $(abspath $(SRCS) $(UI_SRCS)))
+
+TEST_OWN   = $(SRCS) $(UI_SRCS)
+OWN_OBJS   = $(patsubst /%.c,$(BUILD)/obj/ui/%.o,$(abspath $(TEST_OWN)))
 
 $(OBJS): $(BUILD)/obj/plain/%.o: /%.c
 	@mkdir -p $(dir $@)
@@ -289,7 +294,8 @@ $(CLOCK_OBJ): fake_clock.c
 $(BUILD)/test_ui_%: test_ui_%.c $(SRCS) $(HDRS) $(UI_SRCS) $(UI_HDRS) \
                     $(LVGL_LIB) | $(BUILD)/inc/lvgl
 	$(CC) $(CFLAGS) $(LVGL_CFLAGS) $(TEST_CFLAGS) $(UI_CFLAGS) -o $@ $< \
-	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(SRCS) $(UI_SRCS),$(UI_OBJS)) \
+	  $(TEST_SRCS) $(if $(TEST_CFLAGS),$(TEST_OWN)) \
+	  $(if $(TEST_CFLAGS),$(filter-out $(OWN_OBJS),$(UI_OBJS)),$(UI_OBJS)) \
 	  $(LVGL_LIB) $(CLOCK_LIBS) $(LDLIBS)
 
 # The system UI in the packs' languages (#88): gettext on, as on the
@@ -346,6 +352,16 @@ $(BUILD)/test_ui_shake: fake_gettext.c
 $(BUILD)/test_ui_shake: TEST_SRCS := fake_gettext.c
 $(BUILD)/test_ui_shake: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
   -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-shake\" \
+  -DPACKS_DIR=\"$(PACKS)\"
+
+# When a thing was (describe.c) in the packs' languages, the same way: two
+# files read the translations it is written with
+
+$(BUILD)/test_ui_describe: fake_gettext.c
+$(BUILD)/test_ui_describe: TEST_SRCS := fake_gettext.c
+$(BUILD)/test_ui_describe: TEST_OWN := $(LIB)/daynames.c $(UI)/text.c
+$(BUILD)/test_ui_describe: TEST_CFLAGS := -DCONFIG_LIBC_LOCALE_GETTEXT \
+  -DCONFIG_LIBC_LOCALE_PATH=\"$(BUILD)/locale-ui-describe\" \
   -DPACKS_DIR=\"$(PACKS)\"
 
 # The Weather app's screens in the packs' languages, the same way: its own

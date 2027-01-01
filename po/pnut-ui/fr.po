@@ -283,6 +283,11 @@ msgid "%d %s %02d:%02d"
 msgstr "%d %s %02d:%02d"
 
 #: src/ui/text.h
+msgctxt "stamp-weekday"
+msgid "%s %02d:%02d"
+msgstr "%s %02d:%02d"
+
+#: src/ui/text.h
 msgctxt "stamp-year"
 msgid "%d %s %d"
 msgstr "%d %s %d"

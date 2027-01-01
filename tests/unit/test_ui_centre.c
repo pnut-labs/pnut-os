@@ -57,6 +57,7 @@
 #define AT_1210    (FAKE_NOW - 7020)
 #define AT_1103    (FAKE_NOW - 11040)
 #define AT_1040    (FAKE_NOW - 12420)
+#define DAY        86400          /* No change of the clocks near */
 
 /****************************************************************************
  * Private Data
@@ -563,6 +564,50 @@ static void test_centre_grouped(void **state)
                       UI_ICON_LORA "|Base camp|Reached the hut, all fine|"
                       "10:40\n"
                       UI_ICON_LORA "|Old|From before the clock|\n");
+}
+
+/* When each was: today the clock, the six days before it their weekday,
+ * then the date (Cat-Rows)
+ */
+
+static void days_post(void)
+{
+  publish_time();
+  line(4, NOTES, "Ola", "Still on for Thursday?", AT_1352);
+  line(3, NOTES, "Tomek", "Invoice 09/2026 attached", FAKE_NOW - DAY);
+  line(2, MESH, "Base camp", "Reached the hut, all fine",
+       FAKE_NOW - 6 * DAY);
+  line(1, MESH, "Ada Example", "Setting off now", FAKE_NOW - 7 * DAY);
+  publish();
+}
+
+static void days_shown(void)
+{
+  look();
+  save("notifications-days");
+}
+
+static void test_centre_days(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 50, days_post },
+    { 150, alt_n },
+    { 300, days_shown },
+    { 400, NULL },
+  };
+
+  mesh_manifest();
+  run(steps, 4);
+  assert_string_equal(g_rows,
+                      "# MESSAGES \xc2\xb7 2\n"
+                      UI_ICON_MESSAGES "|Ola|Still on for Thursday?|13:52\n"
+                      UI_ICON_MESSAGES "|Tomek|Invoice 09/2026 attached|"
+                      "Mon\n"
+                      "# MESHCORE \xc2\xb7 2\n"
+                      UI_ICON_LORA "|Base camp|Reached the hut, all fine|"
+                      "Wed\n"
+                      UI_ICON_LORA "|Ada Example|Setting off now|15 Sep\n");
 }
 
 /* Open: the app started with NOTIFIED, the action and its data; the
@@ -2862,6 +2907,7 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_centre_grouped, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_centre_days, setup, teardown),
     cmocka_unit_test_setup_teardown(test_centre_open_starts_app, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_centre_open_brings_back, setup,

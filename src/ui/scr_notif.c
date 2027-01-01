@@ -121,8 +121,8 @@ static FAR struct notif_row_s *notif_scr_focused(FAR struct screen_s *s)
   return id >= 1 && id <= st->count ? &st->rows[id - 1] : NULL;
 }
 
-/* When it was posted: its clock today, its day before; none when the
- * clock was not set then, nor is now
+/* When it was posted: its clock today, its weekday or its day before; none
+ * when the clock was not set then, nor is now
  */
 
 static void notif_scr_when(FAR struct screen_s *s, int64_t at,

@@ -170,8 +170,24 @@ int describe_weekday_of(unsigned int year, unsigned int month,
 size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
                       FAR char *buf, size_t size);
 
-/* The same, shorter, for a list's column: its clock today, its day this
- * year ("14 Nov"), its year before
+/* As that, for a message in a thread: on one of the six days before today
+ * its weekday and clock ("Mon 18:20"), by describe_when()'s rule
+ */
+
+size_t describe_stamp_week(FAR const struct tm *now,
+                           FAR const struct tm *at, FAR char *buf,
+                           size_t size);
+
+/* As describe_stamp(), shorter, for a headline: its clock today, its day
+ * this year ("14 Nov"), its year before
+ */
+
+size_t describe_at(FAR const struct tm *now, FAR const struct tm *at,
+                   FAR char *buf, size_t size);
+
+/* As that, for a list's column (Cat-Rows): on one of the six days before
+ * today its weekday ("Mon"), over New Year too.  A time to come, and one
+ * taken or read before the clock was set (before 2024), gets no weekday.
  */
 
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,

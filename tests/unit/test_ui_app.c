@@ -595,7 +595,7 @@ static void test_list_text(void **state)
  *
  * Description:
  *   A row's value as a time the system UI formats (RFC 0037, typed
- *   values): its clock today, its day before.
+ *   values): its clock today, its weekday before.
  ****************************************************************************/
 
 static char g_value0[16];
@@ -645,7 +645,7 @@ static void test_list_time(void **state)
   run(steps, 5);
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
   assert_string_equal(g_value0, "13:52");   /* FAKE_NOW: 14:07 */
-  assert_string_equal(g_value1, "19 Sep");
+  assert_string_equal(g_value1, "Sat");     /* ... a Tuesday */
 }
 
 /****************************************************************************

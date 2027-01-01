@@ -159,7 +159,7 @@ static FAR const char *tpl_detail_at(FAR struct screen_s *s, int64_t at)
 
   status_local(status, status_now(status), &now);
   status_local(status, (time_t)at, &tm);
-  describe_when(&now, &tm, value, UI_TEXT_MAX);
+  describe_at(&now, &tm, value, UI_TEXT_MAX);
   return value;
 }
 

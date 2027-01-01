@@ -80,15 +80,16 @@
 #define UI_T_FAIR             _("fair")
 #define UI_T_WEAK             _("weak")
 
-/* The date (Tue, 22 Sep), a time stamp (22 Sep 14:05, 22 Sep 2025) and
- * a day (22 Sep): patterns given the weekday's and the month's short
- * names (describe.c's tables) and the numbers in this order, weekday, day,
- * month, then the rest; a language putting the month first needs
- * CONFIG_LIBC_NUMBERED_ARGS for "%3$s"
+/* The date (Tue, 22 Sep), a time stamp (22 Sep 14:05, a few days ago Tue
+ * 14:05, 22 Sep 2025) and a day (22 Sep): patterns given the weekday's and
+ * the month's short names (describe.c's tables) and the numbers in this
+ * order, weekday, day, month, then the rest; a language putting the month
+ * first needs CONFIG_LIBC_NUMBERED_ARGS for "%3$s"
  */
 
 #define UI_T_DATE             C_("date", "%s, %d %s")
 #define UI_T_STAMP_TIME       C_("stamp-time", "%d %s %02d:%02d")
+#define UI_T_STAMP_WEEKDAY    C_("stamp-weekday", "%s %02d:%02d")
 #define UI_T_STAMP_YEAR       C_("stamp-year", "%d %s %d")
 #define UI_T_DAY              C_("day", "%d %s")
 #define UI_T_DAY_YEAR         C_("day-year", "%s, %d %s %d")
