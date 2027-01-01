@@ -42,4 +42,22 @@ config PNUT_UI_KEYS_DEVICE
 		from it as the shell's, so that no app takes such a key for the
 		owner's.  Without it, keys is not available.
 
+config PNUT_UI_SHAKE
+	bool "Ask the owner to shake the phone for a new key"
+	default n
+	depends on CRYPTO_RANDOM_POOL_HWRNG && DEV_URANDOM_RANDOM_POOL
+	---help---
+		Before a key that has to last is made, the system UI asks the
+		owner to shake the phone (RFC 0039), and the movement is for the
+		system's random numbers.  Only for a NuttX whose entropy pool
+		takes the sensors' readings, and only where /dev/urandom, which
+		the keys are made from, reads that pool.
+		CRYPTO_RANDOM_POOL_HWRNG is not what mixes the readings in: it
+		came with that NuttX and marks it, and the NuttX built with
+		today does not have it.  Off, nothing is shown, as on a phone
+		without a motion sensor, and the key is made: no screen claims
+		that shaking helps where it does not.  It is not on by itself
+		with such a NuttX: see first, on the phone, that the movement
+		gets into the numbers.
+
 endif

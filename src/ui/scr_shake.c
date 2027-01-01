@@ -19,7 +19,9 @@
  * the next one: ten seconds anew.
  *
  * Motion is asked first: on a device that has no motion sensor, or a broken
- * one, nothing is shown.  Any other refusal, and a stream that ends, is
+ * one, nothing is shown.  Nor where NuttX mixes no movement into its random
+ * numbers (ui_config_s, shake): the screen would claim a help there is not,
+ * and Motion is not asked.  Any other refusal, and a stream that ends, is
  * asked again, the movement so far kept here: at once where only Motion's
  * time for one shake is over.  Under another screen (a call, the SIM PIN,
  * the notification centre) the stream is given up, so that Motion serves
@@ -641,6 +643,18 @@ static void shake_waited(FAR struct pnut_loop_s *loop,
   sh->waited = true;
 }
 
+/* No shake in this build (ui_config_s, shake): the word, from the loop */
+
+static void shake_none(FAR struct pnut_loop_s *loop,
+                       FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct ui_shake_s *sh = arg;
+
+  sh->wait = NULL;
+  pnut_log(&sh->ui->module, PNUT_LOG_INFO, "The shake: not in this build");
+  shake_end(sh, PNUT_UI_SHAKE_END_UI_SHAKE_NOT_SHOWN);
+}
+
 static void shake_build(FAR struct screen_s *s)
 {
   FAR struct ui_shake_s *sh = &s->ui->shake;
@@ -798,6 +812,20 @@ int scr_shake(FAR struct ui_s *ui, int key, uint32_t over, uint64_t until,
   sh->waited = false;
   sh->before = 0;
   sh->moved  = 0;
+  if (!ui->config.shake)
+    {
+      ret = pnut_timer_start(ui->module.loop, 0, 0, shake_none, sh,
+                             &sh->wait);
+      if (ret < 0)
+        {
+          sh->wait = NULL;
+          return ret;
+        }
+
+      sh->state = UI_SHAKE_ASKING;
+      return 0;
+    }
+
   ret = pnut_motion_connect(ui->module.loop, SHAKE_MOTION,
                             shake_motion_state, sh, &sh->motion);
   if (ret < 0)

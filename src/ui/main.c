@@ -168,6 +168,9 @@ int main(int argc, FAR char *argv[])
 #ifdef CONFIG_PNUT_UI_KEYS_DEVICE
   uconfig.injected    = CONFIG_PNUT_UI_KEYS_DEVICE;
 #endif
+#ifdef CONFIG_PNUT_UI_SHAKE
+  uconfig.shake       = true;
+#endif
   uconfig.apps        = UI_APPS;
   uconfig.files       = UI_FILES;
   uconfig.font        = UI_FONT;
