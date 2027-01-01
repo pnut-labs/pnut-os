@@ -10,7 +10,8 @@
  * seen, or turns the writing; the joiners that the spelling of a word needs;
  * and emoji, whose joiners and selectors belong to them.  Each of Unicode's
  * characters is tried, and the numbers of those that are taken or refused
- * are the Unicode character database's (15.1).
+ * are the Unicode character database's (15.1).  And names that are the same
+ * but for their capitals and the spaces around them.
  */
 
 /****************************************************************************
@@ -70,6 +71,17 @@
 #define UNICODE_RIGHT_SUM   22890121
 #define UNICODE_MARK        576
 #define UNICODE_MARK_SUM    16261004
+
+/* Of Latin and Cyrillic, up to U+052F: how many pairs of letters have one
+ * capital, and the sum of their codes' products, which a letter paired with
+ * another's capital does not keep.  The letters are the fonts' (mkfont.py's
+ * text), those between them up to U+045F too.  Four share the capital I and
+ * three the capital S: nine of the pairs.
+ */
+
+#define LETTERS_LAST        0x52f
+#define LETTERS_PAIRS       174
+#define LETTERS_PAIRS_SUM   64802971
 
 /* Characters that are not seen */
 
@@ -670,6 +682,183 @@ static void test_name_emoji(void **state)
   are(take_all(RAIN ZWJ, ""), UNICODE_EMOJI, UNICODE_EMOJI_SUM);
 }
 
+/* Whether two names are the same, which has to be so both ways round */
+
+static bool same(FAR const char *a, FAR const char *b)
+{
+  bool ret = pnut_name_same(a, b);
+
+  assert_int_equal(pnut_name_same(b, a), ret);
+  return ret;
+}
+
+/****************************************************************************
+ * Name: test_name_same
+ *
+ * Description:
+ *   Names that are the same in capitals and in small letters, of Latin with
+ *   accents and of Cyrillic; and those that are not: an accent, a letter
+ *   that looks the same, a letter more, a character that is not seen.  The
+ *   German sharp s in capitals, and the Turkish letters i.
+ *
+ ****************************************************************************/
+
+static void test_name_same(void **state)
+{
+  assert_true(same("Rowan", "Rowan"));
+  assert_true(same("Rowan", "ROWAN"));
+  assert_true(same("Ridge hut 2", "rIDGE HUT 2"));
+  assert_true(same("\xc5\x81UCJA", "\xc5\x82ucja "));
+  assert_true(same("ZA\xc5\xbb\xc3\x93\xc5\x81\xc4\x86",
+                   "za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87"));
+  assert_true(same("\xd0\x9e\xd0\xbb\xd1\x8c\xd0\xb3\xd0\xb0",
+                   "\xd0\x9e\xd0\x9b\xd0\xac\xd0\x93\xd0\x90"));
+
+  assert_false(same("Rowan", "Rowa"));
+  assert_false(same("Rowan", "Rowan 2"));
+  assert_false(same("Rowan", "Roman"));
+  assert_false(same("\xc5\x81ucja", "Lucja"));
+  assert_false(same("Zoe", "Zo\xc3\xab"));
+  assert_false(same("Ilse", "Il" ZWNJ "se"));
+  assert_false(same("Ilse", "Ilse" ZWNJ));
+
+  /* Drawn alike: a mark of its own after an e; Cyrillic's ie */
+
+  assert_false(same("Zo\xc3\xab", "Zoe\xcc\x88"));
+  assert_false(same("Ilse", "Ils\xd0\xb5"));
+
+  assert_true(same("Wei\xc3\x9f", "WEISS"));
+  assert_true(same("\xc3\x9f", "sS"));
+  assert_false(same("\xc3\x9f", "s"));
+  assert_false(same("\xc3\x9f", "sss"));
+  assert_true(same("I\xc5\x9eIK", "\xc4\xb1\xc5\x9f\xc4\xb1k"));
+  assert_true(same("\xc4\xb0NCI", "inci"));
+
+  /* Greek, which no font here has: as it is */
+
+  assert_true(same("\xce\x91\xce\xb2", "\xce\x91\xce\xb2"));
+  assert_false(same("\xce\x91\xce\xb2", "\xce\xb1\xce\xb2"));
+}
+
+/****************************************************************************
+ * Name: test_name_same_spaces
+ *
+ * Description:
+ *   Spaces of every kind around a name are left out, tabs and new lines too;
+ *   those within it count.  Nothing, and spaces alone, are no name, and the
+ *   same as no other.
+ *
+ ****************************************************************************/
+
+static void test_name_same_spaces(void **state)
+{
+  static FAR const char * const blank[] =
+    {
+      " ", "  ", "\t", "\r\n", "\v\f", "\xc2\xa0", "\xe1\x9a\x80",
+      "\xe2\x80\x80", "\xe2\x80\xaf", "\xe3\x80\x80",
+      "\xe2\xa0\x80", " \t\xc2\xa0 "
+    };
+
+  char name[64];
+  size_t i;
+
+  for (i = 0; i < COUNT(blank); i++)
+    {
+      snprintf(name, sizeof(name), "%sRidge hut", blank[i]);
+      assert_true(same("Ridge hut", name));
+      snprintf(name, sizeof(name), "Ridge hut%s", blank[i]);
+      assert_true(same("Ridge hut", name));
+      snprintf(name, sizeof(name), "%sRidge hut%s", blank[i], blank[i]);
+      assert_true(same(" ridge HUT", name));
+
+      assert_false(same(blank[i], blank[i]));
+      assert_false(same(blank[i], ""));
+      assert_false(same(blank[i], "Ridge hut"));
+    }
+
+  assert_false(same("", ""));
+  assert_false(same("", "Ridge hut"));
+  assert_false(same("Ridge hut", "Ridgehut"));
+  assert_false(same("Ridge hut", "Ridge  hut"));
+  assert_false(same("Ridge hut", "Ridge\xc2\xa0hut"));
+  assert_false(same("\x01" "Ridge hut", "Ridge hut"));
+}
+
+/****************************************************************************
+ * Name: test_name_same_letters
+ *
+ * Description:
+ *   Of all letters up to U+052F, each with each other: those that have one
+ *   capital are the same, and no others.  Past them, each character is the
+ *   same as itself.
+ *
+ ****************************************************************************/
+
+static void test_name_same_letters(void **state)
+{
+  uint64_t sum = 0;
+  int pairs = 0;
+  uint32_t one;
+  uint32_t other;
+  char a[8];
+  char b[8];
+
+  for (one = '!'; one <= LETTERS_LAST; one++)
+    {
+      a[0] = '\0';
+      put(a, one);
+      for (other = one + 1; other <= LETTERS_LAST; other++)
+        {
+          b[0] = '\0';
+          put(b, other);
+          if (pnut_name_same(a, b))
+            {
+              pairs++;
+              sum += (uint64_t)one * other;
+            }
+        }
+    }
+
+  assert_int_equal(pairs, LETTERS_PAIRS);
+  assert_int_equal(sum, LETTERS_PAIRS_SUM);
+
+  for (one = LETTERS_LAST + 1; one <= UNICODE_LAST; one++)
+    {
+      a[0] = 'a';
+      a[1] = '\0';
+      b[0] = 'A';
+      b[1] = '\0';
+      if (one < 0xd800 || one > 0xdfff)
+        {
+          put(a, one);
+          put(b, one);
+        }
+
+      assert_true(pnut_name_same(a, b));
+    }
+}
+
+/****************************************************************************
+ * Name: test_name_same_broken
+ *
+ * Description:
+ *   Bytes that are no UTF-8: the same as the same bytes, and as no
+ *   character; a name cut inside its last character.
+ *
+ ****************************************************************************/
+
+static void test_name_same_broken(void **state)
+{
+  assert_true(same("Rowan\xff", "ROWAN\xff"));
+  assert_false(same("Rowan\xff", "Rowan\xfe"));
+  assert_false(same("Rowan\xff", "Rowan"));
+  assert_false(same("\xe9", "\xc3\xa9"));
+  assert_false(same("\xc0\xc1", "\xe0\xe1"));
+  assert_true(same("Rowan\xc5", "rowan\xc5"));
+  assert_false(same("Rowan\xc5", "Rowan\xc5\x82"));
+  assert_false(same("Rowan\xe2\x80", "Rowan"));
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -686,6 +875,10 @@ int main(void)
     cmocka_unit_test(test_name_non_joiner),
     cmocka_unit_test(test_name_virama),
     cmocka_unit_test(test_name_emoji),
+    cmocka_unit_test(test_name_same),
+    cmocka_unit_test(test_name_same_spaces),
+    cmocka_unit_test(test_name_same_letters),
+    cmocka_unit_test(test_name_same_broken),
   };
 
   return cmocka_run_group_tests_name("name", tests, NULL, NULL);

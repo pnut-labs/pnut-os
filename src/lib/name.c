@@ -6,11 +6,12 @@
  *
  ****************************************************************************/
 
-/* Names that can be read (pnut/name.h).
+/* Names that can be read, and names that are the same (pnut/name.h).
  *
  * The tables are the properties they name, from the Unicode character
  * database, version 15.1: ranges in their order, each in one word.  That of
- * emoji has the places kept for later ones in it already.
+ * emoji has the places kept for later ones in it already.  That of capitals
+ * is of the letters the system's fonts have.
  */
 
 /****************************************************************************
@@ -19,6 +20,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <pnut/name.h>
 
@@ -48,6 +50,35 @@
 #define NAME_SKIN_FIRST   0x1f3fb
 #define NAME_SKIN_LAST    0x1f3ff
 #define NAME_KEYCAP       0x20e3
+#define NAME_SHARP_S      0xdf    /* "SS" in capitals */
+
+/* A byte that is no UTF-8, as a character that there is not */
+
+#define NAME_BYTE(b)      (0x80000000 | (b))
+
+/****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* Capitals in a row, and how far after each its small letter is.  Where it
+ * is the next one, capitals and small letters take turns.
+ */
+
+struct name_capitals_s
+{
+  uint16_t first;
+  uint16_t last;
+  int16_t small;
+};
+
+/* A name's letters, read one by one */
+
+struct name_letters_s
+{
+  FAR const uint8_t *next;
+  FAR const uint8_t *end;         /* The spaces after the name begin here */
+  bool again;                     /* The second s of a sharp s comes */
+};
 
 /****************************************************************************
  * Private Data
@@ -272,6 +303,31 @@ static const uint32_t g_name_emoji[] =
   RANGE(0x1f93c, 0x1f945), RANGE(0x1f947, 0x1faff), RANGE(0x1fc00, 0x1fffd)
 };
 
+/* The capitals of Latin (ASCII, Latin-1, Latin Extended-A) and Cyrillic,
+ * tools/mkfont.py's text.  Both letters i that one language or another has
+ * as a small letter of I are i here, and so is the capital with a dot; the
+ * long s is an s.
+ */
+
+static const struct name_capitals_s g_name_capitals[] =
+{
+  { 'A',   'Z',   'a' - 'A' },
+  { 0xc0,  0xd6,  0x20 },
+  { 0xd8,  0xde,  0x20 },         /* Between them, the times sign */
+  { 0x100, 0x12e, 1 },
+  { 0x130, 0x130, 'i' - 0x130 },
+  { 0x131, 0x131, 'i' - 0x131 },
+  { 0x132, 0x136, 1 },
+  { 0x139, 0x147, 1 },
+  { 0x14a, 0x176, 1 },
+  { 0x178, 0x178, 0xff - 0x178 },
+  { 0x179, 0x17d, 1 },
+  { 0x17f, 0x17f, 's' - 0x17f },
+  { 0x400, 0x40f, 0x50 },
+  { 0x410, 0x42f, 0x20 },
+  { 0x490, 0x490, 1 }
+};
+
 /****************************************************************************
  * Private Functions
  ****************************************************************************/
@@ -432,6 +488,88 @@ static bool name_parts(uint32_t letter, FAR const uint8_t *after)
 }
 
 /****************************************************************************
+ * Name: name_letters
+ *
+ * Description:
+ *   A name's letters, to be read: all of it but the spaces around it, of
+ *   any kind, tabs and new lines.  False where nothing is left.
+ *
+ ****************************************************************************/
+
+static bool name_letters(FAR struct name_letters_s *letters,
+                         FAR const char *name)
+{
+  FAR const uint8_t *s = (FAR const uint8_t *)name;
+  uint32_t ch;
+  int len;
+
+  memset(letters, 0, sizeof(*letters));
+  for (; *s != 0; s += len)
+    {
+      len = name_char(s, &ch);
+      if (len == 0)
+        {
+          len = 1;
+          ch  = NAME_BYTE(*s);
+        }
+
+      if (!NAME_IN(g_name_blank, ch) && (ch < '\t' || ch > '\r'))
+        {
+          letters->next = letters->next != NULL ? letters->next : s;
+          letters->end  = s + len;
+        }
+    }
+
+  return letters->next != NULL;
+}
+
+/* A name's next letter, a capital as its small one; 0 at its end */
+
+static uint32_t name_letter(FAR struct name_letters_s *letters)
+{
+  FAR const struct name_capitals_s *c;
+  uint32_t ch;
+  size_t i;
+  int len;
+
+  if (letters->again)
+    {
+      letters->again = false;
+      return 's';
+    }
+
+  if (letters->next == letters->end)
+    {
+      return 0;
+    }
+
+  len = name_char(letters->next, &ch);
+  if (len == 0)
+    {
+      return NAME_BYTE(*letters->next++);
+    }
+
+  letters->next += len;
+  if (ch == NAME_SHARP_S)
+    {
+      letters->again = true;
+      return 's';
+    }
+
+  for (i = 0; i < sizeof(g_name_capitals) / sizeof(g_name_capitals[0]); i++)
+    {
+      c = &g_name_capitals[i];
+      if (ch >= c->first && ch <= c->last &&
+          (c->small != 1 || (ch - c->first) % 2 == 0))
+        {
+          return ch + c->small;
+        }
+    }
+
+  return ch;
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -507,4 +645,32 @@ bool pnut_name_readable(FAR const char *name)
     }
 
   return before != 0 && !joined && !NAME_IN(g_name_blank, before);
+}
+
+/****************************************************************************
+ * Name: pnut_name_same
+ ****************************************************************************/
+
+bool pnut_name_same(FAR const char *a, FAR const char *b)
+{
+  struct name_letters_s one;
+  struct name_letters_s other;
+  uint32_t ch;
+
+  if (!name_letters(&one, a) || !name_letters(&other, b))
+    {
+      return false;
+    }
+
+  do
+    {
+      ch = name_letter(&one);
+      if (ch != name_letter(&other))
+        {
+          return false;
+        }
+    }
+  while (ch != 0);
+
+  return true;
 }

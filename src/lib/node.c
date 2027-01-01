@@ -6,8 +6,8 @@
  *
  ****************************************************************************/
 
-/* LoRa nodes' ids (pnut/node.h; RFC 0038, RFC 0039).  The meshes whose ids
- * have a known form are one table: another is a row more.
+/* LoRa nodes' ids and links (pnut/node.h; RFC 0038, RFC 0039).  The meshes
+ * whose ids have a known form are one table: another is a row more.
  */
 
 /****************************************************************************
@@ -37,10 +37,15 @@
 struct node_mesh_s
 {
   FAR const char *mesh;           /* Its provider's id */
-  FAR const char *name;           /* Its name */
-  uint8_t digits;                 /* An id's hexadecimal digits */
+  FAR const char *label;          /* Its name */
+  uint8_t digits;                 /* An id's hexadecimal digits, which are
+                                   * the node's public key */
+  uint8_t kinds;                  /* The last MeshNodeKind a link may say */
   FAR const char *link;           /* How its links start, small letters */
-  FAR const char *key;            /* The part of one that holds a key */
+  FAR const char *add;            /* How one to a node goes on */
+  FAR const char *name;           /* The parts of one: a node's name, */
+  FAR const char *key;            /* its key */
+  FAR const char *kind;           /* and its kind */
 };
 
 /****************************************************************************
@@ -50,7 +55,8 @@ struct node_mesh_s
 static const struct node_mesh_s g_node_meshes[] =
 {
   {
-    PNUT_NODE_MESHCORE, "MeshCore", 64, "meshcore://", "public_key="
+    PNUT_NODE_MESHCORE, "MeshCore", 64, 4,
+    "meshcore://", "contact/add?", "name=", "public_key=", "type="
   }
 };
 
@@ -145,6 +151,85 @@ static FAR const char *node_link_key(FAR const char *text,
   return text;
 }
 
+/* A text put after the n bytes that out has, as far as there is room; and
+ * how many it would have then
+ */
+
+static size_t node_put(FAR char *out, size_t size, size_t n,
+                       FAR const char *text)
+{
+  if (n < size)
+    {
+      strlcpy(out + n, text, size - n);
+    }
+
+  return n + strlen(text);
+}
+
+/* ... and a name, each byte that a link may not have in a part's value as
+ * %XX: all but what RFC 3986 calls unreserved
+ */
+
+static size_t node_put_name(FAR char *out, size_t size, size_t n,
+                            FAR const char *name)
+{
+  static const char hex[] = "0123456789ABCDEF";
+  char text[4];
+
+  for (; *name != '\0'; name++)
+    {
+      if ((*name >= 'a' && *name <= 'z') || (*name >= 'A' && *name <= 'Z') ||
+          (*name >= '0' && *name <= '9') || strchr("-._~", *name) != NULL)
+        {
+          text[0] = *name;
+          text[1] = '\0';
+        }
+      else
+        {
+          text[0] = '%';
+          text[1] = hex[(uint8_t)*name >> 4];
+          text[2] = hex[(uint8_t)*name & 0xf];
+          text[3] = '\0';
+        }
+
+      n = node_put(out, size, n, text);
+    }
+
+  return n;
+}
+
+/* A link to a node, as far as there is room, and its length with enough */
+
+static size_t node_put_link(FAR const struct node_mesh_s *m,
+                            FAR const char *id, FAR const char *name,
+                            unsigned int kind, FAR char *out, size_t size)
+{
+  char text[2];
+  size_t n;
+
+  n = node_put(out, size, 0, m->link);
+  n = node_put(out, size, n, m->add);
+  if (name[0] != '\0')
+    {
+      n = node_put(out, size, n, m->name);
+      n = node_put_name(out, size, n, name);
+      n = node_put(out, size, n, "&");
+    }
+
+  n = node_put(out, size, n, m->key);
+  n = node_put(out, size, n, id);
+  if (kind > 0)
+    {
+      text[0] = (char)('0' + kind);
+      text[1] = '\0';
+      n = node_put(out, size, n, "&");
+      n = node_put(out, size, n, m->kind);
+      n = node_put(out, size, n, text);
+    }
+
+  return n;
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -153,7 +238,7 @@ FAR const char *pnut_node_mesh(FAR const char *mesh)
 {
   FAR const struct node_mesh_s *m = node_mesh(mesh);
 
-  return m != NULL ? m->name : NULL;
+  return m != NULL ? m->label : NULL;
 }
 
 int pnut_node_id(FAR const char *mesh, FAR const char *id, FAR char *out,
@@ -341,4 +426,82 @@ size_t pnut_node_short(FAR const char *mesh, FAR const char *id,
   strlcpy(out + n, " " NODE_ELLIPSIS " ", size - n);
   n += sizeof(" " NODE_ELLIPSIS " ") - 1;
   return n + pnut_node_spaced(mesh, id + last, out + n, size - n);
+}
+
+size_t pnut_node_brief(FAR const char *mesh, FAR const char *id,
+                       FAR char *out, size_t size)
+{
+  size_t n = 0;
+
+  if (size == 0)
+    {
+      return 0;
+    }
+
+  if (pnut_node_mesh(mesh) != NULL && size > NODE_GROUP)
+    {
+      while (n < NODE_GROUP && node_digit(id[n]) != 0)
+        {
+          out[n] = node_capital(id[n]);
+          n++;
+        }
+    }
+
+  n = n == NODE_GROUP ? n : 0;    /* All four, or none */
+  out[n] = '\0';
+  return n;
+}
+
+bool pnut_node_has_key(FAR const char *mesh, FAR const char *id)
+{
+  FAR const struct node_mesh_s *m = node_mesh(mesh);
+  char key[PNUT_NODE_ID_MAX];
+
+  return m != NULL && pnut_node_id(mesh, id, key, sizeof(key)) == OK;
+}
+
+int pnut_node_link(FAR const char *mesh, FAR const char *id,
+                   FAR const char *name, unsigned int kind, FAR char *out,
+                   size_t size)
+{
+  FAR const struct node_mesh_s *m = node_mesh(mesh);
+  char key[PNUT_NODE_ID_MAX];
+
+  if (m == NULL)
+    {
+      return -ENOTSUP;
+    }
+
+  if (kind > m->kinds || pnut_node_id(mesh, id, key, sizeof(key)) < 0)
+    {
+      return -EINVAL;
+    }
+
+  if (node_put_link(m, key, name, kind, NULL, 0) >= size)
+    {
+      return -E2BIG;
+    }
+
+  node_put_link(m, key, name, kind, out, size);
+  return OK;
+}
+
+int pnut_node_which(FAR const char *text, FAR const char **mesh)
+{
+  char id[PNUT_NODE_ID_MAX];
+  int found = 0;
+  size_t i;
+
+  *mesh = NULL;
+  for (i = 0; i < sizeof(g_node_meshes) / sizeof(g_node_meshes[0]); i++)
+    {
+      if (pnut_node_typed(g_node_meshes[i].mesh, text, id, sizeof(id),
+                          NULL) == OK)
+        {
+          *mesh = found == 0 ? g_node_meshes[i].mesh : NULL;
+          found++;
+        }
+    }
+
+  return found;
 }

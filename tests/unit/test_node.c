@@ -8,7 +8,8 @@
 
 /* LoRa nodes' ids (pnut/node.h): MeshCore's keys in one form, another
  * mesh's as they are; a key typed, or in a link, at every length; ids
- * spaced and short.  Made-up keys only.
+ * spaced, short and by four digits; links written and read back; whose key
+ * or link a text is.  Made-up keys only.
  */
 
 /****************************************************************************
@@ -42,6 +43,17 @@
 #define KEY_SPACED \
   "C3D4 0123 4567 89AB CDEF 0123 4567 89AB " \
   "CDEF 0123 4567 89AB CDEF 0123 4567 89AB"
+
+/* Another made-up key, and a channel's id */
+
+#define KEY2 \
+  "2b91fedcba9876543210fedcba9876543210fedcba9876543210fedcba987654"
+#define CHANNEL  "ch:0123456789abcdef"
+
+/* How MeshCore's links to a node begin, and the part after the name */
+
+#define LINK     "meshcore://contact/add?"
+#define LINK_KEY "public_key=" KEY
 
 /****************************************************************************
  * Private Functions
@@ -261,6 +273,210 @@ static void test_node_shown(void **state)
   assert_int_equal(pnut_node_spaced(OTHER, "node", text, 0), 0);
 }
 
+/* A link to the made-up node with that name and kind: the one expected, and
+ * its key read back from it
+ */
+
+static void link_is(FAR const char *name, unsigned int kind,
+                    FAR const char *expected)
+{
+  char out[PNUT_NODE_LINK_MAX];
+
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, name, kind, out,
+                                  sizeof(out)), OK);
+  assert_string_equal(out, expected);
+  assert_true(typed(out, 64, true, false));
+}
+
+/* Whose a text is: how many meshes', and MeshCore's or nobody's */
+
+static int which(FAR const char *text)
+{
+  FAR const char *mesh = "as it was";
+  int ret = pnut_node_which(text, &mesh);
+
+  if (ret == 1)
+    {
+      assert_string_equal(mesh, PNUT_NODE_MESHCORE);
+    }
+  else
+    {
+      assert_null(mesh);
+    }
+
+  return ret;
+}
+
+/****************************************************************************
+ * Name: test_node_brief
+ *
+ * Description:
+ *   An id's first four digits in capitals, half a key's too; none of an id
+ *   that does not begin with four, of another mesh's, nor where there is no
+ *   room for them all.
+ *
+ ****************************************************************************/
+
+static void test_node_brief(void **state)
+{
+  char out[PNUT_NODE_BRIEF_MAX];
+
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, KEY2, out,
+                                   sizeof(out)), 4);
+  assert_string_equal(out, "2B91");
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, "C3D4", out,
+                                   sizeof(out)), 4);
+  assert_string_equal(out, "C3D4");
+
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, CHANNEL, out,
+                                   sizeof(out)), 0);
+  assert_string_equal(out, "");
+  strcpy(out, "was");
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, "2b9", out,
+                                   sizeof(out)), 0);
+  assert_string_equal(out, "");
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, "", out,
+                                   sizeof(out)), 0);
+  strcpy(out, "was");
+  assert_int_equal(pnut_node_brief(OTHER, KEY2, out, sizeof(out)), 0);
+  assert_string_equal(out, "");
+
+  strcpy(out, "was");
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, KEY2, out, 4), 0);
+  assert_string_equal(out, "");
+  assert_int_equal(pnut_node_brief(PNUT_NODE_MESHCORE, KEY2, out, 0), 0);
+}
+
+/****************************************************************************
+ * Name: test_node_has_key
+ *
+ * Description:
+ *   MeshCore's whole id is a key, in any letters; half of one, a digit
+ *   more, a channel's id and another mesh's are none.
+ *
+ ****************************************************************************/
+
+static void test_node_has_key(void **state)
+{
+  assert_true(pnut_node_has_key(PNUT_NODE_MESHCORE, KEY));
+  assert_true(pnut_node_has_key(PNUT_NODE_MESHCORE, KEY_CAPITALS));
+  assert_false(pnut_node_has_key(PNUT_NODE_MESHCORE, "c3d4"));
+  assert_false(pnut_node_has_key(PNUT_NODE_MESHCORE, KEY "0"));
+  assert_false(pnut_node_has_key(PNUT_NODE_MESHCORE, CHANNEL));
+  assert_false(pnut_node_has_key(PNUT_NODE_MESHCORE, ""));
+  assert_false(pnut_node_has_key(OTHER, KEY));
+  assert_false(pnut_node_has_key("", KEY));
+}
+
+/****************************************************************************
+ * Name: test_node_link_written
+ *
+ * Description:
+ *   A link to a node, read back: its name, whatever is in it, taken for no
+ *   other part of the link; no name, no kind; every kind, and one too high;
+ *   the id in one form.  A mesh without links has none.  The longest name
+ *   fits PNUT_NODE_LINK_MAX to the byte, and nothing is written where it
+ *   does not fit.
+ *
+ ****************************************************************************/
+
+static void test_node_link_written(void **state)
+{
+  char out[PNUT_NODE_LINK_MAX];
+  char name[42];
+  unsigned int kind;
+  size_t len;
+
+  link_is("Rowan", 1, LINK "name=Rowan&" LINK_KEY "&type=1");
+  link_is("Ridge hut", 2,
+          LINK "name=Ridge%20hut&" LINK_KEY "&type=2");
+  link_is("a-b.c_d~e9Z", 1, LINK "name=a-b.c_d~e9Z&" LINK_KEY "&type=1");
+  link_is("50%+1 & more?#", 1,
+          LINK "name=50%25%2B1%20%26%20more%3F%23&" LINK_KEY "&type=1");
+  link_is("!\"$'()*,/:;<>@[\\]^`{|}\x7f", 1,
+          LINK "name=%21%22%24%27%28%29%2A%2C%2F%3A%3B%3C%3E%40%5B%5C%5D"
+          "%5E%60%7B%7C%7D%7F&" LINK_KEY "&type=1");
+  link_is("\xc5\x81ucja", 1, LINK "name=%C5%81ucja&" LINK_KEY "&type=1");
+  link_is("\xff\t\n", 1, LINK "name=%FF%09%0A&" LINK_KEY "&type=1");
+  link_is("&public_key=" KEY2, 1,
+          LINK "name=%26public_key%3D" KEY2 "&" LINK_KEY "&type=1");
+
+  link_is("", 1, LINK LINK_KEY "&type=1");
+  link_is("Rowan", 0, LINK "name=Rowan&" LINK_KEY);
+  link_is("", 0, LINK LINK_KEY);
+
+  strcpy(out, "as it was");
+  for (kind = 5; kind < 300; kind++)
+    {
+      assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, "Rowan", kind,
+                                      out, sizeof(out)), -EINVAL);
+    }
+
+  assert_int_equal(pnut_node_link(OTHER, KEY, "Rowan", 1, out,
+                                  sizeof(out)), -ENOTSUP);
+  assert_int_equal(pnut_node_link("", KEY, "Rowan", 1, out, sizeof(out)),
+                   -ENOTSUP);
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, CHANNEL, "Rowan", 1,
+                                  out, sizeof(out)), -EINVAL);
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, "c3d4", "Rowan", 1,
+                                  out, sizeof(out)), -EINVAL);
+  assert_string_equal(out, "as it was");
+
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY_CAPITALS, "", 4,
+                                  out, sizeof(out)), OK);
+  assert_string_equal(out, LINK LINK_KEY "&type=4");
+
+  /* Forty bytes of letters past ASCII, and one more */
+
+  memset(name, 0xc5, 40);
+  name[40] = '\0';
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, name, 1, out,
+                                  sizeof(out)), OK);
+  len = strlen(out);
+  assert_int_equal(len, sizeof(out) - 1);
+  strcpy(out, "as it was");
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, name, 1, out,
+                                  len), -E2BIG);
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, name, 1, out,
+                                  0), -E2BIG);
+  strcpy(name + 40, "a");
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, name, 1, out,
+                                  sizeof(out)), -E2BIG);
+  assert_string_equal(out, "as it was");
+}
+
+/****************************************************************************
+ * Name: test_node_which
+ *
+ * Description:
+ *   Whose key or link a text is: MeshCore's, as it is typed or pasted;
+ *   nobody's for one that is not whole, a channel's link, another app's,
+ *   and any other text, which a mesh whose ids are opaque could have.
+ *
+ ****************************************************************************/
+
+static void test_node_which(void **state)
+{
+  char out[PNUT_NODE_LINK_MAX];
+
+  assert_int_equal(which(KEY), 1);
+  assert_int_equal(which(" " KEY_SPACED "\n"), 1);
+  assert_int_equal(pnut_node_link(PNUT_NODE_MESHCORE, KEY, "Ridge hut", 2,
+                                  out, sizeof(out)), OK);
+  assert_int_equal(which(out), 1);
+
+  out[strlen(LINK "name=Ridge%20hut&" LINK_KEY) - 1] = '\0';
+  assert_int_equal(which(out), 0);
+  assert_int_equal(which("c3d40123"), 0);
+  assert_int_equal(which(KEY "0"), 0);
+  assert_int_equal(which("meshcore://channel/add?name=Trail+crew&secret="
+                         "00112233445566778899aabbccddeeff"), 0);
+  assert_int_equal(which("othermesh://contact/add?" LINK_KEY), 0);
+  assert_int_equal(which("Rowan"), 0);
+  assert_int_equal(which(" \n"), 0);
+  assert_int_equal(which(""), 0);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -274,6 +490,10 @@ int main(void)
     cmocka_unit_test(test_node_link),
     cmocka_unit_test(test_node_typed_other),
     cmocka_unit_test(test_node_shown),
+    cmocka_unit_test(test_node_brief),
+    cmocka_unit_test(test_node_has_key),
+    cmocka_unit_test(test_node_link_written),
+    cmocka_unit_test(test_node_which),
   };
 
   return cmocka_run_group_tests_name("node", tests, NULL, NULL);
