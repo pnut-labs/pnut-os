@@ -31,6 +31,8 @@
 #include "pnut/ui.pnut.h"
 
 #include "edtext.h"
+#include "nodepage.h"
+#include "words.h"
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT   /* The configuration: pnut/module.h's */
 #  include <libintl.h>
@@ -60,6 +62,19 @@
 #endif
 
 #define NG_(s, p, n)    pnut_language_ngettext(s, p, n)
+
+/* The words that Messages says too (words.h, nodepage.h), by this app's
+ * names
+ */
+
+#define phoneapp_initials    words_initials
+#define phoneapp_group       words_group
+#define phoneapp_dialable    words_dialable
+#define phoneapp_kind        words_kind
+#define phoneapp_stamp       words_stamp
+#define phoneapp_name        words_name
+#define phoneapp_cut         words_cut
+#define phoneapp_node_label  nodepage_label
 
 /* Its views, as the Menu's tiles name them in Welcome: the Phone tile's
  * "dial", the Contacts tile's "contacts" (and "recent"); their ids in the
@@ -157,12 +172,6 @@
 /* A text as a Form's row or a Detail's item holds it: 64 bytes */
 
 #define PHONEAPP_TEXT           65
-
-/* A node's key as it is typed, or a link with one, whose name another
- * phone's owner chose; or a contact's keys, whole, each under its mesh
- */
-
-#define PHONEAPP_NODE_TEXT      513
 
 /****************************************************************************
  * Public Types
@@ -302,19 +311,13 @@ struct phoneapp_s
   uint32_t edit_focus;
 
   /* Edit's LoRa node: the index of the one changed, or the count to add
-   * one; its key as typed (or a contact's keys, on their own screen), the
-   * cursor in it, a buffer it is read back into; the line under it and
-   * whether Next is on, as last sent; an Editor owed while another's text
-   * is still written down
+   * one; its page, its key as typed in it (or a contact's keys, on their
+   * own screen); an Editor owed while another's text is still written down
    */
 
   struct edtext_s ed;
   int node;
-  char node_text[PHONEAPP_NODE_TEXT];
-  char node_up[PHONEAPP_NODE_TEXT];
-  uint32_t node_cursor;
-  char node_line[sizeof(((FAR pnut_ui_editor_t *)0)->line)];
-  bool node_whole;
+  struct nodepage_s node_page;
   bool text_owed;
 
   /* Recent: the calls, newest first, and the one to focus */
@@ -411,34 +414,15 @@ struct phoneapp_s
 
 void phoneapp_init(FAR struct phoneapp_s *d);
 
-/* Words (phone_words.c): a name's initials, two letters, by character
- * ("Ada Example" AE, "Mama" MA), empty for a number; a number grouped in
- * threes from its end, a country code first ("+48 221 234 567"), one
- * with spaces or other marks as it is; a number as Telephony dials it
- * (digits, '*', '#', a '+' first), empty for none; a number's kind's name;
- * a call as Recent says it ("Missed", "Outgoing · 4 min"); a time as a
- * number's screen says it ("12:41" today, "22.09 12:41", "22.09.2025");
- * the name a contact shows (Show as, else the first and last names, else
- * its default number, its first address or its first node's id, short)
- */
+/* A call as Recent says it (phone_words.c): "Missed", "Outgoing · 4 min" */
 
-size_t phoneapp_initials(FAR const char *name, FAR char *out, size_t size);
-size_t phoneapp_group(FAR const char *number, FAR char *out, size_t size);
-size_t phoneapp_dialable(FAR const char *number, FAR char *out,
-                         size_t size);
-FAR const char *phoneapp_kind(int kind);
 size_t phoneapp_describe(FAR const pnut_contacts_call_t *call,
                          FAR char *out, size_t size);
-size_t phoneapp_stamp(FAR const struct pnut_tz_s *tz, time_t now,
-                      time_t at, FAR char *out, size_t size);
-size_t phoneapp_name(FAR const pnut_contacts_contact_t *c, FAR char *out,
-                     size_t size);
-size_t phoneapp_cut(FAR const char *text, FAR char *out, size_t size);
 
 /* The screens, each built into d->show from what is read (so that the
  * screens' tests draw them as the app sends them): the contacts' list,
  * a contact's screen (d->contact), Edit (d->edit), Edit's LoRa node and a
- * contact's whole keys (their text apart, in d->node_text), Recent, a
+ * contact's whole keys (their text apart, in d->node_page), Recent, a
  * number's screen (d->number, d->number_calls), at the time now; a Confirm
  * sheet, and the Choice of a number's kind (Edit's number of that index)
  */
@@ -517,15 +501,12 @@ void phoneapp_edit_got(FAR struct phoneapp_s *d,
 bool phoneapp_edit_changed(FAR struct phoneapp_s *d);
 bool phoneapp_edit_stop(FAR struct phoneapp_s *d);
 
-/* LoRa nodes (phone_node.c): the Editor's side, once; a node's label by its
- * mesh ("MeshCore node", "LoRa node" for a mesh not known); one taken off a
+/* LoRa nodes (phone_node.c): the Editor's side, once; one taken off a
  * contact; Edit's page for the node of an index, or past them for a new
  * one; its text sent up; either Editor shown
  */
 
 void phoneapp_node_init(FAR struct phoneapp_s *d);
-size_t phoneapp_node_label(FAR const char *mesh, FAR char *out,
-                           size_t size);
 void phoneapp_node_remove(FAR pnut_contacts_contact_t *c, int i);
 void phoneapp_node_open(FAR struct phoneapp_s *d, int i);
 void phoneapp_node_edited(FAR struct phoneapp_s *d,

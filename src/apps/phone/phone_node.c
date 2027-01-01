@@ -7,10 +7,10 @@
  ****************************************************************************/
 
 /* A contact's LoRa nodes (RFC 0038), behind Edit's node rows: a node's key,
- * typed or changed, or a link to it, in an Editor (the mesh mockups' 4a and
- * 4b), whose line counts the digits as they come and whose Next comes with
- * a whole key; and the keys a contact has, whole, to compare with another
- * phone's.  What an id looks like, and what a link holds, is pnut/node.h's.
+ * typed or changed, or a link to it; and the keys a contact has, whole, to
+ * compare with another phone's.  The two pages are Messages' too
+ * (../common/nodepage.h); here is what this app does with them: which node
+ * of the contact it is, what is typed read back, and where Next goes.
  *
  * A node added here is MeshCore's, the one mesh whose ids have a form yet
  * (RFC 0039); one of another mesh is shown, changed and removed as its id
@@ -22,23 +22,12 @@
  ****************************************************************************/
 
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <pnut/log.h>
 #include <pnut/msg.h>
 
 #include "phoneapp.h"
-
-/****************************************************************************
- * Pre-processor Definitions
- ****************************************************************************/
-
-/* A whole key's lines: half the digits a line of the screen can hold, so
- * that each line is as long as the next
- */
-
-#define PHONE_KEY_LINE  20        /* 16 digits in fours, and a space */
 
 /****************************************************************************
  * Private Functions
@@ -52,88 +41,14 @@ static FAR const char *phone_node_mesh(FAR const struct phoneapp_s *d)
                                          PNUT_NODE_MESHCORE;
 }
 
-/* The line under what is typed, and whether it is a whole id: the digits so
- * far, what is wrong with it, or that writing needs the other side too (a
- * MeshCore node drops what comes from a key it does not know)
- */
-
-static bool phone_node_line(FAR const struct phoneapp_s *d, FAR char *out,
-                            size_t size)
-{
-  struct pnut_node_typed_s t;
-  char id[PNUT_NODE_ID_MAX];
-  int ret;
-
-  ret = pnut_node_typed(phone_node_mesh(d), d->node_text, id, sizeof(id),
-                        &t);
-  if (t.whole == 0)
-    {
-      out[0] = '\0';              /* Another mesh's: any text */
-    }
-  else if (ret == 0)
-    {
-      strlcpy(out, _("Whole key \xc2\xb7 they need yours too"), size);
-    }
-  else if (t.link)
-    {
-      snprintf(out, size,
-               _("Not a whole link: its key has %u digits, not %u"),
-               t.digits, t.whole);
-    }
-  else if (t.wrong)
-    {
-      strlcpy(out, _("Not a key: only 0\xe2\x80\x93" "9 and "
-                     "A\xe2\x80\x93" "F"), size);
-    }
-  else if (t.digits > t.whole)
-    {
-      snprintf(out, size, _("Key has %u digits, not %u"), t.digits,
-               t.whole);
-    }
-  else
-    {
-      snprintf(out, size,
-               _("%u of %u digits \xc2\xb7 or a meshcore:// link"),
-               t.digits, t.whole);
-    }
-
-  return ret == 0;
-}
-
 /* What is typed changed: the line, and Next, as they are now; behind, once
  * the page is shown again
  */
 
 static void phone_node_follow(FAR struct phoneapp_s *d)
 {
-  char line[sizeof(d->node_line)];
-  bool whole;
-
-  if (d->hidden)
+  while (!d->hidden && nodepage_follow(&d->node_page, &d->update))
     {
-      return;
-    }
-
-  whole = phone_node_line(d, line, sizeof(line));
-  if (strcmp(line, d->node_line) != 0)
-    {
-      strlcpy(d->node_line, line, sizeof(d->node_line));
-      memset(&d->update, 0, sizeof(d->update));
-      d->update.screen = PHONEAPP_NODE;
-      d->update.which_change = PNUT_UI_UPDATE_REQUEST_LINE_TAG;
-      strlcpy(d->update.change.line, line, sizeof(d->update.change.line));
-      phoneapp_change(d);
-    }
-
-  if (whole != d->node_whole)
-    {
-      d->node_whole = whole;
-      memset(&d->update, 0, sizeof(d->update));
-      d->update.screen = PHONEAPP_NODE;
-      d->update.which_change = PNUT_UI_UPDATE_REQUEST_MIDDLE_TAG;
-      strlcpy(d->update.change.middle.label, _("Next"),
-              sizeof(d->update.change.middle.label));
-      d->update.change.middle.off = !whole;
       phoneapp_change(d);
     }
 }
@@ -153,8 +68,8 @@ static void phone_node_next(FAR struct phoneapp_s *d)
 
   memset(&typed, 0, sizeof(typed));
   strlcpy(typed.mesh, phone_node_mesh(d), sizeof(typed.mesh));
-  if (pnut_node_typed(typed.mesh, d->node_text, typed.id, sizeof(typed.id),
-                      NULL) < 0)
+  if (pnut_node_typed(typed.mesh, d->node_page.text, typed.id,
+                      sizeof(typed.id), NULL) < 0)
     {
       phoneapp_go(d, PHONEAPP_NODE);
       return;
@@ -217,8 +132,8 @@ static void phone_node_read(FAR struct edtext_s *ed, int status,
       return;
     }
 
-  memcpy(d->node_text, text, len + 1);
-  d->node_cursor = ev->cursor;
+  memcpy(d->node_page.text, text, len + 1);
+  d->node_page.cursor = ev->cursor;
   if (ev->why == PNUT_UI_EDITED_WHY_DONE)
     {
       phone_node_next(d);
@@ -253,21 +168,8 @@ static void phone_node_written(FAR struct edtext_s *ed, int status)
 
 void phoneapp_node_init(FAR struct phoneapp_s *d)
 {
-  edtext_init(&d->ed, &d->ui, d->node_up, sizeof(d->node_up),
+  edtext_init(&d->ed, &d->ui, d->node_page.up, sizeof(d->node_page.up),
               phone_node_written, phone_node_read, d);
-}
-
-size_t phoneapp_node_label(FAR const char *mesh, FAR char *out, size_t size)
-{
-  FAR const char *name = pnut_node_mesh(mesh);
-
-  if (name == NULL)
-    {
-      return strlcpy(out, _("LoRa node"), size);
-    }
-
-  snprintf(out, size, _("%s node"), name);
-  return strlen(out);
 }
 
 void phoneapp_node_remove(FAR pnut_contacts_contact_t *c, int i)
@@ -283,47 +185,16 @@ void phoneapp_node_remove(FAR pnut_contacts_contact_t *c, int i)
 
 void phoneapp_node_open(FAR struct phoneapp_s *d, int i)
 {
-  FAR const pnut_contacts_node_t *node;
-
   d->node = i;
-  d->node_text[0] = '\0';
-  if (i < d->edit.nodes_count)
-    {
-      node = &d->edit.nodes[i];
-      pnut_node_spaced(node->mesh, node->id, d->node_text,
-                       sizeof(d->node_text));
-    }
-
-  d->node_cursor = strlen(d->node_text);
+  nodepage_start(&d->node_page, phone_node_mesh(d),
+                 i < d->edit.nodes_count ? d->edit.nodes[i].id : NULL);
   phoneapp_go(d, PHONEAPP_NODE);
 }
 
 void phoneapp_build_node(FAR struct phoneapp_s *d)
 {
-  FAR pnut_ui_show_request_t *in = &d->show;
-  FAR pnut_ui_editor_t *e = &in->content.editor;
-
-  memset(in, 0, sizeof(*in));
-  in->screen = PHONEAPP_NODE;
-  if (d->node < d->edit.nodes_count)
-    {
-      phoneapp_node_label(d->edit.nodes[d->node].mesh, in->title,
-                          sizeof(in->title));
-    }
-  else
-    {
-      strlcpy(in->title, _("Add by key or link"), sizeof(in->title));
-    }
-
-  d->node_whole = phone_node_line(d, d->node_line, sizeof(d->node_line));
-  strlcpy(in->middle, _("Next"), sizeof(in->middle));
-  in->middle_off    = !d->node_whole;
-  in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
-  e->size       = strlen(d->node_text);
-  e->live       = true;
-  e->has_cursor = true;
-  e->cursor     = d->node_cursor;
-  strlcpy(e->line, d->node_line, sizeof(e->line));
+  nodepage_build(&d->node_page, phone_node_mesh(d),
+                 d->node < d->edit.nodes_count, PHONEAPP_NODE, &d->show);
 }
 
 /* The page's text sent up: read back */
@@ -334,45 +205,12 @@ void phoneapp_node_edited(FAR struct phoneapp_s *d,
   edtext_edited(&d->ed, ev);
 }
 
-/* The keys of the contact on the screen, each under its mesh, in lines of
- * 16 digits
- */
+/* The keys of the contact on the screen */
 
 void phoneapp_build_key(FAR struct phoneapp_s *d)
 {
-  FAR const pnut_contacts_contact_t *c = &d->contact;
-  FAR pnut_ui_show_request_t *in = &d->show;
-  FAR const pnut_contacts_node_t *node;
-  FAR char *text = d->node_text;
-  char key[PNUT_NODE_SPACED_MAX];
-  char label[sizeof(((FAR pnut_ui_item_t *)0)->label)];
-  size_t n = 0;
-  size_t k;
-  int i;
-
-  text[0] = '\0';
-  for (i = 0; i < c->nodes_count; i++)
-    {
-      node = &c->nodes[i];
-      phoneapp_node_label(node->mesh, label, sizeof(label));
-      pnut_node_spaced(node->mesh, node->id, key, sizeof(key));
-      for (k = PHONE_KEY_LINE - 1; pnut_node_mesh(node->mesh) != NULL &&
-           k < strlen(key); k += PHONE_KEY_LINE)
-        {
-          key[k] = '\n';
-        }
-
-      snprintf(text + n, sizeof(d->node_text) - n, "%s%s\n%s",
-               i > 0 ? "\n\n" : "", label, key);
-      n += strlen(text + n);
-    }
-
-  memset(in, 0, sizeof(*in));
-  in->screen = PHONEAPP_KEY;
-  strlcpy(in->title, _("Whole key"), sizeof(in->title));
-  in->which_content = PNUT_UI_SHOW_REQUEST_EDITOR_TAG;
-  in->content.editor.size      = n;
-  in->content.editor.read_only = true;
+  nodepage_build_keys(&d->node_page, d->contact.nodes,
+                      d->contact.nodes_count, PHONEAPP_KEY, &d->show);
 }
 
 /* Either page shown, its text written after it; while the one before is
@@ -394,7 +232,8 @@ void phoneapp_text_go(FAR struct phoneapp_s *d, uint8_t screen)
       phoneapp_build_node(d);
     }
 
-  ret = edtext_show(&d->ed, &d->show, d->node_text, strlen(d->node_text));
+  ret = edtext_show(&d->ed, &d->show, d->node_page.text,
+                    strlen(d->node_page.text));
   if (ret == -EBUSY)
     {
       d->text_owed = true;

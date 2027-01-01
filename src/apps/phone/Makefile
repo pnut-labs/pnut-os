@@ -20,13 +20,13 @@ MAINSRC   = main.c
 CSRCS     = phoneapp.c phone_contacts.c phone_edit.c phone_recent.c
 CSRCS    += phone_words.c phone_dial.c phone_node.c
 
-# The apps' common files (the Editor's text), which have no program of
-# their own
+# The apps' common files (the Editor's text, people's names and numbers, a
+# LoRa node's key), which have no program of their own
 
 COMMON    = $(realpath $(APPDIR)/external)/apps/common
 VPATH    += :$(COMMON)
 DEPPATH  += --dep-path $(COMMON)
-CSRCS    += edtext.c
+CSRCS    += edtext.c nodepage.c words.c
 CFLAGS   += ${INCDIR_PREFIX}$(COMMON)
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen

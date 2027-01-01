@@ -430,13 +430,15 @@ endif
 # Languages (RFC 0017, #88): English is the strings' own; each other
 # language's catalogues are po/<domain>/<language>.po, a domain's from its
 # sources (the paths after the colon, comma-separated: Messages' service
-# shares its app's).  `make po` writes in the strings marked since;
-# `make packs` builds the packs, build/packs/<language>/ (its name, and
+# shares its app's; what Messages and Phone both say, I18N_COMMON, is in
+# both apps').  `make po` writes in the strings marked since; `make packs`
+# builds the packs, build/packs/<language>/ (its name, and
 # LC_MESSAGES/<domain>.mo), copied into the device's slot from outside.
 
+I18N_COMMON  := src/apps/common/nodepage.c,src/apps/common/words.c
 I18N_DOMAINS := pnut-ui:src/ui \
-                org.pnut.messages:src/apps/messages,src/data/messages.c \
-                org.pnut.phone:src/apps/phone,src/data/contacts_notify.c \
+                org.pnut.messages:src/apps/messages,src/data/messages.c,$(I18N_COMMON) \
+                org.pnut.phone:src/apps/phone,src/data/contacts_notify.c,$(I18N_COMMON) \
                 org.pnut.calendar:src/apps/calendar \
                 org.pnut.clock:src/apps/clock,src/system/alarms_post.c \
                 org.pnut.notes:src/apps/notes \

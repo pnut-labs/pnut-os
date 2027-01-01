@@ -1541,7 +1541,7 @@ static FAR struct phoneapp_s *g_phone;
 static void phone_show(CODE void (*build)(FAR struct phoneapp_s *d))
 {
   static pnut_ui_text_request_t chunk;
-  FAR const char *text = g_phone->node_text;
+  FAR const char *text = g_phone->node_page.text;
 
   textdomain(PHONEAPP_ID);
   build(g_phone);
@@ -1560,8 +1560,8 @@ static void phone_show(CODE void (*build)(FAR struct phoneapp_s *d))
 static void phone_node(FAR const char *typed)
 {
   g_phone->node = g_phone->edit.nodes_count;
-  strcpy(g_phone->node_text, typed);
-  g_phone->node_cursor = strlen(typed);
+  strcpy(g_phone->node_page.text, typed);
+  g_phone->node_page.cursor = strlen(typed);
   phone_show(phoneapp_build_node);
 }
 

@@ -23,7 +23,7 @@ msgstr "Appels sans réponse"
 # "Noeud" until the Pnut faces draw the oe ligature (Pnut Pixel, Large and
 # Small lack it; an app's text would show it as bytes)
 #: src/apps/phone/phone_contacts.c
-#: src/apps/phone/phone_node.c
+#: src/apps/common/nodepage.c
 msgid "LoRa node"
 msgstr "Noeud LoRa"
 
@@ -249,42 +249,6 @@ msgstr "Abandonner vos modifications ?"
 msgid "Discard"
 msgstr "Abandonner"
 
-#: src/apps/phone/phone_node.c
-msgid "Whole key · they need yours too"
-msgstr "Clé complète · il leur faut aussi la vôtre"
-
-#: src/apps/phone/phone_node.c
-msgid "Not a whole link: its key has %u digits, not %u"
-msgstr "Lien incomplet : %u chiffres au lieu de %u"
-
-#: src/apps/phone/phone_node.c
-msgid "Not a key: only 0–9 and A–F"
-msgstr "Pas une clé : seulement 0–9 et A–F"
-
-#: src/apps/phone/phone_node.c
-msgid "Key has %u digits, not %u"
-msgstr "Clé : %u chiffres au lieu de %u"
-
-#: src/apps/phone/phone_node.c
-msgid "%u of %u digits · or a meshcore:// link"
-msgstr "%u chiffres sur %u · ou un lien meshcore://"
-
-#: src/apps/phone/phone_node.c
-msgid "Next"
-msgstr "Suivant"
-
-#: src/apps/phone/phone_node.c
-msgid "%s node"
-msgstr "Noeud %s"
-
-#: src/apps/phone/phone_node.c
-msgid "Add by key or link"
-msgstr "Ajouter par clé ou lien"
-
-#: src/apps/phone/phone_node.c
-msgid "Whole key"
-msgstr "Clé complète"
-
 #: src/apps/phone/phone_recent.c
 #: src/data/contacts_notify.c
 msgid "Unknown caller"
@@ -344,22 +308,6 @@ msgid "Clear"
 msgstr "Effacer"
 
 #: src/apps/phone/phone_words.c
-msgid "Mobile"
-msgstr "Mobile"
-
-#: src/apps/phone/phone_words.c
-msgid "Home"
-msgstr "Domicile"
-
-#: src/apps/phone/phone_words.c
-msgid "Work"
-msgstr "Travail"
-
-#: src/apps/phone/phone_words.c
-msgid "Other"
-msgstr "Autre"
-
-#: src/apps/phone/phone_words.c
 msgid "Missed"
 msgstr "Manqué"
 
@@ -398,3 +346,55 @@ msgstr "Cela appelle les services d’urgence."
 #: src/data/contacts_notify.c
 msgid "Missed call"
 msgstr "Appel manqué"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key · they need yours too"
+msgstr "Clé complète · il leur faut aussi la vôtre"
+
+#: src/apps/common/nodepage.c
+msgid "Not a whole link: its key has %u digits, not %u"
+msgstr "Lien incomplet : %u chiffres au lieu de %u"
+
+#: src/apps/common/nodepage.c
+msgid "Not a key: only 0–9 and A–F"
+msgstr "Pas une clé : seulement 0–9 et A–F"
+
+#: src/apps/common/nodepage.c
+msgid "Key has %u digits, not %u"
+msgstr "Clé : %u chiffres au lieu de %u"
+
+#: src/apps/common/nodepage.c
+msgid "%u of %u digits · or a meshcore:// link"
+msgstr "%u chiffres sur %u · ou un lien meshcore://"
+
+#: src/apps/common/nodepage.c
+msgid "%s node"
+msgstr "Noeud %s"
+
+#: src/apps/common/nodepage.c
+msgid "Add by key or link"
+msgstr "Ajouter par clé ou lien"
+
+#: src/apps/common/nodepage.c
+msgid "Next"
+msgstr "Suivant"
+
+#: src/apps/common/nodepage.c
+msgid "Whole key"
+msgstr "Clé complète"
+
+#: src/apps/common/words.c
+msgid "Mobile"
+msgstr "Mobile"
+
+#: src/apps/common/words.c
+msgid "Home"
+msgstr "Domicile"
+
+#: src/apps/common/words.c
+msgid "Work"
+msgstr "Travail"
+
+#: src/apps/common/words.c
+msgid "Other"
+msgstr "Autre"

@@ -15,16 +15,18 @@ PRIORITY  = SCHED_PRIORITY_DEFAULT
 STACKSIZE = $(CONFIG_PNUT_APP_MESSAGES_STACKSIZE)
 MODULE    = $(CONFIG_PNUT_APP_MESSAGES)
 
-MAINSRC   = main.c
-CSRCS     = msgapp.c sms.c
+# Every source of this folder: a new page's file needs no line here
 
-# The apps' common files (the Editor's text), which have no program of
-# their own
+MAINSRC   = main.c
+CSRCS     = $(filter-out $(MAINSRC),$(wildcard *.c))
+
+# The apps' common files (the Editor's text, people's names and numbers, a
+# LoRa node's key), which have no program of their own
 
 COMMON    = $(realpath $(APPDIR)/external)/apps/common
 VPATH    += :$(COMMON)
 DEPPATH  += --dep-path $(COMMON)
-CSRCS    += edtext.c
+CSRCS    += edtext.c nodepage.c words.c
 CFLAGS   += ${INCDIR_PREFIX}$(COMMON)
 
 GENDIR    = $(realpath $(APPDIR)/external)/../build/gen
