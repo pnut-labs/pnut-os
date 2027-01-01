@@ -75,7 +75,7 @@ service Mesh {
 
   // Leave a channel: its key goes, and nothing more is heard on it.  Its
   // conversation stays in Messages.  A mesh's own public channel stays:
-  // refused (BUILT_IN).
+  // refused (BUILT_IN).  Answered once that is on flash: give the call 30 s.
   rpc RemoveChannel (MeshRemoveChannelRequest) returns (MeshReply) {
     option (pnut.method) = 6;
     option (pnut.permission) = "mesh.manage";
@@ -147,6 +147,12 @@ message MeshError {
     KEYS_NEWER = 22;              // The file of the owner's keys was written
                                   // by a newer system: nothing is changed
                                   // until that system runs again
+    NO_ANSWER_YET = 23;           // The mesh's provider has not said in time
+                                  // what became of it, and it may still be
+                                  // done.  Look, do not ask again: Channels
+                                  // and MyNode say what there is, and the
+                                  // topic's changes moves.  Nothing says
+                                  // whether an advert went.
   }
 }
 
@@ -168,7 +174,7 @@ message MeshNodesRequest {
                                   // row; 0 for the first page
 }
 
-// A node heard, or one of a contact's not heard yet
+// A node heard; or one not heard yet: a contact's, or one the owner wrote to
 message MeshNode {
   // Whole, as Contacts keeps it and Messages has it for a peer: a MeshCore
   // node's public key, 64 hexadecimal digits in small letters
@@ -196,7 +202,10 @@ message MeshNode {
 message MeshNodes {
   repeated MeshNode nodes = 1 [(nanopb).max_count = 16];
   bool more = 2;
-  uint32 count = 3;               // The mesh's nodes in all
+  uint32 count = 3;               // The mesh's nodes in all, those never
+                                  // heard too, which come last
+  uint32 heard = 4;               // Those of them that were heard, as the
+                                  // topic counts them
 }
 
 message MeshNodeRequest {
@@ -308,7 +317,9 @@ message MeshInfo {
   State state = 2;
   string node = 3 [(nanopb).max_size = 13];      // The owner's, written
                                                  // short: "7F3A"
-  uint32 heard = 4;               // Nodes heard, in its table
+  uint32 heard = 4;               // Nodes heard, of those in its table:
+                                  // without one never heard, a contact's
+                                  // or one the owner only wrote to
   uint32 changes = 5;             // Moves when a node, a channel or the
                                   // owner's node changed: a screen that
                                   // shows them reads them again

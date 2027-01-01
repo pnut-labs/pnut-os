@@ -1,0 +1,10 @@
+<!-- The phone shaken, of the screen that asks for it before a key is made
+     (RFC 0039): a phone with its screen and its keys, tilted, two marks at
+     each side; drawn at 44 px -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+  <g transform="rotate(14 12 12)">
+    <path d="M7 2.5h10v19H7z"/><path d="M7 14h10" stroke-width="1.1"/>
+    <path d="M8.8 16h1.2v1.2h-1.2zM11.4 16h1.2v1.2h-1.2zM14 16h1.2v1.2h-1.2zM8.8 18.3h1.2v1.2h-1.2zM11.4 18.3h1.2v1.2h-1.2zM14 18.3h1.2v1.2h-1.2z" fill="currentColor" stroke="none"/>
+  </g>
+  <path d="M3.4 5.5v7M.9 7.5v3M20.6 11.5v7M23.1 13.5v3"/>
+</svg>

@@ -29,21 +29,21 @@
  *                  the call says so.  The node's id is empty where the
  *                  provider has not told it yet: MyNode has it soon after.
  *
- * or as the provider goes (NOT_RUNNING); or at the call's limit, since a
- * provider may hang, and an advert waits without end for a radio that does
- * not open.  The limits are a little less than the time that the interface
- * tells a caller to give each call, from when it came, so that it hears more
- * than silence: NOT_RUNNING again, but with the status TIMEOUT, not
- * UNAVAILABLE, and wait_s of 0: it is no advice to ask again.
+ * or as the provider goes (NOT_RUNNING); or at the call's limit
+ * (NO_ANSWER_YET), since a provider may hang, and an advert waits without
+ * end for a radio that does not open.  The limits are a little less than the
+ * time that the interface tells a caller to give each call, from when it
+ * came, so that it hears more than silence.
  *
  * What the layer has counts, not the provider's word: a channel that is
  * gone, or a new key in use, is answered as done where its provider reports
  * a failure too.
  *
- * What such a call asked for may have been done all the same, or be done
- * later: the order stays under way until its provider reports it or goes,
- * and until then another AddChannel or NewIdentity on that mesh is BUSY.
- * Channels and MyNode say what there is, and the topic's changes moves.
+ * What a call at its limit asked for may have been done all the same, or be
+ * done later: the order stays under way until its provider reports it or
+ * goes, and until then another AddChannel or NewIdentity on that mesh is
+ * BUSY.  Channels and MyNode say what there is, and the topic's changes
+ * moves.
  * Only what the owner gave for a channel is wiped as the call ends, however
  * it ended: a provider that asks for it later finds nothing, and adds
  * nothing.
@@ -81,15 +81,14 @@
 
 /* The limits, in seconds from when the call came: its answer comes up to a
  * second and a half sooner, or half a second later.  mesh.proto has callers
- * give 30, 30 and 60, and says nothing of RemoveChannel, which then has the
- * library's 5 (CONFIG_PNUT_LIB_CALL_TIMEOUT).  Who calls is known, or that
- * nobody can tell, sooner than any of them (MESH_WHO_MS).
+ * give NewIdentity 60, the others 30.  Who calls is known, or that nobody
+ * can tell, sooner than any of them (MESH_WHO_MS).
  */
 
 #define MESH_CALLS_ADD       27
+#define MESH_CALLS_REMOVE    27
 #define MESH_CALLS_ADVERT    27
 #define MESH_CALLS_IDENTITY  57
-#define MESH_CALLS_REMOVE    4
 
 /****************************************************************************
  * Public Types

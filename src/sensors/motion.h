@@ -45,6 +45,7 @@
                                    * (PNUT_LIB_CONNS) */
 #define MOTION_SHAKE_MS    20     /* Between readings while shaken: several
                                    * in each turn of the hand */
+#define MOTION_SHAKE_LIMIT 120000 /* ms: the longest shake (motion.proto) */
 
 /* An activity event's value: bit k for MotionActivityKind k started,
  * bit 16 + k for k ended
@@ -123,6 +124,8 @@ struct motion_config_s
   uint32_t save_ms;               /* Between saves of a changed count */
   uint32_t retry_ms;              /* After the hub failed, at first; 0 for
                                    * the default */
+  uint32_t shake_ms;              /* The longest shake; 0 for
+                                   * MOTION_SHAKE_LIMIT */
   CODE time_t (*now)(void);       /* The wall clock; NULL: time() */
   FAR const char *services;       /* Service states' service, asked who
                                    * wants the shake; NULL: nobody gets
@@ -170,6 +173,7 @@ struct motion_shake_s
   struct pnut_request_s req;
   struct pnut_stream_s stream;
   FAR struct pnut_timer_s *timer; /* Tells the caller */
+  uint64_t begun;                 /* Its stream opened, CLOCK_MONOTONIC ms */
   uint64_t jolt;                  /* The last strong reading, CLOCK_MONOTONIC
                                    * ms; 0, long ago: none */
   uint64_t since;                 /* Still since, likewise */

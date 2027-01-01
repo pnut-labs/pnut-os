@@ -280,8 +280,8 @@ size_t mesh_nodes_records(FAR const struct mesh_nodes_s *nodes,
  * Name: mesh_nodes_count_heard
  *
  * Description:
- *   The nodes heard, for the topic: all of the table but contacts' never
- *   heard.
+ *   The nodes heard, for the topic: all of the table but those never heard,
+ *   a contact's or one the owner only wrote to.
  *
  ****************************************************************************/
 

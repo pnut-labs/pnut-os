@@ -104,6 +104,10 @@ msgid "Not confirmed"
 msgstr "Nie potwierdzono"
 
 #: src/apps/messages/msgapp.c
+msgid "Not sent: character not allowed"
+msgstr "Nie wysłano: niedozwolony znak"
+
+#: src/apps/messages/msgapp.c
 msgid "Not sent"
 msgstr "Nie wysłano"
 

@@ -709,8 +709,8 @@ static void ui_key_handle(FAR lv_event_t *e)
       return;
     }
 
-  /* A full screen just went: the glass still shows it, the key was meant
-   * for it (another sleepy press after the snooze)
+  /* A full screen just went, or the shake's: the glass still shows it, the
+   * key was meant for it (another sleepy press after the snooze)
    */
 
   if (ui_ms() < s->ui->armed)
@@ -727,7 +727,8 @@ static void ui_key_handle(FAR lv_event_t *e)
 
   /* Alt+N, or a tap on the header: the notification centre, over what
    * is open (Cat-Notify); once: from the history, the centre under it.
-   * Never over the SIM PIN screen, which only its own keys leave.
+   * Never over the SIM PIN screen, which only its own keys leave, nor while
+   * the owner shakes the phone.
    */
 
   if (action == UI_ACT_NOTIFS)
@@ -738,7 +739,8 @@ static void ui_key_handle(FAR lv_event_t *e)
           ui_pop(s->ui);
           ui_place(s->ui);
         }
-      else if (s->cls != &g_scr_notifs && s->cls != &g_scr_pin)
+      else if (s->cls != &g_scr_notifs && s->cls != &g_scr_pin &&
+               !scr_shake_moving(s->ui))
         {
           ui_options_close(s->ui);
           ui_push(s->ui, &g_scr_notifs, NULL);
@@ -789,8 +791,8 @@ static void ui_block_handle(FAR lv_event_t *e)
   FAR struct screen_s *s = lv_event_get_user_data(e);
   uint16_t id = (uint16_t)(uintptr_t)lv_event_get_param(e);
 
-  /* A full screen just went: the tap was meant for it, the glass still
-   * shows it
+  /* A full screen just went, or the shake's: the tap was meant for it, the
+   * glass still shows it
    */
 
   if (s == ui_top(s->ui) && !s->cls->full && ui_ms() < s->ui->armed)
@@ -898,8 +900,8 @@ static void ui_close_screen(FAR struct ui_s *ui)
 /* A draw went to the screen: the glass shows it a refresh later, after
  * the refresh running if there is one (with the others sent meanwhile),
  * or once the refreshes under way end if nothing was sent.  A question
- * drawn takes input UI_ARMED_MS after that; a banner drawn (in the top
- * screen's header) goes at a key or a tap after that.
+ * drawn, or the shake's Skip, takes input UI_ARMED_MS after that; a banner
+ * drawn (in the top screen's header) goes at a key or a tap after that.
  */
 
 static void ui_drawn(FAR void *arg, bool full, bool sent)
@@ -956,6 +958,12 @@ static void ui_drawn(FAR void *arg, bool full, bool sent)
     {
       ui->armed = glass + (ui->config.armed != 0 ? ui->config.armed :
                                                    UI_ARMED_MS);
+    }
+
+  if (ui->shake.armed == UI_ARMED_UNDRAWN)
+    {
+      ui->shake.armed = glass + (ui->config.armed != 0 ?
+                                 ui->config.armed : UI_ARMED_MS);
     }
 
   if (ui->notif_open && s != NULL && s->header != NULL)
@@ -1286,6 +1294,16 @@ static FAR struct screen_s *ui_screen_new(FAR struct ui_s *ui,
   return s;
 }
 
+/* The stack changed: the open app is told whether its screen is covered,
+ * and a shake under way goes on only while its screen is seen
+ */
+
+static void ui_changed(FAR struct ui_s *ui)
+{
+  host_top(&ui->host);
+  scr_shake_top(ui);
+}
+
 /* Where a screen is on the stack, or -1 */
 
 static int ui_index(FAR struct ui_s *ui, FAR struct screen_s *s)
@@ -1449,6 +1467,7 @@ static void ui_stop(FAR struct pnut_module_s *module,
       ui->calls_open = false;
     }
 
+  scr_shake_stop(ui);
   if (ui->retry != NULL)
     {
       pnut_timer_cancel(loop, ui->retry);
@@ -1522,6 +1541,7 @@ void ui_times_default(FAR struct ui_times_s *t)
   t->spacing = UI_TIME_SPACING;
   t->pause   = UI_TIME_PAUSE;
   t->saves   = UI_TIME_SAVES;
+  t->press   = UI_TIME_PRESS;
 }
 
 void ui_init(FAR struct ui_s *ui, FAR const struct ui_config_s *config)
@@ -1571,7 +1591,7 @@ int ui_push(FAR struct ui_s *ui, FAR const struct screen_class_s *cls,
       display_screen(&ui->display);
     }
 
-  host_top(&ui->host);            /* The open app covered (R36) */
+  ui_changed(ui);                 /* The open app covered (R36) */
   return 0;
 }
 
@@ -1642,7 +1662,7 @@ void ui_pop(FAR struct ui_s *ui)
       below->cls->status(below, UI_STATUS_ALL);
     }
 
-  host_top(&ui->host);            /* The open app on top again (R36) */
+  ui_changed(ui);                 /* The open app on top again (R36) */
 
   /* Layer 5 gone (the SIM PIN, an alarm ringing): a question that waited
    * for it is asked now
@@ -1752,7 +1772,7 @@ int ui_replace(FAR struct ui_s *ui, FAR struct screen_s *old,
     }
 
   ui_drop_screen(ui, old, true);
-  host_top(&ui->host);
+  ui_changed(ui);
   return 0;
 }
 
@@ -1782,7 +1802,7 @@ int ui_insert(FAR struct ui_s *ui, int index,
   ui->stack[index] = s;
   ui->depth++;
   cls->build(s);
-  host_top(&ui->host);            /* An app's screen beneath the PIN */
+  ui_changed(ui);                 /* An app's screen beneath the PIN */
   return 0;
 }
 
@@ -1810,7 +1830,7 @@ void ui_remove(FAR struct ui_s *ui, FAR struct screen_s *s)
           (ui->depth - i - 1) * sizeof(ui->stack[0]));
   ui->depth--;
   ui_drop_screen(ui, s, true);
-  host_top(&ui->host);
+  ui_changed(ui);
 }
 
 /* A tap on the header (its status row, its banner): the centre, as

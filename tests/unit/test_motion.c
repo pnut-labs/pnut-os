@@ -106,6 +106,7 @@ struct shake_s
   uint32_t code;
   int items;
   int ended;                      /* Its end's status, once it ended */
+  pnut_motion_shaking_t first;
   pnut_motion_shaking_t item;
 };
 
@@ -204,6 +205,7 @@ static void mot_ui_connected(FAR struct pnut_motion_client_s *client,
 static time_t g_now;
 static uint32_t g_save_ms = 100;  /* Motion's saves of a changed count */
 static uint32_t g_retry_ms = 100; /* And its wait after the hub failed */
+static uint32_t g_shake_ms;       /* The longest shake; 0: as shipped */
 static uint32_t g_fail_open;      /* The fake hub's next run's */
 static bool g_gate;
 
@@ -592,6 +594,11 @@ static void mot_shake_item(FAR struct pnut_motion_client_s *client,
     {
       shake->ended = status;
       return;
+    }
+
+  if (shake->items == 0)
+    {
+      shake->first = *item;
     }
 
   shake->item = *item;
@@ -1592,8 +1599,12 @@ static bool mot_moves(FAR struct mot_s *t)
             return false;
           }
 
+        /* Too early to say that it is still: both 0 (motion.proto) */
+
         assert_int_equal(shake->status, PNUT_STATUS_OK);
         assert_int_equal(shake->item.moved_ms, 0);
+        assert_int_equal(shake->first.moved_ms, 0);
+        assert_int_equal(shake->first.still_ms, 0);
         return true;
     }
 
@@ -2649,6 +2660,92 @@ static bool mot_busy(FAR struct mot_s *t)
 }
 
 /****************************************************************************
+ * Name: mot_lasts
+ *
+ * Description:
+ *   A shake that its caller never ends is ended for it, as one that is over,
+ *   not one that failed, and with all that was told till then.  The same
+ *   caller may have another at once, which counts from nothing; and one that
+ *   gives no credit any more, as a program that hangs, does not keep the
+ *   sensor on.
+ *
+ ****************************************************************************/
+
+static bool mot_lasts(FAR struct mot_s *t)
+{
+  FAR struct shake_s *shake = &t->shakes[0];
+
+  switch (t->step)
+    {
+      case 0:
+        if (!t->mo.started)
+          {
+            return false;
+          }
+
+        say(t, MOTION_SENSOR_STILL, 1, 0, 0, 0);
+        return true;
+
+      case 1:
+        if (t->info.movement != MOVEMENT(STILL))
+          {
+            return false;
+          }
+
+        t->hand = HAND_SHAKE;
+        t->from = mono_ms();
+        mot_shake(t, 0);
+        return true;
+
+      case 2:
+        if (shake->ended == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_int_equal(shake->ended, PNUT_STATUS_ENDED);
+        t->to = mono_ms();
+        assert_in_range(t->to - t->from, g_shake_ms, g_shake_ms + 1000);
+        assert_in_range(shake->item.moved_ms, g_shake_ms - 300,
+                        t->to - t->from);
+        assert_int_equal(t->mo.shake.state, MOTION_SHAKE_NONE);
+        assert_null(t->mo.shake.timer);
+        mot_shake(t, 0);
+        shake->hold = true;
+        return true;
+
+      case 3:
+        if (shake->items < 1)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->status, PNUT_STATUS_OK);
+        assert_true(shake->item.moved_ms < 400);
+        assert_int_equal(t->info.movement, MOVEMENT(UNKNOWN));
+        return true;
+
+      case 4:
+        if (shake->ended == 0)
+          {
+            return false;
+          }
+
+        assert_int_equal(shake->ended, PNUT_STATUS_ENDED);
+        assert_int_equal(shake->items, 1);
+        t->hand = HAND_REST;
+        return true;
+
+      case 5:
+        return t->info.movement == MOVEMENT(STILL) &&
+               !is_open(t, MOTION_SENSOR_ACCEL);
+    }
+
+  return false;
+}
+
+/****************************************************************************
  * Name: mot_stops
  *
  * Description:
@@ -2933,6 +3030,7 @@ static void mot_run(mot_step_t steps, int last, uint32_t absent, bool fresh)
   mconfig.dir     = t->dir;
   mconfig.save_ms = g_save_ms;
   mconfig.retry_ms = g_retry_ms;
+  mconfig.shake_ms = g_shake_ms;
   mconfig.now     = fake_now;
   mconfig.services = MOTION_STATES;
   motion_init(&t->mo, &mconfig);
@@ -3091,6 +3189,15 @@ static void test_motion_shake_busy(void **state)
   g_retry_ms = 100;
 }
 
+static void test_motion_shake_lasts(void **state)
+{
+  assert_int_equal(MOTION_SHAKE_LIMIT, 2 * 60 * 1000);  /* motion.proto */
+  g_now      = EVENING;
+  g_shake_ms = 1000;
+  mot_run(mot_lasts, 5, 0, true);
+  g_shake_ms = 0;
+}
+
 static void test_motion_shake_stops(void **state)
 {
   g_now = EVENING;
@@ -3144,6 +3251,7 @@ int main(void)
     cmocka_unit_test(test_motion_shake_gone),
     cmocka_unit_test(test_motion_shake_unsaid),
     cmocka_unit_test(test_motion_shake_busy),
+    cmocka_unit_test(test_motion_shake_lasts),
     cmocka_unit_test(test_motion_shake_stops),
   };
 

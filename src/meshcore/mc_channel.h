@@ -84,8 +84,9 @@ void mc_channel_public(FAR struct mc_channel_s *channel);
  *
  * Description:
  *   A channel the layer kept, from its key.  Its name is taken as it is: it
- *   was checked when the channel was added, and is empty where the layer
- *   lost its list.  The name and the key may be the channel's own.
+ *   was checked when the channel was added, by the rules of that time, and
+ *   is empty where the layer lost its list.  The name and the key may be the
+ *   channel's own.
  *
  * Returned Value:
  *   Zero (OK); -EINVAL for a key that is not of MC_CHANNEL_KEY bytes: the
@@ -118,16 +119,16 @@ int mc_channel_kept(FAR struct mc_channel_s *channel, FAR const char *name,
  *
  * Input Parameters:
  *   channel - It holds zeros after an error.
- *   name    - Spaces around it are left out.
+ *   name    - Spaces around it are left out, tabs and new lines too.
  *   typed   - A key, as typed.
  *   link    - A link, as typed or pasted.
  *
  * Returned Value:
  *   Zero (OK); -EINVAL for what is none of the three: a key of another
  *   length, 32 bytes among them; a link without a name and a whole key, or
- *   with either of them twice; a name that is empty, over the 32 bytes the
- *   layer has room for, or not valid UTF-8, or that has a control character
- *   in it.
+ *   with either of them twice; a name over the 32 bytes the layer has room
+ *   for, or one that nobody can read (pnut/name.h); a #name alone with
+ *   nothing after the #.
  *
  ****************************************************************************/
 

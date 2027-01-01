@@ -578,6 +578,7 @@ void mesh_nodes_list(FAR const struct mesh_nodes_s *nodes, uint32_t after,
 
   memset(out, 0, sizeof(*out));
   out->count = nodes->count;
+  out->heard = mesh_nodes_count_heard(nodes);
 
   for (i = 0; i < nodes->max; i++)
     {
@@ -669,14 +670,12 @@ size_t mesh_nodes_records(FAR const struct mesh_nodes_s *nodes,
 
 uint32_t mesh_nodes_count_heard(FAR const struct mesh_nodes_s *nodes)
 {
-  FAR const pnut_mesh_node_t *node;
-  uint32_t n = nodes->count;
+  uint32_t n = 0;
   int i;
 
   for (i = 0; i < nodes->max; i++)
     {
-      node = &nodes->table[i].node;
-      n   -= node->contact && node->heard == 0;
+      n += nodes_used(nodes, i) && nodes->table[i].node.heard != 0;
     }
 
   return n;

@@ -1626,23 +1626,32 @@ static void msg_hand_over(FAR struct messages_s *m,
 }
 
 /****************************************************************************
- * Name: msg_texts
+ * Name: msg_refuses
  *
  * Description:
- *   What a transport says of its texts of a kind; NULL when it has none of
- *   the kind.
+ *   Whether a transport does not take a text, into a group or to a peer, by
+ *   what it says of itself.
+ *
+ * Returned Value:
+ *   Zero (OK), it takes it; -EPROTONOSUPPORT, it has none of that kind;
+ *   -EFBIG, too long; -EILSEQ, not clean.
  *
  ****************************************************************************/
 
-static FAR const pnut_messages_texts_t *
-msg_texts(FAR const struct messages_transport_s *t, bool group)
+static int msg_refuses(FAR const struct messages_transport_s *t, bool group,
+                       FAR const char *text)
 {
-  if (group)
+  if (group ? !t->about.has_group : !t->about.has_direct)
     {
-      return t->about.has_group ? &t->about.group : NULL;
+      return -EPROTONOSUPPORT;
     }
 
-  return t->about.has_direct ? &t->about.direct : NULL;
+  if (messages_over(group ? &t->about.group : &t->about.direct, text))
+    {
+      return -EFBIG;
+    }
+
+  return t->about.clean && !messages_clean(text) ? -EILSEQ : 0;
 }
 
 /****************************************************************************
@@ -1650,8 +1659,8 @@ msg_texts(FAR const struct messages_transport_s *t, bool group)
  *
  * Description:
  *   A queued message read: written as sending, then handed over.  One its
- *   transport would not have taken, sent before it said its kinds and
- *   limits or others since, fails.
+ *   transport would not have taken, sent before it said which texts it
+ *   takes or others since, fails.
  *
  ****************************************************************************/
 
@@ -1660,7 +1669,6 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
   FAR struct messages_s *m = msg_from_work(arg);
   FAR struct messages_job_s *job = &m->current;
   FAR struct store_read_s *r = &m->work.read;
-  FAR const pnut_messages_texts_t *texts;
   FAR struct messages_transport_s *t;
   FAR struct store_conv_s *conv;
   int ret;
@@ -1688,14 +1696,15 @@ static void msg_hand_read(FAR struct pnut_loop_s *loop, FAR void *arg)
       return;
     }
 
-  t     = msg_named(m, job->transport);
-  texts = t != NULL ? msg_texts(t, conv->about.group) : NULL;
-  if (t != NULL && (texts == NULL ||
-                    messages_over(texts, r->records[0].kind.message.text)))
+  t   = msg_named(m, job->transport);
+  ret = t != NULL ? msg_refuses(t, conv->about.group,
+                                r->records[0].kind.message.text) : 0;
+  if (ret < 0)
     {
       msg_requeue(m, job->in.hand.message,
                   PNUT_MESSAGES_MESSAGE_STATUS_FAILED,
-                  texts == NULL ? MESSAGES_NO_KIND : MESSAGES_TOO_LONG);
+                  ret == -EPROTONOSUPPORT ? MESSAGES_NO_KIND :
+                  ret == -EFBIG ? MESSAGES_TOO_LONG : MESSAGES_BAD_TEXT);
       m->hand = true;
       msg_next(m);
       return;
@@ -2297,6 +2306,12 @@ static void msg_plan_failed(FAR struct messages_s *m, int ret)
                  "longer than its transport takes");
         break;
 
+      case -EILSEQ:
+        msg_fail(m, &job->req, PNUT_STATUS_INVALID,
+                 PNUT_MESSAGES_ERROR_CODE_BAD_TEXT,
+                 "a character that its transport does not take");
+        break;
+
       case -EPROTONOSUPPORT:
         msg_fail(m, &job->req, PNUT_STATUS_INVALID,
                  PNUT_MESSAGES_ERROR_CODE_INVALID,
@@ -2402,7 +2417,7 @@ static bool msg_gone(FAR struct messages_s *m, FAR const char *name)
  *   that has not registered yet.
  *
  * Returned Value:
- *   As store_plan_message(); -EPROTONOSUPPORT, -EFBIG or -EROFS when it is
+ *   As store_plan_message(); as msg_refuses(), or -EROFS, when it is
  *   refused; -ENOMEM.
  *
  ****************************************************************************/
@@ -2412,7 +2427,6 @@ static int msg_plan_send(FAR struct messages_s *m,
 {
   FAR const pnut_messages_send_request_t *in = &job->in.send;
   FAR pnut_messages_message_record_t *rec;
-  FAR const pnut_messages_texts_t *texts;
   FAR struct messages_transport_s *t = msg_named(m, in->transport);
   FAR const pnut_messages_about_t *known;
   pnut_messages_about_t about;
@@ -2435,15 +2449,10 @@ static int msg_plan_send(FAR struct messages_s *m,
 
   if (t != NULL)
     {
-      texts = msg_texts(t, about.group);
-      if (texts == NULL)
+      ret = msg_refuses(t, about.group, in->text);
+      if (ret < 0)
         {
-          return -EPROTONOSUPPORT;
-        }
-
-      if (messages_over(texts, in->text))
-        {
-          return -EFBIG;
+          return ret;
         }
     }
 
@@ -4420,6 +4429,49 @@ bool messages_over(FAR const pnut_messages_texts_t *texts,
 
   pnut_sms_count(text, &count);
   return count.parts > texts->max;
+}
+
+bool messages_clean(FAR const char *text)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)text;
+  int more;
+
+  while (*p != 0)
+    {
+      if (*p < 0x80)
+        {
+          if ((*p < 0x20 && *p != '\n') || *p == 0x7f)
+            {
+              return false;
+            }
+
+          p++;
+          continue;
+        }
+
+      /* By its first two bytes: one that begins no character, one written
+       * longer than it needs, U+0080 to U+009F, half of a pair, one past
+       * the last
+       */
+
+      if (*p < 0xc2 || *p > 0xf4 || (*p == 0xc2 && p[1] < 0xa0) ||
+          (*p == 0xe0 && p[1] < 0xa0) || (*p == 0xed && p[1] > 0x9f) ||
+          (*p == 0xf0 && p[1] < 0x90) || (*p == 0xf4 && p[1] > 0x8f))
+        {
+          return false;
+        }
+
+      more = *p < 0xe0 ? 1 : *p < 0xf0 ? 2 : 3;
+      for (p++; more > 0; more--, p++)
+        {
+          if ((*p & 0xc0) != 0x80)
+            {
+              return false;
+            }
+        }
+    }
+
+  return true;
 }
 
 void messages_deinit(FAR struct messages_s *messages)

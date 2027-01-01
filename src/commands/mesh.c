@@ -71,6 +71,7 @@
 #define MESH_SERVICE      "mesh"
 #define MESH_WAIT_MS      5000
 #define MESH_ADD_MS       30000
+#define MESH_LEAVE_MS     30000
 #define MESH_ADVERT_MS    30000
 #define MESH_IDENTITY_MS  60000
 
@@ -186,11 +187,14 @@ static FAR const char *const g_mesh_errors[] =
     "no random numbers, so no key was made",
   [PNUT_MESH_ERROR_CODE_KEYS_NEWER] =
     "a newer system wrote the file of the owner's keys: nothing is changed "
-    "until it runs again"
+    "until it runs again",
+  [PNUT_MESH_ERROR_CODE_NO_ANSWER_YET] =
+    "no answer in time: it may still be done"
 };
 
-/* What is said instead where a call had no answer in time, by the form: it
- * is ordered, and may be done all the same
+/* What is said instead where a call had no answer in time, the layer's word
+ * for that or none at all, by the form: it is ordered, and may be done all
+ * the same
  */
 
 static FAR const char *const g_mesh_late[] =
@@ -303,7 +307,9 @@ static void mesh_failed(FAR struct mesh_cmd_s *cmd, int status,
 {
   uint32_t code = err != NULL ? err->code : 0;
 
-  if (status == PNUT_STATUS_TIMEOUT && g_mesh_late[cmd->op] != NULL)
+  if ((status == PNUT_STATUS_TIMEOUT ||
+       code == PNUT_MESH_ERROR_CODE_NO_ANSWER_YET) &&
+      g_mesh_late[cmd->op] != NULL)
     {
       fprintf(stderr, "mesh: no answer in time: %s\n",
               g_mesh_late[cmd->op]);
@@ -703,7 +709,8 @@ static void mesh_ask(FAR struct mesh_cmd_s *cmd)
       case MESH_LEAVE:
         strlcpy(in.leave.mesh, cmd->mesh, sizeof(in.leave.mesh));
         strlcpy(in.leave.id, cmd->id, sizeof(in.leave.id));
-        ret = pnut_mesh_remove_channel(client, &in.leave, 0, mesh_done, cmd);
+        ret = pnut_mesh_remove_channel(client, &in.leave, MESH_LEAVE_MS,
+                                       mesh_done, cmd);
         break;
 
       case MESH_ADVERT:

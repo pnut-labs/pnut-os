@@ -63,6 +63,8 @@ static void said_free(FAR void *ptr);
   pnut_timer_start(loop, (ms) / 10, __VA_ARGS__)
 #define free                    said_free
 #define pnut_mesh_add_channel   said_add
+#define pnut_mesh_remove_channel(client, in, ms, done, arg) \
+  pnut_mesh_remove_channel(client, in, said_wait(ms), done, arg)
 #define pnut_mesh_advertise(client, in, ms, done, arg) \
   pnut_mesh_advertise(client, in, said_wait(ms), done, arg)
 #define pnut_mesh_new_identity(client, in, ms, done, arg) \
@@ -75,6 +77,7 @@ static void said_free(FAR void *ptr);
 #undef pnut_timer_start
 #undef free
 #undef pnut_mesh_add_channel
+#undef pnut_mesh_remove_channel
 #undef pnut_mesh_advertise
 #undef pnut_mesh_new_identity
 
@@ -914,6 +917,11 @@ static void test_mesh_cmd_channels(void **state)
       assert_false(f->left[i]);
     }
 
+  /* A provider that writes to a slow flash is waited for as long */
+
+  assert_int_equal(f->wait[4], 30000);
+  assert_int_equal(f->wait[6], 30000);
+
   f->kinds = 0;
   run(f, &typed[0], 1);
   check_done(f, 0, "channels []\n", "0 of 32 channels\n");
@@ -1124,12 +1132,12 @@ static void test_mesh_cmd_late(void **state)
 {
   static const struct typed_s typed[] =
   {
-    { "add|#pnut-test", PNUT_MESH_ERROR_CODE_NOT_RUNNING, 5,
+    { "add|#pnut-test", PNUT_MESH_ERROR_CODE_NO_ANSWER_YET, 5,
       PNUT_STATUS_TIMEOUT },
-    { "leave|ch:0000000000000001", PNUT_MESH_ERROR_CODE_NOT_RUNNING, 0,
+    { "leave|ch:0000000000000001", PNUT_MESH_ERROR_CODE_NO_ANSWER_YET, 0,
       PNUT_STATUS_TIMEOUT },
-    { "advert", PNUT_MESH_ERROR_CODE_NOT_RUNNING, 0, PNUT_STATUS_TIMEOUT },
-    { "-m|" MC "|identity|new", PNUT_MESH_ERROR_CODE_NOT_RUNNING, 0,
+    { "advert", PNUT_MESH_ERROR_CODE_NO_ANSWER_YET },
+    { "-m|" MC "|identity|new", PNUT_MESH_ERROR_CODE_NO_ANSWER_YET, 0,
       PNUT_STATUS_TIMEOUT },
     { "advert|near", 0, 0, PNUT_STATUS_TIMEOUT },
     { "channels", 0, 0, PNUT_STATUS_TIMEOUT },

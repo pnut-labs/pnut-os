@@ -218,6 +218,30 @@ static void linked(FAR const char *link, FAR const char *name)
   assert_memory_equal(channel.secret, want.secret, MC_CHANNEL_SECRET);
 }
 
+/* What a link's part stands for, with a NUL: its length */
+
+static int bytes_of(FAR const char *part, FAR char *out)
+{
+  unsigned int byte;
+  int len = 0;
+
+  while (*part != '\0')
+    {
+      if (*part != '%')
+        {
+          out[len++] = *part++;
+          continue;
+        }
+
+      assert_int_equal(sscanf(part, "%%%2x", &byte), 1);
+      out[len++] = (char)byte;
+      part += 3;
+    }
+
+  out[len] = '\0';
+  return len;
+}
+
 /* A call, deep in its thread's stack */
 
 static FAR void *deep(FAR void *arg)
@@ -384,7 +408,8 @@ static void test_channel_public(void **state)
  *
  * Description:
  *   #names: to the byte, but for spaces around them; the longest, and one
- *   byte more; in other letters than ASCII's; and what is none.
+ *   byte more; in other letters than ASCII's; and what is none, something
+ *   that nobody sees after the # among it.
  *
  ****************************************************************************/
 
@@ -405,8 +430,9 @@ static void test_channel_names(void **state)
 
   static FAR const char * const right[] =
     {
-      "#1", "#rain at noon", "##", "#\xc5\xbc\xc3\xb3\xc5\x82w",
-      "#\xc2\xa0", "#\xe0\xa0\x80", "#\xed\x9f\xbf\xee\x80\x80",
+      "#1", "#rain at noon", "# rain", "##", "#\xc5\xbc\xc3\xb3\xc5\x82w",
+      "#\xef\xb8\x8f\xe2\x83\xa3",         /* The # in a keycap */
+      "#\xe0\xa0\x80", "#\xed\x9f\xbf\xee\x80\x80",
       "#\xf0\x90\x80\x80", "#\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf"
     };
 
@@ -456,8 +482,125 @@ static void test_channel_names(void **state)
   refused("", "", "");
   refused("#", "", "");
   refused(" # ", "", "");
+  refused("#\xc2\xa0", "", "");
+  refused("#\xe2\xa0\x80 \xe3\x80\x80", "", "");
   refused("rain", "", "");
   refused("a#rain", "", "");
+}
+
+/****************************************************************************
+ * Name: test_channel_names_hidden
+ *
+ * Description:
+ *   A name that nobody can read is none, however the channel is joined:
+ *   one with a character that is not seen or that turns the writing, and
+ *   one of spaces alone, or with one at an end that is not ASCII's
+ *   (pnut/name.h).  Names of any script and emoji are names.  A channel
+ *   joined before keeps the name it has.
+ *
+ ****************************************************************************/
+
+static void test_channel_names_hidden(void **state)
+{
+  /* U+200B, U+200E, U+202E, U+2060, U+2066, U+FEFF, U+061C, U+00AD and
+   * U+3164, each as in a link; U+200C and U+200D, which are right in some
+   * words, but not in "Rain"
+   */
+
+  static FAR const char * const hidden[] =
+    {
+      "%E2%80%8B", "%E2%80%8E", "%E2%80%AE", "%E2%81%A0", "%E2%81%A6",
+      "%EF%BB%BF", "%D8%9C", "%C2%AD", "%E3%85%A4", "%E2%80%8C",
+      "%E2%80%8D"
+    };
+
+  /* Arabic, Hebrew with a number, and a family: three emoji, two joiners
+   * and a heart's variation selector.  In Persian, "I go" and "library",
+   * with the non-joiner that they are spelled with; Sri Lanka in Sinhala,
+   * with a joiner.
+   */
+
+  static FAR const char * const right[] =
+    {
+      "%D9%85%D8%B7%D8%B1", "%D7%92%D7%A9%D7%9D 24",
+      "%F0%9F%91%A9%E2%80%8D%E2%9D%A4%EF%B8%8F%E2%80%8D%F0%9F%91%A9 us",
+      "%D9%85%DB%8C%E2%80%8C%D8%B1%D9%88%D9%85",
+      "%DA%A9%D8%AA%D8%A7%D8%A8%E2%80%8C%D8%AE%D8%A7%D9%86%D9%87",
+      "%E0%B7%81%E0%B7%8A%E2%80%8D%E0%B6%BB%E0%B7%93"
+    };
+
+  static FAR const char * const nothing[] =
+    {
+      "%C2%A0", "%E3%80%80 %E2%80%87", "%E2%A0%80"
+    };
+
+  struct mc_channel_s channel;
+  uint8_t key[MC_CHANNEL_KEY];
+  char link[256];
+  char name[64];
+  int len;
+  int i;
+
+  assert_int_equal(mcv_hex(KEY, key, sizeof(key)), sizeof(key));
+  for (i = 0; i < (int)COUNT(hidden); i++)
+    {
+      sprintf(link, LINK "name=Ra%sin&secret=" KEY, hidden[i]);
+      refused("", "", link);
+      sprintf(link, LINK "name=%s&secret=" KEY, hidden[i]);
+      refused("", "", link);
+
+      len = sprintf(name, "#ra");
+      len += bytes_of(hidden[i], &name[len]);
+      refused(name, "", "");
+      refused(name, KEY, "");
+      strcpy(&name[len], "in");
+      refused(name, "", "");
+      refused(&name[1], KEY, "");
+
+      assert_int_equal(mc_channel_kept(&channel, name, key, sizeof(key)),
+                       0);
+      assert_string_equal(channel.told.name, name);
+    }
+
+  for (i = 0; i < (int)COUNT(nothing); i++)
+    {
+      sprintf(link, LINK "name=%s&secret=" KEY, nothing[i]);
+      refused("", "", link);
+      sprintf(link, LINK "name=Rain%s&secret=" KEY, nothing[i]);
+      refused("", "", link);
+      sprintf(link, LINK "name=%sRain&secret=" KEY, nothing[i]);
+      refused("", "", link);
+
+      len = bytes_of(nothing[i], name);
+      refused(name, KEY, "");
+      strcpy(&name[len], "Rain");
+      refused(name, KEY, "");
+      len = sprintf(name, "#rain");
+      bytes_of(nothing[i], &name[len]);
+      refused(name, "", "");
+      refused(name, KEY, "");
+
+      /* Seen between letters, and after the # */
+
+      name[0] = '#';
+      len = 1 + bytes_of(nothing[i], &name[1]);
+      strcpy(&name[len], "rain");
+      assert_int_equal(mc_channel_given(&channel, name, "", ""), 0);
+      assert_string_equal(channel.told.name, name);
+    }
+
+  for (i = 0; i < (int)COUNT(right); i++)
+    {
+      name[0] = '#';
+      bytes_of(right[i], &name[1]);
+      sprintf(link, LINK "name=%s&secret=" KEY, right[i]);
+      linked(link, &name[1]);
+      assert_int_equal(mc_channel_given(&channel, &name[1], KEY, ""), 0);
+      assert_string_equal(channel.told.name, &name[1]);
+      assert_int_equal(mc_channel_given(&channel, name, "", ""), 0);
+      assert_string_equal(channel.told.name, name);
+      assert_int_equal(channel.told.kind, NAMED);
+    }
 }
 
 /****************************************************************************
@@ -846,6 +989,7 @@ int main(void)
     cmocka_unit_test(test_channel_vectors),
     cmocka_unit_test(test_channel_public),
     cmocka_unit_test(test_channel_names),
+    cmocka_unit_test(test_channel_names_hidden),
     cmocka_unit_test(test_channel_keys),
     cmocka_unit_test(test_channel_links),
     cmocka_unit_test(test_channel_links_wrong),

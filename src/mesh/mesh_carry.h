@@ -11,7 +11,9 @@
 
 /* The mesh layer's side of Messages (RFC 0039, RFC 0029): each mesh is a
  * transport there, registered with its state and its channels, and its
- * texts go both ways.
+ * texts go both ways.  It takes only clean ones (MessagesTransport): nodes
+ * would show a broken character or an unseen one as something else, or drop
+ * the text, so whoever sends such a text is told at once.
  *
  * Messages answers one request after another, the system UI's among them,
  * and refuses more than a few that wait.  So one call is under way at a

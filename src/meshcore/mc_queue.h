@@ -30,7 +30,8 @@
                                    * taken */
 #define MC_QUEUE_LATE_MS   600000 /* ... for 10 minutes */
 
-#define MC_QUEUE_TRIES     3      /* A direct message's */
+#define MC_QUEUE_TRIES     3      /* A direct message's; and a channel's
+                                   * text's, while the channel is busy */
 #define MC_QUEUE_ID        32     /* A node's id: its public key */
 #define MC_QUEUE_RECEIPT   4      /* The bytes of a receipt that count */
 #define MC_QUEUE_DATA      255    /* The longest packet Radio takes */
@@ -124,15 +125,16 @@ struct mc_queue_ops_s
 
   /* A text or a packet went out, or is over:
    *
-   *   SENT       A DM's first try went out, or may have (Radio did not
-   *              answer): DELIVERED or FAILED follows.  Anything else has
-   *              gone out, and it is over.
+   *   SENT       The first of a DM's tries that went out, or may have
+   *              (Radio did not answer): DELIVERED or FAILED follows.
+   *              Anything else has gone out, and it is over.
    *   DELIVERED  A DM, by the node's receipt.  Also one told FAILED,
    *              NO_ANSWER, up to 10 minutes before; with another reason no
    *              receipt is taken any more, though a try went out.
    *   FAILED     Over: CHANNEL_BUSY, AIR_TIME (with wait_s), NOT_ALLOWED,
-   *              NO_ANSWER, BAD_PEER, RADIO.  RADIO also for a reply that
-   *              waited 10 s for its turn.
+   *              NO_ANSWER, BAD_PEER, RADIO.  A text's CHANNEL_BUSY: at
+   *              each of its three tries, so that nothing of it went out.
+   *              RADIO also for a reply that waited 10 s for its turn.
    *
    * A reply that failed does not count as answered.  An automatic advert
    * that failed is due at its next time.  A packet that failed with RADIO
@@ -154,8 +156,9 @@ struct mc_queue_item_s
   bool held;                      /* Until sending is allowed again */
   bool again;                     /* Radio says SENDING, since then */
   uint8_t kind;
-  uint8_t attempt;                /* A DM's tries used; an automatic
-                                   * advert's times on a busy channel */
+  uint8_t attempt;                /* A DM's tries used; a channel's text's
+                                   * or an automatic advert's times on a
+                                   * busy channel */
   uint8_t result;                 /* Once over */
   uint8_t reason;
   uint32_t wait_s;
@@ -170,12 +173,14 @@ struct mc_queue_item_s
     {
       uint8_t id[MC_QUEUE_ID];
       uint8_t receipts[MC_QUEUE_TRIES][MC_QUEUE_RECEIPT];
-      uint8_t made;               /* Which of them there are, a bit each */
+      uint8_t made;               /* Which of them may come, a bit each: a
+                                   * try's that Radio did not keep back */
       int8_t hops;                /* The last try's */
-      bool along;                 /* The way known failed it */
+      bool going;                 /* The last try goes along the way known */
+      bool along;                 /* That way failed it: a try went out */
       bool out;                   /* It is on the air, or may be */
       bool said;                  /* ... and SENT was told */
-      uint32_t air_us;            /* Its last try's time on the air */
+      uint32_t air_us;            /* Its last time on the air; 0: none */
     } dm;
 
     struct
@@ -276,6 +281,9 @@ uint32_t mc_queue_run(FAR struct mc_queue_s *queue, uint64_t now);
  *   over; those to others at the same time.  None goes in the half second
  *   before a reply is due.
  *
+ *   A try that found the channel busy counts, though it did not go out: the
+ *   next one comes after the wait there would have been for its receipt.
+ *
  *   The caller has the node's shared secret by now, and gives the texts to
  *   one node in the order they were ordered in.
  *
@@ -297,6 +305,11 @@ int mc_queue_dm(FAR struct mc_queue_s *queue, uint32_t order,
  *
  * Description:
  *   A packet of any other kind, whole, sent once.
+ *
+ *   A text into a channel that finds the channel busy goes again, three
+ *   times in all, after the waits of a text to a node by everyone.  Such
+ *   texts go one after another, whichever channel each is for, each once
+ *   the one before is over: they arrive in the order they came here.
  *
  *   A reply waits 10 s for its turn, from when it may go, then it is
  *   dropped.  The others wait for as long as the radio is not open: an
@@ -329,7 +342,8 @@ int mc_queue_packet(FAR struct mc_queue_s *queue, uint8_t kind,
  *
  * Description:
  *   A receipt was heard, whichever way it came.  One of any of a DM's tries
- *   delivers it, and the rest of them do not go.
+ *   that went out, or may have, delivers it, and the rest of them do not
+ *   go.
  *
  * Input Parameters:
  *   receipt - Its first MC_QUEUE_RECEIPT bytes.

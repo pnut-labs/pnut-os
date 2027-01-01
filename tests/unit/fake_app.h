@@ -169,6 +169,14 @@ static FAR const char *g_manifest_name;
 static FAR const char *g_perms;
 static uint32_t g_question_armed;
 
+/* The shake's Skip after so long without movement (0: UI_SHAKE_STILL_MS) */
+
+static uint32_t g_still;
+
+/* The glass shows a draw after so long, full or not (0: the e-paper's) */
+
+static uint32_t g_glass;
+
 /* A Start answered OK this many ms late (0: at once), its task started at
  * once, as when NxInit is slow to answer
  */
@@ -1166,6 +1174,9 @@ static void run(FAR const struct step_s *steps, int nsteps)
   uconfig.calls    = g_call_service;
   uconfig.perms    = g_perms;
   uconfig.armed    = g_question_armed;
+  uconfig.still    = g_still;
+  uconfig.glass    = g_glass;
+  uconfig.glass_full = g_glass;
   if (g_pack != NULL)
     {
       snprintf(g_pack_file, sizeof(g_pack_file), "%s/font", g_dir);
@@ -1229,6 +1240,8 @@ static int fake_setup(void **state)
   g_pack = NULL;
   g_perms = NULL;
   g_question_armed = 0;
+  g_still = 0;
+  g_glass = 0;
   return 0;
 }
 

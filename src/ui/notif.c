@@ -350,13 +350,14 @@ static void notif_info(FAR struct pnut_notifications_info_reader_s *reader,
  * while typing, nor while an Options menu is open (asked once it closes),
  * nor over an app's own sheet that waits for the owner, nor over a screen
  * of layer 5, the SIM PIN or an alarm ringing, whose keys and taps are its
- * own (asked once it goes)
+ * own, nor while the owner shakes the phone (asked once it goes)
  */
 
 static bool notif_kept_back(FAR struct notif_s *n)
 {
   return !n->ui->perm_open || n->typing || n->sheet ||
-         ui_options_open(n->ui) || ui_over(n->ui) || app_answering(n->ui);
+         ui_options_open(n->ui) || ui_over(n->ui) || app_answering(n->ui) ||
+         scr_shake_shown(n->ui);
 }
 
 static void notif_reask_due(FAR struct pnut_loop_s *loop,

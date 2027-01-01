@@ -3456,6 +3456,7 @@ static void test_telephony_sms_send(void **state)
   assert_string_equal(t->sms_way.label, "SMS");
   assert_true(t->sms_way.has_direct);
   assert_false(t->sms_way.has_group);
+  assert_false(t->sms_way.clean);  /* An SMS takes any text */
   assert_int_equal(t->sms_way.direct.unit,
                    PNUT_MESSAGES_TEXTS_UNIT_SMS_PARTS);
   memset(worst, 'y', 1528);

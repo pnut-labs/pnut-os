@@ -201,6 +201,7 @@ struct bench_s
   bool ui_open;
   int answers;
   int status;
+  uint32_t code;
   uint64_t message;
   uint64_t conversation;
 
@@ -834,6 +835,7 @@ static void ui_sent(FAR struct pnut_messages_client_s *client, int status,
   FAR struct bench_s *b = arg;
 
   b->status = status;
+  b->code   = err != NULL ? err->code : 0;
   b->answers++;
   if (out != NULL)
     {
@@ -1830,9 +1832,10 @@ static void test_carry_nameless(void **state_)
  *
  * Description:
  *   A transport as Messages is told it: its name, a label, the icon and tag
- *   and the two kinds with their limits and receipts; one kind alone where
- *   the mesh has no other; its id for a label where it has no name.  What
- *   is no mesh, or one too many, is refused.
+ *   and the two kinds with their limits and receipts, and that it takes
+ *   only clean texts; one kind alone where the mesh has no other; its id for
+ *   a label where it has no name.  What is no mesh, or one too many, is
+ *   refused.
  *
  ****************************************************************************/
 
@@ -1873,6 +1876,7 @@ static void test_carry_transport(void **state_)
   assert_int_equal(b->transport.group.max, 150);
   assert_int_equal(b->transport.group.receipt,
                    PNUT_MESSAGES_MESSAGE_RECEIPT_NO_RECEIPT);
+  assert_true(b->transport.clean);
 
   about(&r, MT, 0);
   r.network[0] = '\0';
@@ -2383,6 +2387,43 @@ static void test_carry_out(void **state_)
   UNTIL(b, b->order == 8);
   pass(b, 100);
   assert_int_equal(b->order, 8);               /* The fourth place is 4's */
+}
+
+/****************************************************************************
+ * Name: test_carry_unclean
+ *
+ * Description:
+ *   A text for a mesh with a character that is broken, or that nobody sees:
+ *   whoever sends it hears so at once, and no order is made of it, to a node
+ *   nor into a channel.  The next one goes.
+ *
+ ****************************************************************************/
+
+static void test_carry_unclean(void **state_)
+{
+  static FAR const char * const unclean[] =
+  {
+    "rings\a", "a\ttab", "\xc2\x85", "cut \xc5"
+  };
+
+  FAR struct bench_s *b = *state_;
+  size_t i;
+
+  begin(b, 1);
+  for (i = 0; i < 2 * sizeof(unclean) / sizeof(unclean[0]); i++)
+    {
+      b->answers = 0;
+      ui_ask_send(b, MC, i % 2 == 0 ? ADA : "ch:0", i % 2 != 0,
+                  unclean[i / 2]);
+      UNTIL(b, b->answers > 0);
+      assert_int_equal(b->status, PNUT_STATUS_INVALID);
+      assert_int_equal(b->code, PNUT_MESSAGES_ERROR_CODE_BAD_TEXT);
+    }
+
+  ui_send(b, MC, ADA, false, "two\nlines, \xc5\xbc");
+  UNTIL(b, b->order == 1);
+  pass(b, 50);
+  SAID(b, "send mc \"two\nlines, \xc5\xbc\" 1;");
 }
 
 /****************************************************************************
@@ -4563,6 +4604,7 @@ int main(void)
     CARRY(test_carry_refused),
     CARRY(test_carry_reasons),
     CARRY(test_carry_out),
+    CARRY(test_carry_unclean),
     CARRY(test_carry_late),
     CARRY(test_carry_late_kept),
     CARRY(test_carry_again),

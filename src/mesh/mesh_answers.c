@@ -16,6 +16,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include <pnut/name.h>
+
 #include "mesh.h"
 #include "mesh_answers.h"
 
@@ -395,6 +397,43 @@ void mesh_answers_report(FAR void *arg, FAR const char *id,
 }
 
 /****************************************************************************
+ * Name: answers_named
+ *
+ * Description:
+ *   Whether each channel of a list has a name that can be read, or none.
+ *   One that is known by a name that cannot be keeps it; one known without
+ *   a name does not get such a name.
+ *
+ ****************************************************************************/
+
+static bool
+answers_named(FAR const struct mesh_net_s *net,
+              FAR const pnut_mesh_provider_channels_request_t *in)
+{
+  FAR const pnut_mesh_channel_t *known = net->about.channels;
+  FAR const pnut_mesh_channel_t *channel;
+  int count = net->about.channels_count;
+  int i;
+  int k;
+
+  for (i = 0; i < in->channels_count; i++)
+    {
+      channel = &in->channels[i];
+      for (k = 0; k < count && strcmp(known[k].id, channel->id) != 0; k++)
+        {
+        }
+
+      if (channel->name[0] != '\0' && !pnut_name_readable(channel->name) &&
+          (k == count || strcmp(known[k].name, channel->name) != 0))
+        {
+          return false;
+        }
+    }
+
+  return true;
+}
+
+/****************************************************************************
  * Name: mesh_answers_keys, mesh_answers_channels
  ****************************************************************************/
 
@@ -421,7 +460,8 @@ mesh_answers_channels(FAR void *arg, FAR const char *id,
   FAR struct mesh_net_s *net = mesh_nets_find(&mesh->nets, id);
   int ret;
 
-  if (in->channels_count > net->about.channels_max)
+  if (in->channels_count > net->about.channels_max ||
+      !answers_named(net, in))
     {
       mesh_link_answer(&mesh->link, req, ANSWERS_CODE(INVALID));
       return;
