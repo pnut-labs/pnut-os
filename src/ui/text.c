@@ -68,10 +68,12 @@ FAR const char *ui_trk(FAR const char *key)
   return ui_trc(key, strchr(key, '\004') + 1);
 }
 
+/* No text is not looked up: gettext has the catalogue's header for "" */
+
 FAR const char *ui_trd(FAR const char *app, FAR const char *s)
 {
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT
-  return dgettext(app, s);
+  return s[0] != '\0' ? dgettext(app, s) : s;
 #else
   return s;
 #endif

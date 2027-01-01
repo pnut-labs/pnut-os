@@ -109,6 +109,22 @@ size_t describe_name(FAR const char *name, FAR char *buf, size_t size);
 
 size_t describe_text(FAR const char *text, FAR char *buf, size_t size);
 
+/* A text cut to fit, before a character it would cut in two */
+
+size_t describe_cut(FAR const char *text, FAR char *buf, size_t size);
+
+/* Which of two names comes first in a list, below 0 for a, 0 for the same
+ * name.  Capitals do not count, nor a letter's marks ("Échecs" is before
+ * "Écran" and "Fichiers"), but between names otherwise the same; "æ",
+ * "œ", "ĳ" and the sharp s are the two letters they stand for.  The nine
+ * letters of the Polish alphabet are letters of their own, each after the
+ * plain one: "Łan" after "Luty".  French has none of the nine, so one order
+ * serves every language.  Other scripts come after the Latin letters, by
+ * their code points.
+ */
+
+int describe_order(FAR const char *a, FAR const char *b);
+
 /* Whether font draws the character cp: it, or a font it falls back to,
  * has its glyph
  */

@@ -5,6 +5,12 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #: src/apps/messages/manifest.toml
+#: src/apps/messages/msgapp.c
+#: src/data/messages.c
+msgid "Messages"
+msgstr "Messages"
+
+#: src/apps/messages/manifest.toml
 msgid "showing you new messages"
 msgstr "montrer les nouveaux messages"
 
@@ -16,9 +22,38 @@ msgstr "signaler un message non envoyé"
 msgid "telling you when storage is full"
 msgstr "prévenir quand la mémoire est pleine"
 
-#: src/apps/messages/msgapp.c
-msgid "Messages"
-msgstr "Messages"
+#: src/apps/messages/manifest.toml
+msgid "New messages"
+msgstr "Nouveaux messages"
+
+#: src/apps/messages/manifest.toml
+msgid "All conversations"
+msgstr "Toutes les conversations"
+
+#: src/apps/messages/manifest.toml
+msgid "LoRa channels"
+msgstr "Canaux LoRa"
+
+#: src/apps/messages/manifest.toml
+msgid "Group conversations"
+msgstr "Conversations de groupe"
+
+#: src/apps/messages/manifest.toml
+msgid "Couldn't send"
+msgstr "Échec de l’envoi"
+
+#: src/apps/messages/manifest.toml
+msgid "Failed messages"
+msgstr "Messages non envoyés"
+
+#: src/apps/messages/manifest.toml
+msgid "Storage full"
+msgstr "Mémoire pleine"
+
+#: src/apps/messages/manifest.toml
+#: src/data/messages.c
+msgid "A message could not be kept"
+msgstr "Message non conservé"
 
 #: src/apps/messages/msgapp.c
 msgid "No messages"
@@ -97,10 +132,6 @@ msgstr "« %s » est supprimé de ce téléphone."
 #: src/data/messages.c
 msgid "Couldn’t send"
 msgstr "Échec de l’envoi"
-
-#: src/data/messages.c
-msgid "A message could not be kept"
-msgstr "Un message n’a pas pu être conservé"
 
 #~ msgid "Delete this conversation?"
 #~ msgstr "Supprimer cette conversation ?"

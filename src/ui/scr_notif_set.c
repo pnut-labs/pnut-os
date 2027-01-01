@@ -6,26 +6,27 @@
  *
  ****************************************************************************/
 
-/* Settings › Notifications and Focus modes (RFC 0020).  Notifications
- * (Set-Notif): the apps with a manifest, as Notifications' Apps gives
- * them, each its name, its channels' names and the owner's answer.  An
- * app (Set-Notif-App): its permission (Allow, Allow quietly, Don't allow,
- * on the sheet that asks it); the internet and approximate location, for a
- * manifest that names them, each on its own sheet, as the app asks it,
- * with its hosts and the notice (perm.c: until the apps' own screen in
- * Settings is built, the one place an app's permissions are); then its
- * channels, each its name, description and importance.  A channel
- * (Set-Notif-Channel): its importance, one of the four, as RFC 0020
- * describes them.  Focus modes (Set-Focus): Do not
+/* Settings › Notifications and Focus modes (RFC 0020). Notifications
+ * (Set-Notif): the apps with a manifest, as Notifications' Apps gives them,
+ * in the order of their names, each its name and its channels' names, in
+ * the words of its own catalogue (RFC 0008, RFC 0017), and the owner's
+ * answer.  An app (Set-Notif-App): its permission (Allow, Allow quietly,
+ * Don't allow, on the sheet that asks it); the internet and approximate
+ * location, for a manifest that names them, each on its own sheet, as the
+ * app asks it, with its hosts and the notice (perm.c: until the apps' own
+ * screen in Settings is built, the one place an app's permissions are);
+ * then its channels, if it has any, each its name, description and
+ * importance.  A channel (Set-Notif-Channel): its importance, one of the
+ * four, as RFC 0020 describes them.  Focus modes (Set-Focus): Do not
  * disturb, a switch, the setting notifications.dnd; schedules, places and
  * other modes come later.  Each reads Notifications afresh when it comes
  * back on top, when the apps asking for an answer change (one answered on
  * the question), and when Notifications starts again; not for every
- * notification.  The rows open what they show while a new read is out.
- * A permission or an importance Notifications refuses (Settings did not
- * take it) leaves the old one, and a line under it says "Not saved", as
- * Cellular's does, until the next try; one of the sheets' that could not
- * be written holds until the phone restarts, and a line under it says so.
+ * notification.  The rows open what they show while a new read is out.  A
+ * permission or an importance Notifications refuses (Settings did not take
+ * it) leaves the old one, and a line under it says "Not saved", as
+ * Cellular's does, until the next try; one of the sheets' that could not be
+ * written holds until the phone restarts, and a line under it says so.
  */
 
 /****************************************************************************
@@ -41,6 +42,7 @@
 
 #include "apptpl.h"
 #include "blocks.h"
+#include "describe.h"
 #include "icons.h"
 #include "keymap.h"
 #include "list.h"
@@ -79,6 +81,15 @@ struct nset_arg_s
 {
   char app[sizeof(((FAR pnut_notification_app_t *)0)->app)];
   char channel[sizeof(((FAR pnut_notification_channel_level_t *)0)->id)];
+};
+
+/* A row of the apps' list as it is made */
+
+struct nset_row_s
+{
+  char name[DESCRIBE_NAME_MAX];
+  char channels[UI_TEXT_MAX];
+  uint16_t app;                   /* Its place in the screen's apps */
 };
 
 struct nset_scr_s
@@ -214,9 +225,12 @@ static FAR pnut_app_manifest_t *nset_manifest(FAR struct screen_s *s,
   return m;
 }
 
-/* A channel's name and description in a manifest; its id without */
+/* A channel's name and description in an app's manifest, which the app's
+ * own catalogue translates, as its name (app_name()); its id without
+ */
 
-static void nset_channel(FAR const pnut_app_manifest_t *m,
+static void nset_channel(FAR const char *app,
+                         FAR const pnut_app_manifest_t *m,
                          FAR const char *id, FAR char *name, size_t nsize,
                          FAR char *desc, size_t dsize)
 {
@@ -228,8 +242,8 @@ static void nset_channel(FAR const pnut_app_manifest_t *m,
     {
       if (strcmp(m->channels[i].id, id) == 0)
         {
-          app_text(m->channels[i].name, name, nsize);
-          app_text(m->channels[i].description, desc, dsize);
+          app_text(ui_trd(app, m->channels[i].name), name, nsize);
+          app_text(ui_trd(app, m->channels[i].description), desc, dsize);
           return;
         }
     }
@@ -286,45 +300,92 @@ static void nset_perm_row(FAR struct screen_s *s,
     }
 }
 
-/* The rows made afresh, the focus on the row where it was */
+/* An app's row: its name, and its channels' names one after the other.  The
+ * first always has room; one that has none any more, nor any after it, is
+ * left out: the row is cut long before it.
+ */
+
+static void nset_row(FAR struct screen_s *s,
+                     FAR const pnut_notification_app_t *a,
+                     FAR struct nset_row_s *row)
+{
+  FAR pnut_app_manifest_t *m = nset_manifest(s, a->app);
+  char name[UI_TEXT_MAX];
+  char desc[UI_TEXT_MAX];
+  FAR const char *comma;
+  size_t len = 0;
+  pb_size_t i;
+
+  app_name(a->app, m != NULL ? m->name : NULL, row->name,
+           sizeof(row->name));
+  row->channels[0] = '\0';
+  for (i = 0; i < a->channels_count; i++)
+    {
+      nset_channel(a->app, m, a->channels[i].id, name, sizeof(name), desc,
+                   sizeof(desc));
+      comma = i > 0 ? ", " : "";
+      if (len + strlen(comma) + strlen(name) >= sizeof(row->channels))
+        {
+          break;
+        }
+
+      len += snprintf(row->channels + len, sizeof(row->channels) - len,
+                      "%s%s", comma, name);
+    }
+
+  free(m);
+}
+
+/* By their names; two of the same name as Notifications gives them */
+
+static int nset_row_cmp(FAR const void *a, FAR const void *b)
+{
+  FAR const struct nset_row_s *x = a;
+  FAR const struct nset_row_s *y = b;
+  int ret = describe_order(x->name, y->name);
+
+  return ret != 0 ? ret : x->app - y->app;
+}
+
+/* The rows made afresh, in the order of the apps' names; a row's id is its
+ * app's place in st->apps, from 1 (nset_moved())
+ */
 
 static void nset_fill_apps(FAR struct screen_s *s)
 {
   FAR struct nset_scr_s *st = s->state;
-  FAR const pnut_notification_app_t *a;
-  FAR pnut_app_manifest_t *m;
+  FAR struct nset_row_s *rows;
   FAR lv_obj_t *row;
-  char name[UI_TEXT_MAX];
-  char channels[UI_TEXT_MAX];
-  char chan[UI_TEXT_MAX];
-  char desc[UI_TEXT_MAX];
   uint16_t i;
-  pb_size_t j;
+
+  if (st->napps == 0)
+    {
+      return;
+    }
+
+  rows = malloc(sizeof(*rows) * st->napps);
+  if (rows == NULL)
+    {
+      pnut_log(&s->ui->module, PNUT_LOG_WARNING, "No memory for the apps");
+      return;
+    }
 
   for (i = 0; i < st->napps; i++)
     {
-      a = &st->apps[i];
-      m = nset_manifest(s, a->app);
-      app_name(m != NULL ? m->name : a->app, name, sizeof(name));
-      channels[0] = '\0';
-      for (j = 0; j < a->channels_count; j++)
-        {
-          nset_channel(m, a->channels[j].id, chan, sizeof(chan), desc,
-                       sizeof(desc));
-          if (j > 0)
-            {
-              strlcat(channels, ", ", sizeof(channels));
-            }
-
-          strlcat(channels, chan, sizeof(channels));
-        }
-
-      free(m);
-      row = block_app_row(st->list.box, i + 1);
-      block_app_row_set(row, NULL, false, name, channels,
-                        nset_answer(a->answer, false), false,
-                        BLOCK_TRAILER_CHEVRON);
+      rows[i].app = i;
+      nset_row(s, &st->apps[i], &rows[i]);
     }
+
+  qsort(rows, st->napps, sizeof(*rows), nset_row_cmp);
+  for (i = 0; i < st->napps; i++)
+    {
+      row = block_app_row(st->list.box, rows[i].app + 1);
+      block_app_row_set(row, NULL, false, rows[i].name, rows[i].channels,
+                        nset_answer(st->apps[rows[i].app].answer, false),
+                        false, BLOCK_TRAILER_CHEVRON);
+    }
+
+  free(rows);
 }
 
 static void nset_fill_app(FAR struct screen_s *s)
@@ -352,10 +413,14 @@ static void nset_fill_app(FAR struct screen_s *s)
   nset_perm_row(s, m, a->app, PERM_INTERNET, NSET_ID_NET, UI_T_INTERNET);
   nset_perm_row(s, m, a->app, PERM_LOCATION, NSET_ID_LOC, UI_T_LOCATION);
 
-  block_heading(st->list.box, UI_T_CHANNELS);
+  if (a->channels_count > 0)
+    {
+      block_heading(st->list.box, UI_T_CHANNELS);
+    }
+
   for (j = 0; j < a->channels_count; j++)
     {
-      nset_channel(m, a->channels[j].id, name, sizeof(name), desc,
+      nset_channel(a->app, m, a->channels[j].id, name, sizeof(name), desc,
                    sizeof(desc));
       row = block_app_row(st->list.box, NSET_ID_CHAN + j);
       block_app_row_set(row, NULL, false, name, desc,
@@ -393,10 +458,20 @@ static void nset_fill_channel(FAR struct screen_s *s)
   nset_not_saved(s);
 }
 
-static void nset_fill(FAR struct screen_s *s)
+/* The id of the row focused, or 0 */
+
+static uint16_t nset_focus(FAR const struct nset_scr_s *st)
+{
+  return st->list.focus != NULL ? block_id(st->list.focus) : 0;
+}
+
+/* The rows made afresh and the one with the id focus focused; one not there
+ * is the first, and 0 too, but on a channel's screen the chosen level's
+ */
+
+static void nset_fill_at(FAR struct screen_s *s, uint16_t focus)
 {
   FAR struct nset_scr_s *st = s->state;
-  uint16_t focus = st->list.focus != NULL ? block_id(st->list.focus) : 0;
   FAR lv_obj_t *row;
 
   lv_obj_clean(st->list.box);
@@ -441,8 +516,32 @@ static void nset_fill(FAR struct screen_s *s)
       list_move(&st->list, 1);
     }
 
-  s->focus = st->list.focus != NULL ? block_id(st->list.focus) : 0;
+  s->focus = nset_focus(st);
   ui_place(s->ui);
+}
+
+static void nset_fill(FAR struct screen_s *s)
+{
+  nset_fill_at(s, nset_focus(s->state));
+}
+
+/* The id, in the answer just read, of the app whose row's id was id: an app
+ * installed or removed moves those after it.  0 for one no longer there.
+ */
+
+static uint16_t nset_moved(FAR const struct nset_scr_s *st, uint16_t id)
+{
+  uint16_t i;
+
+  for (i = 0; id != 0 && i < st->nfresh; i++)
+    {
+      if (strcmp(st->fresh[i].app, st->apps[id - 1].app) == 0)
+        {
+          return i + 1;
+        }
+    }
+
+  return 0;
 }
 
 static void nset_read(FAR struct screen_s *s);
@@ -455,6 +554,7 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
   FAR struct ui_s *ui = nset_ui(client);
   FAR struct screen_s *s = ui_find(ui, (uint32_t)(uintptr_t)arg);
   FAR struct nset_scr_s *st;
+  uint16_t focus;
   pb_size_t i;
 
   if (s == NULL)
@@ -489,10 +589,16 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
       return;
     }
 
-  /* Read whole: shown; else what was shown stays */
+  /* Read whole: shown, the focus with its app; else what was shown stays */
 
+  focus = nset_focus(st);
   if (!st->stale)
     {
+      if (s->cls == &g_scr_notif_apps)
+        {
+          focus = nset_moved(st, focus);
+        }
+
       free(st->apps);
       st->apps  = st->fresh;
       st->napps = st->nfresh;
@@ -501,7 +607,7 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
 
   free(st->fresh);
   st->fresh = NULL;
-  nset_fill(s);
+  nset_fill_at(s, focus);
 }
 
 static void nset_page(FAR struct screen_s *s, uint32_t after)
@@ -671,7 +777,7 @@ static void nset_open(FAR struct screen_s *s)
 {
   FAR struct nset_scr_s *st = s->state;
   FAR const pnut_notification_app_t *a;
-  uint16_t id = st->list.focus != NULL ? block_id(st->list.focus) : 0;
+  uint16_t id = nset_focus(st);
 
   if (id == 0 || !s->ui->notif_open)
     {
@@ -740,12 +846,13 @@ static void nset_build(FAR struct screen_s *s)
       m = nset_manifest(s, st->arg.app);
       if (s->cls == &g_scr_notif_app)
         {
-          app_name(m != NULL ? m->name : st->arg.app, title, sizeof(title));
+          app_name(st->arg.app, m != NULL ? m->name : NULL, title,
+                   sizeof(title));
         }
       else
         {
-          nset_channel(m, st->arg.channel, title, sizeof(title), desc,
-                       sizeof(desc));
+          nset_channel(st->arg.app, m, st->arg.channel, title,
+                       sizeof(title), desc, sizeof(desc));
         }
 
       free(m);
@@ -770,7 +877,7 @@ static bool nset_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
       case UI_ACT_UP:
       case UI_ACT_DOWN:
         list_move(&st->list, action == UI_ACT_DOWN ? 1 : -1);
-        s->focus = st->list.focus != NULL ? block_id(st->list.focus) : 0;
+        s->focus = nset_focus(st);
         return true;
 
       case UI_ACT_OPEN:

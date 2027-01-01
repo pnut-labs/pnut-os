@@ -4,6 +4,11 @@ msgstr ""
 "Language: pl\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+#: src/apps/notes/manifest.toml
+#: src/apps/notes/notesapp.c
+msgid "Notes"
+msgstr "Notatki"
+
 #: src/apps/notes/notesapp.c
 msgid "The phone’s storage is full."
 msgstr "Pamięć telefonu jest pełna."
@@ -87,10 +92,6 @@ msgstr "Notatka zostanie usunięta z telefonu. Tego nie można cofnąć."
 #: src/apps/notes/notesapp.c
 msgid "Delete"
 msgstr "Usuń"
-
-#: src/apps/notes/notesapp.c
-msgid "Notes"
-msgstr "Notatki"
 
 #: src/apps/notes/notesapp.c
 msgid "Couldn’t read notes"

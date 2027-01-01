@@ -362,12 +362,32 @@ msgid "Trying again in a moment."
 msgstr "Nouvel essai dans un instant."
 
 #: src/apps/clock/manifest.toml
+msgid "Clock"
+msgstr "Horloge"
+
+#: src/apps/clock/manifest.toml
 msgid "telling you about alarms you missed"
 msgstr "signaler les alarmes manquées"
 
 #: src/apps/clock/manifest.toml
 msgid "showing when a snooze ends"
 msgstr "montrer quand un report se termine"
+
+#: src/apps/clock/manifest.toml
+msgid "Snoozed alarms"
+msgstr "Alarmes reportées"
+
+#: src/apps/clock/manifest.toml
+msgid "Until they ring again"
+msgstr "Avant de sonner à nouveau"
+
+#: src/apps/clock/manifest.toml
+msgid "Missed alarms"
+msgstr "Alarmes manquées"
+
+#: src/apps/clock/manifest.toml
+msgid "Alarms nobody stopped"
+msgstr "Personne ne les a arrêtées"
 
 #: src/system/alarms_post.c
 msgid "Missed alarm"

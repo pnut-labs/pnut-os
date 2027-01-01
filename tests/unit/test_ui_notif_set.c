@@ -140,6 +140,7 @@ static bool g_refuse;
 /* What Apps answers, and what the owner changed */
 
 static pnut_notification_app_t g_list[NAPPS];
+static uint32_t g_napps;
 static int g_pages;
 static char g_answered[65];
 static int g_answer;
@@ -174,7 +175,7 @@ static FAR pnut_notification_app_t *find(FAR const char *app)
 {
   int i;
 
-  for (i = 0; i < NAPPS; i++)
+  for (i = 0; i < (int)g_napps; i++)
     {
       if (strcmp(g_list[i].app, app) == 0)
         {
@@ -191,12 +192,12 @@ static void apps_page(FAR const struct pnut_request_s *req, uint32_t after)
   uint32_t i;
 
   memset(&out, 0, sizeof(out));
-  for (i = after; i < NAPPS && out.apps_count < 4; i++)
+  for (i = after; i < g_napps && out.apps_count < 4; i++)
     {
       out.apps[out.apps_count++] = g_list[i];
     }
 
-  out.next = i < NAPPS ? i : 0;
+  out.next = i < g_napps ? i : 0;
   pnut_notifications_apps_reply(&g_server, req, PNUT_STATUS_OK, &out);
 }
 
@@ -454,6 +455,20 @@ static void apps(void)
   app(3, CAL, ASK, 2, cal);
   app(4, POD, ALLOW, 1, pod);
   g_list[1].channels[0].level = URGENT;
+  g_napps = NAPPS;
+}
+
+/* An app removed: its manifest, and it in Apps' answer */
+
+static void app_removed(FAR const char *id)
+{
+  FAR pnut_notification_app_t *a = find(id);
+  char path[128];
+
+  snprintf(path, sizeof(path), "%s/%s.manifest", g_apps, id);
+  assert_int_equal(unlink(path), 0);
+  g_napps--;
+  memmove(a, a + 1, (g_list + g_napps - a) * sizeof(*a));
 }
 
 static void publish_time(void)
@@ -725,8 +740,9 @@ static void run(FAR const struct step_s *steps, int nsteps)
   assert_int_equal(system(cmd), 0);
 }
 
-/* Settings → Notifications: the apps, two pages of Apps, each its name,
- * its channels' names, its answer
+/* Settings → Notifications: the apps, two pages of Apps, in the order of
+ * their names, not of Notifications' answer, each its name, its channels'
+ * names, its answer
  */
 
 static void to_settings(void)
@@ -740,6 +756,15 @@ static void to_notifications(void)
   down();                                 /* Cellular */
   down();                                 /* Language */
   down();                                 /* Notifications */
+  enter();
+}
+
+/* The third in the list, Messages, opened */
+
+static void to_chat(void)
+{
+  down();                                 /* MeshCore */
+  down();                                 /* Messages */
   enter();
 }
 
@@ -763,12 +788,12 @@ static void test_set_apps_listed(void **state)
   run(steps, 4);
   assert_int_equal(g_pages, 2);
   assert_string_equal(g_rows,
-                      "Messages|New, Failed, Full|Allowed|"
-                      UI_ICON_CHEVRON_RIGHT "\n"
-                      "MeshCore|Channel|Quietly|" UI_ICON_CHEVRON_RIGHT "\n"
-                      "Notes|Sync|Off|" UI_ICON_CHEVRON_RIGHT "\n"
                       "Calendar|Events, Invitations|Not asked|"
                       UI_ICON_CHEVRON_RIGHT "\n"
+                      "MeshCore|Channel|Quietly|" UI_ICON_CHEVRON_RIGHT "\n"
+                      "Messages|New, Failed, Full|Allowed|"
+                      UI_ICON_CHEVRON_RIGHT "\n"
+                      "Notes|Sync|Off|" UI_ICON_CHEVRON_RIGHT "\n"
                       "Podcasts|Episodes|Allowed|" UI_ICON_CHEVRON_RIGHT
                       "\n");
 }
@@ -827,7 +852,7 @@ static void test_set_answer_changed(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, app_shown },
     { 3000, app_quietly },
     { 3200, app_changed },
@@ -846,9 +871,9 @@ static void test_set_answer_changed(void **state)
 
 static void pod_open(void)
 {
-  down();                                 /* Meshcore */
+  down();                                 /* MeshCore */
+  down();                                 /* Messages */
   down();                                 /* Notes */
-  down();                                 /* Calendar */
   down();                                 /* Podcasts */
   enter();
 }
@@ -1150,7 +1175,7 @@ static void test_set_no_permissions(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, chat_no_perms },
     { 700, NULL },
   };
@@ -1206,7 +1231,7 @@ static void test_set_answer_refused(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, enter },
     { 3000, refused_quietly },
     { 3200, refused_shown },
@@ -1259,7 +1284,7 @@ static void test_set_channel_level(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, to_channel },
     { 800, channel_shown },
     { 1000, channel_changed },
@@ -1300,7 +1325,7 @@ static void test_set_level_refused(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, to_channel },
     { 800, level_refused },
     { 1000, level_kept },
@@ -1339,7 +1364,7 @@ static void test_set_level_unsent(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, to_channel },
     { 800, level_unsent },
     { 900, level_unsent_chosen },
@@ -1400,7 +1425,7 @@ static void test_set_reset_refused_unread(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, unread_channel },
     { 700, unread_options },
     { 750, unread_reset },
@@ -1447,7 +1472,7 @@ static void test_set_channel_reset(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, to_channel },
     { 800, reset_options },
     { 1000, reset_chosen },
@@ -1582,7 +1607,7 @@ static void test_set_read_after_failure(void **state)
 }
 
 /* ... and when back on top: an app's permission changed on its screen
- * is in the list after Back
+ * is in the list after Back, the focus still on the app
  */
 
 static void back_changed(void)
@@ -1596,6 +1621,9 @@ static void back_shown(void)
   assert_string_equal(top(), "notif-apps");
   look();
   assert_non_null(strstr(g_rows, "Messages|New, Failed, Full|Quietly|"));
+  enter();
+  assert_string_equal(block_header_text(ui_top(&g_ui)->header,
+                                        BLOCK_HEADER_TITLE), "Messages");
 }
 
 static void test_set_read_back_on_top(void **state)
@@ -1604,12 +1632,105 @@ static void test_set_read_back_on_top(void **state)
   {
     { 100, to_settings },
     { 200, to_notifications },
-    { 400, enter },
+    { 400, to_chat },
     { 600, app_shown },
     { 3000, app_quietly },
     { 3200, back_changed },
     { 3400, back_shown },
     { 3500, NULL },
+  };
+
+  run(steps, 8);
+}
+
+/* ... and an app removed and one installed, which move the others in
+ * Notifications' answer: the focus stays with its app, in the list and
+ * under the app's page; the app itself removed, it is on the first row
+ */
+
+static FAR const char *focused(void)
+{
+  FAR struct screen_s *s = ui_top(&g_ui);
+  FAR lv_obj_t *list = lv_obj_get_child(s->root, 1);
+  static char row[256];
+  uint32_t i;
+
+  assert_string_equal(s->cls->name, "notif-apps");
+  row[0] = '\0';
+  for (i = 0; i < lv_obj_get_child_count(list); i++)
+    {
+      if (block_id(lv_obj_get_child(list, i)) == s->focus)
+        {
+          labels(lv_obj_get_child(list, i), row, sizeof(row));
+        }
+    }
+
+  row[strcspn(row, "|")] = '\0';
+  return row;
+}
+
+static void set_changed(void)
+{
+  g_asking = !g_asking;
+  publish_info();
+}
+
+static void moved_first(void)
+{
+  down();                                 /* MeshCore */
+  down();                                 /* Messages */
+  down();                                 /* Notes */
+  assert_string_equal(focused(), "Notes");
+  app_removed(MESH);
+  set_changed();
+}
+
+static void moved_kept(void)
+{
+  look();
+  assert_null(strstr(g_rows, "MeshCore|"));
+  assert_string_equal(focused(), "Notes");
+  enter();
+}
+
+static void moved_opened(void)
+{
+  assert_string_equal(top(), "notif-app");
+  assert_string_equal(block_header_text(ui_top(&g_ui)->header,
+                                        BLOCK_HEADER_TITLE), "Notes");
+  apps();                                 /* MeshCore again */
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void moved_back(void)
+{
+  look();
+  assert_non_null(strstr(g_rows, "MeshCore|"));
+  assert_string_equal(focused(), "Notes");
+  app_removed(MESH);
+  app_removed(NOTES);
+  set_changed();
+}
+
+static void moved_gone(void)
+{
+  look();
+  assert_null(strstr(g_rows, "Notes|"));
+  assert_string_equal(focused(), "Calendar");
+}
+
+static void test_set_focus_with_app(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, moved_first },
+    { 600, moved_kept },
+    { 800, moved_opened },
+    { 1000, moved_back },
+    { 1200, moved_gone },
+    { 1300, NULL },
   };
 
   run(steps, 8);
@@ -1728,6 +1849,7 @@ int main(void)
     cmocka_unit_test(test_set_read_after_restart),
     cmocka_unit_test(test_set_read_after_failure),
     cmocka_unit_test(test_set_read_back_on_top),
+    cmocka_unit_test(test_set_focus_with_app),
     cmocka_unit_test(test_set_open_while_reading),
     cmocka_unit_test(test_focus_dnd_switch),
     cmocka_unit_test(test_set_permissions),

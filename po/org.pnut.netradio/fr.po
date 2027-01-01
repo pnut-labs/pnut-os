@@ -3,6 +3,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
 #: src/apps/netradio/manifest.toml
+msgid "Radio"
+msgstr "Radio"
+
+#: src/apps/netradio/manifest.toml
 msgid "finding radio stations"
 msgstr "chercher des stations de radio"
 

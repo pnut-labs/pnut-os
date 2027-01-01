@@ -94,7 +94,7 @@ the tools.
 |---|---|---|
 | `make gen` | the interfaces' C code from `proto/` into `build/gen` | protoc, Python's protobuf; curl and the network once, for nanopb |
 | `make test` | every unit test; the screens compared with `tests/screens`; the tools' tests; every translation checked | Python 3.11 or later, protoc and Python's protobuf; cmocka, libsodium, Mbed TLS; `UI_PYTHON` with `tools/requirements.txt`; the network once. Not the submodules (`test_uc8253`, the e-paper driver's, runs only where `nuttx` is checked out; CI's unit job does not run it) |
-| One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; `test_ui_langs` and `test_daynames`, `make packs`) | the same |
+| One test | `make -C tests/unit "$PWD/build/unit/test_loop" && build/unit/test_loop`, after a `make test`, or after `make gen minimp3` for a test of the programs' code (the system UI's tests need `make lvgl ui-assets` too; those that read a translation, `test_ui_langs`, `test_daynames` and `test_messages` among them, `make packs`) | the same |
 | `make screens` | writes the screens the UI's tests draw into `tests/screens` | the same |
 | `make style` | NuttX's `nxstyle` on every C file | the submodules checked out: `nxstyle` is built from `nuttx` |
 | `make sim run`, `make sim test` | the simulator; its tests inside it | the submodules, the tools every target needs, gcc, zlib's headers |
@@ -151,8 +151,12 @@ How the tests run (`testing/` has the detail):
 - **Strings** shown to the owner are marked (`_()`, `N_()`, `NG_()`,
   `C_()`), written into the catalogues with `make po`, and translated in
   every one (Polish and French today): `make test` fails otherwise. An
-  agent may write the translations; the pull request then says they are
-  machine-written, so that a native speaker can check them.
+  app's name, the reasons for its permissions, and its notification
+  channels' names and descriptions, in its `manifest.toml`, are strings of
+  its own catalogue with no mark: the system shows them in the phone's
+  language wherever it speaks of the app. An agent may write the
+  translations; the pull request then says they are machine-written, so
+  that a native speaker can check them.
 - **Within 200 ms,** an app answers an event that needs a new screen. A
   loop's handler that runs past its budget is logged; slow work (a file
   read or written) goes to a job on a worker thread.

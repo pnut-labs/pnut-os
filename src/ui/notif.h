@@ -73,7 +73,7 @@ struct notif_view_s
  * kept, typing told
  */
 
-/* An app's icon and name, from its manifest */
+/* An app's icon and name, from its manifest, the name in English */
 
 struct notif_app_s
 {
@@ -201,7 +201,9 @@ void notif_seen_app(FAR struct notif_s *n, FAR const char *app);
 
 FAR const char *notif_icon(FAR struct notif_s *n, FAR const char *app);
 
-/* An app's name from its manifest, as drawn; its id without one */
+/* An app's name from its manifest, as drawn (app_name()): in the language
+ * in use, where the app's catalogue has it; its id without a manifest
+ */
 
 void notif_app_name(FAR struct notif_s *n, FAR const char *app,
                     FAR char *buf, size_t size);

@@ -68,15 +68,6 @@ int manifest_load(FAR const char *dir, FAR const char *id,
 int manifest_decode(FAR const char *dir, FAR const char *id,
                     FAR pnut_app_manifest_t *in);
 
-/* A notification channel's name and description (RFC 0020), as the
- * app's manifest declares it: 0, -ENOENT for a channel it does not
- * declare, or manifest_load()'s errors
- */
-
-int manifest_channel(FAR const char *dir, FAR const char *id,
-                     FAR const char *channel, FAR char *name, size_t nsize,
-                     FAR char *desc, size_t dsize);
-
 /* Whether the app may show a template (a pnut_ui_template_t); none the
  * catalogue does not have
  */

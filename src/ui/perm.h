@@ -42,12 +42,12 @@
 #define PERM_APPS      64
 #define PERM_PENDING   8
 
-/* A sheet's title, the app's name in it; the app's reasons, each; the
- * system's own words, the hosts among them; those counted; what it says
- * after them
+/* A sheet's title, the app's name in it (up to DESCRIBE_NAME_MAX); the
+ * app's reasons, each; the system's own words, the hosts among them; those
+ * counted; what it says after them
  */
 
-#define PERM_TITLE_MAX  192
+#define PERM_TITLE_MAX  224
 #define PERM_REASONS    3
 #define PERM_REASON_MAX (64 * 4 + 1)
 #define PERM_TEXT_MAX   640
@@ -246,10 +246,10 @@ int perm_sheet(FAR struct perm_s *p, FAR struct screen_s *s,
                CODE void (*closed)(FAR struct screen_s *s, bool back));
 
 /* A sheet's words for an app's manifest, PERM_NOTIFY's too, cut to what
- * fits (perm_fit()): the app's reasons in its own catalogue, the rest the
- * system's.  0, -ENOENT for a permission the manifest does not name, or
- * -E2BIG for a sheet that cannot show all the system has to say, which is
- * not asked.
+ * fits (perm_fit()): the app's name and reasons in its own catalogue, the
+ * rest the system's.  0, -ENOENT for a permission the manifest does not
+ * name, or -E2BIG for a sheet that cannot show all the system has to say,
+ * which is not asked.
  */
 
 int perm_words(FAR const pnut_app_manifest_t *m, FAR const char *app,

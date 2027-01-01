@@ -120,8 +120,9 @@ void app_opening_mode(FAR struct ui_s *ui, FAR struct host_app_s *app);
 void app_opening_gone(FAR struct ui_s *ui, FAR const struct host_app_s *app);
 
 /* A tile's start failed: "Couldn't open <app>" in the UI's own Busy, with
- * an icon and a name (the owner, L52), in place of the app's Busy if it is
- * up (app NULL: none), else as that would be; gone at the next key
+ * an icon and a name as it is shown (the owner, L52), in place of the
+ * app's Busy if it is up (app NULL: none), else as that would be; gone at
+ * the next key
  */
 
 void app_failed(FAR struct ui_s *ui, FAR const struct host_app_s *app,

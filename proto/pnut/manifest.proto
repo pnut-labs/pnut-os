@@ -18,7 +18,10 @@ import "pnut/notifications.proto";
 import "pnut/ui.proto";
 
 // A notification channel: its id, the name and description Settings
-// shows, and its level until the owner sets another
+// shows, and its level until the owner sets another. Both texts are
+// English here, and the app's own catalogue translates them, as it does
+// the app's name. Settings shows each on one line, and cuts what is too
+// long for it: some 25 letters are whole beside the level.
 message AppChannel {
   string id = 1 [(nanopb).max_size = 33];
   string name = 2 [(nanopb).max_size = 49];
@@ -102,6 +105,12 @@ message AppPictures {
   bool keep_colours = 5;
 }
 
+// The name is English here, up to 32 bytes, and the app's own catalogue
+// translates it (RFC 0017), as it does the reasons: the system says it in
+// the phone's language wherever it speaks of the app, on a permission's
+// sheet, in Settings, over its notifications, as it opens. A translation
+// has 32 bytes too; what is longer is cut. An app with no translation of
+// its name keeps it in English.
 message AppManifest {
   string icon = 1 [(nanopb).max_size = 17];   // From the system's set
   string name = 2 [(nanopb).max_size = 33];

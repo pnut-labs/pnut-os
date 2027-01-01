@@ -2027,17 +2027,22 @@ static void test_weather_widest(void **state)
  *
  * Description:
  *   The system's permission sheets as they come over Weather, with its
- *   manifest's reasons and the service's hosts: whole, in each language.
+ *   name, its manifest's reasons and the service's hosts: whole, in each
+ *   language.
  ****************************************************************************/
 
 static void sheet_asked(int kind, FAR const char *const *reasons, int n)
 {
   FAR const struct perm_words_s *w = &g_ui.perm.words;
+  FAR const char *name = g_lang == NULL ? "Weather " :
+                         strcmp(g_lang, "pl") == 0 ? "Aplikacja Pogoda " :
+                         "M\xc3\xa9t\xc3\xa9o ";
   size_t i;
 
   own_manifest();
   assert_int_equal(perm_sheet(&g_ui.perm, ui_top(&g_ui), WEATHER_APP_ID,
                               kind, NULL, NULL), 0);
+  assert_int_equal(strncmp(w->title, name, strlen(name)), 0);
 
   /* Nothing of it given up for want of room, every reason in the language:
    * the hosts are the service's, no more and no fewer

@@ -5,6 +5,12 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: src/apps/messages/manifest.toml
+#: src/apps/messages/msgapp.c
+#: src/data/messages.c
+msgid "Messages"
+msgstr "Wiadomości"
+
+#: src/apps/messages/manifest.toml
 msgid "showing you new messages"
 msgstr "pokazywać nowe wiadomości"
 
@@ -16,9 +22,38 @@ msgstr "informować, że którejś nie wysłano"
 msgid "telling you when storage is full"
 msgstr "informować, że brakuje miejsca"
 
-#: src/apps/messages/msgapp.c
-msgid "Messages"
-msgstr "Wiadomości"
+#: src/apps/messages/manifest.toml
+msgid "New messages"
+msgstr "Nowe wiadomości"
+
+#: src/apps/messages/manifest.toml
+msgid "All conversations"
+msgstr "Wszystkie rozmowy"
+
+#: src/apps/messages/manifest.toml
+msgid "LoRa channels"
+msgstr "Kanały LoRa"
+
+#: src/apps/messages/manifest.toml
+msgid "Group conversations"
+msgstr "Rozmowy grupowe"
+
+#: src/apps/messages/manifest.toml
+msgid "Couldn't send"
+msgstr "Nie udało się wysłać"
+
+#: src/apps/messages/manifest.toml
+msgid "Failed messages"
+msgstr "Niewysłane wiadomości"
+
+#: src/apps/messages/manifest.toml
+msgid "Storage full"
+msgstr "Brak miejsca"
+
+#: src/apps/messages/manifest.toml
+#: src/data/messages.c
+msgid "A message could not be kept"
+msgstr "Nie zachowano wiadomości"
 
 #: src/apps/messages/msgapp.c
 msgid "No messages"
@@ -98,10 +133,6 @@ msgstr "Wiadomość „%s” zostanie usunięta z tego telefonu."
 #: src/data/messages.c
 msgid "Couldn’t send"
 msgstr "Nie udało się wysłać"
-
-#: src/data/messages.c
-msgid "A message could not be kept"
-msgstr "Nie udało się zachować wiadomości"
 
 #~ msgid "Delete this conversation?"
 #~ msgstr "Usunąć tę rozmowę?"

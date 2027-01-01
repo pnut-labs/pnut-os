@@ -412,6 +412,90 @@ static size_t describe_shown(FAR const char *in, FAR char *buf, size_t size,
   return o;
 }
 
+/* How a letter of Latin-1 or Latin Extended-A, from U+00C0 on, sorts: as
+ * this small letter; of a ligature, its first
+ */
+
+static const char g_describe_plain[] =
+  "aaaaaaaceeeeiiiidnooooo*ouuuuyts"
+  "aaaaaaaceeeeiiiidnooooo/ouuuuyty"
+  "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllll"
+  "nnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+
+/* The Polish alphabet's own letters: how far each comes after its plain
+ * one, 0 for any other letter
+ */
+
+static uint32_t describe_polish(uint32_t cp)
+{
+  switch (cp)
+    {
+      case 0x104:                 /* A with ogonek */
+      case 0x105:
+      case 0x106:                 /* C with acute */
+      case 0x107:
+      case 0x118:                 /* E with ogonek */
+      case 0x119:
+      case 0x141:                 /* L with stroke */
+      case 0x142:
+      case 0x143:                 /* N with acute */
+      case 0x144:
+      case 0x0d3:                 /* O with acute */
+      case 0x0f3:
+      case 0x15a:                 /* S with acute */
+      case 0x15b:
+      case 0x179:                 /* Z with acute */
+      case 0x17a:
+        return 1;
+
+      case 0x17b:                 /* Z with dot above */
+      case 0x17c:
+        return 2;
+
+      default:
+        return 0;
+    }
+}
+
+/* What a name's next letter weighs in a list's order, past which p goes;
+ * 0 at its end.  second: a ligature's second letter, still to come, or 0.
+ */
+
+static uint32_t describe_weight(FAR const uint8_t **p, FAR char *second)
+{
+  uint32_t cp = (uint8_t)*second;
+  int len;
+
+  if (cp != 0)
+    {
+      *second = '\0';
+      return cp << 2;
+    }
+
+  if (**p == '\0')
+    {
+      return 0;
+    }
+
+  len = describe_utf8(*p);
+  cp  = len > 0 ? describe_point(*p, len) : **p;   /* Not UTF-8: a byte */
+  *p += len > 0 ? len : 1;
+  if (cp >= 'A' && cp <= 'Z')
+    {
+      cp += 'a' - 'A';
+    }
+
+  if (cp < 0xc0 || cp > 0x17f)
+    {
+      return cp << 2;
+    }
+
+  *second = cp == 0xc6 || cp == 0xe6 || cp == 0x152 || cp == 0x153 ? 'e' :
+            cp == 0x132 || cp == 0x133 ? 'j' :
+            cp == 0xdf ? 's' : '\0';
+  return ((uint32_t)g_describe_plain[cp - 0xc0] << 2) + describe_polish(cp);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -734,6 +818,33 @@ size_t describe_name(FAR const char *name, FAR char *buf, size_t size)
 size_t describe_text(FAR const char *text, FAR char *buf, size_t size)
 {
   return describe_shown(text, buf, size, true);
+}
+
+size_t describe_cut(FAR const char *text, FAR char *buf, size_t size)
+{
+  return describe_whole(buf, size, snprintf(buf, size, "%s", text));
+}
+
+int describe_order(FAR const char *a, FAR const char *b)
+{
+  FAR const uint8_t *p = (FAR const uint8_t *)a;
+  FAR const uint8_t *q = (FAR const uint8_t *)b;
+  char second[2] =
+  {
+    '\0', '\0'
+  };
+
+  uint32_t x;
+  uint32_t y;
+
+  do
+    {
+      x = describe_weight(&p, &second[0]);
+      y = describe_weight(&q, &second[1]);
+    }
+  while (x == y && x != 0);
+
+  return x != y ? (x < y ? -1 : 1) : strcmp(a, b);
 }
 
 FAR const char *describe_wifi_failure(int status, uint32_t code)

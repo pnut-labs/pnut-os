@@ -42,7 +42,7 @@
 
 /* Messages' notifications' texts, translated in the app's own domain
  * (RFC 0037; the owner, 2026-11-20): Messages and its service share one
- * catalogue.  Without gettext (the tests), the English.
+ * catalogue.  Without gettext, the English.
  */
 
 #ifdef CONFIG_LIBC_LOCALE_GETTEXT
@@ -312,7 +312,9 @@ static int msg_post_failed(FAR struct messages_s *m, uint64_t conversation,
                   _("Couldn\xe2\x80\x99t send"), conversation, when, quiet);
 }
 
-/* The store full: "A message could not be kept" posted, or taken back */
+/* The store full: "A message could not be kept" posted under the app's
+ * own name, or taken back
+ */
 
 static int msg_post_full(FAR struct messages_s *m, bool quiet)
 {
@@ -321,7 +323,7 @@ static int msg_post_full(FAR struct messages_s *m, bool quiet)
       return -ENOTCONN;
     }
 
-  return msg_post(m, "full", "full", "Messages",
+  return msg_post(m, "full", "full", _("Messages"),
                   _("A message could not be kept"), 0, 0, quiet);
 }
 

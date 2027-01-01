@@ -974,8 +974,7 @@ static void app_answers_heading(FAR struct screen_s *s,
   out[0] = '\0';
   if (app != NULL)
     {
-      app_name(app->manifest.name[0] != '\0' ? app->manifest.name : app->id,
-               text, UI_TEXT_MAX);
+      app_name(app->id, app->manifest.name, text, UI_TEXT_MAX);
       full_caps(caps, UI_TEXT_MAX, text);
       block_cut(caps, &g_ui_small, THEME_CAPS_SPACE, room, out, size);
       strlcpy(caps, UI_DOT, UI_TEXT_MAX);
@@ -1987,9 +1986,23 @@ FAR const char *app_text(FAR const char *in, FAR char *out, size_t size)
   return out;
 }
 
-FAR const char *app_name(FAR const char *in, FAR char *out, size_t size)
+FAR const char *app_name(FAR const char *app, FAR const char *name,
+                         FAR char *out, size_t size)
 {
-  describe_name(in, out, size);
+  char own[sizeof(((FAR struct manifest_s *)0)->name)];
+
+  /* No name is not looked up: gettext has the catalogue's header for "" */
+
+  if (name == NULL || name[0] == '\0')
+    {
+      describe_name(app, out, size);
+    }
+  else
+    {
+      describe_cut(ui_trd(app, name), own, sizeof(own));
+      describe_name(own, out, size);
+    }
+
   return out;
 }
 
@@ -2414,7 +2427,7 @@ void app_launch(FAR struct ui_s *ui, FAR const struct ui_app_s *a)
         }
       else if (ret < 0)
         {
-          app_failed(ui, NULL, a->icon, a->name);
+          app_failed(ui, NULL, a->icon, _(a->name));
         }
     }
 }

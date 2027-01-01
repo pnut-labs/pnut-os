@@ -7,7 +7,10 @@
  ****************************************************************************/
 
 /* The system's native apps, as Menu and Home show them, in the owner's
- * canvas's order.  The names are marked for translation (text.h).
+ * canvas's order.  The names are marked for translation (text.h): Menu's
+ * are read from the system UI's catalogue, loaded already, and must be
+ * what each app's own catalogue gives its manifest's name, which the
+ * system shows elsewhere (app_name()); test_ui_names checks that they are.
  */
 
 /****************************************************************************

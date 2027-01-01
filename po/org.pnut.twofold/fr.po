@@ -13,6 +13,7 @@ msgid "Score %lu · Best %lu"
 msgstr "Score %lu · record %lu"
 
 #: src/apps/twofold/foldapp.c
+#: src/apps/twofold/manifest.toml
 msgid "Twofold"
 msgstr "Twofold"
 

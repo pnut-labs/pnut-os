@@ -27,6 +27,7 @@ msgid "Letter keys type digits · Enter is ="
 msgstr "Les touches lettres tapent des chiffres · Entrée donne ="
 
 #: src/apps/calculator/calcapp.c
+#: src/apps/calculator/manifest.toml
 msgid "Calculator"
 msgstr "Calculatrice"
 

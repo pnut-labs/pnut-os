@@ -356,7 +356,7 @@ msgstr "Oczekiwanie: %s…"
 
 #: src/ui/text.h
 msgid "%s isn’t responding"
-msgstr "%s nie odpowiada"
+msgstr "Aplikacja %s nie odpowiada"
 
 #: src/ui/text.h
 msgid "Wait for it, or close it."
@@ -372,7 +372,7 @@ msgstr "Zamknij"
 
 #: src/ui/text.h
 msgid "%s stopped working"
-msgstr "%s nie działa"
+msgstr "Aplikacja %s nie działa"
 
 #: src/ui/text.h
 msgid "Try again?"
@@ -380,7 +380,7 @@ msgstr "Spróbować ponownie?"
 
 #: src/ui/text.h
 msgid "Try again"
-msgstr "Spróbuj ponownie"
+msgstr "Ponów"
 
 #: src/ui/text.h
 msgid "Couldn’t open %s"
@@ -793,19 +793,19 @@ msgstr "UPRAWNIENIE"
 
 #: src/ui/text.h
 msgid "%s wants to use the internet for:"
-msgstr "%s chce korzystać z internetu, aby:"
+msgstr "Aplikacja %s chce korzystać z internetu, aby:"
 
 #: src/ui/text.h
 msgid "%s wants to use your rough location for:"
-msgstr "%s chce korzystać z twojej przybliżonej lokalizacji, aby:"
+msgstr "Aplikacja %s chce korzystać z twojej przybliżonej lokalizacji, aby:"
 
 #: src/ui/text.h
 msgid "%s wants to use notifications for:"
-msgstr "%s chce korzystać z powiadomień, aby:"
+msgstr "Aplikacja %s chce korzystać z powiadomień, aby:"
 
 #: src/ui/text.h
 msgid "%s wants to use notifications"
-msgstr "%s chce korzystać z powiadomień"
+msgstr "Aplikacja %s chce korzystać z powiadomień"
 
 #: src/ui/text.h
 msgid "You can change each kind later in Settings."
