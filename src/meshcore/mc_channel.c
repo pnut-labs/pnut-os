@@ -7,8 +7,9 @@
  ****************************************************************************/
 
 /* MeshCore's channels (mc_channel.h).  A name, in a link above all, may
- * hold any bytes: one that is not valid UTF-8, or has a control character,
- * is refused here, as the mesh layer would refuse it.
+ * hold any bytes, and is a stranger's: one that is not valid UTF-8 or has a
+ * control character, which the mesh layer would refuse, or that shows less
+ * than is in it, is refused here (pnut/name.h).
  */
 
 /****************************************************************************
@@ -22,6 +23,7 @@
 #include <strings.h>
 
 #include <pnut/crypto.h>
+#include <pnut/name.h>
 
 #include "mc_channel.h"
 
@@ -87,64 +89,6 @@ static int channel_digit(char ch)
 }
 
 /****************************************************************************
- * Name: channel_char
- *
- * Description:
- *   The bytes of the character a text begins with; 0 when it is none, not
- *   the shortest form of one, or a control character.
- *
- ****************************************************************************/
-
-static int channel_char(FAR const uint8_t *s)
-{
-  uint8_t lo = 0x80;              /* What the second byte may be */
-  uint8_t hi = 0xbf;
-  int len;
-  int i;
-
-  if (s[0] < 0x80)
-    {
-      return s[0] < 0x20 || s[0] == 0x7f ? 0 : 1;
-    }
-  else if (s[0] >= 0xc2 && s[0] <= 0xdf)
-    {
-      len = 2;
-      lo  = s[0] == 0xc2 ? 0xa0 : lo;   /* U+0080 to U+009F: controls */
-    }
-  else if (s[0] >= 0xe0 && s[0] <= 0xef)
-    {
-      len = 3;
-      lo  = s[0] == 0xe0 ? 0xa0 : lo;
-      hi  = s[0] == 0xed ? 0x9f : hi;   /* No surrogates */
-    }
-  else if (s[0] >= 0xf0 && s[0] <= 0xf4)
-    {
-      len = 4;
-      lo  = s[0] == 0xf0 ? 0x90 : lo;
-      hi  = s[0] == 0xf4 ? 0x8f : hi;   /* U+10FFFF is the last */
-    }
-  else
-    {
-      return 0;
-    }
-
-  if (s[1] < lo || s[1] > hi)
-    {
-      return 0;
-    }
-
-  for (i = 2; i < len; i++)
-    {
-      if ((s[i] & 0xc0) != 0x80)
-        {
-          return 0;
-        }
-    }
-
-  return len;
-}
-
-/****************************************************************************
  * Name: channel_name
  *
  * Description:
@@ -156,8 +100,6 @@ static int channel_char(FAR const uint8_t *s)
 static bool channel_name(FAR const char *text, FAR char *out, size_t size)
 {
   size_t len;
-  size_t i;
-  int n;
 
   while (channel_space(*text))
     {
@@ -177,16 +119,7 @@ static bool channel_name(FAR const char *text, FAR char *out, size_t size)
 
   memcpy(out, text, len);
   out[len] = '\0';
-  for (i = 0; i < len; i += n)
-    {
-      n = channel_char((FAR const uint8_t *)out + i);
-      if (n == 0)
-        {
-          return false;
-        }
-    }
-
-  return true;
+  return pnut_name_readable(out);
 }
 
 /****************************************************************************
@@ -480,6 +413,8 @@ int mc_channel_given(FAR struct mc_channel_s *channel, FAR const char *name,
     }
   else
     {
+      /* What is after the # shows: no name ends with a space */
+
       ok = channel_name(name, label, sizeof(label)) &&
            label[0] == '#' && label[1] != '\0';
       if (ok)

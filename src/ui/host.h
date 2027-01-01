@@ -43,7 +43,7 @@
  */
 
 #define HOST_LEVEL      7
-#define HOST_ICON_SET   2
+#define HOST_ICON_SET   3
 #define HOST_ROWS_PAGE  20
 #define HOST_ROWS_KEPT  APPLIST_KEPT
 
@@ -135,6 +135,11 @@ struct host_app_s
   bool move;                      /* ... and that to its Grid's move, or to
                                    * what its Board told */
   FAR struct pnut_timer_s *stall; /* Events waiting with no credit */
+  uint64_t pressed;               /* When it was told the owner's last word
+                                   * (ms, monotonic), a person's own key or
+                                   * tap; 0: that was not one, or there was
+                                   * none since a shake of its ended
+                                   * (host_shaken()) */
   uint8_t wait;                   /* What the UI's Busy says */
   bool closed;                    /* The owner closed it: its place is
                                    * not kept */
@@ -262,6 +267,11 @@ struct host_s
 
   uint32_t board_serials;
   struct pictures_cache_s pictures;
+
+  /* An app's Shake whose answer is owed: whether its screen comes */
+
+  struct pnut_request_s shake;
+  bool shaking;
 };
 
 /****************************************************************************

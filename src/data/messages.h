@@ -58,6 +58,7 @@
 
 #define MESSAGES_TOO_LONG  "too-long"
 #define MESSAGES_NO_KIND   "unsupported"
+#define MESSAGES_BAD_TEXT  "bad-text"
 #define MESSAGES_REMOVED   "transport removed"
 #define MESSAGES_UNREAD    "the message cannot be read"
 
@@ -442,5 +443,16 @@ bool messages_caller(FAR const char *name, bool shell);
 
 bool messages_over(FAR const pnut_messages_texts_t *texts,
                    FAR const char *text);
+
+/****************************************************************************
+ * Name: messages_clean
+ *
+ * Description:
+ *   Whether a text is one for a transport that takes only clean ones, as
+ *   MessagesTransport has it (messages.proto).
+ *
+ ****************************************************************************/
+
+bool messages_clean(FAR const char *text);
 
 #endif /* __PNUT_OS_DATA_MESSAGES_H */

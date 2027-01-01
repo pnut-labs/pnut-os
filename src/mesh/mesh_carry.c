@@ -1697,6 +1697,7 @@ static void carry_transport(FAR const pnut_mesh_about_record_t *about,
   t->has_group      = about->group_max > 0;
   t->group.max      = about->group_max;
   t->group.receipt  = (pnut_messages_message_receipt_t)about->group_receipt;
+  t->clean          = true;
 }
 
 static bool carry_transport_same(FAR const pnut_messages_transport_t *a,

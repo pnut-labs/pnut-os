@@ -1717,6 +1717,194 @@ static void test_transports_limit(void **state)
 }
 
 /****************************************************************************
+ * Name: test_transports_clean
+ *
+ * Description:
+ *   A transport that takes only clean texts: one with a broken character, or
+ *   one that nobody sees, is refused at once, whoever sends it, and not
+ *   stored; letters of any language and new lines go.  One queued before its
+ *   transport said so fails as it would be handed over, sent again too, each
+ *   time with why, and does not stand in the others' way.  A transport that
+ *   says nothing of it, as SMS does, takes them all.
+ *
+ ****************************************************************************/
+
+/* Below U+0020, U+007F to U+009F; no character at all, cut short, broken
+ * off; written longer than it needs; half of a pair; past the last
+ */
+
+static FAR const char * const g_unclean[] =
+{
+  "a\tb", "a\rb", "\x1b[1m", "a\x01", "a\x1f", "a\x7f",
+  "a\xc2\x80", "a\xc2\x9f",
+  "a\x9b" "b", "\xff", "a\xc5", "a\xe2\x82", "a\xf0\x9f\x98",
+  "\xc5 a", "\xe2\x28\xa1", "\xf0\x9f\x98 a",
+  "\xc0\x8a", "\xc1\xbf", "\xe0\x9f\xbf", "\xf0\x8f\xbf\xbf",
+  "\xed\xa0\x80",
+  "\xf4\x90\x80\x80", "\xf5\x80\x80\x80"
+};
+
+static FAR const char * const g_clean[] =
+{
+  "two\nlines", "\n", " ~", "\xc2\xa0",
+  "\xc5\xbc \xe2\x82\xac \xf0\x9f\x98\x80",
+  "\xef\xbf\xbd", "\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80",
+  "\xf0\x90\x80\x80\xf4\x8f\xbf\xbf"
+};
+
+#define CK_COUNT(texts)  ((int)(sizeof(texts) / sizeof(texts[0])))
+
+static void ck_early(FAR struct tp_s *t)
+{
+  ask_send(t, MC, NODE, false, "rings\a");
+}
+
+static void ck_behind(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->sent.status, QUEUED);
+  t->dm    = t->sent.conversation;
+  t->first = t->sent.message;
+  ask_send(t, MC, NODE, false, "behind it");
+}
+
+static void ck_says(FAR struct tp_s *t)
+{
+  pnut_messages_register_request_t in;
+
+  tp_ok(t);
+  t->second = t->sent.message;
+  as(t, "mesh");
+  describe_one(&in, READY, "");
+  in.transport.clean = true;
+  ask_register(t, &in);
+}
+
+static void ck_waited(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  tp_wait(t);
+}
+
+static void ck_read(FAR struct tp_s *t)
+{
+  as(t, "ui");
+  ask_read(t, t->dm);
+}
+
+static void ck_again(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->taken[0], 1);
+  assert_int_equal(t->items[0][0].message, t->second);
+  is_now(t, t->first, FAILED, "bad-text");
+  is_now(t, t->second, SENDING, "");
+  ask_again(t, t->dm, t->first);
+}
+
+static void ck_first(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->taken[0], 1);
+  is_now(t, t->first, FAILED, "bad-text");
+  t->k = 0;
+  ask_send(t, MC, NODE, false, g_unclean[0]);
+}
+
+static void ck_unclean(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_BAD_TEXT);
+  if (++t->k < CK_COUNT(g_unclean))
+    {
+      t->step--;
+      ask_send(t, MC, NODE, false, g_unclean[t->k]);
+      return;
+    }
+
+  ask_send(t, MC, CHANNEL, true, "rings\a");
+}
+
+static void ck_channel(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_BAD_TEXT);
+  as(t, "mesh");                  /* The transport's own program too */
+  ask_send(t, MC, NODE, false, "rings\a");
+}
+
+static void ck_own(FAR struct tp_s *t)
+{
+  tp_refused(t, PNUT_STATUS_INVALID, PNUT_MESSAGES_ERROR_CODE_BAD_TEXT);
+  as(t, "ui");
+  t->k = 0;
+  ask_send(t, MC, NODE, false, g_clean[0]);
+}
+
+static void ck_clean(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  if (++t->k < CK_COUNT(g_clean))
+    {
+      t->step--;
+      ask_send(t, MC, NODE, false, g_clean[t->k]);
+      return;
+    }
+
+  ask_list(t);
+}
+
+static void ck_stored(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->convs.conversations_count, 1);
+  assert_int_equal(t->convs.conversations[0].count,
+                   2 + CK_COUNT(g_clean));
+  as(t, "mesh");
+  ask_plain(t, MT);
+}
+
+static void ck_other(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  as(t, "ui");
+  t->k = 0;
+  ask_send(t, MT, NODE, false, g_unclean[0]);
+}
+
+static void ck_any(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  if (++t->k < CK_COUNT(g_unclean))
+    {
+      t->step--;
+      ask_send(t, MT, NODE, false, g_unclean[t->k]);
+      return;
+    }
+
+  ask_ways(t);
+}
+
+static void ck_end(FAR struct tp_s *t)
+{
+  tp_ok(t);
+  assert_int_equal(t->ways.transports_count, 2);
+  assert_true(t->ways.transports[0].clean);
+  assert_false(t->ways.transports[1].clean);
+  tp_next(t);
+}
+
+static void test_transports_clean(void **state)
+{
+  static const tp_step_t steps[] =
+  {
+    ck_early, ck_behind, ck_says, on_take_one, ck_waited, ck_read, ck_again,
+    ck_waited, ck_read, ck_first, ck_unclean, ck_channel, ck_own, ck_clean,
+    ck_stored, ck_other, ck_any, ck_end, NULL
+  };
+
+  tp_run(*state, steps);
+}
+
+/****************************************************************************
  * Name: test_transports_quiet
  *
  * Description:
@@ -4418,6 +4606,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_transports_mesh, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_limit, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_transports_clean, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_quiet, setup, teardown),
     cmocka_unit_test_setup_teardown(test_transports_between, setup,
                                     teardown),

@@ -145,13 +145,26 @@ service Ui {
   }
 
   // Ask the owner to shake the phone, before a key that has to last is made
-  // (RFC 0039): the system UI's own screen, and the movement goes to the
-  // system's random numbers, never to the app.  Only on a person's own key
-  // or tap.  From the open app, whichever it is: no permission is asked, as
-  // the app learns nothing of the movement and Back always leaves the
-  // screen.  Answered at once: coming, and Shaken brings how it ended; or
-  // how it ended, where the screen is not shown, as on a device without a
-  // motion sensor (NOT_SHOWN: make the key).  Busy while one is up.
+  // (RFC 0039): the system UI's own screen, and the movement is for the
+  // system's random numbers (Motion's Shake), never the app's.  From the
+  // open app, whichever it is: no permission is asked, as the app learns
+  // nothing of the movement and Back always leaves the screen.  Answered at
+  // once: coming, and Shaken brings how it ended; or how it ended, where the
+  // screen is not shown, as on a device without a motion sensor (NOT_SHOWN:
+  // make the key).
+  //
+  // Only after a person's own key or tap in the app, as for a message sent:
+  // the last UiInput, or UiText submitted, that the app was told since it
+  // was last behind, and since its last shake ended, has by_hand set, and
+  // the app was told of it in the last 10 seconds.  One press, one shake;
+  // without it, denied (NOT_BY_HAND).  Denied too when not from the open app
+  // (NOT_OPEN); invalid for a key that UiShakeFor does not name, or for none
+  // (MALFORMED); busy while a shake is asked for or on screen.
+  //
+  // Asked for under another of the system's screens, a call's say, it is
+  // coming, and waits there: until the same 10 seconds are over, and then it
+  // does not come, and Shaken says CANCELLED.  Once seen it stays, however
+  // long a call covers it after that.
   rpc Shake (UiShakeRequest) returns (UiShakeReply) {
     option (pnut.method) = 11;
   }
@@ -199,18 +212,24 @@ enum UiPermissionKind {
   UI_PERMISSION_LOCATION = 2;
 }
 
-// What the key is for, which the screen says in the system's words
+// What the key is for.  The app picks it from this list, and the screen says
+// it in the system's own words, in the owner's language: no app writes on a
+// screen of the system's.
 enum UiShakeFor {
   UI_SHAKE_NONE = 0;
-  UI_SHAKE_MESH_IDENTITY = 1;
+  UI_SHAKE_MESH_IDENTITY = 1;     // Who the owner is on a mesh
+  UI_SHAKE_KEY = 2;               // A new key
+  UI_SHAKE_PASSWORD = 3;          // A new password
 }
 
 // How a shake ended.  All but CANCELLED: make the key now.
 enum UiShakeEnd {
-  UI_SHAKE_CANCELLED = 0;         // Back, or the screen went: make nothing
+  UI_SHAKE_CANCELLED = 0;         // Back, the screen went, or a call kept
+                                  // it from being seen: make nothing
   UI_SHAKE_DONE = 1;
   UI_SHAKE_SKIPPED = 2;
-  UI_SHAKE_NOT_SHOWN = 3;         // No motion sensor that works
+  UI_SHAKE_NOT_SHOWN = 3;         // No motion sensor that works; as
+                                  // Shaken, it failed on the way
 }
 
 message UiShakeRequest {
@@ -222,6 +241,9 @@ message UiShakeReply {
   UiShakeEnd end = 2;             // Without coming: how it ended
 }
 
+// How the shake that was coming ended, once: an app that went behind
+// meanwhile is told too.  The screen covers the app's as any of the system's
+// does: Hidden comes first, and Shown after this.
 message UiShaken {
   UiShakeEnd end = 1;
 }
@@ -260,6 +282,9 @@ message UiError {
     UNKNOWN_TEMPLATE = 6;         // None, or one of a newer level
     MALFORMED = 7;                // A description that does not hold
                                   // together
+    NOT_BY_HAND = 8;              // Shake: no key or tap of a person's own
+                                  // in the app since the last one, or none
+                                  // in the last 10 seconds
   }
 }
 
@@ -315,7 +340,7 @@ message UiWelcome {
   // wx-partly-day, wx-partly-night, wx-cloudy, wx-fog, wx-drizzle,
   // wx-rain, wx-showers-day, wx-showers-night, wx-freezing, wx-snow,
   // wx-thunder and wx-unknown, and a 44 px size of every icon; 2 adds
-  // plus, for a row that makes a new one
+  // plus, for a row that makes a new one; 3 adds shake, a phone shaken
   uint32 icon_set = 14;
 
   Display display = 2;

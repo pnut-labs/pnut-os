@@ -793,15 +793,19 @@ static void test_say_own_node(void **state)
  *
  * Description:
  *   What Radio refuses, by its own rules: without a region, in airplane
- *   mode, with the hour's air time used up, and while others send all the
- *   time.
+ *   mode, and with the hour's air time used up, a text fails; while others
+ *   send all the time, a DM's first try is used, and its second delivers it.
  *
  ****************************************************************************/
 
 static void test_say_refused(void **state)
 {
   FAR struct mcb_s *b = *state;
+  char words[MC_TEXT_HEARD + 1];
+  uint8_t receipt[MC_CRYPT_RECEIPT];
+  struct mcb_packet_s out;
   struct mcb_packet_s p;
+  struct mc_text_s text;
   uint32_t minute;
   uint32_t used;
   int band;
@@ -833,12 +837,24 @@ static void test_say_refused(void **state)
     }
 
   mcb_text(b, 3, g_people[A].id, "In a crowd");
-  for (i = 0; i < 40 && b->nreports < 3; i++)
-    {
-      mcb_pass(b, 210);
-    }
+  UNTIL(b, b->mc.sending);
+  UNTIL(b, !b->mc.sending);
+  UNTIL(b, mcb_now() > b->free && mcb_idle(b));
+  assert_false(mcb_sent(b, &out));
+  assert_int_equal(b->nreports, 2);
 
-  UNTIL(b, mcb_reported(b, 3, 3, RESULT(FAILED), REASON(CHANNEL_BUSY)));
+  /* After the wait of a try with no air time known */
+
+  mcb_skip(b, 500 + 16 * 1000);
+  SENT(b, &out);
+  mcb_reads(&out, A, &text, words);
+  assert_string_equal(words, "In a crowd");
+  assert_int_equal(text.attempt, 1);
+  UNTIL(b, mcb_reported(b, 3, 3, RESULT(SENT), 0));
+  mcb_receipt_of(&out, A, receipt);
+  mcb_receipt(&p, receipt);
+  mcb_hear(b, &p);
+  UNTIL(b, mcb_reported(b, 4, 3, RESULT(DELIVERED), 0));
 
   /* All of the hour's share */
 
@@ -850,9 +866,90 @@ static void test_say_refused(void **state)
   radio_air_add(&b->radio.air[band], minute,
                 radio_air_budget(&b->radio.plan->bands[band], false) - used);
   mcb_text(b, 4, g_people[A].id, "Too much");
-  UNTIL(b, mcb_reported(b, 4, 4, RESULT(FAILED), REASON(AIR_TIME)));
-  assert_true(b->reports[3].wait_s > 60 && b->reports[3].wait_s <= 3660);
+  UNTIL(b, mcb_reported(b, 5, 4, RESULT(FAILED), REASON(AIR_TIME)));
+  assert_true(b->reports[4].wait_s > 60 && b->reports[4].wait_s <= 3660);
   assert_true(mcb_quiet(b, 30000));
+}
+
+/****************************************************************************
+ * Name: test_say_busy
+ *
+ * Description:
+ *   The channel busy each time: a DM and a channel's text are tried three
+ *   times, and nothing is told of either before it fails for that.  Two
+ *   texts into channels keep their order; one that goes in the end is the
+ *   packet it was, with the time it was given.
+ *
+ ****************************************************************************/
+
+static void test_say_busy(void **state)
+{
+  FAR struct mcb_s *b = *state;
+  char words[MC_TEXT_HEARD + 1];
+  struct mcb_packet_s first;
+  struct mcb_packet_s out;
+  struct mc_text_s text;
+  int i;
+
+  mcb_begin(b);
+  b->answers = PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY;
+  mcb_text(b, 1, g_people[A].id, "Anybody");
+  for (i = 0; i < 3; i++)
+    {
+      assert_int_equal(b->nreports, 0);
+      SENT(b, &out);
+      mcb_reads(&out, A, &text, words);
+      assert_string_equal(words, "Anybody");
+      assert_int_equal(text.attempt, i);
+      if (i < 2)
+        {
+          assert_true(mcb_quiet(b, 16000));
+          mcb_skip(b, 1000);
+        }
+    }
+
+  UNTIL(b, mcb_reported(b, 1, 1, RESULT(FAILED), REASON(CHANNEL_BUSY)));
+  assert_true(mcb_quiet(b, 60000));
+  assert_int_equal(b->nreports, 1);
+
+  mcb_text(b, 2, g_channels[2].told.id, "All of you");
+  mcb_text(b, 3, g_channels[1].told.id, "And you");
+  SENT(b, &first);
+  for (i = 0; i < 2; i++)
+    {
+      assert_true(mcb_quiet(b, 16000));
+      assert_int_equal(b->nreports, 1);
+      if (i == 1)
+        {
+          b->answers = PNUT_RADIO_ERROR_CODE_NONE;
+        }
+
+      mcb_skip(b, 1000);
+      SENT(b, &out);
+      assert_int_equal(out.len, first.len);
+      assert_memory_equal(out.data, first.data, first.len);
+    }
+
+  UNTIL(b, mcb_reported(b, 2, 2, RESULT(SENT), 0) ||
+        mcb_reported(b, 3, 3, RESULT(SENT), 0));
+  SENT(b, &out);
+  mcb_reads_line(&out, 1, &text, words);
+  assert_string_equal(words, "And you");
+  UNTIL(b, mcb_reported(b, 3, 3, RESULT(SENT), 0));
+  assert_int_equal(b->reports[1].order, 2);
+
+  b->answers = PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY;
+  mcb_text(b, 4, g_channels[2].told.id, "Nobody");
+  for (i = 0; i < 3; i++)
+    {
+      SENT(b, &out);
+      assert_int_equal(out.frame.type, MC_PACKET_CHANNEL);
+      mcb_skip(b, i < 2 ? 17000 : 0);
+    }
+
+  UNTIL(b, mcb_reported(b, 4, 4, RESULT(FAILED), REASON(CHANNEL_BUSY)));
+  assert_true(mcb_quiet(b, 60000));
+  assert_int_equal(b->nreports, 4);
 }
 
 /****************************************************************************
@@ -876,6 +973,7 @@ int main(void)
     MCB_TEST(test_say_leaves_nothing),
     MCB_TEST(test_say_own_node),
     MCB_TEST(test_say_refused),
+    MCB_TEST(test_say_busy),
   };
 
   mcb_people();

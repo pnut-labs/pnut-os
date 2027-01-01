@@ -1408,13 +1408,16 @@ static void msgapp_sent(FAR struct pnut_messages_client_s *client,
     {
       /* Refused: not sent.  Not answered in time: Messages may have
        * queued it all the same (its bubble then comes with the topic),
-       * so not "Not sent", which would have it sent twice.
+       * so not "Not sent", which would have it sent twice.  A character
+       * that its transport does not take may not show: said.
        */
 
       msgapp_log(d, PNUT_LOG_WARNING, "send", status);
       d->update.which_change = PNUT_UI_UPDATE_REQUEST_HINT_TAG;
       strlcpy(d->update.change.hint, status == PNUT_STATUS_TIMEOUT ?
-              _("Not confirmed") : _("Not sent"),
+              _("Not confirmed") : err != NULL &&
+              err->code == PNUT_MESSAGES_ERROR_CODE_BAD_TEXT ?
+              _("Not sent: character not allowed") : _("Not sent"),
               sizeof(d->update.change.hint));
       msgapp_change(d);
       return;

@@ -97,6 +97,7 @@ static const struct icon_s g_icon_table[] =
 #define ICONS_BEFORE    50        /* The set before the number, 0 */
 #define ICONS_SET_1     64        /* 1: the weather conditions */
 #define ICONS_SET_2     65        /* 2: plus */
+#define ICONS_SET_3     66        /* 3: shake */
 
 /* The weather conditions (set 1), by the names apps use (RFC 0037) */
 
@@ -535,8 +536,8 @@ static void test_theme_icons(void **state)
 
   assert_string_equal(UI_ICON_AI_CHAT, "\xee\x80\x80");
   assert_string_equal(UI_ICON_LOCK, "\xee\x80\x94");
-  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xb2");
-  assert_string_equal(UI_ICON_WX_UNKNOWN, "\xee\x81\x80");
+  assert_string_equal(UI_ICON_WIFI, "\xee\x80\xb3");
+  assert_string_equal(UI_ICON_WX_UNKNOWN, "\xee\x81\x81");
 }
 
 /* An icon's code point, from its UTF-8 string (three bytes, U+E000 on) */
@@ -565,8 +566,8 @@ static void test_theme_icon_names(void **state)
   size_t j;
   uint32_t cp;
 
-  assert_int_equal(HOST_ICON_SET, 2);
-  assert_int_equal(n, ICONS_SET_2);
+  assert_int_equal(HOST_ICON_SET, 3);
+  assert_int_equal(n, ICONS_SET_3);
   assert_true(ICONS_BEFORE + sizeof(g_weather) / sizeof(g_weather[0]) ==
               ICONS_SET_1);
 
@@ -592,6 +593,8 @@ static void test_theme_icon_names(void **state)
 
   assert_true(ICONS_SET_1 + 1 == ICONS_SET_2);
   assert_non_null(app_icon("plus"));
+  assert_true(ICONS_SET_2 + 1 == ICONS_SET_3);
+  assert_non_null(app_icon("shake"));
 
   assert_string_equal(app_icon("wx-rain"), UI_ICON_WX_RAIN);
   assert_string_equal(app_icon("wx-showers-night"),

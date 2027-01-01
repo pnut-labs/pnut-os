@@ -930,6 +930,51 @@ msgid "Full: 32 KB at most"
 msgstr "Pełne: najwyżej 32 KB"
 
 #: src/ui/text.h
+msgid "New identity"
+msgstr "Nowa tożsamość"
+
+#: src/ui/text.h
+msgid "New key"
+msgstr "Nowy klucz"
+
+#: src/ui/text.h
+msgid "New password"
+msgstr "Nowe hasło"
+
+#: src/ui/text.h
+msgid "Other phones know you by your identity. It is made now, and shaking makes it harder to guess."
+msgstr "Inne telefony poznają cię po tożsamości. Powstaje teraz, a dzięki potrząsaniu trudniej ją odgadnąć."
+
+#: src/ui/text.h
+msgid "Your new key is made now, and shaking makes it harder to guess."
+msgstr "Twój nowy klucz powstaje teraz, a dzięki potrząsaniu trudniej go odgadnąć."
+
+#: src/ui/text.h
+msgid "Your new password is made now, and shaking makes it harder to guess."
+msgstr "Twoje nowe hasło powstaje teraz, a dzięki potrząsaniu trudniej je odgadnąć."
+
+#: src/ui/text.h
+msgid "Shake the phone"
+msgstr "Potrząśnij telefonem"
+
+#: src/ui/text.h
+msgid "A few seconds are enough."
+msgstr "Wystarczy kilka sekund."
+
+#: src/ui/text.h
+msgid "Half done. Keep shaking."
+msgstr "Połowa gotowa. Potrząsaj dalej."
+
+#: src/ui/text.h
+msgid "No movement felt now. Can’t shake it? Skip: the phone can do it alone."
+msgstr "Nie czuć ruchu. Nie możesz potrząsnąć? Pomiń: telefon zrobi to sam."
+
+#: src/ui/text.h
+msgctxt "shake"
+msgid "Skip"
+msgstr "Pomiń"
+
+#: src/ui/text.h
 msgid "Alarm"
 msgstr "Alarm"
 

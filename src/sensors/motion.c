@@ -18,7 +18,8 @@
  * While the owner shakes the device for a new key (RFC 0039), the
  * accelerometer stays on, and the system UI alone hears of it: how long the
  * device moved, never a reading.  Everybody else is told what was known
- * before, or nothing, until it is over.
+ * before, or nothing, until it is over: at the latest after
+ * MOTION_SHAKE_LIMIT.
  *
  * Opening the first sensor uploads the hub's firmware, seconds over I2C,
  * so sensors are opened on the worker; the first time, the worker also
@@ -1183,7 +1184,9 @@ static void motion_shake_reading(FAR struct motion_s *mo,
  * Description:
  *   How long it moved, and how long it has been still: by the clock, so
  *   that a silent accelerometer is still.  Without credit nothing is said;
- *   the next item says all.
+ *   the next item says all.  One that has lasted its time is ended, for a
+ *   caller that hangs: the accelerometer is not on for good, nor the others
+ *   without what they follow.
  *
  ****************************************************************************/
 
@@ -1193,6 +1196,8 @@ static void motion_shake_tell(FAR struct pnut_loop_s *loop,
   FAR struct motion_s *mo = arg;
   pnut_motion_shaking_t item;
   uint64_t still = motion_mono_ms() - mo->shake.since;
+  uint32_t most = mo->config.shake_ms != 0 ? mo->config.shake_ms :
+                                             MOTION_SHAKE_LIMIT;
 
   memset(&item, 0, sizeof(item));
   item.moved_ms = mo->shake.moved_ms;
@@ -1200,6 +1205,12 @@ static void motion_shake_tell(FAR struct pnut_loop_s *loop,
   if (pnut_motion_shake_push(&mo->server, &mo->shake.stream, &item) ==
       -ENOTCONN && motion_shaken(mo))
     {
+      motion_shake_over(mo);
+    }
+  else if (motion_shaken(mo) && motion_mono_ms() - mo->shake.begun >= most)
+    {
+      pnut_log(&mo->module, PNUT_LOG_INFO, "A shake was never ended");
+      pnut_stream_end(&mo->shake.stream, PNUT_STATUS_ENDED);
       motion_shake_over(mo);
     }
 }
@@ -1310,7 +1321,8 @@ static void motion_shake_begin(FAR struct motion_s *mo)
   motion_steps_now(mo, &shake->steps);
   motion_activity_now(mo, &shake->activity);
   shake->jolt     = 0;
-  shake->since    = motion_mono_ms();
+  shake->begun    = motion_mono_ms();
+  shake->since    = shake->begun;
   shake->moved_ms = 0;
   shake->state    = MOTION_SHAKE_ON;
 

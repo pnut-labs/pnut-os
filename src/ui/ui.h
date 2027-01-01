@@ -26,6 +26,8 @@
 #include <pnut/timer.h>
 
 #include "pnut/board.pnut.h"
+#include "pnut/haptics.pnut.h"
+#include "pnut/motion.pnut.h"
 #include "pnut/power.pnut.h"
 #include "pnut/telephony.pnut.h"
 #include "pnut/wifi.pnut.h"
@@ -87,6 +89,8 @@
 #define UI_TIME_PAUSE     2000    /* An Editor's text sent up after a
                                    * pause in typing, */
 #define UI_TIME_SAVES     10000   /* ... at most this often */
+#define UI_TIME_PRESS     10000   /* The owner's press in an app brings a
+                                   * shake (Ui.Shake) */
 
 /* A question over the screen takes no input while it is new: a key
  * pressed for the screen beneath as it comes never answers it.  New from
@@ -99,8 +103,14 @@
 #define UI_GLASS_MS       720
 #define UI_GLASS_FULL_MS  1020
 
-/* A question's options, an app's answers, a full screen, or the screen
- * beneath one gone, take no input before: not yet drawn
+/* The phone shaken for a new key (scr_shake.c): Skip comes after so long
+ * in a row without movement (RFC 0039)
+ */
+
+#define UI_SHAKE_STILL_MS  10000
+
+/* A question's options, an app's answers, a full screen, the screen
+ * beneath one gone, or the shake's Skip take no input before: not yet drawn
  */
 
 #define UI_ARMED_UNDRAWN  UINT64_MAX
@@ -154,8 +164,9 @@ struct ui_times_s
   uint32_t stop;
   uint32_t gather;
   uint32_t spacing;
-  uint32_t pause;                 /* 0: the default, as the next */
+  uint32_t pause;                 /* 0: the default, as the next two */
   uint32_t saves;
+  uint32_t press;
 };
 
 struct ui_config_s
@@ -253,6 +264,12 @@ struct ui_config_s
 
   uint32_t glass;
   uint32_t glass_full;
+
+  /* The shake's Skip after so long without movement (0:
+   * UI_SHAKE_STILL_MS)
+   */
+
+  uint32_t still;
 };
 
 /* The system UI (RFC 0019): its screens, on LVGL, on the program's loop.
@@ -301,6 +318,79 @@ struct ui_options_s
   uint8_t npages;
 };
 
+/* The phone shaken for a new key (scr_shake.c), one at a time: nothing
+ * under way, Motion asked and nothing shown yet, its screen on the stack
+ */
+
+enum ui_shake_e
+{
+  UI_SHAKE_NONE = 0,
+  UI_SHAKE_ASKING,
+  UI_SHAKE_UP
+};
+
+/* Whoever asked for the shake told: that its screen comes (coming), or how
+ * it ended (end, a UiShakeEnd), which is the last word, and the only one
+ * where the screen is not shown
+ */
+
+typedef CODE void (*scr_shaken_t)(FAR struct ui_s *ui, FAR void *arg,
+                                  bool coming, uint8_t end);
+
+struct ui_shake_s
+{
+  FAR struct ui_s *ui;
+  uint8_t state;                  /* A ui_shake_e */
+  uint8_t key;                    /* A UiShakeFor */
+  uint32_t over;                  /* The page that asked, its serial; 0: the
+                                   * open app's screen */
+  uint32_t serial;                /* The shake's own screen; 0: none yet */
+  bool top;                       /* ... on top, seen by the owner */
+  uint64_t until;                 /* Come under another, it is seen by then
+                                   * (ms, monotonic) or goes; 0: it waits */
+  scr_shaken_t told;
+  FAR void *arg;
+
+  /* Motion, from the asking to the end: a call out (asked) or its stream
+   * open (on); the credit it could not be given yet
+   */
+
+  struct pnut_motion_client_s motion;
+  bool connected;
+  bool asked;
+  bool on;
+  uint16_t stream;
+  uint16_t owed;
+  uint64_t last;                  /* When it was last asked (ms,
+                                   * monotonic) */
+  FAR struct pnut_timer_s *again;
+  FAR struct pnut_timer_s *wait;  /* Its first answer awaited; then, the
+                                   * screen come under another, its being
+                                   * seen */
+  bool waited;                    /* ... longer, Motion not reached */
+
+  /* The movement: in the streams before, in this one (ms); since when there
+   * was none, when Motion last said something, and whether the phone moved
+   * then (ms, monotonic); half of it in, Skip offered
+   */
+
+  uint32_t before;
+  uint32_t moved;
+  uint64_t quiet;
+  uint64_t heard;
+  bool moving;
+  FAR struct pnut_timer_s *quiet_timer;
+  bool half;
+  bool skip;
+  uint64_t armed;                 /* Skip takes nothing before (ms) */
+
+  /* Haptics, for the buzz at the end: kept until it answered */
+
+  struct pnut_haptics_client_s haptics;
+  bool haptics_open;
+  bool buzzing;
+};
+
 struct ui_s
 {
   struct pnut_module_s module;    /* First: "ui" */
@@ -312,9 +402,9 @@ struct ui_s
   uint8_t depth;
   struct ui_options_s options;    /* Open when box is not NULL */
 
-  /* A full screen went (an alarm answered): the screen beneath takes no
-   * key or tap until the glass shows it and UI_ARMED_MS more, ms (0: no
-   * full screen went)
+  /* A full screen went (an alarm answered), or the shake was over: the
+   * screen beneath takes no key or tap until the glass shows it and
+   * UI_ARMED_MS more, ms (0: neither)
    */
 
   uint64_t armed;
@@ -351,6 +441,7 @@ struct ui_s
   bool ring_open;
   struct callscr_s calls;         /* Telephony's calls, the call screen */
   bool calls_open;
+  struct ui_shake_s shake;        /* The phone shaken for a new key */
   bool host_open;
 
   /* An app's text as drawn: a template draws from these, one screen at a
@@ -444,6 +535,7 @@ extern const struct screen_class_s g_scr_stopped; /* scr_opening.c */
 extern const struct screen_class_s g_scr_failed;  /* scr_opening.c */
 extern const struct screen_class_s g_scr_notifs;  /* scr_notif.c */
 extern const struct screen_class_s g_scr_history; /* scr_notif.c */
+extern const struct screen_class_s g_scr_shake;   /* scr_shake.c */
 
 /* scr_notif_set.c's: Settings › Notifications, an app, a channel; Focus
  * modes
@@ -623,6 +715,38 @@ void scr_notif_rows(FAR struct screen_s *s, FAR char *buf, size_t size);
 
 void scr_notif_opened(FAR struct ui_s *ui, FAR const char *app,
                       uint32_t id, uint8_t how);
+
+/* The owner asked to shake the phone before a key that has to last is made
+ * (scr_shake.c, RFC 0039): key, a UiShakeFor that scr_shake_known() knows;
+ * over, the serial of the page that asks, which its screen comes over, or 0
+ * for the open app's.  told hears of it later, from the loop, never from
+ * within: that the screen comes, then how it ended; or how it ended alone.
+ * A page finds itself then with ui_find(): it may be gone.  until, for a
+ * screen that comes under another (a call's): not seen by then (ms,
+ * monotonic), it is cancelled; 0: it waits.  -EBUSY while there is one;
+ * -EINVAL for a key not known; another error when it cannot be asked: told
+ * hears nothing after an error.
+ */
+
+bool scr_shake_known(int key);
+int scr_shake(FAR struct ui_s *ui, int key, uint32_t over, uint64_t until,
+              scr_shaken_t told, FAR void *arg);
+
+/* Whoever asked with arg is gone, or behind: its shake is cancelled, its
+ * screen off; and told so, or not
+ */
+
+void scr_shake_gone(FAR struct ui_s *ui, FAR const void *arg, bool tell);
+
+/* Whether its screen is on top; ... and the phone moves, as far as is
+ * known: no centre then; the stack changed (ui.c), which may have covered it
+ * or brought it back; the UI stops
+ */
+
+bool scr_shake_shown(FAR struct ui_s *ui);
+bool scr_shake_moving(FAR struct ui_s *ui);
+void scr_shake_top(FAR struct ui_s *ui);
+void scr_shake_stop(FAR struct ui_s *ui);
 
 /* The screen of that serial, still on the stack; or NULL */
 

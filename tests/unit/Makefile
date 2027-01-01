@@ -652,7 +652,8 @@ $(BUILD)/test_mc_crypt $(BUILD)/test_mc_channel: TEST_CFLAGS := \
   -ffunction-sections -Wl,--gc-sections
 $(BUILD)/test_mc_crypt $(BUILD)/test_mc_channel: SRCS := \
   $(MESHCORE)/mc_crypt.c $(MESHCORE)/mc_channel.c $(MESHCORE)/mc_presets.c \
-  $(LIB)/crypto.c $(RADIOS)/rules.c $(GEN)/pnut/meshcore.settings.c
+  $(LIB)/crypto.c $(LIB)/name.c $(RADIOS)/rules.c \
+  $(GEN)/pnut/meshcore.settings.c
 
 $(BUILD)/%: %.c $(SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

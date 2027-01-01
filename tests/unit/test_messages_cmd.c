@@ -81,6 +81,9 @@ struct fixture_s
   char said[NTYPED][NSAID];
   char erred[NTYPED][NSAID];              /* On its standard error */
   char asked[NTYPED][NSAID];              /* What the fake was asked */
+  FAR const uint32_t *refusals;           /* The code each send is refused
+                                           * with */
+  int nrefusals;
   bool done;
 };
 
@@ -152,6 +155,12 @@ static void fake_send(FAR struct pnut_messages_server_s *server,
 
   snprintf(g_f.asked[g_f.now], NSAID, "%s [%s] [%s] [%s]",
            in->group ? "group" : "peer", in->transport, in->peer, in->text);
+  if (g_f.now < g_f.nrefusals)
+    {
+      pnut_messages_fail(server, req, PNUT_STATUS_INVALID,
+                         g_f.refusals[g_f.now], "in the service's words");
+      return;
+    }
 
   memset(&out, 0, sizeof(out));
   out.conversation = 7;
@@ -318,6 +327,40 @@ static void test_messages_cmd_send(void **state)
     }
 }
 
+/* A send that is refused: a text that its transport does not take, for a
+ * character in it, in words that say what to look for; any other in the
+ * service's own
+ */
+
+static void test_messages_cmd_refused(void **state)
+{
+  static FAR const char * const typed[] =
+  {
+    "send|" MC "|cc01|ring\a", "send|" MC "|cc01|long"
+  };
+
+  static const uint32_t refusals[] =
+  {
+    PNUT_MESSAGES_ERROR_CODE_BAD_TEXT, PNUT_MESSAGES_ERROR_CODE_TOO_LONG
+  };
+
+  int i;
+
+  g_f.refusals  = refusals;
+  g_f.nrefusals = 2;
+  run(typed, sizeof(typed) / sizeof(typed[0]));
+  assert_string_equal(g_f.erred[0],
+                      "messages: not sent: a character of the text is "
+                      "broken or cannot be seen, such as a tab\n");
+  assert_string_equal(g_f.erred[1],
+                      "messages: invalid: in the service's words\n");
+  for (i = 0; i < 2; i++)
+    {
+      assert_string_equal(g_f.said[i], "");
+      assert_int_equal(g_f.exit[i], EXIT_FAILURE);
+    }
+}
+
 /* Names and texts of strangers: nothing in them that a terminal obeys.  A
  * text keeps its lines, a name is one.
  */
@@ -393,6 +436,8 @@ int main(void)
   const struct CMUnitTest tests[] =
   {
     cmocka_unit_test_setup_teardown(test_messages_cmd_send, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_messages_cmd_refused, setup,
+                                    teardown),
     cmocka_unit_test_setup_teardown(test_messages_cmd_outside, setup,
                                     teardown),
     cmocka_unit_test_setup_teardown(test_messages_cmd_broken, setup,

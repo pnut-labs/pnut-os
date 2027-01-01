@@ -117,6 +117,7 @@ static int g_sends;
 
 static bool g_injected;
 static int g_send_status;                 /* The next Send's answer */
+static int g_send_code;                   /* ... and its code, refused */
 static int g_sent_as;                     /* The message's status in it */
 
 /* The conversations a mesh's, channels of a transport that counts bytes,
@@ -559,9 +560,9 @@ static void msgs_send(FAR struct pnut_messages_server_s *server,
 
   if (g_send_status != PNUT_STATUS_OK)
     {
-      pnut_messages_fail(server, req, g_send_status,
-                         PNUT_MESSAGES_ERROR_CODE_NONE, NULL);
+      pnut_messages_fail(server, req, g_send_status, g_send_code, NULL);
       g_send_status = PNUT_STATUS_OK;
+      g_send_code = PNUT_MESSAGES_ERROR_CODE_NONE;
       return;
     }
 
@@ -713,6 +714,7 @@ static int setup(void **state)
   g_resumes = g_leaves = g_sends = g_deletes = g_marks = 0;
   g_injected = false;
   g_send_status = PNUT_STATUS_OK;
+  g_send_code = PNUT_MESSAGES_ERROR_CODE_NONE;
   g_sent_as = PNUT_MESSAGES_MESSAGE_STATUS_QUEUED;
   g_mesh = g_read_only = false;
   g_ways_asked = 0;
@@ -1245,7 +1247,8 @@ static void test_msgapp_injected_send(void **state)
  *   sends nothing more (the same SMS twice would cost, and reach a
  *   person twice).  A send not answered in time says so ("Not
  *   confirmed": Messages may have queued it), the reply kept; a refusal
- *   says "Not sent".
+ *   says "Not sent", and why when it is a character that its transport does
+ *   not take, which may not show.
  ****************************************************************************/
 
 static void submit_held(void)
@@ -1312,6 +1315,29 @@ static void test_msgapp_send_late(void **state)
   assert_null(updated(PNUT_UI_UPDATE_REQUEST_DRAFT_TAG));
   assert_string_equal(updated(PNUT_UI_UPDATE_REQUEST_HINT_TAG)->change.hint,
                       "Not confirmed");
+}
+
+static void submit_bad(void)
+{
+  g_send_status = PNUT_STATUS_INVALID;
+  g_send_code   = PNUT_MESSAGES_ERROR_CODE_BAD_TEXT;
+  submit();
+}
+
+static void test_msgapp_send_bad(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 300, open_first },
+    { 400, submit_bad },
+    { 600, NULL },
+  };
+
+  run(steps, 3);
+  assert_int_equal(g_sends, 1);
+  assert_null(updated(PNUT_UI_UPDATE_REQUEST_DRAFT_TAG));
+  assert_string_equal(updated(PNUT_UI_UPDATE_REQUEST_HINT_TAG)->change.hint,
+                      "Not sent: character not allowed");
 }
 
 /****************************************************************************
@@ -3327,6 +3353,7 @@ int main(void)
                                     teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send_once, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_send_late, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_msgapp_send_bad, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_delete, setup, teardown),
     cmocka_unit_test_setup_teardown(test_msgapp_delete_one, setup,
                                     teardown),

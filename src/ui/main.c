@@ -77,23 +77,26 @@
  * Contacts, Audio and Haptics clients', its Settings watch's client and
  * retry, the name's wait, the minute's tick and the ring's, both
  * periodic, Call ended's, Telephony's first reach), the permission
- * sheets' one (perm.c) and one to spare; from the heap
+ * sheets' one (perm.c), the shake's 4 (scr_shake.c: its Motion and Haptics
+ * clients', Motion's answer awaited, its screen's being seen or ten seconds
+ * without movement, Motion asked again) and one to spare; from the heap
  */
 
-#define UI_TIMERS     61
+#define UI_TIMERS     65
 
-/* Descriptors, 29 beside the apps' connections: the log levels' Settings
+/* Descriptors, 31 beside the apps' connections: the log levels' Settings
  * link (2), the input devices (4: Board's three and the shell's virtual
  * keyboard), the header's topics (4), Notifications' client and topic
  * (RFC 0020), Time's alarm topic and its Alarms client (the ringing
  * screen's), the call topic and the call screen's Telephony, Contacts,
  * Audio and Haptics clients and its Settings watch of the call volume (7),
  * Service states' client and services topic, the apps' service's socket,
- * the screens' clients (Wi-Fi, Power, Telephony: 3, kept once opened) and
+ * the screens' clients (Wi-Fi, Power, Telephony: 3, kept once opened),
  * one screen's Settings watch (2: Wi-Fi's, Mobile network's or Focus's,
- * never two of them on the stack).  Then the connections the apps' service
- * takes (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default, 39 in
- * all),
+ * never two of them on the stack), and the shake's Motion and Haptics
+ * clients (2, while the phone is shaken).  Then the connections the apps'
+ * service takes (served with conns 0: CONFIG_PNUT_LIB_CONNS, 8 by default,
+ * 41 in all),
  * and 2 to spare: a descriptor closed in a handler frees its slot once
  * the batch of events is done (Board's client as the input devices open,
  * an app's connection gone as another comes).  Past that a watch fails
@@ -101,7 +104,7 @@
  * nothing, and the app tries again later.
  */
 
-#define UI_FDS        (29 + CONFIG_PNUT_LIB_CONNS + 2)
+#define UI_FDS        (31 + CONFIG_PNUT_LIB_CONNS + 2)
 
 /****************************************************************************
  * Public Functions

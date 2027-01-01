@@ -34,6 +34,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <pnut/log.h>
 #include <pnut/msg.h>
@@ -63,6 +64,14 @@ static void host_failed(FAR struct host_s *h,
                         FAR const struct host_app_s *app,
                         FAR const char *id,
                         FAR const struct manifest_s *manifest);
+
+static uint64_t host_ms(void)
+{
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 /* The app whose connection a request comes from, or NULL */
 
@@ -287,6 +296,7 @@ static void host_forget(FAR struct host_app_s *app)
       perm_gone(&h->ui->perm, app);
     }
 
+  scr_shake_gone(h->ui, app, h->shaking);
   app_opening_gone(h->ui, app);
   memset(app, 0, sizeof(*app));
   app->host  = h;
@@ -410,6 +420,7 @@ static void host_end(FAR struct host_app_s *app)
   app->shown     = false;
   app->hidden    = false;
   app->state     = HOST_STOPPING;
+  scr_shake_gone(h->ui, app, h->shaking);
   app_opening_gone(h->ui, app);
   if (open)
     {
@@ -613,6 +624,7 @@ static void host_stop(FAR struct host_app_s *app)
 
   app->state = HOST_STOPPING;
   app->told  = true;
+  scr_shake_gone(h->ui, app, true);
   if (pnut_timer_start(h->loop, h->ui->config.times.stop, 0, host_stop_due,
                        app, &app->due) < 0)
     {
@@ -959,9 +971,10 @@ static void host_hide(FAR struct host_app_s *app)
   host_opened(app, UI_OPENED_FAILED);   /* Behind before it showed */
   host_unowe(app);
   app_editor_out(app->host->ui, app);   /* What was typed, before Hidden */
-  app->state  = HOST_WARM;
-  app->shown  = false;
-  app->hidden = true;
+  app->state   = HOST_WARM;
+  app->shown   = false;
+  app->hidden  = true;
+  app->pressed = 0;               /* Its next shake: a press after this */
   app_gone(app->host->ui, false);
   if (!told)
     {
@@ -969,6 +982,8 @@ static void host_hide(FAR struct host_app_s *app)
       ev.which_kind = PNUT_UI_EVENT_HIDDEN_TAG;
       host_event_to(app, &ev);
     }
+
+  scr_shake_gone(app->host->ui, app, true);
 }
 
 /* The owner opens an app: from Home, Menu or a notification, started or
@@ -1857,6 +1872,111 @@ static void host_ask(FAR struct pnut_ui_server_s *server,
   pnut_ui_ask_reply(server, req, PNUT_STATUS_OK, &out);
 }
 
+/* The shake an app asked for (scr_shake.c): its screen comes, or how it
+ * ended.  The first is Shake's answer; the end after the screen came is
+ * Shaken.  Over, it used up the press that brought it, and any the app was
+ * told of meanwhile (while Motion was asked).
+ */
+
+static void host_shaken(FAR struct ui_s *ui, FAR void *arg, bool coming,
+                        uint8_t end)
+{
+  FAR struct host_app_s *app = arg;
+  FAR struct host_s *h = app->host;
+  pnut_ui_shake_reply_t out;
+  pnut_ui_event_t ev;
+
+  pnut_log(&ui->module, PNUT_LOG_INFO, "app %s: the shake %s", app->id,
+           coming ? "asked of the owner" :
+           end == PNUT_UI_SHAKE_END_UI_SHAKE_DONE ? "done" :
+           end == PNUT_UI_SHAKE_END_UI_SHAKE_SKIPPED ? "skipped" :
+           end == PNUT_UI_SHAKE_END_UI_SHAKE_NOT_SHOWN ? "not shown" :
+                                                         "cancelled");
+
+  /* The system's screen comes: the app answered what it owed, and Shown is
+   * owed anew once the screen went
+   */
+
+  if (coming)
+    {
+      host_unowe(app);
+    }
+  else
+    {
+      app->pressed = 0;
+    }
+
+  if (h->shaking)
+    {
+      h->shaking = false;
+      memset(&out, 0, sizeof(out));
+      out.coming = coming;
+      out.end    = coming ? 0 : end;
+      pnut_ui_shake_reply(&h->server, &h->shake, PNUT_STATUS_OK, &out);
+      return;
+    }
+
+  memset(&ev, 0, sizeof(ev));
+  ev.which_kind = PNUT_UI_EVENT_SHAKEN_TAG;
+  ev.kind.shaken.end = end;
+  host_event_to(app, &ev);
+}
+
+/* The open app asks that the owner shake the phone for a new key: only on a
+ * person's own key or tap, as it may send only then (RFC 0037), and soon
+ * after it; one press, one shake.  What the app is told is host_event_to()'s
+ * to mark.  While there is a shake another is BUSY, whenever its press was.
+ */
+
+static void host_shake(FAR struct pnut_ui_server_s *server,
+                       FAR const struct pnut_request_s *req,
+                       FAR const pnut_ui_shake_request_t *in, FAR void *arg)
+{
+  FAR struct host_s *h = arg;
+  FAR struct host_app_s *app = host_open_from(server, req, h);
+  FAR const char *why;
+  uint64_t until;
+  int ret;
+
+  if (app == NULL)
+    {
+      return;
+    }
+
+  if (!scr_shake_known(in->key))
+    {
+      pnut_ui_fail(server, req, PNUT_STATUS_INVALID,
+                   PNUT_UI_ERROR_CODE_MALFORMED, "no such key");
+      return;
+    }
+
+  until = app->pressed + (h->ui->config.times.press != 0 ?
+                          h->ui->config.times.press : UI_TIME_PRESS);
+  if (h->ui->shake.state == UI_SHAKE_NONE &&
+      (app->pressed == 0 || host_ms() > until))
+    {
+      why = app->pressed == 0 ? "not by hand" : "a press too long ago";
+      pnut_log(&h->ui->module, PNUT_LOG_INFO,
+               "app %s: a shake refused: %s", app->id, why);
+      pnut_ui_fail(server, req, PNUT_STATUS_DENIED,
+                   PNUT_UI_ERROR_CODE_NOT_BY_HAND, why);
+      return;
+    }
+
+  ret = scr_shake(h->ui, in->key, 0, until, host_shaken, app);
+  if (ret < 0)
+    {
+      pnut_ui_fail(server, req, ret == -EBUSY ? PNUT_STATUS_BUSY :
+                                                PNUT_STATUS_INTERNAL,
+                   PNUT_UI_ERROR_CODE_NONE,
+                   ret == -EBUSY ? "a shake already" : "not asked");
+      return;
+    }
+
+  h->shake   = *req;
+  h->shaking = true;
+}
+
 static const struct pnut_ui_handlers_s g_host_handlers =
 {
   .ask     = host_ask,
@@ -1868,7 +1988,8 @@ static const struct pnut_ui_handlers_s g_host_handlers =
   .resume  = host_resume,
   .bubbles = host_bubbles,
   .text    = host_text,
-  .read_text = host_read_text
+  .read_text = host_read_text,
+  .shake   = host_shake
 };
 
 /* A tile's start failed: "Couldn't open <app>" in place of its Busy (the
@@ -2902,6 +3023,7 @@ static void host_cursor(FAR struct host_app_s *app)
 int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
 {
   FAR pnut_ui_event_t *q;
+  uint64_t pressed;
   bool move;
   bool by_hand;
 
@@ -2929,13 +3051,19 @@ int host_event_to(FAR struct host_app_s *app, FAR const pnut_ui_event_t *ev)
   q  = &app->queue[(app->head + app->count) % HOST_EVENTS];
   *q = *ev;
   by_hand = app->host->ui != NULL && ui_by_hand(app->host->ui);
+  pressed = by_hand ? host_ms() : 0;
   if (q->which_kind == PNUT_UI_EVENT_INPUT_TAG)
     {
       q->kind.input.by_hand = by_hand;
+      app->pressed = pressed;
     }
   else if (q->which_kind == PNUT_UI_EVENT_TEXT_TAG)
     {
       q->kind.text.by_hand = by_hand;
+      if (q->kind.text.submitted)
+        {
+          app->pressed = pressed; /* Not an echo's, sent from a timer */
+        }
     }
 
   app->count++;

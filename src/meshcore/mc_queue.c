@@ -44,8 +44,9 @@
 #define QUEUE_HOP         250
 #define QUEUE_HOP_AIRS    6
 
-/* The air of a try that Radio did not answer for, before it told of any
- * packet's (a guess: about the longest text's at the EU preset)
+/* The air of a try that did not go out, or that Radio did not answer for,
+ * before Radio told of any packet's (a guess: about the longest text's at
+ * the EU preset)
  */
 
 #define QUEUE_AIR_US      1000000
@@ -182,7 +183,7 @@ static uint64_t mc_queue_wait(uint32_t air_us, int hops)
   return QUEUE_WAIT + (QUEUE_HOP_AIRS * air + QUEUE_HOP) * (hops + 1);
 }
 
-/* Whether a receipt is one of a DM's tries', of those that were made */
+/* Whether a receipt is one of a DM's tries', of those that may come */
 
 static bool mc_queue_matches(uint8_t made,
                              FAR uint8_t (*receipts)[MC_QUEUE_RECEIPT],
@@ -319,11 +320,15 @@ static bool mc_queue_settle(FAR struct mc_queue_s *queue, uint64_t now)
   return false;
 }
 
-/* Whether a text or a packet has one to go, now or when it is due: not a DM
- * that waits for its last receipt, nor one behind another to the same node,
- * nor one just before a reply.  The reply may tell its node the way to us:
- * without that, the DM's receipt comes to everyone, which costs air, and
- * another reply.
+/* Whether a text or a packet has one to go, now or when it is due.
+ *
+ * Not a DM that waits for its last receipt, nor one behind another to the
+ * same node, nor one just before a reply.  The reply may tell its node the
+ * way to us: without that, the DM's receipt comes to everyone, which costs
+ * air, and another reply.
+ *
+ * Nor a channel's text behind another one, whichever channel's: one that
+ * waits for its next try would else be overtaken.
  */
 
 static bool mc_queue_goes(FAR const struct mc_queue_s *queue,
@@ -338,7 +343,7 @@ static bool mc_queue_goes(FAR const struct mc_queue_s *queue,
       return false;
     }
 
-  if (item->kind != MC_QUEUE_DM)
+  if (!mc_queue_is_text(item->kind))
     {
       return true;
     }
@@ -346,14 +351,16 @@ static bool mc_queue_goes(FAR const struct mc_queue_s *queue,
   for (i = 0; i < QUEUE_ITEMS; i++)
     {
       other = &queue->items[i];
-      if (other->taken && other->kind == MC_QUEUE_DM &&
+      if (other->taken && other->kind == item->kind &&
           other->seq < item->seq &&
-          memcmp(other->u.dm.id, item->u.dm.id, MC_QUEUE_ID) == 0)
+          (item->kind == MC_QUEUE_CHANNEL ||
+           memcmp(other->u.dm.id, item->u.dm.id, MC_QUEUE_ID) == 0))
         {
           return false;
         }
 
-      if (other->taken && other->kind == MC_QUEUE_REPLY && !other->over &&
+      if (item->kind == MC_QUEUE_DM && other->taken &&
+          other->kind == MC_QUEUE_REPLY && !other->over &&
           other->due > now && other->due - now <= QUEUE_SOON_MS)
         {
           return false;
@@ -428,13 +435,9 @@ static bool mc_queue_make(FAR struct mc_queue_s *queue,
 
   item->u.dm.hops  = made->hops;
   item->u.dm.made |= 1 << item->attempt;
+  item->u.dm.going = made->hops >= 0;
   memcpy(item->u.dm.receipts[item->attempt], made->receipt,
          MC_QUEUE_RECEIPT);
-  if (made->hops >= 0)
-    {
-      item->u.dm.along = true;
-    }
-
   return true;
 }
 
@@ -535,14 +538,27 @@ static uint32_t mc_queue_until(FAR const struct mc_queue_s *queue,
          MC_QUEUE_IDLE - 1;
 }
 
+/* The air to count a wait with: the packet's own, if it had any (0: none),
+ * or the last one's that went out
+ */
+
+static uint32_t mc_queue_air(FAR const struct mc_queue_s *queue,
+                             uint32_t own)
+{
+  return own > 0 ? own : queue->air_us > 0 ? queue->air_us : QUEUE_AIR_US;
+}
+
 /****************************************************************************
  * Name: mc_queue_dm_answer
  *
  * Description:
  *   What Radio's answer means for a DM's try.  One that went out, or may
- *   have, waits for its receipt; so does a second or third that was
- *   refused, as if it had gone: the text went out before, and a receipt of
- *   that may still come.
+ *   have, waits for its receipt.  One that found the channel busy is used
+ *   too, and waits as long.
+ *
+ *   What else Radio refuses is the end of a DM of which nothing went out
+ *   yet.  After one that did it is a try used, since a receipt of that one
+ *   may still come; but not where sending is not allowed.
  *
  ****************************************************************************/
 
@@ -551,22 +567,49 @@ static void mc_queue_dm_answer(FAR struct mc_queue_s *queue,
                                uint8_t reason, bool out, uint32_t air_us,
                                uint32_t wait_s, uint64_t now)
 {
-  if (!out && (item->attempt == 0 || reason == WHY_NOT_ALLOWED))
+  bool last = item->attempt == MC_QUEUE_TRIES - 1;
+
+  if (out)
+    {
+      item->u.dm.out    = true;
+      item->u.dm.along |= item->u.dm.going;
+    }
+  else if (reason == WHY_NOT_ALLOWED ||
+           (!item->u.dm.out && (reason != WHY_CHANNEL_BUSY || last)))
     {
       mc_queue_over(item, FAILED, reason, wait_s);
       return;
     }
 
-  if (air_us == 0)
+  if (air_us > 0)
     {
-      air_us = item->u.dm.air_us > 0 ? item->u.dm.air_us :
-               queue->air_us > 0 ? queue->air_us : QUEUE_AIR_US;
+      item->u.dm.air_us = air_us;
     }
 
-  item->u.dm.air_us = air_us;
-  item->u.dm.out    = true;
-  item->due         = now + mc_queue_wait(air_us, item->u.dm.hops);
+  item->due = now + mc_queue_wait(mc_queue_air(queue, item->u.dm.air_us),
+                                  item->u.dm.hops);
   item->attempt++;
+}
+
+/* What Radio's refusal means for a channel's text: one that found the
+ * channel busy goes again, as often as a DM to everyone, and after the same
+ * waits.  Radio sent nothing of it, so nobody has it twice.
+ */
+
+static void mc_queue_channel_refused(FAR struct mc_queue_s *queue,
+                                     FAR struct mc_queue_item_s *item,
+                                     uint8_t reason, uint32_t wait_s,
+                                     uint64_t now)
+{
+  item->attempt++;
+  if (reason == WHY_CHANNEL_BUSY && item->attempt < MC_QUEUE_TRIES)
+    {
+      item->due = now + mc_queue_wait(mc_queue_air(queue, 0), -1);
+    }
+  else
+    {
+      mc_queue_over(item, FAILED, reason, wait_s);
+    }
 }
 
 /* What Radio's refusal means for an automatic advert */
@@ -736,6 +779,7 @@ void mc_queue_route(FAR struct mc_queue_s *queue, FAR const uint8_t *id)
           memcmp(item->u.dm.id, id, MC_QUEUE_ID) == 0)
         {
           item->u.dm.along = false;
+          item->u.dm.going = false;
         }
     }
 }
@@ -758,6 +802,17 @@ void mc_queue_answer(FAR struct mc_queue_s *queue, int result,
 
   queue->busy    = false;
   queue->sending = NULL;
+
+  /* A try that Radio kept back has no receipt to come.  One that the radio
+   * failed on may have gone out.
+   */
+
+  if (item != NULL && item->kind == MC_QUEUE_DM &&
+      result != PNUT_RADIO_ERROR_CODE_NONE &&
+      result != PNUT_RADIO_ERROR_CODE_FAILED && result != MC_QUEUE_NO_ANSWER)
+    {
+      item->u.dm.made &= ~(1 << item->attempt);
+    }
 
   if (result != PNUT_RADIO_ERROR_CODE_NONE)
     {
@@ -845,6 +900,10 @@ void mc_queue_answer(FAR struct mc_queue_s *queue, int result,
   else if (reason == WHY_NONE)
     {
       mc_queue_over(item, SENT, WHY_NONE, 0);
+    }
+  else if (item->kind == MC_QUEUE_CHANNEL)
+    {
+      mc_queue_channel_refused(queue, item, reason, wait_s, now);
     }
   else if (item->kind == MC_QUEUE_UPKEEP)
     {

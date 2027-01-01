@@ -149,6 +149,10 @@ static const struct calls_refusal_s g_calls_refusals[] =
   [CALLS_CODE(KEYS_NEWER)] =
   {
     PNUT_STATUS_UNAVAILABLE, 0, "the keys are a newer system's"
+  },
+  [CALLS_CODE(NO_ANSWER_YET)] =
+  {
+    PNUT_STATUS_TIMEOUT, 0, "no answer yet, it may still be done"
   }
 };
 
@@ -366,9 +370,10 @@ static void calls_mine(FAR struct mesh_net_s *net, int identity,
  * Description:
  *   A call has its answer: the timer goes with the last one.
  *
- *   A second passed: those at their limit are answered, with nothing on when
- *   to ask again.  Their orders go on, so that would be BUSY, but a provider
- *   that has not asked yet for what the owner gave gets nothing any more.
+ *   A second passed: those at their limit are answered that it may still be
+ *   done, with nothing on when to ask again.  Their orders go on, so that
+ *   would be BUSY, but a provider that has not asked yet for what the owner
+ *   gave gets nothing any more.
  *
  ****************************************************************************/
 
@@ -413,9 +418,7 @@ static void calls_tick(FAR struct pnut_loop_s *loop,
       pnut_log(&mesh->module, PNUT_LOG_WARNING,
                "%s has not answered an order in time",
                call->net->about.mesh);
-      pnut_mesh_fail(&mesh->server, &call->req, PNUT_STATUS_TIMEOUT,
-                     CALLS_CODE(NOT_RUNNING),
-                     "no answer of the mesh's provider in time");
+      calls_refuse(mesh, &call->req, CALLS_CODE(NO_ANSWER_YET), 0);
       calls_answered(call);
     }
 }

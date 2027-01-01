@@ -712,6 +712,86 @@ static void test_queue_receipt_early(void **state)
 }
 
 /****************************************************************************
+ * Name: test_queue_receipt_unsent
+ *
+ * Description:
+ *   A receipt of a try that Radio kept back is nobody's, in the wait after
+ *   it and once the text failed: only what went out can be answered.  One
+ *   that the radio failed on, or that Radio did not answer for, may have
+ *   gone out.
+ *
+ ****************************************************************************/
+
+static void test_queue_receipt_unsent(void **state)
+{
+  static const int back[] =
+  {
+    BUSY, AIR_TIME
+  };
+
+  static const int gone[] =
+  {
+    SILENT, FAILED
+  };
+
+  size_t i;
+
+  /* Kept back, out, kept back */
+
+  for (i = 0; i < COUNT(back); i++)
+    {
+      dm(70);
+      after(0, "send 70.0 all;");
+      refused(BUSY);
+      assert_false(heard(70, 0));
+      after(0, "");
+      after(g_wake, "send 70.1 all;");
+      sent(AIR_US);
+      after(0, "70 sent;");
+      after(WAIT_ALL, "send 70.2 all;");
+      refused(back[i]);
+      assert_false(heard(70, 0));
+      assert_false(heard(70, 2));
+      after(0, "");
+      after(WAIT_ALL, "70 failed NO_ANSWER;");
+      assert_false(heard(70, 0));
+      assert_false(heard(70, 2));
+      after(0, "");
+      assert_true(heard(70, 1));
+      after(0, "70 delivered;");
+    }
+
+  for (i = 0; i < COUNT(gone); i++)
+    {
+      dm(71);
+      after(0, "send 71.0 all;");
+      sent(AIR_US);
+      after(0, "71 sent;");
+      after(WAIT_ALL, "send 71.1 all;");
+      refused(gone[i]);
+      after(0, "");
+      assert_true(heard(71, 1));
+      after(0, "71 delivered;");
+    }
+
+  /* The same try again, Radio at work or not open the first time */
+
+  dm(72);
+  after(0, "send 72.0 all;");
+  refused(SENDING);
+  assert_false(heard(72, 0));
+  after(200, "send 72.0 all;");
+  refused(NOT_OPEN);
+  assert_false(heard(72, 0));
+  mc_queue_radio(&g_queue, true);
+  after(0, "send 72.0 all;");
+  sent(AIR_US);
+  after(0, "72 sent;");
+  assert_true(heard(72, 0));
+  after(0, "72 delivered;");
+}
+
+/****************************************************************************
  * Name: test_queue_receipt_zeros
  *
  * Description:
@@ -859,8 +939,8 @@ static void test_queue_one_a_node(void **state)
   sent(AIR_US);
   after(0, "");
   when_due(WAIT_ALL, "71 failed NO_ANSWER;send 72.0 all;");
-  refused(BUSY);
-  after(0, "72 failed CHANNEL_BUSY;");
+  refused(AIR_TIME);
+  after(0, "72 failed AIR_TIME;");
 
   /* Four nodes at once */
 
@@ -986,8 +1066,9 @@ static void test_queue_room(void **state)
  * Name: test_queue_refused_text
  *
  * Description:
- *   A DM's first try and a channel's text, refused: failed, and why; a DM
- *   that Radio did not answer for may have gone out, and goes on.
+ *   A DM's first try and a channel's text, refused, but for a busy channel:
+ *   failed, and why; a DM that Radio did not answer for may have gone out,
+ *   and goes on.
  *
  ****************************************************************************/
 
@@ -995,8 +1076,6 @@ static void test_queue_refused_text(void **state)
 {
   static const struct refusal_s rows[] =
   {
-    { BUSY, 0, "70 failed CHANNEL_BUSY;", "3 failed CHANNEL_BUSY;" },
-    { BUSY, 90, "70 failed CHANNEL_BUSY;", "3 failed CHANNEL_BUSY;" },
     { AIR_TIME, 90, "70 failed AIR_TIME 90;", "3 failed AIR_TIME 90;" },
     { AIR_TIME, 0, "70 failed AIR_TIME;", "3 failed AIR_TIME;" },
     { NO_PLAN, 0, "70 failed NOT_ALLOWED;", "3 failed NOT_ALLOWED;" },
@@ -1030,6 +1109,256 @@ static void test_queue_refused_text(void **state)
       after(0, rows[i].second);
       assert_int_equal(g_wake, MC_QUEUE_IDLE);
     }
+}
+
+/****************************************************************************
+ * Name: test_queue_busy_dm
+ *
+ * Description:
+ *   A DM that finds the channel busy has used a try, and goes again after
+ *   the wait of one that went out.  With the channel busy each time it
+ *   fails for that, at once: no receipt can come.  One that went out in the
+ *   end is told as sent then, and waited for as any other.
+ *
+ ****************************************************************************/
+
+static void test_queue_busy_dm(void **state)
+{
+  dm(70);
+  dm(71);
+  dm(80);
+  after(0, "send 70.0 all;");
+
+  /* No packet's air time is known yet: a second */
+
+  refused_for(BUSY, 90);
+  after(0, "send 80.0 all;");
+  sent(AIR_US);
+  after(0, "80 sent;");
+  assert_true(heard(80, 0));
+  after(0, "80 delivered;");
+  when_due(500 + 16 * 1000, "send 70.1 all;");
+  refused(BUSY);
+  after(0, "");
+
+  /* 80's, then: the last packet that went out */
+
+  when_due(WAIT_ALL, "send 70.2 all;");
+  refused(BUSY);
+  after(0, "70 failed CHANNEL_BUSY;send 71.0 all;");
+  assert_false(heard(70, 0));
+  assert_false(heard(70, 2));
+
+  refused(BUSY);
+  after(0, "");
+  when_due(WAIT_ALL, "send 71.1 all;");
+  sent(400000);
+  after(0, "71 sent;");
+  when_due(500 + 16 * 400, "send 71.2 all;");
+  refused(BUSY);
+  after(0, "");
+  when_due(500 + 16 * 400, "71 failed NO_ANSWER;");
+  assert_true(heard(71, 1));
+  after(0, "71 delivered;");
+
+  /* Radio still at work for 3 s is as a busy channel, each time anew */
+
+  dm(72);
+  after(0, "send 72.0 all;");
+  refused(SENDING);
+  after(3000, "send 72.0 all;");
+  refused(SENDING);
+  after(0, "");
+  after(500 + 16 * 400, "send 72.1 all;");
+  refused(SENDING);
+  after(0, "");
+  after(3000, "send 72.1 all;");
+  sent(AIR_US);
+  after(0, "72 sent;");
+  assert_true(heard(72, 1));
+  after(0, "72 delivered;");
+  assert_int_equal(g_wake, MC_QUEUE_IDLE);
+}
+
+/****************************************************************************
+ * Name: test_queue_busy_then
+ *
+ * Description:
+ *   After a busy channel, a DM of which nothing went out yet is refused for
+ *   anything else as at its first try.
+ *
+ ****************************************************************************/
+
+static void test_queue_busy_then(void **state)
+{
+  static const struct refusal_s rows[] =
+  {
+    { AIR_TIME, 90, "70 failed AIR_TIME 90;", "3 failed AIR_TIME 90;" },
+    { NO_PLAN, 0, "70 failed NOT_ALLOWED;", "3 failed NOT_ALLOWED;" },
+    { AIRPLANE, 0, "70 failed NOT_ALLOWED;", "3 failed NOT_ALLOWED;" },
+    { SILENT, 0, "70 sent;", "3 failed RADIO;" },
+    { BAND, 0, "70 failed RADIO;", "3 failed RADIO;" },
+    { FAILED, 0, "70 failed RADIO;", "3 failed RADIO;" },
+  };
+
+  char want[32];
+  size_t i;
+  int busy;
+  int n;
+
+  for (i = 0; i < 2 * COUNT(rows); i++)
+    {
+      busy = 1 + i % 2;
+      dm(70);
+      after(0, "send 70.0 all;");
+      for (n = 1; n <= busy; n++)
+        {
+          refused(BUSY);
+          after(0, "");
+          snprintf(want, sizeof(want), "send 70.%d all;", n);
+          after(g_wake, want);
+        }
+
+      refused_for(rows[i / 2].code, rows[i / 2].wait_s);
+      after(0, rows[i / 2].first);
+      mc_queue_give_up(&g_queue, 70);
+
+      packet(MC_QUEUE_CHANNEL, 3, "channel");
+      after(0, "send channel;");
+      for (n = 1; n <= busy; n++)
+        {
+          refused(BUSY);
+          after(0, "");
+          after(g_wake, "send channel;");
+        }
+
+      refused_for(rows[i / 2].code, rows[i / 2].wait_s);
+      after(0, rows[i / 2].second);
+      assert_int_equal(g_wake, MC_QUEUE_IDLE);
+    }
+}
+
+/****************************************************************************
+ * Name: test_queue_busy_way
+ *
+ * Description:
+ *   A busy channel says nothing of the way to the node: the wait is that
+ *   way's, and only a way that a try went along is dropped with the third.
+ *
+ ****************************************************************************/
+
+static void test_queue_busy_way(void **state)
+{
+  g_hops[7] = 2;
+  dm(70);
+  after(0, "send 70.0 way;");
+  refused(BUSY);
+  after(0, "");
+  when_due(500 + (6 * 1000 + 250) * 3, "send 70.1 way;");
+  refused(BUSY);
+  after(0, "");
+  when_due(500 + (6 * 1000 + 250) * 3, "send 70.2 all;");
+  sent(AIR_US);
+  after(0, "70 sent;");
+  when_due(WAIT_ALL, "70 failed NO_ANSWER;");
+
+  /* Busy, then along it; and the other way round */
+
+  dm(71);
+  after(0, "send 71.0 way;");
+  refused(BUSY);
+  after(0, "");
+  after(g_wake, "send 71.1 way;");
+  sent(AIR_US);
+  after(0, "71 sent;");
+  after(g_wake, "unroute 7;send 71.2 all;");
+  mc_queue_give_up(&g_queue, 71);
+  sent(AIR_US);
+
+  g_hops[7] = 0;
+  dm(72);
+  after(0, "send 72.0 way;");
+  sent(AIR_US);
+  after(0, "72 sent;");
+  after(g_wake, "send 72.1 way;");
+  refused(BUSY);
+  after(0, "");
+  after(g_wake, "unroute 7;send 72.2 all;");
+  mc_queue_give_up(&g_queue, 72);
+  sent(AIR_US);
+
+  /* A way learned while Radio has the try that goes along the old one */
+
+  g_hops[7] = 1;
+  dm(73);
+  after(0, "send 73.0 way;");
+  refused(BUSY);
+  after(0, "");
+  after(g_wake, "send 73.1 way;");
+  g_hops[7] = 0;
+  mc_queue_route(&g_queue, node(7));
+  sent(AIR_US);
+  after(0, "73 sent;");
+  after(g_wake, "send 73.2 all;");
+}
+
+/****************************************************************************
+ * Name: test_queue_busy_channel
+ *
+ * Description:
+ *   A text into a channel that finds the channel busy goes again too, three
+ *   times in all, after the waits of a DM to everyone.  The texts into
+ *   channels stay in their order; all else goes meanwhile.
+ *
+ ****************************************************************************/
+
+static void test_queue_busy_channel(void **state)
+{
+  packet(MC_QUEUE_CHANNEL, 3, "one");
+  packet(MC_QUEUE_CHANNEL, 4, "two");
+  packet(MC_QUEUE_CHANNEL, 5, "three");
+  packet(MC_QUEUE_ADVERT, 9, "hand");
+  after(0, "send one;");
+  refused(BUSY);
+  after(0, "send hand;");
+  sent(AIR_US);
+  dm(70);
+  after(0, "9 sent;send 70.0 all;");
+  sent(AIR_US);
+  after(0, "70 sent;");
+  assert_true(heard(70, 0));
+  after(0, "70 delivered;");
+  when_due(500 + 16 * 1000, "send one;");
+  sent(AIR_US);
+  after(0, "3 sent;send two;");
+  refused(BUSY);
+  after(0, "");
+  when_due(WAIT_ALL, "send two;");
+  refused(BUSY);
+  after(0, "");
+  when_due(WAIT_ALL, "send two;");
+  refused(BUSY);
+  after(0, "4 failed CHANNEL_BUSY;send three;");
+
+  /* Given up in its wait, and the next one begins */
+
+  refused(BUSY);
+  packet(MC_QUEUE_CHANNEL, 6, "four");
+  after(0, "");
+  after(1000, "");
+  mc_queue_give_up(&g_queue, 5);
+  after(0, "send four;");
+
+  /* The radio away: the wait runs on */
+
+  refused(BUSY);
+  mc_queue_radio(&g_queue, false);
+  after(WAIT_ALL, "");
+  mc_queue_radio(&g_queue, true);
+  after(0, "send four;");
+  sent(1);
+  after(0, "6 sent;");
+  assert_int_equal(g_wake, MC_QUEUE_IDLE);
 }
 
 /****************************************************************************
@@ -1257,8 +1586,8 @@ static void test_queue_upkeep_not_allowed(void **state)
  *
  * Description:
  *   Radio still at work on a send or its set-up: the same again after 200
- *   ms, for 3 s, then as on a busy channel; and what is more urgent goes
- *   first meanwhile.
+ *   ms, for 3 s, then as on a busy channel (a DM and a channel's text:
+ *   test_queue_busy_dm); and what is more urgent goes first meanwhile.
  *
  ****************************************************************************/
 
@@ -1267,7 +1596,6 @@ static void test_queue_sending(void **state)
   static const struct again_s rows[] =
   {
     { MC_QUEUE_REPLY, "send p;", "1 failed CHANNEL_BUSY;" },
-    { MC_QUEUE_CHANNEL, "send p;", "1 failed CHANNEL_BUSY;" },
     { MC_QUEUE_ADVERT, "send p;", "1 failed CHANNEL_BUSY;" },
     { MC_QUEUE_UPKEEP, "send p spare;", "" },
   };
@@ -1302,7 +1630,7 @@ static void test_queue_sending(void **state)
   sent(1);
   after(0, "1 sent;");
 
-  /* A DM's first try, and its second: failed; used */
+  /* A DM's first try, and its second: used */
 
   dm(70);
   after(0, "send 70.0 all;");
@@ -1310,7 +1638,8 @@ static void test_queue_sending(void **state)
   after(0, "");
   after(3000, "send 70.0 all;");
   refused(SENDING);
-  after(0, "70 failed CHANNEL_BUSY;");
+  after(0, "");
+  mc_queue_give_up(&g_queue, 70);
   dm(71);
   after(0, "");                   /* Radio is at work still */
   when_due(200, "send 71.0 all;");
@@ -1360,9 +1689,9 @@ static void test_queue_sending_anew(void **state)
   static const struct again_s rows[] =
   {
     { MC_QUEUE_REPLY, "send p;", "1 failed CHANNEL_BUSY;" },
-    { MC_QUEUE_CHANNEL, "send p;", "1 failed CHANNEL_BUSY;" },
+    { MC_QUEUE_CHANNEL, "send p;", "" },
     { MC_QUEUE_ADVERT, "send p;", "1 failed CHANNEL_BUSY;" },
-    { MC_QUEUE_DM, "send 70.0 all;", "70 failed CHANNEL_BUSY;" },
+    { MC_QUEUE_DM, "send 70.0 all;", "" },
   };
 
   char want[64];
@@ -1430,6 +1759,7 @@ static void test_queue_sending_anew(void **state)
           refused(SENDING);
           after(0, rows[i].end);
           after(200, "");
+          mc_queue_drop(&g_queue);
         }
     }
 }
@@ -1457,7 +1787,13 @@ static void test_queue_send_fails(void **state)
   g_send = -ENOTCONN;
   packet(MC_QUEUE_CHANNEL, 4, "channel");
   after(0, "send channel;");
-  after(3000, "send channel;4 failed CHANNEL_BUSY;");
+  after(3000, "send channel;");
+  assert_int_equal(g_wake, 500);
+  mc_queue_give_up(&g_queue, 4);
+
+  packet(MC_QUEUE_ADVERT, 5, "hand");
+  after(500, "send hand;");
+  after(3000, "send hand;5 failed CHANNEL_BUSY;");
 }
 
 /****************************************************************************
@@ -1870,8 +2206,8 @@ static void test_queue_call_back(void **state)
   sent(1);
   after(0, "70 sent;send 71.0 all;");
   packet(MC_QUEUE_ADVERT, 4, "hand");
-  refused(BUSY);
-  after(0, "71 failed CHANNEL_BUSY;");
+  refused(AIR_TIME);
+  after(0, "71 failed AIR_TIME;");
   assert_int_equal(g_wake, MC_QUEUE_IDLE);
 }
 
@@ -1890,6 +2226,7 @@ int main(void)
     cmocka_unit_test_setup(test_queue_route, setup),
     cmocka_unit_test_setup(test_queue_receipt, setup),
     cmocka_unit_test_setup(test_queue_receipt_early, setup),
+    cmocka_unit_test_setup(test_queue_receipt_unsent, setup),
     cmocka_unit_test_setup(test_queue_receipt_zeros, setup),
     cmocka_unit_test_setup(test_queue_late, setup),
     cmocka_unit_test_setup(test_queue_late_full, setup),
@@ -1897,6 +2234,10 @@ int main(void)
     cmocka_unit_test_setup(test_queue_reply_soon, setup),
     cmocka_unit_test_setup(test_queue_room, setup),
     cmocka_unit_test_setup(test_queue_refused_text, setup),
+    cmocka_unit_test_setup(test_queue_busy_dm, setup),
+    cmocka_unit_test_setup(test_queue_busy_then, setup),
+    cmocka_unit_test_setup(test_queue_busy_way, setup),
+    cmocka_unit_test_setup(test_queue_busy_channel, setup),
     cmocka_unit_test_setup(test_queue_refused_try, setup),
     cmocka_unit_test_setup(test_queue_refused_packet, setup),
     cmocka_unit_test_setup(test_queue_upkeep_busy, setup),

@@ -1558,7 +1558,7 @@ static void who_late(FAR struct bench_s *b, uint32_t seconds, uint8_t left)
   assert_int_equal(b->mesh->calls.calls[0].kind,
                    PNUT_MESH_PROVIDER_ORDER_REMOVE_CHANNEL_TAG);
   assert_in_range(b->mesh->calls.calls[0].left, 0, left);
-  REFUSED(b, call, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, call, LATE, ERR(NO_ANSWER_YET), 0);
   assert_int_equal(side_report(&b->a, order, NOT_DONE, WHY(KEPT_NOT)), 0);
 }
 
@@ -1568,7 +1568,7 @@ static void test_calls_who_late(void **state)
 
   begin(b);
   join(b, "ch:1", "01");
-  b->mesh->config.second = 5 * SECOND;
+  b->mesh->config.second = 3 * SECOND;
   who_late(b, 2, MESH_CALLS_REMOVE - 2);
   who_late(b, MESH_CALLS_REMOVE + 2, 1);
 }
@@ -1666,6 +1666,7 @@ static void test_calls_nodes(void **state)
   WELL(b, call);
   assert_int_equal(call->out.nodes.nodes_count, 16);
   assert_int_equal(call->out.nodes.count, 35);
+  assert_int_equal(call->out.nodes.heard, 35);
   assert_true(call->out.nodes.more);
   assert_string_equal(call->out.nodes.nodes[0].name, "Node 35");
   assert_string_equal(call->out.nodes.nodes[15].name, "Node 20");
@@ -2174,7 +2175,7 @@ static void test_calls_remove_adding(void **state)
   joining(b);
   leave = ASK(b, REMOVE_CHANNEL, MC, "ch:2");
   order = ordered(b, "remove ");
-  REFUSED(b, leave, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, leave, LATE, ERR(NO_ANSWER_YET), 0);
   assert_true(has_key(b, "ch:2"));
 
   /* Not left yet, whatever is said of it */
@@ -2183,7 +2184,7 @@ static void test_calls_remove_adding(void **state)
   assert_true(has_key(b, "ch:2"));
   leave = ASK(b, REMOVE_CHANNEL, MC, "ch:2");
   order = ordered(b, "remove ");
-  REFUSED(b, leave, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, leave, LATE, ERR(NO_ANSWER_YET), 0);
   assert_int_equal(side_list(&b->a, "03"), 0);
   assert_int_equal(side_report(&b->a, order, DONE, 0), 0);
   assert_false(has_key(b, "ch:2"));
@@ -2744,11 +2745,12 @@ static void test_calls_two(void **state)
  * Name: test_calls_limit
  *
  * Description:
- *   A provider that hangs: each call is answered at its own limit, with no
- *   word on when to ask again, since that would be BUSY; and what the owner
- *   gave for a channel is wiped then, so that a provider that wakes finds
- *   nothing.  Its orders stay under way: one of a kind at a time
- *   until it says what became of them, which nobody is told any more.
+ *   A provider that hangs: each call is answered at its own limit, that it
+ *   may still be done, with no word on when to ask again, since that would
+ *   be BUSY; and what the owner gave for a channel is wiped then, so that a
+ *   provider that wakes finds nothing.  Its orders stay under way: one of a
+ *   kind at a time until it says what became of them, which nobody is told
+ *   any more.
  *
  ****************************************************************************/
 
@@ -2768,6 +2770,7 @@ static void test_calls_limit(void **state)
   FAR struct call_s *advert;
   FAR struct call_s *new;
   FAR struct call_s *next;
+  uint64_t at;
 
   begin(b);
   join(b, "ch:1", "01");
@@ -2778,26 +2781,29 @@ static void test_calls_limit(void **state)
   advert = ASK(b, ADVERTISE, MC, "");
   new    = ASK(b, NEW_IDENTITY, MC, "replace");
   SAID(b, "mc remove 3 ch:1;mc add 4;mc advertise 5;mc make keys 6;");
-  REFUSED(b, leave, LATE, ERR(NOT_RUNNING), 0);
-  assert_int_equal(add->answers + advert->answers + new->answers, 0);
+  assert_int_equal(leave->answers + add->answers + advert->answers +
+                   new->answers, 0);
   assert_true(remembers(b->mesh));
-  REFUSED(b, add, LATE, ERR(NOT_RUNNING), 0);
-  REFUSED(b, advert, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, leave, LATE, ERR(NO_ANSWER_YET), 0);
+  REFUSED(b, add, LATE, ERR(NO_ANSWER_YET), 0);
+  REFUSED(b, advert, LATE, ERR(NO_ANSWER_YET), 0);
   assert_int_equal(new->answers, 0);
   assert_false(remembers(b->mesh));
-  REFUSED(b, new, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, new, LATE, ERR(NO_ANSWER_YET), 0);
   took(leave, MESH_CALLS_REMOVE);
   took(add, MESH_CALLS_ADD);
   took(advert, MESH_CALLS_ADVERT);
   took(new, MESH_CALLS_IDENTITY);
 
-  /* Within what the interface tells callers to give each call */
+  /* As long as fits in what the interface tells callers to give each call:
+   * 30 s, 60 for NewIdentity
+   */
 
+  assert_int_equal(MESH_CALLS_REMOVE, 27);
+  assert_int_equal(MESH_CALLS_ADD, 27);
+  assert_int_equal(MESH_CALLS_ADVERT, 27);
+  assert_int_equal(MESH_CALLS_IDENTITY, 57);
   assert_true(MESH_WHO_MS < 1000 * MESH_CALLS_REMOVE);
-  assert_true(MESH_CALLS_REMOVE < 5);
-  assert_true(MESH_CALLS_ADD < 30);
-  assert_true(MESH_CALLS_ADVERT < 30);
-  assert_true(MESH_CALLS_IDENTITY < 60);
 
   REFUSED(b, ASK(b, ADD_CHANNEL, MC, "#gave"), PNUT_STATUS_BUSY, ERR(BUSY),
           0);
@@ -2844,7 +2850,7 @@ static void test_calls_limit(void **state)
   assert_int_equal(side_own(&b->a, OWN), 0);
   hold(b);
   assert_int_equal(side_report(&b->a, 9, DONE, 0), 0);
-  REFUSED(b, new, LATE, ERR(NOT_RUNNING), 0);
+  REFUSED(b, new, LATE, ERR(NO_ANSWER_YET), 0);
   let_go(b);
   next = ASK(b, MY_NODE, MC, "");
   WELL(b, next);
@@ -2855,9 +2861,11 @@ static void test_calls_limit(void **state)
 
   /* A second is one, where no test says otherwise */
 
-  leave = ASK(b, REMOVE_CHANNEL, MC, "ch:2");
-  REFUSED(b, leave, LATE, ERR(NOT_RUNNING), 0);
-  assert_in_range(leave->took, 1000 * (MESH_CALLS_REMOVE - 1), 4999);
+  ASK(b, REMOVE_CHANNEL, MC, "ch:2");
+  UNTIL(b, b->mesh->calls.calls[0].left == MESH_CALLS_REMOVE);
+  at = turns_now();
+  UNTIL(b, b->mesh->calls.calls[0].left == MESH_CALLS_REMOVE - 2);
+  assert_in_range(turns_now() - at, 1500, 3500);
 }
 
 /****************************************************************************

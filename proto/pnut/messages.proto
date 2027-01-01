@@ -66,8 +66,10 @@ service Messages {
   // without waiting for the network, with its status then: queued, or
   // sending; or failed, with the reason, when the transport is quiet.  A
   // text over the transport's limit for that kind of conversation is
-  // refused, TOO_LONG, and nothing stored: Transports says the limits.  A
-  // transport not registered yet is waited for.
+  // refused, TOO_LONG, and one that is not clean, over a transport that
+  // takes only such, BAD_TEXT; nothing is stored then.  Transports says the
+  // limits, and which take only clean texts.  A transport not registered
+  // yet is waited for.
   rpc Send (MessagesSendRequest) returns (MessagesSent) {
     option (pnut.method) = 5;
     option (pnut.permission) = "messages.send.*";
@@ -196,6 +198,10 @@ message MessagesError {
                                   // text to send
     UNREGISTERED = 7;             // No such transport on this connection
     READ_ONLY = 8;                // Its transport was removed
+    BAD_TEXT = 9;                 // A character is broken, or one that
+                                  // nobody sees, and the transport takes
+                                  // only clean texts
+                                  // (MessagesTransport.clean)
   }
 }
 
@@ -368,6 +374,12 @@ message MessagesTransport {
   // Transports' answer, now
   State state = 7;
   string reason = 8 [(nanopb).max_size = 65];
+
+  // It takes only clean texts: valid UTF-8, with no character under U+0020
+  // but the new line (so no tab), nor any of U+007F to U+009F.  Any other is
+  // refused at Send, so that whoever sends it sees that at once, and not a
+  // text that arrives altered.  Left out, as by SMS: any text goes.
+  bool clean = 9;
 }
 
 message MessagesTransportsRequest {
@@ -460,9 +472,10 @@ message MessagesReportRequest {
   // "no-region", none confirmed; "no-identity", the owner has none on this
   // mesh yet; "keys-lost", their keys cannot be opened; "keys-newer", a
   // newer system wrote them; "not-sent", it could not go for another cause,
-  // which the log says.  Messages' own: "too-long" and
-  // "unsupported" (a group, for a transport that has none), of one queued
-  // before its transport said so; "transport removed".
+  // which the log says.  Messages' own: "too-long",
+  // "unsupported" (a group, for a transport that has none) and "bad-text"
+  // (not clean, for a transport that takes only such), of one queued before
+  // its transport said so, or sent again since; "transport removed".
   string reason = 4 [(nanopb).max_size = 65];
   string transport = 5 [(nanopb).max_size = 65];
   MessagesMessage.Receipt receipt = 6;          // DELIVERED's: how

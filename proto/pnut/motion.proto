@@ -52,11 +52,18 @@ service Motion {
 
   // The owner shakes the device for a new key (RFC 0039): the
   // accelerometer is on while the stream is open, and its driver mixes
-  // each reading into the system's random numbers (RFC 0023).  The stream
-  // says how much movement there was, at most four times a second, and
-  // never a reading.  Meanwhile the motion topic says unknown, and the
-  // other streams wait, so that no app sees the movement.  For the system
-  // UI alone.  Not able: no accelerometer, or it failed.
+  // each reading into the system's random numbers (RFC 0023).
+  // The NuttX built with today does not mix them in yet.
+  // The stream says how much movement there was, at most four times a
+  // second, and never a reading.  Meanwhile the motion topic says unknown,
+  // and the other streams wait, so that no app sees the movement.  For the
+  // system UI alone.  Not able: no accelerometer, or it failed.
+  //
+  // After 2 minutes Motion ends the stream, with the status ENDED: its time
+  // is over, and nothing failed.  A screen that still needs it asks again at
+  // once, and adds up what the streams said, as moved_ms begins at 0 in each.
+  // The other ends: UNAVAILABLE, the sensor failed or Motion stopped; BUSY, a
+  // newer Shake on the same connection has taken its place.
   rpc Shake (MotionShakeRequest) returns (stream MotionShaking) {
     option (pnut.method) = 6;
     option (pnut.permission) = "motion.shake";
@@ -116,7 +123,9 @@ message MotionShakeRequest {
 
 message MotionShaking {
   uint32 moved_ms = 1;            // Movement so far, its pauses left out
-  uint32 still_ms = 2;            // Without any, up to now; 0 while it moves
+  uint32 still_ms = 2;            // Without any, up to now; 0 while it moves.
+                                  // Both 0: a stream's first half second,
+                                  // not known yet
 }
 
 enum MotionMovement {

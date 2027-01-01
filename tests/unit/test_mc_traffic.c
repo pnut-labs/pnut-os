@@ -701,7 +701,13 @@ static void test_radio_refuses(void **state)
   g_mc_traffic.radio(b->mc.traffic, true);
   b->answers = PNUT_RADIO_ERROR_CODE_CHANNEL_BUSY;
   mcb_text(b, 6, g_people[A].id, "Nor this");
-  SENT(b, &out);
+  for (i = 0; i < 3; i++)
+    {
+      SENT(b, &out);
+      UNTIL(b, mcb_idle(b));
+      mcb_skip(b, i < 2 ? 17000 : 0);
+    }
+
   UNTIL(b, mcb_reported(b, 6, 6, RESULT(FAILED), REASON(CHANNEL_BUSY)) &&
         mcb_idle(b));
   warned[4] = log_lines("settings do not fit");

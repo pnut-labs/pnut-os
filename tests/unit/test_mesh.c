@@ -2068,9 +2068,15 @@ static void test_layer_goes_crossing(void **state)
           assert_string_equal(why(b, text), "not-sent");
         }
 
+      /* One that waited is handed over now, and ordered a moment after: not
+       * before that, or the next turn takes this order for its own text's
+       */
+
+      order = b->mesh->link.number;
       attach(&b->a, MC);
       UNTIL(b, shown(b, MC) == READY);
-      UNTIL(b, is(b, text) != QUEUED);
+      UNTIL(b, is(b, text) != QUEUED &&
+               (is(b, text) != SENDING || b->mesh->link.number > order));
       b->said[0] = '\0';
     }
 }
@@ -2887,6 +2893,89 @@ static void test_layer_channels(void **state)
   assert_int_equal(side_list(&b->a, "01"), 0);
 }
 
+/* A list of two channels, each with its id and its name; the answer */
+
+static int list_two(FAR struct bench_s *b, FAR const char *id,
+                    FAR const char *name, FAR const char *id2,
+                    FAR const char *name2)
+{
+  pnut_mesh_provider_channels_request_t in;
+  int before = b->a.answers;
+
+  memset(&in, 0, sizeof(in));
+  in.channels_count = 2;
+  strcpy(in.channels[0].id, id);
+  strcpy(in.channels[0].name, name);
+  strcpy(in.channels[1].id, id2);
+  strcpy(in.channels[1].name, name2);
+  assert_int_equal(pnut_mesh_provider_channels(&b->a.client, &in, 0,
+                                               side_done, &b->a), 0);
+  return side_answer(&b->a, before);
+}
+
+/****************************************************************************
+ * Name: test_layer_channels_hidden
+ *
+ * Description:
+ *   A channel listed with a name that nobody can read is refused, and the
+ *   list with it: a new one, and one known here by another name or by none,
+ *   so that two lists do not bring it either.  Not one that had that name
+ *   before, nor one without a name, which may get one that can be read.
+ *   Each channel of a list is looked at, and its name held against its own,
+ *   by its id.
+ *
+ ****************************************************************************/
+
+static void test_layer_channels_hidden(void **state)
+{
+  static const char hidden[] = "Ra\xe2\x80\xaein";
+  static FAR const char *const names[] =
+  {
+    hidden, "", hidden, "Rain", hidden, "", hidden, hidden, "Rain"
+  };
+
+  static const bool taken[] =
+  {
+    false, true, false, true, false, true, false, true, true
+  };
+
+  FAR struct bench_s *b = *state;
+  pnut_mesh_provider_channels_request_t in;
+  int before;
+  int i;
+
+  begin(b);
+  memset(&in, 0, sizeof(in));
+  in.channels_count = 1;
+  strcpy(in.channels[0].id, "ch:3");
+  for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
+    {
+      strcpy(in.channels[0].name, names[i]);
+      if (i == 7)
+        {
+          strcpy(net(b, MC)->about.channels[0].name, hidden);
+        }
+
+      before = b->a.answers;
+      assert_int_equal(pnut_mesh_provider_channels(&b->a.client, &in, 0,
+                                                   side_done, &b->a), 0);
+      assert_int_equal(side_answer(&b->a, before),
+                       taken[i] ? 0 : NO(INVALID));
+    }
+
+  assert_string_equal(net(b, MC)->about.channels[0].name, "Rain");
+
+  /* Only ch:3 is known, and has such a name: it comes first; its name is
+   * given to another in its place; and it comes second
+   */
+
+  strcpy(net(b, MC)->about.channels[0].name, hidden);
+  assert_int_equal(list_two(b, "ch:3", hidden, "ch:4", hidden), NO(INVALID));
+  assert_int_equal(list_two(b, "ch:4", hidden, "ch:3", "Rain"), NO(INVALID));
+  assert_int_equal(list_two(b, "ch:4", "Rain", "ch:3", hidden), 0);
+  assert_int_equal(net(b, MC)->about.channels_count, 2);
+}
+
 /****************************************************************************
  * Name: test_layer_channel_goes
  *
@@ -3163,7 +3252,7 @@ static void test_layer_nodes(void **state)
   UNTIL(b, !b->a.up);
   b->info.heard = 0;
   layer_comes(b);
-  UNTIL(b, b->info.heard == 2);
+  UNTIL(b, b->info.heard == 1);   /* Not 0b nor 0e, never heard */
   UNTIL(b, b->a.up);
   side_attach(&b->a, MC);
   side_orders(&b->a);
@@ -3808,6 +3897,7 @@ int main(void)
     LAYER_TEST(test_layer_channel),
     LAYER_TEST(test_layer_channel_first),
     LAYER_TEST(test_layer_channels),
+    LAYER_TEST(test_layer_channels_hidden),
     LAYER_TEST(test_layer_channels_same),
     LAYER_TEST(test_layer_channel_goes),
     LAYER_TEST(test_layer_record_lost),

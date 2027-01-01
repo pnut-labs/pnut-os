@@ -169,13 +169,22 @@ static void messages_end(FAR struct messages_cmd_s *cmd, int status)
  * Name: messages_failed
  *
  * Description:
- *   An error answer: its status, and the service's reason.
+ *   An error answer: its status, and the service's reason; what is wrong
+ *   with a text that its transport does not take, since it does not show.
  *
  ****************************************************************************/
 
 static void messages_failed(FAR struct messages_cmd_s *cmd, int status,
                             FAR const pnut_error_t *err)
 {
+  if (err != NULL && err->code == PNUT_MESSAGES_ERROR_CODE_BAD_TEXT)
+    {
+      fprintf(stderr, "messages: not sent: a character of the text is "
+              "broken or cannot be seen, such as a tab\n");
+      messages_end(cmd, -EIO);
+      return;
+    }
+
   fprintf(stderr, "messages: %s%s%s\n",
           status >= 0 && status < (int)(sizeof(g_messages_status) /
                                         sizeof(g_messages_status[0])) ?

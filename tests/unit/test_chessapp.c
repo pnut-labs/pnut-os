@@ -40,6 +40,7 @@
 #include <pnut/timer.h>
 
 #include "chessapp.h"
+#include "pnut_internal.h"
 
 /****************************************************************************
  * Pre-processor Definitions
@@ -56,11 +57,19 @@
 #define PICKED    PNUT_UI_BOARD_MARK_PICKED_UP
 #define DASHED    PNUT_UI_BOARD_MARK_DASHED
 
-/* The steps, one each so many ms, after the app has had time to open */
+/* The steps, one each so many ms, after the app has had time to open.  Not
+ * while the worker writes or reads a game's file, or the fake engine finds
+ * its move: a busy computer takes longer for these than a step, and the
+ * tests' clock leaves out the pauses of the loop's thread alone.  A step
+ * comes so many ms after such a job was last seen; after so many, anyway.
+ */
 
-#define STEP_FIRST  200
-#define STEP_EVERY  80
-#define STEPS_MAX   64
+#define STEP_FIRST    200
+#define STEP_EVERY    80
+#define STEP_LOOK     5
+#define STEP_SETTLED  20
+#define STEP_PATIENCE 10000
+#define STEPS_MAX     64
 
 #define THINKS_MAX  64
 #define NOW         1790078820    /* 2026-09-22 12:07 UTC */
@@ -82,6 +91,9 @@ static struct chessapp_s *g_app;
 static uint32_t g_now;
 static uint32_t g_random;
 static step_t g_steps[STEPS_MAX];
+static int g_step;                /* The next one */
+static uint64_t g_step_at;        /* When it is due, by pnut_now() */
+static uint64_t g_worked;         /* When the worker was last seen to work */
 
 /* The fake system UI: the screen and the sheet over it as they stand */
 
@@ -118,6 +130,7 @@ static int g_no_engine;           /* Engines there is no memory for */
 /* A game's file made slow, a FIFO, and what it holds in the end */
 
 static char g_slow[96];
+static bool g_slowed;
 static uint8_t g_fed[CHESSSTORE_BUF];
 static int g_nfed;
 
@@ -156,6 +169,7 @@ static void slow_start(void)
 {
   assert_int_equal(unlink(g_slow), 0);
   assert_int_equal(mkfifo(g_slow, 0600), 0);
+  g_slowed = true;
 }
 
 static void slow_end(void)
@@ -163,6 +177,7 @@ static void slow_end(void)
   struct stat st;
   int fd;
 
+  g_slowed = false;
   if (stat(g_slow, &st) == 0 && S_ISFIFO(st.st_mode))
     {
       fd = open(g_slow, O_WRONLY | O_NONBLOCK);
@@ -583,17 +598,51 @@ static void nothing(void)
 {
 }
 
+/* Whether the worker is at something that ends by itself: not a think held,
+ * nor the engine's own, nor a file made slow
+ */
+
+static bool working(void)
+{
+  switch (g_app->busy)
+    {
+      case CHESSAPP_IDLE:
+        return false;
+
+      case CHESSAPP_THINKING:
+        return g_app->brain.think == fake_think && !atomic_load(&g_hold);
+
+      default:
+        return !g_slowed;
+    }
+}
+
 static void step_timer(FAR struct pnut_loop_s *loop,
                        FAR struct pnut_timer_s *timer, FAR void *arg)
 {
-  FAR const step_t *step = arg;
+  uint64_t now = pnut_now();
+  step_t step;
 
-  if (*step != NULL)
+  if (working())
     {
-      (*step)();
+      g_worked = now;
+    }
+
+  if (now < g_step_at || (now < g_worked + STEP_SETTLED &&
+                          now < g_step_at + STEP_PATIENCE))
+    {
+      return;
+    }
+
+  step      = g_steps[g_step++];
+  g_step_at = now + STEP_EVERY;
+  if (step != NULL)
+    {
+      step();
     }
   else
     {
+      pnut_timer_cancel(loop, timer);
       pnut_loop_stop(loop, 0);
     }
 }
@@ -619,11 +668,13 @@ static void run_end(void)
 static void run_steps(FAR const step_t *steps, int nsteps)
 {
   struct pnut_loop_config_s config;
-  int i;
 
   assert_true(nsteps < STEPS_MAX);
   memcpy(g_steps, steps, nsteps * sizeof(steps[0]));
   g_steps[nsteps] = NULL;
+  g_step   = 0;
+  g_worked = 0;
+  g_slowed = false;
   memset(&g_screen, 0, sizeof(g_screen));
   g_sheet_up = false;
   g_serial   = 0;
@@ -634,7 +685,7 @@ static void run_steps(FAR const step_t *steps, int nsteps)
   assert_non_null(g_app);
   pnut_loop_defaults(&config);
   config.rundir  = g_dir;
-  config.timers  = STEPS_MAX + 8;
+  config.timers  = 9;
   config.workers = 1;
   config.jobs    = 2;
   assert_int_equal(pnut_loop_create(&config, &g_loop), 0);
@@ -646,13 +697,9 @@ static void run_steps(FAR const step_t *steps, int nsteps)
   g_app->random      = fake_random;
   g_app->brain.think = fake_think;
   assert_int_equal(pnut_module_add(g_loop, &g_app->module), 0);
-  for (i = 0; i <= nsteps; i++)
-    {
-      assert_int_equal(pnut_timer_start(g_loop, STEP_FIRST + i * STEP_EVERY,
-                                        0, step_timer, &g_steps[i], NULL),
-                       0);
-    }
-
+  g_step_at = pnut_now() + STEP_FIRST;
+  assert_int_equal(pnut_timer_start(g_loop, STEP_LOOK, STEP_LOOK, step_timer,
+                                    NULL, NULL), 0);
   pnut_loop_run(g_loop);
   run_end();
 }

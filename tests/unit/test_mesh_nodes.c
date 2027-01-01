@@ -358,14 +358,15 @@ static void test_nodes_key_changed(void **state)
  *
  * Description:
  *   A contact's node, or one written to, is there before it was ever heard,
- *   and a node goes with its last mark if it never was.  The topic's count
- *   leaves out contacts' never heard.
+ *   and a node goes with its last mark if it never was.  The count of the
+ *   nodes heard leaves out all that never were.
  *
  ****************************************************************************/
 
 static void test_nodes_marks(void **state)
 {
   FAR struct table_s *t = *state;
+  pnut_mesh_nodes_t page;
 
   assert_int_equal(contact(t, 1, true), NEW | CHANGED);
   assert_true(find(t, 1)->node.contact);
@@ -407,8 +408,10 @@ static void test_nodes_marks(void **state)
   assert_int_equal(talk(t, 3), 0);
   assert_int_equal(find(t, 3)->talked, t->when.clock);
 
+  assert_int_equal(mesh_nodes_count_heard(&t->nodes), 1);
   assert_int_equal(talk(t, 4), NEW | CHANGED);
   assert_int_equal(find(t, 4)->node.heard, 0);
+  assert_int_equal(mesh_nodes_count_heard(&t->nodes), 1);
 
   /* One that wrote is heard too */
 
@@ -417,11 +420,22 @@ static void test_nodes_marks(void **state)
   assert_int_equal(find(t, 5)->talked, t->when.clock);
   assert_int_equal(wrote(t, 5), 0);
 
-  /* All kept but contacts' never heard: 1, 3, 4 and 5 */
+  /* Heard: 1 and 5; not 3 and 4, only written to, nor 6, only a contact's.
+   * A page tells both counts.
+   */
 
   assert_int_equal(contact(t, 6, true), NEW | CHANGED);
   assert_int_equal(t->nodes.count, 5);
-  assert_int_equal(mesh_nodes_count_heard(&t->nodes), 4);
+  assert_int_equal(mesh_nodes_count_heard(&t->nodes), 2);
+  mesh_nodes_list(&t->nodes, 0, &page);
+  assert_int_equal(page.nodes_count, 5);
+  assert_int_equal(page.count, 5);
+  assert_int_equal(page.heard, 2);
+
+  /* 4 answers: heard from then on */
+
+  assert_int_equal(hear(t, 4), CHANGED);
+  assert_int_equal(mesh_nodes_count_heard(&t->nodes), 3);
 
   assert_int_equal(contact(t, 7, false), 0);
   assert_false(there(t, 7));

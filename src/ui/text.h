@@ -351,6 +351,30 @@
 #define UI_T_EDITOR_KEYS      _("Sym+W A S D move \xc2\xb7 Sym+E done")
 #define UI_T_EDITOR_FULL      _("Full: 32 KB at most")
 
+/* The phone shaken for a new key (scr_shake.c, RFC 0039): the header's title
+ * and why, for each key an app may name (UiShakeFor), kept in a table; what
+ * to do; the line under the bar, at first, from half on, and after ten
+ * seconds without movement; its middle softkey, whose word the last of
+ * these lines names
+ */
+
+#define UI_T_SHAKE_IDENTITY   N_("New identity")
+#define UI_T_SHAKE_KEY        N_("New key")
+#define UI_T_SHAKE_PASSWORD   N_("New password")
+#define UI_T_SHAKE_WHY_IDENTITY  N_("Other phones know you by your " \
+                                    "identity. It is made now, and " \
+                                    "shaking makes it harder to guess.")
+#define UI_T_SHAKE_WHY_KEY       N_("Your new key is made now, and " \
+                                    "shaking makes it harder to guess.")
+#define UI_T_SHAKE_WHY_PASSWORD  N_("Your new password is made now, and " \
+                                    "shaking makes it harder to guess.")
+#define UI_T_SHAKE_HEAD       _("Shake the phone")
+#define UI_T_SHAKE_ASKS       _("A few seconds are enough.")
+#define UI_T_SHAKE_HALF       _("Half done. Keep shaking.")
+#define UI_T_SHAKE_STILL      _("No movement felt now. Can\xe2\x80\x99t " \
+                                 "shake it? Skip: the phone can do it alone.")
+#define UI_T_SHAKE_SKIP       C_("shake", "Skip")
+
 /* An alarm ringing (Clock-Ringing): what rings, before its label; how to
  * answer it, with a snooze left or none, or a timer's (clock.md, Timer
  * ringing); the softkeys
