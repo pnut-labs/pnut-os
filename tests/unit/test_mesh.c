@@ -2068,9 +2068,15 @@ static void test_layer_goes_crossing(void **state)
           assert_string_equal(why(b, text), "not-sent");
         }
 
+      /* One that waited is handed over now, and ordered a moment after: not
+       * before that, or the next turn takes this order for its own text's
+       */
+
+      order = b->mesh->link.number;
       attach(&b->a, MC);
       UNTIL(b, shown(b, MC) == READY);
-      UNTIL(b, is(b, text) != QUEUED);
+      UNTIL(b, is(b, text) != QUEUED &&
+               (is(b, text) != SENDING || b->mesh->link.number > order));
       b->said[0] = '\0';
     }
 }
