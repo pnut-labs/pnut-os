@@ -595,6 +595,19 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
       return;
     }
 
+  /* Backspace over a text field comes as Delete.  It goes back here, as
+   * where nothing is typed; held on, it takes nothing off that field.
+   */
+
+  if (action == UI_ACT_DELETE)
+    {
+      action = UI_ACT_BACK;
+      if (ui->config.input != NULL)
+        {
+          input_forget(ui->config.input);
+        }
+    }
+
   if (o->list_box != NULL)
     {
       ui_list_key(o, action, ch);

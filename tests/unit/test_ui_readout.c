@@ -1942,8 +1942,8 @@ static void test_readout_sheet(void **state)
  *
  * Description:
  *   Options over the line, whose letters come as letters: W and S move,
- *   E chooses, Q closes them; Backspace is nothing there (held, it would
- *   repeat into the line); the line keeps what it had.
+ *   E chooses, Q and Backspace close them; Backspace held on does not
+ *   repeat into the line, which keeps what it had.
  ****************************************************************************/
 
 static void options_open(void)
@@ -1964,11 +1964,17 @@ static void options_steer(void)
 static void options_close(void)
 {
   options_open();
-  del();
-  g_seen[1] = ui_options_open(&g_ui);
   type("q");
   g_seen[0] = ui_options_open(&g_ui);
   type("e");                      /* 2, in the line */
+  options_open();
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void options_held(void)
+{
+  g_seen[1] = ui_options_open(&g_ui);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
 }
 
 static void test_readout_options(void **state)
@@ -1980,19 +1986,21 @@ static void test_readout_options(void **state)
     { 200, show_first },
     { 300, options_steer },
     { 400, options_close },
-    { 500, look },
-    { 550, NULL },
+    { 1200, options_held },
+    { 1300, look },
+    { 1350, NULL },
   };
 
   FAR const pnut_ui_input_t *in;
 
   g_seen[0] = true;
-  run(steps, 7);
+  g_seen[1] = true;
+  run(steps, 8);
   assert_int_equal(app_inputs(&g_app, g_from,
                               PNUT_UI_INPUT_ACTION_OPTION_CHOSEN, &in), 1);
   assert_int_equal(in->option, OPT_CLEAR);
   assert_false(g_seen[0]);
-  assert_true(g_seen[1]);
+  assert_false(g_seen[1]);
   assert_string_equal(g_typed, "12");
 }
 
