@@ -18,6 +18,9 @@
  *
  * A known network is joined with its own passphrase: `wifi join <name>`.
  * A passphrase typed here may stay in the shell's history.
+ *
+ * In airplane mode (`settings set board airplane true`) Wi-Fi is off
+ * whatever its setting: the state says so, and a scan or a join is refused.
  */
 
 /****************************************************************************
@@ -38,6 +41,7 @@
 #include <pnut/msg.h>
 #include <pnut/timer.h>
 
+#include "pnut/board.topics.h"
 #include "pnut/wifi.pnut.h"
 #include "pnut/wifi.topics.h"
 #include "outside.h"
@@ -69,8 +73,14 @@ struct wifi_cmd_s
   struct pnut_module_s module;    /* First: the module is the command */
   struct pnut_wifi_client_s client;
   struct pnut_wifi_info_reader_s reader;
+  struct pnut_airplane_mode_reader_s airplanes;
   bool open;
   bool reading;
+  bool airplanes_open;
+  bool informed;                  /* The topics' last messages are here */
+  bool airplane_known;
+  bool airplane;
+  pnut_wifi_info_t info;
   FAR struct pnut_timer_s *timer;
   uint8_t op;                     /* enum wifi_op_e */
   int found;
@@ -89,7 +99,8 @@ static FAR const char * const g_wifi_states[] =
 
 static FAR const char * const g_wifi_failures[] =
 {
-  "", "not allowed", "Wi-Fi is off", "the radio would not come up",
+  "", "not allowed", "Wi-Fi is off, or airplane mode is on",
+  "the radio would not come up",
   "no such network in reach",
   "the network did not take the device (a wrong passphrase, or out of "
   "reach)",
@@ -159,26 +170,26 @@ static bool wifi_failed(FAR struct wifi_cmd_s *cmd, int status,
 }
 
 /****************************************************************************
- * Name: wifi_info
+ * Name: wifi_say, wifi_info, wifi_airplane
  *
  * Description:
- *   The topic's last state, which a new reader gets at once.
+ *   The topics' last messages, which a new reader gets at once: Wi-Fi's
+ *   state, and Board's airplane mode, one of the reasons for off.  Off is
+ *   said once both are here, or after a while without the second: until
+ *   Board has said it, Wi-Fi is off too.
  *
  ****************************************************************************/
 
-static void wifi_info(FAR struct pnut_wifi_info_reader_s *reader,
-                      FAR const pnut_wifi_info_t *msg, FAR void *arg)
+static void wifi_say(FAR struct wifi_cmd_s *cmd)
 {
-  FAR struct wifi_cmd_s *cmd = arg;
+  FAR const pnut_wifi_info_t *msg = &cmd->info;
   struct in_addr addr;
 
-  if (cmd->op != WIFI_STATE)
-    {
-      return;
-    }
-
-  printf("state     %s\n", msg->state < 4 ? g_wifi_states[msg->state] :
-         "?");
+  printf("state     %s%s\n",
+         msg->state < 4 ? g_wifi_states[msg->state] : "?",
+         msg->state != PNUT_WIFI_INFO_STATE_OFF ? "" :
+         !cmd->airplane_known ? " (airplane mode not known yet)" :
+         cmd->airplane ? " (airplane mode)" : "");
   if (msg->name[0] != '\0')
     {
       printf("network   ");
@@ -199,6 +210,38 @@ static void wifi_info(FAR struct pnut_wifi_info_reader_s *reader,
     }
 
   wifi_end(cmd, OK);
+}
+
+static void wifi_info(FAR struct pnut_wifi_info_reader_s *reader,
+                      FAR const pnut_wifi_info_t *msg, FAR void *arg)
+{
+  FAR struct wifi_cmd_s *cmd = arg;
+
+  if (!cmd->informed)
+    {
+      cmd->info     = *msg;
+      cmd->informed = true;
+      if (cmd->airplane_known || msg->state != PNUT_WIFI_INFO_STATE_OFF)
+        {
+          wifi_say(cmd);
+        }
+    }
+}
+
+static void wifi_airplane(FAR struct pnut_airplane_mode_reader_s *reader,
+                          FAR const pnut_airplane_mode_t *msg, FAR void *arg)
+{
+  FAR struct wifi_cmd_s *cmd = arg;
+
+  if (!cmd->airplane_known)
+    {
+      cmd->airplane       = msg->on;
+      cmd->airplane_known = true;
+      if (cmd->informed && cmd->info.state == PNUT_WIFI_INFO_STATE_OFF)
+        {
+          wifi_say(cmd);
+        }
+    }
 }
 
 /****************************************************************************
@@ -355,6 +398,12 @@ static void wifi_timeout(FAR struct pnut_loop_s *loop,
   FAR struct wifi_cmd_s *cmd = arg;
 
   cmd->timer = NULL;
+  if (cmd->informed)
+    {
+      wifi_say(cmd);
+      return;
+    }
+
   fprintf(stderr, "wifi: Wi-Fi does not answer%s\n",
           cmd->op == WIFI_STATE ? " (is the network program running?)" :
           "");
@@ -377,6 +426,9 @@ static int wifi_start(FAR struct pnut_module_s *module,
 
   if (cmd->op == WIFI_STATE)
     {
+      cmd->airplanes_open =
+        pnut_airplane_mode_subscribe(loop, wifi_airplane, cmd,
+                                     &cmd->airplanes) >= 0;
       ret = pnut_wifi_info_subscribe(loop, wifi_info, cmd, &cmd->reader);
       cmd->reading = ret >= 0;
     }
@@ -407,6 +459,12 @@ static void wifi_stop(FAR struct pnut_module_s *module,
     {
       pnut_wifi_info_unsubscribe(&cmd->reader);
       cmd->reading = false;
+    }
+
+  if (cmd->airplanes_open)
+    {
+      pnut_airplane_mode_unsubscribe(&cmd->airplanes);
+      cmd->airplanes_open = false;
     }
 
   if (cmd->open)

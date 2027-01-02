@@ -17,6 +17,7 @@
 
 #include <nuttx/config.h>
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,6 +99,7 @@ int main(int argc, FAR char *argv[])
   radio.enable = CONFIG_PNUT_WIFI_ENABLE[0] != '\0' ?
                  CONFIG_PNUT_WIFI_ENABLE : NULL;
   radio.ifname = CONFIG_PNUT_WIFI_IFNAME;
+  pthread_mutex_init(&radio.lock, NULL);
 
   memset(&wconfig, 0, sizeof(wconfig));
   wconfig.services = NETWORK_SERVICES;

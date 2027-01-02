@@ -13,6 +13,7 @@
  * Included Files
  ****************************************************************************/
 
+#include <pthread.h>
 #include <stdbool.h>
 
 #include "wifi.h"
@@ -30,6 +31,15 @@ struct radio_s
   FAR const char *enable;
   FAR const char *ifname;
   bool driver;                    /* Brought up through enable */
+
+  /* What the loop tells the worker (hold()): the lock, held for a few
+   * instructions by either, keeps DHCP's handle while the loop uses it.
+   * The lock is made by the program, before Wi-Fi starts.
+   */
+
+  pthread_mutex_t lock;
+  bool held;                      /* Airplane mode: work given up */
+  FAR void *dhcp;                 /* A wait for an address, under way */
 };
 
 /****************************************************************************

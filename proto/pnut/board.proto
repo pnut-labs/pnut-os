@@ -263,7 +263,8 @@ message BoardSettings {
 
 // Airplane mode, as Board's setting has it, on the airplane_mode topic:
 // the radios' owners take their radios off the air, or put them back.
-// Board announces it once its settings are read, and at each change.
+// Board announces it once its settings are read, and at each change; Wi-Fi
+// stays off the air until the first.
 message AirplaneMode {
   option (pnut.topic) = "airplane_mode";
 

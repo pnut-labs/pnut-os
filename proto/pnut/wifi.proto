@@ -10,6 +10,12 @@
 // The networks joined before are known: up to 16, last used first, kept
 // as Wi-Fi's settings with their passphrases as secrets (RFC 0025), and
 // joined on their own whenever Wi-Fi is on and no network is joined.
+//
+// In airplane mode (RFC 0024) Wi-Fi is off to everyone, whatever
+// wifi.enabled says, and off the air: a scan or a join under way ends, and
+// another is refused, OFF.  When it ends, Wi-Fi is as wifi.enabled says
+// again.  At start Wi-Fi is off in the same way until Board has said
+// whether airplane mode is on.
 
 syntax = "proto3";
 
@@ -22,15 +28,16 @@ service Wifi {
   option (pnut.iface) = 8;
 
   // The networks in reach, one at a time as credit allows; the stream
-  // ends when the scan is over.  The radio is brought up for it if it is
-  // off, and taken down again after.
+  // ends when the scan is over.  The radio is brought up for it if Wi-Fi is
+  // turned off, and taken down again after; never in airplane mode.
   rpc Scan (WifiScanRequest) returns (stream WifiNetwork) {
     option (pnut.method) = 1;
   }
 
   // Join a network: answered once it is joined and has an address, or
-  // failed.  Wi-Fi must be on (wifi.enabled).  It takes up to about 35 s
-  // (the access point 15 s, DHCP the rest): a caller waits a minute.
+  // failed.  Wi-Fi must be on (wifi.enabled, and no airplane mode).  It
+  // takes up to about 35 s (the access point 15 s, DHCP the rest): a caller
+  // waits a minute.
   rpc Join (WifiJoinRequest) returns (WifiReply) {
     option (pnut.method) = 2;
   }
@@ -56,7 +63,8 @@ message WifiError {
   enum Code {
     NONE = 0;
     DENIED = 1;                   // For the system UI and the shell only
-    OFF = 2;                      // Wi-Fi is off (wifi.enabled)
+    OFF = 2;                      // Wi-Fi is off (wifi.enabled), or
+                                  // airplane mode is on
     NO_RADIO = 3;                 // The radio would not come up
     NOT_FOUND = 4;                // No such network in reach
     REFUSED = 5;                  // The network did not take the device:
@@ -126,8 +134,9 @@ message WifiInfo {
   option (pnut.topic) = "wifi";
 
   enum State {
-    OFF = 0;                      // wifi.enabled off, or the radio
-                                  // would not come up (failure NO_RADIO)
+    OFF = 0;                      // wifi.enabled off, airplane mode on, or
+                                  // the radio would not come up (failure
+                                  // NO_RADIO)
     ON = 1;                       // On, no network joined
     JOINING = 2;
     JOINED = 3;
@@ -152,7 +161,8 @@ message WifiSettings {
   option (pnut.settings) = "wifi";
 
   // Wi-Fi on: the radio up, joining what it is asked to.  Off by default
-  // (RFC 0031): a radio up keeps the device from its light sleep.
+  // (RFC 0031): a radio up keeps the device from its light sleep.  The
+  // owner's alone: airplane mode leaves it as it is.
   bool enabled = 1 [(pnut.setting) = { default: "false",
                                        label: "wifi.enabled",
                                        public: true }];

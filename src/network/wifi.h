@@ -21,6 +21,7 @@
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
+#include "pnut/board.topics.h"
 #include "pnut/services.pnut.h"
 #include "pnut/wifi.pnut.h"
 #include "pnut/wifi.settings.h"
@@ -60,8 +61,9 @@ struct wifi_lease_s
   uint32_t dns[WIFI_DNS_MAX];
 };
 
-/* The radio, as the driver works it: each call blocks, and runs on a
- * worker.  The program gives NuttX's (network/radio.c); the tests a fake.
+/* The radio, as the driver works it: each call but hold() blocks, and runs
+ * on a worker.  The program gives NuttX's (network/radio.c); the tests a
+ * fake.
  */
 
 struct wifi_ops_s
@@ -98,6 +100,14 @@ struct wifi_ops_s
   /* Whether still joined, and the signal */
 
   CODE bool (*linked)(FAR void *arg, FAR int16_t *signal);
+
+  /* Airplane mode came (on) or went.  While it is on, a scan, a join or a
+   * wait for an address, under way on the worker or begun there later, is
+   * given up with -ECANCELED as soon as the driver lets it: the radio is
+   * taken down after it.  Called on the loop, so it waits for none of them.
+   */
+
+  CODE void (*hold)(FAR void *arg, bool on);
 };
 
 struct wifi_config_s
@@ -115,6 +125,9 @@ struct wifi_config_s
                                    * (RFC 0031) */
   uint32_t idle_ms;               /* Between looks for a known network
                                    * while none is in reach; 0 for 60 s */
+  uint32_t mode_ms;               /* For Board to say at start whether
+                                   * airplane mode is on, before the log
+                                   * says that it has not; 0 for 5 s */
 };
 
 /* A known network (RFC 0031): in memory, last used first */
@@ -209,7 +222,20 @@ struct wifi_s
 
   struct pnut_wifi_settings_s settings;
   bool settings_open;
-  bool enabled;                   /* wifi.enabled, as read */
+  bool setting;                   /* wifi.enabled, as read */
+
+  /* Airplane mode, as Board announces it: nothing goes on the air before
+   * it is known, nor while it is on
+   */
+
+  struct pnut_airplane_mode_reader_s airplanes;
+  bool airplanes_open;
+  bool airplane_known;            /* Board has said whether it is on */
+  bool airplane;
+  FAR struct pnut_timer_s *unsaid;    /* Until the log says Board has not */
+
+  bool enabled;                   /* Wi-Fi is on: the setting is, and
+                                   * airplane mode known to be off */
 
   /* The known networks (RFC 0031): in memory, last used first, read from
    * the slots as Wi-Fi starts; and the slots, written to match after
@@ -241,7 +267,8 @@ struct wifi_s
   bool radio;                     /* Up */
   bool radio_failed;              /* Would not come up: not tried again
                                    * until Wi-Fi is turned off and on,
-                                   * or a request needs it */
+                                   * airplane mode ends, or a request
+                                   * needs it */
   bool working;
   bool in_done;                   /* In wifi_done(), which goes on after */
   struct wifi_work_s work;

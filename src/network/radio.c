@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -58,6 +59,43 @@ static uint32_t radio_ms(void)
 
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+/****************************************************************************
+ * Name: radio_hold, radio_held
+ *
+ * Description:
+ *   Airplane mode came or went, told on the loop; and whether the work
+ *   under way on the worker is to be given up.  A wait for the access point
+ *   looks every RADIO_STEP_MS.  So does a scan, but the ESP32-S3's driver
+ *   answers only once the scan is over, 5 s at most, and has no call to end
+ *   it.  DHCP looks each time it asks again, every 3 s
+ *   (NETUTILS_DHCPC_RECV_TIMEOUT_MS).
+ *
+ ****************************************************************************/
+
+static void radio_hold(FAR void *arg, bool on)
+{
+  FAR struct radio_s *r = arg;
+
+  pthread_mutex_lock(&r->lock);
+  r->held = on;
+  if (on && r->dhcp != NULL)
+    {
+      dhcpc_cancel(r->dhcp);      /* Waits for nothing: it has no thread */
+    }
+
+  pthread_mutex_unlock(&r->lock);
+}
+
+static bool radio_held(FAR struct radio_s *r)
+{
+  bool held;
+
+  pthread_mutex_lock(&r->lock);
+  held = r->held;
+  pthread_mutex_unlock(&r->lock);
+  return held;
 }
 
 /****************************************************************************
@@ -185,10 +223,11 @@ static int radio_scan(FAR void *arg, FAR struct wifi_found_s *out, int max)
       return -errno;
     }
 
-  ret   = wapi_scan_init(sock, r->ifname, NULL);
+  ret   = radio_held(r) ? -ECANCELED :
+          wapi_scan_init(sock, r->ifname, NULL);
   start = radio_ms();
   while (ret >= 0 && (ret = wapi_scan_stat(sock, r->ifname)) > 0 &&
-         radio_ms() - start < RADIO_SCAN_MS)
+         radio_ms() - start < RADIO_SCAN_MS && !radio_held(r))
     {
       usleep(RADIO_STEP_MS * 1000);
     }
@@ -196,8 +235,12 @@ static int radio_scan(FAR void *arg, FAR struct wifi_found_s *out, int max)
   memset(&list, 0, sizeof(list));
   if (ret > 0)
     {
-      ret = -ETIMEDOUT;           /* Still scanning */
+      ret = radio_held(r) ? -ECANCELED : -ETIMEDOUT;  /* Still scanning */
     }
+
+  /* Taken even if given up: the ESP32-S3's driver keeps a scan's networks
+   * until they are, and gives them to the next scan instead of beginning it
+   */
 
   if (ret >= 0)
     {
@@ -259,7 +302,7 @@ static int radio_scan(FAR void *arg, FAR struct wifi_found_s *out, int max)
 
   wapi_scan_coll_free(&list);
   close(sock);
-  return ret < 0 ? ret : n;
+  return ret < 0 ? ret : radio_held(r) ? -ECANCELED : n;
 }
 
 /****************************************************************************
@@ -327,6 +370,11 @@ static int radio_join(FAR void *arg, FAR const char *name,
       conf.alg         = WPA_ALG_NONE;
     }
 
+  if (radio_held(r))
+    {
+      return -ECANCELED;
+    }
+
   ret = wpa_driver_wext_associate(&conf);
   if (ret < 0)
     {
@@ -338,6 +386,11 @@ static int radio_join(FAR void *arg, FAR const char *name,
   start = radio_ms();
   while (!radio_linked(r, signal))
     {
+      if (radio_held(r))
+        {
+          return -ECANCELED;
+        }
+
       if (radio_ms() - start > RADIO_ASSOC_MS)
         {
           return -ETIMEDOUT;
@@ -397,6 +450,7 @@ static int radio_address(FAR void *arg, FAR struct wifi_lease_s *lease)
   struct dhcpc_state ds;
   uint8_t mac[IFHWADDRLEN];
   FAR void *handle;
+  bool held;
   int ret;
   int i;
 
@@ -412,9 +466,28 @@ static int radio_address(FAR void *arg, FAR struct wifi_lease_s *lease)
       return -ENOMEM;
     }
 
+  /* The handle where hold() finds it, unless it came before */
+
   memset(&ds, 0, sizeof(ds));
-  ret = dhcpc_request(handle, &ds);
+  ret = ERROR;
+  pthread_mutex_lock(&r->lock);
+  r->dhcp = r->held ? NULL : handle;
+  pthread_mutex_unlock(&r->lock);
+  if (r->dhcp != NULL)
+    {
+      ret = dhcpc_request(handle, &ds);
+    }
+
+  pthread_mutex_lock(&r->lock);
+  r->dhcp = NULL;
+  held    = r->held;
+  pthread_mutex_unlock(&r->lock);
   dhcpc_close(handle);
+  if (held)
+    {
+      return -ECANCELED;
+    }
+
   if (ret < 0 || ds.ipaddr.s_addr == 0)
     {
       return -EADDRNOTAVAIL;
@@ -453,4 +526,5 @@ const struct wifi_ops_s g_radio_ops =
   .join    = radio_join,
   .address = radio_address,
   .linked  = radio_linked,
+  .hold    = radio_hold,
 };

@@ -14,10 +14,12 @@
  * then Wi-Fi joining and joined without a router (not in use), and with
  * one (in use), mobile data off, Wi-Fi left (no link: no route, no name
  * server, both failing once, then set again), mobile data with no name
- * server, and a new PPP session's address.  And the local ports, kept to
- * the local links: at start, failing, then at the next news; again as
- * Wi-Fi's interface comes; failing at a change of Wi-Fi's state, then at
- * the same state again.
+ * server, and a new PPP session's address.  Then airplane mode, twice: no
+ * link, no route and no name server, so that nothing is sent or looked up,
+ * with mobile data in use before it and then with Wi-Fi, which is joined
+ * again each time it ends.  And the local ports, kept to the local links:
+ * at start, failing, then at the next news; again as Wi-Fi's interface
+ * comes; failing at a change of Wi-Fi's state, then at the same state again.
  */
 
 /****************************************************************************
@@ -57,7 +59,7 @@
 #define MOBILE_ADDR2  htonl(0x0a400002)
 #define WIFI_DNS      htonl(0xc0a80101)
 #define WIFI_ROUTER   htonl(0xc0a801fe)
-#define LAST          12
+#define LAST          16
 
 /****************************************************************************
  * Private Types
@@ -426,6 +428,68 @@ static bool nett_steps(FAR struct nett_s *t)
         assert_int_equal(t->routes, 11);
         assert_int_equal(t->via, MOBILE_ADDR2);
         assert_int_equal(t->resolves, 5);
+
+        /* Airplane mode, mobile data in use: both links' owners say off */
+
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_OFF, 0, 0, 0);
+        nett_data(t, PNUT_TELEPHONY_INFO_DATA_DATA_OFF, 0, 0, 0);
+        break;
+
+      case 13:
+        if (t->ticks < 3 || t->state.link != PNUT_NETWORK_INFO_LINK_NO_LINK)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->state.address, 0);
+        assert_int_equal(t->state.dns, 0);
+        assert_int_equal(t->via, 0);
+        assert_int_equal(t->server, 0);
+
+        /* Ended: Wi-Fi joined again on its own */
+
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_ON, 0, 0, 0);
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_JOINING, 0, 0, 0);
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_JOINED, WIFI_ADDR, WIFI_ROUTER,
+                  WIFI_DNS);
+        break;
+
+      case 14:
+        if (t->state.link != PNUT_NETWORK_INFO_LINK_WIFI)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->via, WIFI_ROUTER);
+        assert_int_equal(t->server, WIFI_DNS);
+
+        /* Again, Wi-Fi in use: mobile data was off already */
+
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_OFF, 0, 0, 0);
+        break;
+
+      case 15:
+        if (t->state.link != PNUT_NETWORK_INFO_LINK_NO_LINK)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->state.address, 0);
+        assert_int_equal(t->state.dns, 0);
+        assert_int_equal(t->via, 0);
+        assert_int_equal(t->server, 0);
+        nett_wifi(t, PNUT_WIFI_INFO_STATE_JOINED, WIFI_ADDR, WIFI_ROUTER,
+                  WIFI_DNS);
+        break;
+
+      case 16:
+        if (t->state.link != PNUT_NETWORK_INFO_LINK_WIFI)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->via, WIFI_ROUTER);
+        assert_int_equal(t->server, WIFI_DNS);
         break;
     }
 
