@@ -715,16 +715,6 @@ static bool shake_key(FAR struct screen_s *s, uint8_t action, uint32_t ch)
     {
       case UI_ACT_BACK:
       case UI_ACT_SOFT_RIGHT:
-
-        /* Back held on is no key for the screen beneath: an app would take
-         * its repeats for new presses, and may ask for a shake with each
-         */
-
-        if (sh->ui->config.input != NULL)
-          {
-            input_forget(sh->ui->config.input);
-          }
-
         shake_end(sh, PNUT_UI_SHAKE_END_UI_SHAKE_CANCELLED);
         break;
 

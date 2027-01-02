@@ -3036,6 +3036,7 @@ static void test_shake_question(void **state)
  *   on the page after.  Home with the shake up: told CANCELLED, once, the
  *   page then gone.  An app beneath the page goes: the page's shake stays.
  *   A page that takes its shake back as it hears that it comes: no screen.
+ *   Back held cancels the shake over a page of Settings, and the page stays.
  ****************************************************************************/
 
 static uint32_t g_page;
@@ -3071,6 +3072,16 @@ static void page_open(void)
   g_page_ends   = 0;
   g_page_end    = -1;
   assert_int_equal(ui_push(&g_ui, &g_scr_menu, &g_ui_menu), 0);
+  g_page = ui_top(&g_ui)->serial;
+}
+
+/* A page of Settings, over the first */
+
+static void page_settings(void)
+{
+  page_open();
+  assert_int_equal(ui_push(&g_ui, &g_scr_settings, NULL), 0);
+  assert_int_equal(ui_push(&g_ui, &g_scr_font, NULL), 0);
   g_page = ui_top(&g_ui)->serial;
 }
 
@@ -3159,6 +3170,14 @@ static void page_uncovered(void)
   assert_int_equal(g_page_ends, 0);
 }
 
+static void page_held(void)
+{
+  assert_int_equal(ui_top(&g_ui)->serial, g_page);
+  assert_int_equal(g_page_ends, 1);
+  assert_int_equal(g_page_end, CANCELLED);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+}
+
 static void test_shake_page(void **state)
 {
   static const struct step_s steps[] =
@@ -3203,6 +3222,15 @@ static void test_shake_page(void **state)
     { 720, NULL },
   };
 
+  static const struct step_s held[] =
+  {
+    { 100, page_settings },
+    { 200, page_asks },
+    { 900, held_down },
+    { 900 + SEEN + KEYMAP_DELAY_MS, page_held },
+    { 920 + SEEN + KEYMAP_DELAY_MS, NULL },
+  };
+
   run(STEPS(steps));
 
   teardown(state);
@@ -3220,6 +3248,10 @@ static void test_shake_page(void **state)
   setup(state);
   g_page_changes_mind = true;
   run(STEPS(mind));
+
+  teardown(state);
+  setup(state);
+  run(STEPS(held));
 }
 
 /****************************************************************************

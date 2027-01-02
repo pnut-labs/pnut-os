@@ -486,7 +486,9 @@ struct ui_s
  * centre's keys are its own, Enter is its UI_ACT_ENTER (apart from E's
  * UI_ACT_OPEN), Enter and the middle softkey held its UI_ACT_HOLD
  * (keymap.h); a key or a tap is not taken while it is new, nor one
- * pressed before (ui_arm()).
+ * pressed before (ui_arm()).  One that is neither full nor a page of
+ * Settings is named in ui.c, in g_ui_own or ui_owner(): a key that closed
+ * it ends there, and does not repeat into the screen beneath.
  */
 
 struct screen_class_s
