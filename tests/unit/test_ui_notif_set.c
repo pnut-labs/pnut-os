@@ -1655,7 +1655,6 @@ static FAR const char *focused(void)
   static char row[256];
   uint32_t i;
 
-  assert_string_equal(s->cls->name, "notif-apps");
   row[0] = '\0';
   for (i = 0; i < lv_obj_get_child_count(list); i++)
     {
@@ -1677,6 +1676,7 @@ static void set_changed(void)
 
 static void moved_first(void)
 {
+  assert_string_equal(top(), "notif-apps");
   down();                                 /* MeshCore */
   down();                                 /* Messages */
   down();                                 /* Notes */
@@ -1734,6 +1734,126 @@ static void test_set_focus_with_app(void **state)
   };
 
   run(steps, 8);
+}
+
+/* An update that takes a channel away: the focus stays with its own, on the
+ * app's page.  The app removed, its page closes, a channel's page over it
+ * too; and a channel's page when the channel goes.  The key that comes at
+ * once was meant for the page that went.
+ */
+
+static void channel_removed(FAR const char *id, int which)
+{
+  FAR pnut_notification_app_t *a = find(id);
+
+  a->channels_count--;
+  memmove(&a->channels[which], &a->channels[which + 1],
+          (a->channels_count - which) * sizeof(a->channels[0]));
+}
+
+static void gone_page(void)
+{
+  down();                                 /* MeshCore */
+  down();                                 /* Messages */
+  enter();
+}
+
+static void gone_third(void)
+{
+  assert_string_equal(top(), "notif-app");
+  down();                                 /* New */
+  down();                                 /* Failed */
+  down();                                 /* Full */
+  assert_string_equal(focused(), "Full");
+  channel_removed(CHAT, 1);
+  set_changed();
+}
+
+static void gone_kept(void)
+{
+  assert_string_equal(top(), "notif-app");
+  assert_string_equal(focused(), "Full");
+  channel_removed(CHAT, 1);
+  set_changed();
+}
+
+static void gone_focused(void)
+{
+  assert_string_equal(top(), "notif-app");
+  assert_string_equal(focused(), "Permission");
+  down();                                 /* New */
+  enter();
+}
+
+static void gone_channel(void)
+{
+  assert_string_equal(top(), "notif-channel");
+  channel_removed(CHAT, 0);
+  set_changed();
+}
+
+static void gone_to_app(void)
+{
+  assert_string_equal(top(), "notif-app");
+  app_removed(CHAT);
+  set_changed();
+}
+
+static void gone_to_list(void)
+{
+  assert_string_equal(top(), "notif-apps");
+  assert_string_equal(focused(), "Calendar");
+  enter();                                /* Before the glass shows it */
+}
+
+static void gone_still(void)
+{
+  assert_string_equal(top(), "notif-apps");
+}
+
+static void gone_deep(void)
+{
+  assert_string_equal(top(), "notif-app");
+  down();                                 /* Events */
+  enter();
+}
+
+static void gone_both(void)
+{
+  assert_string_equal(top(), "notif-channel");
+  app_removed(CAL);
+  set_changed();
+}
+
+static void gone_all(void)
+{
+  assert_string_equal(top(), "notif-apps");
+  look();
+  assert_null(strstr(g_rows, "Calendar|"));
+}
+
+static void test_set_gone(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, to_settings },
+    { 200, to_notifications },
+    { 400, gone_page },
+    { 600, gone_third },
+    { 800, gone_kept },
+    { 1000, gone_focused },
+    { 1200, gone_channel },
+    { 1400, gone_to_app },
+    { 1600, gone_to_list },
+    { 1800, gone_still },
+    { 3400, enter },
+    { 3600, gone_deep },
+    { 3800, gone_both },
+    { 4000, gone_all },
+    { 4100, NULL },
+  };
+
+  run(steps, 15);
 }
 
 /* Read again, its rows still open what they show until the new are in */
@@ -1850,6 +1970,7 @@ int main(void)
     cmocka_unit_test(test_set_read_after_failure),
     cmocka_unit_test(test_set_read_back_on_top),
     cmocka_unit_test(test_set_focus_with_app),
+    cmocka_unit_test(test_set_gone),
     cmocka_unit_test(test_set_open_while_reading),
     cmocka_unit_test(test_focus_dnd_switch),
     cmocka_unit_test(test_set_permissions),

@@ -187,20 +187,48 @@ static FAR const char *nset_perm(int answer)
          answer == PERM_DENIED ? UI_T_PERM_DENIED : UI_T_ANSWER_ASK;
 }
 
-static FAR const pnut_notification_app_t *nset_find(FAR struct screen_s *s)
+static FAR const pnut_notification_app_t *
+nset_in(FAR const pnut_notification_app_t *apps, uint16_t napps,
+        FAR const char *app)
 {
-  FAR struct nset_scr_s *st = s->state;
   uint16_t i;
 
-  for (i = 0; i < st->napps; i++)
+  for (i = 0; i < napps; i++)
     {
-      if (strcmp(st->apps[i].app, st->arg.app) == 0)
+      if (strcmp(apps[i].app, app) == 0)
         {
-          return &st->apps[i];
+          return &apps[i];
         }
     }
 
   return NULL;
+}
+
+/* The page's own app, or its channel's */
+
+static FAR const pnut_notification_app_t *nset_find(FAR struct screen_s *s)
+{
+  FAR struct nset_scr_s *st = s->state;
+
+  return nset_in(st->apps, st->napps, st->arg.app);
+}
+
+/* A channel's place among an app's, or -1 */
+
+static int nset_channel_at(FAR const pnut_notification_app_t *a,
+                           FAR const char *channel)
+{
+  pb_size_t i;
+
+  for (i = 0; a != NULL && i < a->channels_count; i++)
+    {
+      if (strcmp(a->channels[i].id, channel) == 0)
+        {
+          return i;
+        }
+    }
+
+  return -1;
 }
 
 /* An app's manifest, from the heap; NULL without one */
@@ -435,17 +463,9 @@ static void nset_fill_channel(FAR struct screen_s *s)
 {
   FAR struct nset_scr_s *st = s->state;
   FAR const pnut_notification_app_t *a = nset_find(s);
-  int level = -1;
-  pb_size_t j;
+  int j = nset_channel_at(a, st->arg.channel);
+  int level = j >= 0 ? a->channels[j].level : -1;
   int i;
-
-  for (j = 0; a != NULL && j < a->channels_count; j++)
-    {
-      if (strcmp(a->channels[j].id, st->arg.channel) == 0)
-        {
-          level = a->channels[j].level;
-        }
-    }
 
   block_heading(st->list.box, UI_T_IMPORTANCE);
   for (i = NSET_SILENT; i <= NSET_URGENT; i++)
@@ -525,23 +545,47 @@ static void nset_fill(FAR struct screen_s *s)
   nset_fill_at(s, nset_focus(s->state));
 }
 
-/* The id, in the answer just read, of the app whose row's id was id: an app
- * installed or removed moves those after it.  0 for one no longer there.
+/* The id, in the answer just read, of the app or channel whose row's id was
+ * id: one that came or went moves those after it.  0 for one no longer
+ * there; the other rows' ids stay.
  */
 
-static uint16_t nset_moved(FAR const struct nset_scr_s *st, uint16_t id)
+static uint16_t nset_moved(FAR struct screen_s *s, uint16_t id)
 {
-  uint16_t i;
+  FAR struct nset_scr_s *st = s->state;
+  FAR const pnut_notification_app_t *a;
+  int i;
 
-  for (i = 0; id != 0 && i < st->nfresh; i++)
+  if (s->cls == &g_scr_notif_apps && id != 0)
     {
-      if (strcmp(st->fresh[i].app, st->apps[id - 1].app) == 0)
-        {
-          return i + 1;
-        }
+      a = nset_in(st->fresh, st->nfresh, st->apps[id - 1].app);
+      return a != NULL ? a - st->fresh + 1 : 0;
     }
 
-  return 0;
+  a = nset_find(s);
+  if (s->cls == &g_scr_notif_app && a != NULL && id >= NSET_ID_CHAN &&
+      id - NSET_ID_CHAN < a->channels_count)
+    {
+      i = nset_channel_at(nset_in(st->fresh, st->nfresh, st->arg.app),
+                          a->channels[id - NSET_ID_CHAN].id);
+      return i >= 0 ? NSET_ID_CHAN + i : 0;
+    }
+
+  return id;
+}
+
+/* Whether what the page is of is no longer there, by a whole answer: an app
+ * removed, or a channel that an update took away
+ */
+
+static bool nset_gone(FAR struct screen_s *s)
+{
+  FAR struct nset_scr_s *st = s->state;
+  FAR const pnut_notification_app_t *a = nset_find(s);
+
+  return s->cls == &g_scr_notif_app ? a == NULL :
+         s->cls == &g_scr_notif_chan ?
+         nset_channel_at(a, st->arg.channel) < 0 : false;
 }
 
 static void nset_read(FAR struct screen_s *s);
@@ -554,6 +598,7 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
   FAR struct ui_s *ui = nset_ui(client);
   FAR struct screen_s *s = ui_find(ui, (uint32_t)(uintptr_t)arg);
   FAR struct nset_scr_s *st;
+  bool whole = false;
   uint16_t focus;
   pb_size_t i;
 
@@ -575,6 +620,8 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
           nset_page(s, out->next);
           return;
         }
+
+      whole = out->next == 0;
     }
   else
     {
@@ -594,15 +641,24 @@ static void nset_paged(FAR struct pnut_notifications_client_s *client,
   focus = nset_focus(st);
   if (!st->stale)
     {
-      if (s->cls == &g_scr_notif_apps)
-        {
-          focus = nset_moved(st, focus);
-        }
-
+      focus = nset_moved(s, focus);
       free(st->apps);
       st->apps  = st->fresh;
       st->napps = st->nfresh;
       st->fresh = NULL;
+
+      /* What the page is of is gone: the page goes, and the one beneath
+       * takes no key meant for it.  Under another, once that one went: it
+       * is read again then.
+       */
+
+      if (whole && nset_gone(s) && s == ui_top(ui))
+        {
+          ui->armed = UI_ARMED_UNDRAWN;
+          ui_pop(ui);
+          ui_place(ui);
+          return;
+        }
     }
 
   free(st->fresh);

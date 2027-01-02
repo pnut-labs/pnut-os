@@ -1742,6 +1742,91 @@ static void test_line_none(void **state)
 }
 
 /****************************************************************************
+ * Name: test_line_sheet_back
+ *
+ * Description:
+ *   Backspace closes the options and a question over the line, as it goes
+ *   back where nothing is typed; held on, it takes nothing off the line
+ *   beneath, until it is let go and pressed again.
+ ****************************************************************************/
+
+static void sheet_open(void)
+{
+  key(KEYMAP_F1, true);
+}
+
+static void sheet_back(void)
+{
+  g_seen[0] = ui_options_open(&g_ui);
+  key(KEYMAP_BACKSPACE, true);
+  g_seen[1] = !ui_options_open(&g_ui) && perm_has_keys() && chosen() == 0;
+  type("e8");
+}
+
+static void sheet_typed(void)
+{
+  g_seen[2] = strcmp(chip(), "e8|") == 0;
+  key(KEYMAP_F1, true);
+  g_seen[3] = ui_options_open(&g_ui);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void sheet_held(void)
+{
+  g_seen[4] = !ui_options_open(&g_ui) && strcmp(chip(), "e8|") == 0;
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+  key(KEYMAP_BACKSPACE, true);
+  g_seen[5] = strcmp(chip(), "e|") == 0;
+}
+
+static void sheet_asked(void)
+{
+  g_seen[1] = g_seen[0] && ui_options_open(&g_ui);
+  key(KEYMAP_BACKSPACE, true);
+  g_seen[2] = !ui_options_open(&g_ui) && perm_has_keys() &&
+              perm_answer(&g_ui.perm, FAKE_NOTES, PERM_INTERNET) == PERM_ASK;
+}
+
+static void test_line_sheet_back(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 400, sheet_open },
+    { 600, sheet_back },
+    { 800, sheet_typed },
+    { 1600, sheet_held },
+    { 1700, NULL },
+  };
+
+  static const struct step_s question[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_line },
+    { 400, perm_ask_internet },
+    { 3000, sheet_asked },
+    { 3100, NULL },
+  };
+
+  int i;
+
+  run(steps, 8);
+  for (i = 0; i < 6; i++)
+    {
+      assert_true(g_seen[i]);
+    }
+
+  memset(g_seen, 0, sizeof(g_seen));
+  g_question_armed = 50;
+  run(question, 6);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+}
+
+/****************************************************************************
  * Name: test_line_hand
  *
  * Description:
@@ -2008,6 +2093,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_line_shown, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_home, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_none, setup, fake_teardown),
+    cmocka_unit_test_setup_teardown(test_line_sheet_back, setup,
+                                    fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_hand, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_off, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_line_look, setup, fake_teardown),
