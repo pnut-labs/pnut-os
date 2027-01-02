@@ -2452,6 +2452,104 @@ static void test_call_beneath_both(void **state)
 }
 
 /****************************************************************************
+ * Name: test_call_back_held
+ *
+ * Description:
+ *   Back held on a call ringing over an app declines it, and does nothing
+ *   more: the app, whose screen is back, is told of no Back.  Held in a
+ *   call it ends it, and leaves Call ended up, which takes the key pressed
+ *   again; the app is told of none of it.
+ ****************************************************************************/
+
+static int held_backs(void)
+{
+  FAR const pnut_ui_input_t *last;
+
+  return app_inputs(&g_app, 0, PNUT_UI_INPUT_ACTION_BACK, &last);
+}
+
+static void held_connect(void)
+{
+  app_connect(&g_app);
+}
+
+static void held_down(void)
+{
+  ready();
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void held_declined(void)
+{
+  g_seen[0] = strcmp(top(), "app") == 0 && g_hangups == 1 &&
+              held_backs() == 0;
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+}
+
+static void held_ended(void)
+{
+  g_seen[1] = strcmp(top(), "call") == 0 && g_hangups == 2 &&
+              shows(UI_T_CLOSE);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void held_closed(void)
+{
+  g_seen[2] = strcmp(top(), "app") == 0 && g_hangups == 2 &&
+              held_backs() == 0;
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void held_told(void)
+{
+  g_seen[3] = held_backs() == 1;
+}
+
+static void test_call_back_held(void **state)
+{
+  static const struct step_s ringing[] =
+  {
+    { 20, held_connect },
+    { 60, both_open },
+    { 200, both_show },
+    { 400, rings },
+    { 900, held_down },
+    { 1100, both_show },                  /* Its answer to Shown */
+    { 4200, held_declined },              /* On the glass by now */
+    { 4250, NULL },
+  };
+
+  static const struct step_s ending[] =
+  {
+    { 20, held_connect },
+    { 60, both_open },
+    { 200, both_show },
+    { 400, minute_answered },
+    { 900, held_down },
+    { 3000, held_ended },                 /* Gone by itself after 5 s */
+    { 3200, both_show },
+    { 6200, held_closed },
+    { 6250, held_told },
+    { 6300, NULL },
+  };
+
+  static const int templates[] =
+  {
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
+  };
+
+  write_manifest(FAKE_NOTES, "notes", 1, templates);
+  run(ringing, 8);
+  run(ending, 10);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+  assert_true(g_seen[3]);
+}
+
+/****************************************************************************
  * Name: test_call_unreached
  *
  * Description:
@@ -2784,6 +2882,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_call_started_kept, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_beneath_both, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_call_back_held, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_call_unreached, setup,
                                     fake_teardown),

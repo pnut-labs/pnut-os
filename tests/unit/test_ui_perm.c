@@ -1307,7 +1307,8 @@ static void test_perm_new_takes_no_key(void **state)
  *   S held on the app's list since before the sheet came: its repeats
  *   highlight no answer.  Back pressed while the sheet was new, and held:
  *   its repeats do not close it.  One held on the list of hosts closes that
- *   alone.  Pressed anew, it closes the sheet.
+ *   alone.  Pressed anew, it closes the sheet, and held on, the app beneath
+ *   is told of no Back.
  ****************************************************************************/
 
 static void hold_s(void)
@@ -1346,8 +1347,13 @@ static void held_list(void)
 
 static void held_anew(void)
 {
+  FAR const pnut_ui_input_t *last;
+
   assert_false(ui_options_open(&g_ui));
   assert_true(perm_away(&g_ui.perm, NOTES, INTERNET));
+  assert_int_equal(app_inputs(&g_app, 0, PNUT_UI_INPUT_ACTION_BACK, &last),
+                   0);
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
 }
 
 static void test_perm_held(void **state)
@@ -1374,9 +1380,9 @@ static void test_perm_held(void **state)
     { 4100, key_h },
     { 4300, held_list },
     { 8000, held_nothing },
-    { 8100, key_back },
-    { 8300, held_anew },
-    { 8400, NULL },
+    { 8100, hold_back },
+    { 9300, held_anew },
+    { 9400, NULL },
   };
 
   g_question_armed = 500;

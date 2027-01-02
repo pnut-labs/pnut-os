@@ -204,7 +204,8 @@ void input_holding(FAR struct input_s *in, bool holding);
  * short press of a key with a hold let go after it, nor its hold, nor a
  * repeat, nor a tap let go after it.  Without this a key pressed for the
  * screen beneath (Enter to snooze an alarm) and let go once the new one
- * is armed would act on it (answer a call).
+ * is armed would act on it (answer a call).  So too what lies beneath a
+ * screen or a sheet that a key closed (ui.c, ui_key_over()).
  */
 
 void input_forget(FAR struct input_s *in);

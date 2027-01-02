@@ -77,6 +77,36 @@
 #define UI_TITLE_Y          17
 
 /****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* What the keys go to (ui_key_over()): the system UI's sheet or menu in
+ * front of the screen on top, or NULL; that screen, by its serial; and whose
+ * it is
+ */
+
+struct ui_front_s
+{
+  FAR const void *sheet;
+  uint32_t serial;
+  FAR const struct screen_class_s *owner;
+};
+
+/****************************************************************************
+ * Private Data
+ ****************************************************************************/
+
+/* The screens that are no page of Settings, but for the full ones, Menu
+ * and the history (ui_owner())
+ */
+
+static FAR const struct screen_class_s * const g_ui_own[] =
+{
+  &g_scr_home, &g_scr_unavailable, &g_scr_app, &g_scr_opening,
+  &g_scr_stopped, &g_scr_failed, &g_scr_notifs, &g_scr_pin, &g_scr_shake
+};
+
+/****************************************************************************
  * Private Functions
  ****************************************************************************/
 
@@ -596,16 +626,12 @@ static void ui_options_key(FAR struct ui_s *ui, uint8_t action,
     }
 
   /* Backspace over a text field comes as Delete.  It goes back here, as
-   * where nothing is typed; held on, it takes nothing off that field.
+   * where nothing is typed.
    */
 
   if (action == UI_ACT_DELETE)
     {
       action = UI_ACT_BACK;
-      if (ui->config.input != NULL)
-        {
-          input_forget(ui->config.input);
-        }
     }
 
   if (o->list_box != NULL)
@@ -780,6 +806,81 @@ static void ui_key_handle(FAR lv_event_t *e)
   ui_place(s->ui);
 }
 
+/* Whose a screen is, as the class that stands for it: Menu and its folders
+ * are Home's, the history is the notification centre's, a full screen and
+ * each of g_ui_own its own; every other one is a page of Settings.
+ */
+
+static FAR const struct screen_class_s *
+ui_owner(FAR const struct screen_s *s)
+{
+  size_t i;
+
+  if (s->cls == &g_scr_menu)
+    {
+      return &g_scr_home;
+    }
+
+  if (s->cls == &g_scr_history)
+    {
+      return &g_scr_notifs;
+    }
+
+  for (i = 0; i < sizeof(g_ui_own) / sizeof(g_ui_own[0]); i++)
+    {
+      if (s->cls == g_ui_own[i])
+        {
+          return s->cls;
+        }
+    }
+
+  return s->cls->full ? s->cls : &g_scr_settings;
+}
+
+/* The options and the views' menu over an app's screen are the system UI's,
+ * and a question is, over any screen; the options of its own screens are
+ * theirs, and no sheet in front of them.
+ */
+
+static void ui_front(FAR struct ui_s *ui, FAR struct ui_front_s *f)
+{
+  FAR struct screen_s *s = ui_top(ui);
+  bool app = s->cls == &g_scr_app;
+
+  f->serial = s->serial;
+  f->owner  = ui_owner(s);
+  f->sheet  = app ? app_menu(s) : NULL;
+  if (ui->options.box != NULL && (app || ui->options.question))
+    {
+      f->sheet = ui->options.box;
+    }
+}
+
+/* After every key: one that closed what was in front (before), over another
+ * owner's screen, does nothing more until it is let go (RFC 0037, Typing,
+ * keys and back).  Held on, Back would repeat into the app beneath, which
+ * takes each repeat as the owner's own press (by_hand).  From page to page
+ * of Settings, and from the history to the centre, it goes on.
+ *
+ * Keys that do not repeat come here too (Enter on an option), and a tap on
+ * a softkey, which is sent as a key: nothing of them is left to end.  A
+ * finger down as a key closes something is forgotten with the key.
+ */
+
+static void ui_key_over(FAR struct ui_s *ui,
+                        FAR const struct ui_front_s *before)
+{
+  struct ui_front_s now;
+
+  ui_front(ui, &now);
+  if (ui->config.input != NULL &&
+      ((before->sheet != NULL && before->sheet != now.sheet) ||
+       (before->owner != now.owner && ui_find(ui, before->serial) == NULL)))
+    {
+      input_forget(ui->config.input);
+    }
+}
+
 /* A key: by hand while it is handled if Input says a person's own key or
  * touch is in hand (never a key of the developer shell's, RFC 0027), for
  * every event an app gets meanwhile; with no Input, never.  What it was
@@ -791,12 +892,15 @@ static void ui_key_event(FAR lv_event_t *e)
 {
   FAR struct screen_s *s = lv_event_get_user_data(e);
   FAR struct ui_s *ui = s->ui;
+  struct ui_front_s front;
   bool was = ui->by_hand;
 
+  ui_front(ui, &front);
   ui->by_hand = ui->config.input != NULL &&
                 input_by_hand(ui->config.input);
   ui_key_handle(e);
   ui->by_hand = was;
+  ui_key_over(ui, &front);
 }
 
 static void ui_block_handle(FAR lv_event_t *e)

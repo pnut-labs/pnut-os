@@ -905,6 +905,74 @@ static void test_ring_over_app(void **state)
 }
 
 /****************************************************************************
+ * Name: test_ring_back_held
+ *
+ * Description:
+ *   Back held on an alarm ringing over an app snoozes it, and does nothing
+ *   more: the app, whose screen is back, is told of no Back until it is
+ *   pressed again.
+ ****************************************************************************/
+
+static int held_backs(void)
+{
+  FAR const pnut_ui_input_t *last;
+
+  return app_inputs(&g_app, 0, PNUT_UI_INPUT_ACTION_BACK, &last);
+}
+
+static void held_down(void)
+{
+  ready();
+  input_key(&g_input, KEYMAP_BACKSPACE, true, true);
+}
+
+static void held_up(void)
+{
+  g_seen[0] = strcmp(top(), "app") == 0 && g_snoozes == 1 &&
+              held_backs() == 0;
+  input_key(&g_input, KEYMAP_BACKSPACE, true, false);
+}
+
+static void held_anew(void)
+{
+  g_seen[1] = held_backs() == 0;
+  key(KEYMAP_BACKSPACE, true);
+}
+
+static void held_told(void)
+{
+  g_seen[2] = held_backs() == 1;
+}
+
+static void test_ring_back_held(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, over_show },
+    { 400, clock_rings },
+    { 900, held_down },
+    { 1100, over_show },                  /* Its answer to Shown */
+    { 4200, held_up },                    /* On the glass by now */
+    { 4250, held_anew },
+    { 4300, held_told },
+    { 4350, NULL },
+  };
+
+  static const int templates[] =
+  {
+    PNUT_UI_TEMPLATE_UI_TEMPLATE_EMPTY
+  };
+
+  write_manifest(FAKE_NOTES, "notes", 1, templates);
+  run(steps, 10);
+  assert_true(g_seen[0]);
+  assert_true(g_seen[1]);
+  assert_true(g_seen[2]);
+}
+
+/****************************************************************************
  * Name: test_ring_pin
  *
  * Description:
@@ -1805,6 +1873,8 @@ int main(void)
     cmocka_unit_test_setup_teardown(test_ring_touch, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_new, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_over_app, setup,
+                                    fake_teardown),
+    cmocka_unit_test_setup_teardown(test_ring_back_held, setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_pin, setup, fake_teardown),
     cmocka_unit_test_setup_teardown(test_ring_list, setup, fake_teardown),

@@ -2478,6 +2478,11 @@ bool app_answering(FAR struct ui_s *ui)
          (st->sheet.screen != 0 && st->sheet.kind != APP_SHEET_BUSY);
 }
 
+FAR const void *app_menu(FAR struct screen_s *s)
+{
+  return app_state(s)->menu.box;
+}
+
 void app_gone(FAR struct ui_s *ui, bool back)
 {
   FAR struct screen_s *s = app_screen(ui);

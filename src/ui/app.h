@@ -110,6 +110,12 @@ int app_covered(FAR struct ui_s *ui, FAR const struct host_app_s *app);
 
 bool app_answering(FAR struct ui_s *ui);
 
+/* The views' menu open over the app's screen s, or NULL: the system UI's, as
+ * the options are (ui.c: a key that closed it)
+ */
+
+FAR const void *app_menu(FAR struct screen_s *s);
+
 /* The UI's Busy over an app (scr_opening.c), saying what its wait is:
  * drawn, drawn again as the wait changes (or drawn), taken off, and found
  * (any app's for NULL)
