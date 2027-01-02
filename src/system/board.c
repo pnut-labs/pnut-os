@@ -243,7 +243,8 @@ static int board_start(FAR struct pnut_module_s *module,
   board->serving = true;
 
   /* Airplane mode is announced once Settings' value is read: until then
-   * the radios' owners have none, and keep their radios as they are
+   * the radios' owners have none, and keep their radios as they are (Wi-Fi
+   * keeps its off the air)
    */
 
   ret = pnut_airplane_mode_advertise(loop, &board->airplanes);

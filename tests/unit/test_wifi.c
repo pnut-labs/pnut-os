@@ -11,6 +11,9 @@
  * and sees it joined again, leaves it, and turns Wi-Fi off; and the ways
  * that can go wrong: a radio that will not come up, a join asked for
  * while another runs or waits, Wi-Fi turned off under a scan or a join.
+ * And airplane mode, which the test announces as Board does: at start, known
+ * late or on; joined, under a scan and under a join; on and off at once, and
+ * twice; a network left, and the setting changed meanwhile.
  */
 
 /****************************************************************************
@@ -20,6 +23,7 @@
 #include <errno.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -37,6 +41,7 @@
 #include <pnut/module.h>
 #include <pnut/timer.h>
 
+#include "pnut/board.topics.h"
 #include "pnut/settings.pnut.h"
 
 #include "settings.h"
@@ -46,6 +51,9 @@
  * Pre-processor Definitions
  ****************************************************************************/
 
+#define MODE_MS     50                  /* Wi-Fi's wait for Board */
+#define SOON        50                  /* Ticks, a second: a scan or a join
+                                         * of 5 s is given up before */
 #define HOME_PASS   "correct-horse"
 #define CAFE        "caf\xe9"           /* Latin-1: not UTF-8 */
 #define HOME_ADDR   htonl(0x0a000005)   /* 10.0.0.5 */
@@ -58,6 +66,15 @@
 struct wifit_s;
 typedef CODE bool (*wifit_step_t)(FAR struct wifit_s *t);
 
+/* What Board says of airplane mode as Wi-Fi starts */
+
+enum wifit_board_e
+{
+  BOARD_OFF = 0,
+  BOARD_ON,
+  BOARD_SILENT
+};
+
 struct wifit_s
 {
   FAR struct pnut_loop_s *loop;
@@ -69,6 +86,7 @@ struct wifit_s
   struct pnut_wifi_client_s client;
   struct pnut_settings_client_s other;
   struct pnut_wifi_info_reader_s reader;
+  FAR struct pnut_publisher_s *airplane;
   char dir[64];
   char sdir[80];
   int step;
@@ -81,6 +99,7 @@ struct wifit_s
   pnut_wifi_info_t state;         /* The topic's last */
   int found;                      /* Networks the scan streamed */
   bool scan_over;
+  bool scan_cut;                  /* Airplane mode is to end it */
   int status;                     /* The last answer's */
   uint32_t code;
   pnut_wifi_known_networks_t known;   /* Known's last answer */
@@ -97,6 +116,11 @@ struct wifit_s
   volatile bool up_fails;         /* The radio will not come up */
   volatile int join_ms;           /* A join takes this long */
   volatile int scan_ms;
+  volatile int cut_ms;            /* One given up takes this long to end */
+  atomic_bool held;               /* hold(): airplane mode is on */
+  atomic_bool cut;                /* And came under the work under way,
+                                   * which is given up even if it has gone
+                                   * again */
 };
 
 /****************************************************************************
@@ -136,6 +160,39 @@ static struct wifi_found_s g_nets[WIFI_SCAN_MAX];
 static int g_nnets;
 static bool g_open_ok;            /* Open networks let the device in */
 static bool g_refuse_all;         /* Every join refused */
+static int g_board;               /* enum wifit_board_e */
+static uint32_t g_idle_ms;        /* Between looks for a known network; 0
+                                   * for 50 */
+
+/* The time a scan or a join takes, given up as airplane mode comes */
+
+static bool fake_wait(FAR struct wifit_s *t, int ms)
+{
+  atomic_store(&t->cut, atomic_load(&t->held));
+  for (; ms > 0 && !atomic_load(&t->cut); ms -= 5)
+    {
+      usleep(5 * 1000);
+    }
+
+  if (!atomic_load(&t->cut))
+    {
+      return true;
+    }
+
+  usleep(t->cut_ms * 1000);
+  return false;
+}
+
+static void fake_hold(FAR void *arg, bool on)
+{
+  FAR struct wifit_s *t = arg;
+
+  atomic_store(&t->held, on);
+  if (on)
+    {
+      atomic_store(&t->cut, true);
+    }
+}
 
 static int fake_scan(FAR void *arg, FAR struct wifi_found_s *out, int max)
 {
@@ -144,7 +201,11 @@ static int fake_scan(FAR void *arg, FAR struct wifi_found_s *out, int max)
 
   assert_true(t->up);
   assert_true(max >= 2 + g_nnets);
-  usleep(t->scan_ms * 1000);
+  if (!fake_wait(t, t->scan_ms))
+    {
+      return -ECANCELED;
+    }
+
   memset(out, 0, 2 * sizeof(*out));
   strlcpy(out[0].name, "home", sizeof(out[0].name));
   out[0].signal  = -50;
@@ -166,7 +227,11 @@ static int fake_join(FAR void *arg, FAR const char *name,
 
   t->joins++;
   assert_true(t->up);
-  usleep(t->join_ms * 1000);
+  if (!fake_wait(t, t->join_ms))
+    {
+      return -ECANCELED;
+    }
+
   if (g_refuse_all)
     {
       return -ECONNREFUSED;
@@ -218,6 +283,7 @@ static const struct wifi_ops_s g_fake =
   .join    = fake_join,
   .address = fake_address,
   .linked  = fake_linked,
+  .hold    = fake_hold,
 };
 
 /* The client's answers */
@@ -247,10 +313,44 @@ static void wifit_enable(FAR struct wifit_s *t, bool on)
                                      t), 0);
 }
 
+/* wifi.enabled as Settings holds it: the owner's */
+
+static bool wifit_setting(FAR struct wifit_s *t)
+{
+  pnut_setting_value_t v;
+  uint32_t code;
+
+  assert_int_equal(settings_store_get(&t->settings.store, "wifi", "enabled",
+                                      true, &v, &code), PNUT_STATUS_OK);
+  return v.value.boolean;
+}
+
+/* Board's topic */
+
+static void wifit_airplane(FAR struct wifit_s *t, bool on)
+{
+  pnut_airplane_mode_t msg;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.on = on;
+  assert_int_equal(pnut_airplane_mode_publish(t->airplane, &msg), 0);
+}
+
 static void wifit_opened(FAR struct pnut_wifi_client_s *client, int status,
                          FAR const pnut_error_t *err, FAR void *arg)
 {
   assert_int_equal(status, PNUT_STATUS_OK);
+}
+
+static void wifit_not_opened(FAR struct pnut_wifi_client_s *client,
+                             int status, FAR const pnut_error_t *err,
+                             FAR void *arg)
+{
+  FAR struct wifit_s *t = arg;
+
+  t->status  = status;
+  t->code    = err != NULL ? err->code : 0;
+  t->waiting = false;
 }
 
 static void wifit_item(FAR struct pnut_wifi_client_s *client, int status,
@@ -260,7 +360,8 @@ static void wifit_item(FAR struct pnut_wifi_client_s *client, int status,
 
   if (status != PNUT_STATUS_OK)
     {
-      assert_int_equal(status, PNUT_STATUS_ENDED);
+      assert_int_equal(status, t->scan_cut ? PNUT_STATUS_UNAVAILABLE :
+                       PNUT_STATUS_ENDED);
       t->scan_over = true;
       return;
     }
@@ -414,6 +515,19 @@ static void wifit_scan(FAR struct wifit_s *t, uint16_t credit)
   t->scan_over = false;
   assert_int_equal(pnut_wifi_scan(&t->client, &scan, credit, 0,
                                   wifit_opened, wifit_item, t, &t->sno),
+                   0);
+}
+
+/* A scan that is to be refused */
+
+static void wifit_scan_refused(FAR struct wifit_s *t)
+{
+  pnut_wifi_scan_request_t scan;
+
+  memset(&scan, 0, sizeof(scan));
+  t->waiting = true;
+  assert_int_equal(pnut_wifi_scan(&t->client, &scan, 4, 0,
+                                  wifit_not_opened, wifit_item, t, &t->sno),
                    0);
 }
 
@@ -1537,6 +1651,712 @@ static bool wifit_known_after_scan(FAR struct wifit_s *t)
   return true;
 }
 
+/* Airplane mode while a network is joined: off on the topic at once, the
+ * radio down and left down, a scan and a join refused as Wi-Fi off's are;
+ * it ended, the network joined again on its own; and all of it again.  The
+ * owner's setting stays on throughout.
+ */
+
+static bool wifit_airplane_joined(FAR struct wifit_s *t)
+{
+  if (t->waiting || t->jwaiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 2:                     /* Joined, or joined again: on */
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        t->marks = t->joins;
+        wifit_airplane(t, true);
+        break;
+
+      case 3:                     /* Off, the radio down: a scan */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_OFF || t->up)
+          {
+            return false;
+          }
+
+        assert_true(t->ticks < SOON);
+        assert_string_equal(t->state.name, "");
+        assert_int_equal(t->state.address, 0);
+        assert_int_equal(t->state.failure, PNUT_WIFI_ERROR_CODE_NONE);
+        t->n = t->ups;
+        wifit_scan_refused(t);
+        break;
+
+      case 4:                     /* Refused: a join */
+        assert_int_equal(t->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->code, PNUT_WIFI_ERROR_CODE_OFF);
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 5:                     /* Refused too; the same said again */
+        assert_int_equal(t->jstatus, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->jcode, PNUT_WIFI_ERROR_CODE_OFF);
+        if (t->ticks == 1)
+          {
+            wifit_airplane(t, true);
+          }
+
+        if (t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->ups, t->n);
+        assert_int_equal(t->joins, t->marks);
+        assert_false(t->up);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        assert_true(wifit_setting(t));
+        wifit_airplane(t, false);
+        break;
+
+      case 6:                     /* Joined on its own; once more */
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, t->marks + 1);
+        assert_true(wifit_setting(t));
+        if (t->joins < 3)
+          {
+            t->step  = 2;
+            t->ticks = 0;
+            return false;
+          }
+
+        wifit_known(t);
+        break;
+
+      case 7:
+        assert_int_equal(t->known.networks_count, 1);
+        assert_false(t->known.networks[0].refused);
+        break;
+    }
+
+  return true;
+}
+
+/* A start with Wi-Fi on and a network known, and Board silent: nothing on
+ * the air, however long it takes; then airplane mode on, and off
+ */
+
+static bool wifit_airplane_silent(FAR struct wifit_s *t)
+{
+  if (t->waiting || t->jwaiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:                     /* Four times its wait, and more */
+        if (t->ticks < 4 * MODE_MS / 20 + 5)
+          {
+            return false;
+          }
+
+        assert_true(wifit_setting(t));
+        assert_true(t->wifi.known_loaded);
+        assert_null(t->wifi.unsaid);
+        assert_int_equal(t->ups, 0);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        wifit_scan_refused(t);
+        break;
+
+      case 1:
+        assert_int_equal(t->status, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->code, PNUT_WIFI_ERROR_CODE_OFF);
+        wifit_airplane(t, true);
+        break;
+
+      case 2:
+        if (t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->ups, 0);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        wifit_airplane(t, false);
+        break;
+
+      case 3:
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, 1);
+        break;
+    }
+
+  return true;
+}
+
+/* A start in airplane mode: the radio never brought up */
+
+static bool wifit_airplane_from_on(FAR struct wifit_s *t)
+{
+  switch (t->step)
+    {
+      case 0:
+        if (!t->wifi.known_loaded || t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_null(t->wifi.unsaid);
+        assert_int_equal(t->ups, 0);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        assert_true(wifit_setting(t));
+        break;
+
+      case 1:
+        wifit_airplane(t, false);
+        break;
+
+      case 2:
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        break;
+    }
+
+  return true;
+}
+
+/* Under a scan: ended for who asked, and the radio down soon, not once the
+ * scan is over; also when the scan is over and its networks wait for who
+ * asked, and when Wi-Fi was off and the radio only up for the scan
+ */
+
+static bool wifit_airplane_scan(FAR struct wifit_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:                     /* On: a long scan */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        t->scan_ms  = 5000;
+        t->scan_cut = true;
+        wifit_scan(t, 4);
+        break;
+
+      case 2:                     /* Under way */
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_true(t->wifi.working);
+        assert_false(t->scan_over);
+        wifit_airplane(t, true);
+        break;
+
+      case 3:                     /* Ended, the radio down */
+        if (!t->scan_over || t->up)
+          {
+            return false;
+          }
+
+        assert_true(t->ticks < SOON);
+        assert_int_equal(t->found, 0);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        t->scan_ms = 0;
+        wifit_airplane(t, false);
+        break;
+
+      case 4:                     /* Back: a scan, credit for one */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        wifit_scan(t, 1);
+        break;
+
+      case 5:                     /* The other waits: on */
+        if (t->found < 1)
+          {
+            return false;
+          }
+
+        assert_false(t->scan_over);
+        wifit_airplane(t, true);
+        break;
+
+      case 6:                     /* Not waited for */
+        if (!t->scan_over || t->up)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->found, 1);
+        wifit_enable(t, false);
+        break;
+
+      case 7:                     /* Wi-Fi off, and a long scan */
+        wifit_airplane(t, false);
+        t->scan_ms = 5000;
+        wifit_scan(t, 4);
+        break;
+
+      case 8:
+        if (!t->up || t->ticks < 5)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        wifit_airplane(t, true);
+        break;
+
+      case 9:
+        if (!t->scan_over || t->up)
+          {
+            return false;
+          }
+
+        assert_true(t->ticks < SOON);
+        t->scan_ms  = 0;
+        t->scan_cut = false;
+        wifit_airplane(t, false);
+        wifit_scan(t, 4);
+        break;
+
+      case 10:                    /* A scan is a scan again; Wi-Fi off */
+        if (!t->scan_over || t->up)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->found, 2);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        assert_false(wifit_setting(t));
+        break;
+    }
+
+  return true;
+}
+
+/* A scan asked for once airplane mode has ended, while the one given up for
+ * it is still ending: it has its own networks, not the other's failure
+ */
+
+static bool wifit_airplane_rescan(FAR struct wifit_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        t->scan_ms  = 5000;
+        t->cut_ms   = 300;
+        t->scan_cut = true;
+        wifit_scan(t, 4);
+        break;
+
+      case 2:
+        if (t->ticks < 5)
+          {
+            return false;
+          }
+
+        wifit_airplane(t, true);
+        break;
+
+      case 3:
+        if (!t->scan_over)
+          {
+            return false;
+          }
+
+        wifit_airplane(t, false);
+        break;
+
+      case 4:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        assert_true(t->wifi.working);
+        t->scan_ms  = 0;
+        t->scan_cut = false;
+        wifit_scan(t, 4);
+        break;
+
+      case 5:
+        if (!t->scan_over)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->found, 2);
+        assert_true(t->up);
+        break;
+    }
+
+  return true;
+}
+
+/* Under a join the owner asked for: told Wi-Fi is off, soon, and the radio
+ * down; the network is not known, so it is not joined at the end.  Under
+ * one of Wi-Fi's own, of a known network: joined at the end, no failure
+ * held against it.
+ */
+
+static bool wifit_airplane_join(FAR struct wifit_s *t)
+{
+  if (t->waiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:                     /* On: a slow join */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        t->join_ms = 5000;
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 2:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_JOINING ||
+            t->joins < 1)
+          {
+            return false;
+          }
+
+        wifit_airplane(t, true);
+        break;
+
+      case 3:                     /* The join told, the radio down */
+        if (t->jwaiting || t->up)
+          {
+            return false;
+          }
+
+        assert_true(t->ticks < SOON);
+        assert_int_equal(t->jstatus, PNUT_STATUS_UNAVAILABLE);
+        assert_int_equal(t->jcode, PNUT_WIFI_ERROR_CODE_OFF);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        assert_int_equal(t->state.failure, PNUT_WIFI_ERROR_CODE_NONE);
+        assert_string_equal(t->wifi.passphrase, "");
+        t->join_ms = 0;
+        wifit_airplane(t, false);
+        break;
+
+      case 4:                     /* Back on, nothing known to join */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON || t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, 1);
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 5:                     /* Joined, and lost: joined slowly */
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        t->join_ms = 5000;
+        t->linked  = false;
+        break;
+
+      case 6:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_JOINING ||
+            t->joins < 3)
+          {
+            return false;
+          }
+
+        wifit_airplane(t, true);
+        break;
+
+      case 7:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_OFF || t->up)
+          {
+            return false;
+          }
+
+        assert_true(t->ticks < SOON);
+        t->join_ms = 0;
+        wifit_airplane(t, false);
+        break;
+
+      case 8:
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->wifi.known[0].fails, 0);
+        assert_int_equal(t->joins, 4);
+        break;
+    }
+
+  return true;
+}
+
+/* On and off again at once, before the work on the radio is given up: under
+ * a look for a known network, which begins anew rather than after the wait
+ * between two looks (a minute here); under a join; and joined
+ */
+
+static bool wifit_airplane_blink(FAR struct wifit_s *t)
+{
+  if (t->waiting || t->jwaiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 2:                     /* Joined, and lost: looked for slowly */
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        t->scan_ms = 500;
+        t->linked  = false;
+        break;
+
+      case 3:
+        if (!t->wifi.seeking)
+          {
+            return false;
+          }
+
+        t->scan_ms = 0;
+        t->join_ms = 500;
+        wifit_airplane(t, true);
+        wifit_airplane(t, false);
+        break;
+
+      case 4:                     /* Found at once: joining, slowly */
+        if (t->joins < 2)
+          {
+            return false;
+          }
+
+        t->join_ms = 0;
+        wifit_airplane(t, true);
+        wifit_airplane(t, false);
+        break;
+
+      case 5:                     /* Joined at last; then again joined */
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        if (t->n++ == 0)
+          {
+            t->marks = t->joins;
+            wifit_airplane(t, true);
+            wifit_airplane(t, false);
+            return false;
+          }
+
+        if (t->joins == t->marks)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, t->marks + 1);
+        assert_int_equal(t->wifi.known[0].fails, 0);
+        break;
+    }
+
+  return true;
+}
+
+/* What the owner set comes back, and no more: a network they left stays
+ * left, Wi-Fi turned off meanwhile stays off, and turned on meanwhile it
+ * comes on at the end, with the network they had left
+ */
+
+static bool wifit_airplane_kept(FAR struct wifit_s *t)
+{
+  if (t->waiting || t->jwaiting)
+    {
+      return false;
+    }
+
+  switch (t->step)
+    {
+      case 0:
+        wifit_enable(t, true);
+        break;
+
+      case 1:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON)
+          {
+            return false;
+          }
+
+        wifit_join(t, HOME_PASS);
+        break;
+
+      case 2:
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        wifit_leave(t);
+        break;
+
+      case 3:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON || !t->up)
+          {
+            return false;
+          }
+
+        t->marks = t->joins;
+        wifit_airplane(t, true);
+        break;
+
+      case 4:
+        if (t->state.state != PNUT_WIFI_INFO_STATE_OFF || t->up)
+          {
+            return false;
+          }
+
+        wifit_airplane(t, false);
+        break;
+
+      case 5:                     /* On, and the network still left */
+        if (t->state.state != PNUT_WIFI_INFO_STATE_ON || t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, t->marks);
+        wifit_airplane(t, true);
+        wifit_enable(t, false);
+        break;
+
+      case 6:                     /* Turned off meanwhile: off */
+        if (t->ticks == 5)
+          {
+            t->n = t->ups;
+            wifit_airplane(t, false);
+          }
+
+        if (t->ticks < 15)
+          {
+            return false;
+          }
+
+        assert_int_equal(t->ups, t->n);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        assert_false(wifit_setting(t));
+        wifit_airplane(t, true);
+        break;
+
+      case 7:
+        wifit_enable(t, true);
+        break;
+
+      case 8:                     /* Turned on meanwhile: not yet */
+        if (t->ticks < 10)
+          {
+            return false;
+          }
+
+        assert_true(wifit_setting(t));
+        assert_int_equal(t->ups, t->n);
+        assert_int_equal(t->state.state, PNUT_WIFI_INFO_STATE_OFF);
+        wifit_airplane(t, false);
+        break;
+
+      case 9:
+        if (!wifit_joined(t, "home"))
+          {
+            return false;
+          }
+
+        assert_int_equal(t->joins, t->marks + 1);
+        break;
+    }
+
+  return true;
+}
+
 static void wifit_tick(FAR struct pnut_loop_s *loop,
                        FAR struct pnut_timer_s *timer, FAR void *arg)
 {
@@ -1575,6 +2395,12 @@ static int wifit_start(FAR struct pnut_module_s *module,
                                      &t->client), 0);
   assert_int_equal(pnut_settings_connect(loop, SETTINGS_SERVICE, NULL, NULL,
                                          &t->other), 0);
+  assert_int_equal(pnut_airplane_mode_advertise(loop, &t->airplane), 0);
+  if (g_board != BOARD_SILENT)
+    {
+      wifit_airplane(t, g_board == BOARD_ON);
+    }
+
   assert_int_equal(pnut_timer_start(loop, 20, 20, wifit_tick, t, NULL), 0);
   pnut_module_ready(module);
   return 0;
@@ -1589,6 +2415,7 @@ static void wifit_stop(FAR struct pnut_module_s *module,
   pnut_wifi_info_unsubscribe(&t->reader);
   pnut_wifi_disconnect(&t->client);
   pnut_settings_disconnect(&t->other);
+  pnut_topic_unadvertise(t->airplane);
 }
 
 static void wifit_timeout(FAR struct pnut_loop_s *loop,
@@ -1635,6 +2462,7 @@ static void wifit_run_as(wifit_step_t steps, int last, bool fresh,
   struct pnut_loop_config_s config;
   struct settings_config_s sconfig;
   struct wifi_config_s wconfig;
+  char topics[96];
   char cmd[96];
   int ret;
 
@@ -1650,6 +2478,13 @@ static void wifit_run_as(wifit_step_t steps, int last, bool fresh,
       assert_int_equal(mkdir(t->dir, 0700), 0);
       assert_int_equal(mkdir(t->sdir, 0700), 0);
     }
+
+  /* The phone started again: the settings are kept, the topics' last
+   * messages are not
+   */
+
+  snprintf(topics, sizeof(topics), "rm -rf %s/topic.*", t->dir);
+  assert_int_equal(system(topics), 0);
 
   pnut_loop_defaults(&config);
   config.rundir = t->dir;
@@ -1669,7 +2504,8 @@ static void wifit_run_as(wifit_step_t steps, int last, bool fresh,
   wconfig.arg      = t;
   wconfig.link_ms  = 50;
   wconfig.again_ms = 50;
-  wconfig.idle_ms  = 50;
+  wconfig.idle_ms  = g_idle_ms != 0 ? g_idle_ms : 50;
+  wconfig.mode_ms  = MODE_MS;
   wifi_init(&t->wifi, &wconfig);
   assert_int_equal(pnut_module_add(t->loop, &t->wifi.module), 0);
 
@@ -1697,6 +2533,8 @@ static void wifit_run_as(wifit_step_t steps, int last, bool fresh,
   g_nnets      = 0;
   g_open_ok    = false;
   g_refuse_all = false;
+  g_board      = BOARD_OFF;
+  g_idle_ms    = 0;
 }
 
 static void wifit_run(wifit_step_t steps, int last)
@@ -1798,6 +2636,46 @@ static void test_wifi_known_after_scan(void **state)
   wifit_run(wifit_known_after_scan, 5);
 }
 
+static void test_wifi_airplane(void **state)
+{
+  wifit_run(wifit_airplane_joined, 7);
+}
+
+static void test_wifi_airplane_start(void **state)
+{
+  wifit_run_as(wifit_known_first, 3, true, true);
+  g_board = BOARD_SILENT;
+  wifit_run_as(wifit_airplane_silent, 3, false, true);
+  g_board = BOARD_ON;
+  wifit_run_as(wifit_airplane_from_on, 2, false, false);
+}
+
+static void test_wifi_airplane_scan(void **state)
+{
+  wifit_run(wifit_airplane_scan, 10);
+}
+
+static void test_wifi_airplane_rescan(void **state)
+{
+  wifit_run(wifit_airplane_rescan, 5);
+}
+
+static void test_wifi_airplane_join(void **state)
+{
+  wifit_run(wifit_airplane_join, 8);
+}
+
+static void test_wifi_airplane_blink(void **state)
+{
+  g_idle_ms = 60000;
+  wifit_run(wifit_airplane_blink, 5);
+}
+
+static void test_wifi_airplane_kept(void **state)
+{
+  wifit_run(wifit_airplane_kept, 9);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -1820,6 +2698,13 @@ int main(void)
     cmocka_unit_test(test_wifi_known_backoff),
     cmocka_unit_test(test_wifi_known_forget_waiting),
     cmocka_unit_test(test_wifi_known_after_scan),
+    cmocka_unit_test(test_wifi_airplane),
+    cmocka_unit_test(test_wifi_airplane_start),
+    cmocka_unit_test(test_wifi_airplane_scan),
+    cmocka_unit_test(test_wifi_airplane_rescan),
+    cmocka_unit_test(test_wifi_airplane_join),
+    cmocka_unit_test(test_wifi_airplane_blink),
+    cmocka_unit_test(test_wifi_airplane_kept),
   };
 
   return cmocka_run_group_tests_name("wifi", tests, NULL, NULL);

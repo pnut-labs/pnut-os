@@ -34,6 +34,7 @@
 #include <pnut/timer.h>
 #include <pnut/topic.h>
 
+#include "pnut/board.settings.h"
 #include "pnut/telephony.topics.h"
 #include "pnut/time.topics.h"
 #include "pnut/wifi.pnut.h"
@@ -101,6 +102,7 @@ static struct input_s g_input;
 static struct settings_s g_settings;
 static struct pnut_module_s g_owners;
 static struct pnut_wifi_settings_s g_cache;
+static struct pnut_board_settings_s g_board;
 static FAR struct pnut_publisher_s *g_tel;
 static FAR struct pnut_publisher_s *g_wifi;
 static FAR struct pnut_publisher_s *g_time;
@@ -111,6 +113,7 @@ static time_t g_now = WIFI_NOW;
 
 static struct pnut_wifi_server_s g_server;
 static bool g_serving;
+static bool g_airplane;           /* Refuses scans, as in airplane mode */
 static struct pnut_stream_s g_stream;
 static bool g_stream_open;
 static pnut_wifi_network_t g_nets[3];
@@ -199,6 +202,13 @@ static void fake_scan(FAR struct pnut_wifi_server_s *server,
                       FAR const pnut_wifi_scan_request_t *in, FAR void *arg)
 {
   g_scans++;
+  if (g_airplane)
+    {
+      pnut_wifi_fail(server, req, PNUT_STATUS_UNAVAILABLE,
+                     PNUT_WIFI_ERROR_CODE_OFF, "airplane mode");
+      return;
+    }
+
   g_pushed = 0;
   if (pnut_wifi_scan_accept(server, req, &g_stream, fake_ready, fake_closed,
                             NULL) == 0)
@@ -291,7 +301,7 @@ static void fake_stop(void)
   g_stream_open = false;
 }
 
-/* Wi-Fi's settings, registered as Wi-Fi does; the fake service */
+/* Wi-Fi's settings and Board's, registered as they do; the fake service */
 
 static void owner_changed(FAR struct pnut_settings_cache_s *cache,
                           int index, FAR void *arg)
@@ -304,6 +314,8 @@ static int owners_start(FAR struct pnut_module_s *module,
   pnut_module_ready(module);
   assert_int_equal(pnut_wifi_settings_open(module, owner_changed, NULL,
                                            &g_cache), 0);
+  assert_int_equal(pnut_board_settings_open(module, owner_changed, NULL,
+                                            &g_board), 0);
   fake_serve();
   return 0;
 }
@@ -317,6 +329,7 @@ static void owners_stop(FAR struct pnut_module_s *module,
     }
 
   pnut_wifi_settings_close(&g_cache);
+  pnut_board_settings_close(&g_board);
 }
 
 /* The topics: Telephony's, Wi-Fi's, the zone */
@@ -430,6 +443,7 @@ static void run(FAR const struct step_s *steps, int nsteps)
 
   g_scans = g_joins = g_knowns = g_leaves = 0;
   g_join_waiting = false;
+  g_airplane     = false;
   g_join_answer  = JOIN_OK;
   g_end          = true;
   g_field        = NULL;
@@ -969,6 +983,117 @@ static void test_wifi_service_back(void **state)
   run(steps, 5);
 }
 
+/* test_wifi_airplane: airplane mode comes on the page: the switch keeps the
+ * owner's setting, and under it is no more than with Wi-Fi off; no scan is
+ * asked for, and the switch still changes the setting.  It goes: Wi-Fi hears
+ * of it after the page, whose first scan it refuses; the scan is made once
+ * Wi-Fi is on.
+ */
+
+static void air_set(bool on)
+{
+  assert_int_equal(pnut_board_settings_set_airplane(&g_board, on, NULL,
+                                                    NULL), 0);
+}
+
+static void air_on(void)
+{
+  assert_int_equal(g_scans, 1);
+  assert_true(shows("Office"));
+  g_airplane = true;
+  air_set(true);
+  publish_wifi(PNUT_WIFI_INFO_STATE_OFF, "", 0);
+}
+
+static void air_empty(void)
+{
+  assert_true(shows("On"));
+  assert_false(shows("Office"));
+  assert_false(shows_heading(UI_T_CONNECTED));
+  assert_false(shows_heading(UI_T_NEARBY));
+  assert_false(shows_heading(UI_T_SCAN_FAILED));
+  assert_int_equal(g_scans, 1);
+  save("wifi-airplane");
+
+  /* No options, as with Wi-Fi off; the page left, and opened in it */
+
+  key(KEYMAP_F1, true);
+  assert_false(ui_options_open(&g_ui));
+  key(KEYMAP_F3, true);
+  ui_push(&g_ui, &g_scr_wifi, NULL);
+}
+
+static void air_opened(void)
+{
+  assert_string_equal(top(), "wifi");
+  assert_true(shows("On"));
+  assert_false(shows_heading(UI_T_SCANNING));
+  assert_false(shows_heading(UI_T_SCAN_FAILED));
+  assert_int_equal(g_scans, 1);
+  tap(SWITCH_X, SWITCH_Y);
+}
+
+static void air_switched(void)
+{
+  assert_true(shows("Off"));
+  assert_false(g_cache.values.enabled);
+  tap(SWITCH_X, SWITCH_Y);
+}
+
+static void air_off(void)
+{
+  assert_true(shows("On"));
+  assert_true(g_cache.values.enabled);
+  assert_int_equal(g_scans, 1);
+  air_set(false);
+}
+
+static void air_early(void)
+{
+  assert_int_equal(g_scans, 2);
+  assert_true(shows_heading(UI_T_SCAN_FAILED));
+  g_airplane = false;
+  publish_wifi(PNUT_WIFI_INFO_STATE_ON, "", 0);
+}
+
+static void air_back(void)
+{
+  assert_int_equal(g_scans, 3);
+  assert_true(shows("Office"));
+  assert_true(shows_heading("Nearby \xc2\xb7 scanned 14:07"));
+
+  /* A change of its state is not Wi-Fi on again: no other scan */
+
+  publish_wifi(PNUT_WIFI_INFO_STATE_JOINED, "Home", -50);
+}
+
+static void air_joined(void)
+{
+  assert_true(shows_heading(UI_T_CONNECTED));
+  assert_int_equal(g_scans, 3);
+}
+
+static void test_wifi_airplane(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 100, publish },
+    { 400, again_open },
+    { 1000, air_on },
+    { 1400, air_empty },
+    { 1800, air_opened },
+    { 2200, air_switched },
+    { 2600, air_off },
+    { 3000, air_early },
+    { 3400, air_back },
+    { 3800, air_joined },
+    { 3900, NULL },
+  };
+
+  g_start_on = true;
+  run(steps, 11);
+}
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -984,6 +1109,7 @@ int main(void)
     cmocka_unit_test(test_wifi_known_again),
     cmocka_unit_test(test_wifi_row_moved),
     cmocka_unit_test(test_wifi_service_back),
+    cmocka_unit_test(test_wifi_airplane),
   };
 
   return cmocka_run_group_tests_name("ui_wifi", tests, NULL, NULL);

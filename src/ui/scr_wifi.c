@@ -11,6 +11,10 @@
  * joined at once; a new secured one opens the join screen.  The options:
  * Scan again, Leave, Forget, where they apply.  Forget asks first.
  *
+ * In airplane mode Wi-Fi is off (RFC 0024): the page is as with Wi-Fi turned
+ * off, but for the switch, which keeps the owner's setting, for when it
+ * ends, and still changes it.
+ *
  * Wi-Fi's answers find this screen by its serial: one that comes after it
  * went changes nothing.
  */
@@ -47,6 +51,14 @@
 #define WIFI_ID_CONNECTED  2
 #define WIFI_ID_NET        16     /* + the row's index */
 
+/* The settings watched, in the order they are read: airplane mode first, so
+ * that no scan is asked for that it forbids
+ */
+
+#define WIFI_SET_AIRPLANE  0
+#define WIFI_SET_ENABLED   1
+#define WIFI_SETS          2
+
 #define WIFI_CREDIT        4      /* Networks given at a time */
 #define WIFI_JOIN_MS       60000  /* Join takes up to about 35 s */
 
@@ -66,7 +78,7 @@ struct wifi_scr_s
 {
   struct list_s list;
   struct setting_watch_s watch;
-  struct setting_s enabled;       /* wifi.enabled */
+  struct setting_s sets[WIFI_SETS];   /* board.airplane, wifi.enabled */
   bool watch_open;
 
   FAR lv_obj_t *sw;
@@ -145,9 +157,25 @@ static FAR struct screen_s *wifi_screen(FAR struct pnut_wifi_client_s *c,
   return ui_find(wifi_ui(c), (uint32_t)(uintptr_t)arg);
 }
 
+/* The owner's setting, which the switch shows and changes */
+
+static bool wifi_enabled(FAR struct wifi_scr_s *st)
+{
+  FAR const struct setting_s *set = &st->sets[WIFI_SET_ENABLED];
+
+  return set->known && set->value.value.boolean;
+}
+
+/* Whether Wi-Fi is on: in airplane mode it is off whatever the setting, and
+ * the page shows no more under the switch than with Wi-Fi turned off
+ */
+
 static bool wifi_on(FAR struct wifi_scr_s *st)
 {
-  return st->enabled.known && st->enabled.value.value.boolean;
+  FAR const struct setting_s *airplane = &st->sets[WIFI_SET_AIRPLANE];
+
+  return wifi_enabled(st) &&
+         !(airplane->known && airplane->value.value.boolean);
 }
 
 static void wifi_message(FAR struct screen_s *s, FAR const char *text)
@@ -289,9 +317,9 @@ static void wifi_show(FAR struct screen_s *s)
   int i;
   int j = 0;
 
-  if (st->enabled.known)
+  if (st->sets[WIFI_SET_ENABLED].known)
     {
-      block_switch_set(st->sw, on);
+      block_switch_set(st->sw, wifi_enabled(st));
     }
 
   /* The network joined */
@@ -810,11 +838,11 @@ static void wifi_open(FAR struct screen_s *s)
 
   if (row == st->sw)
     {
-      if (st->enabled.known)
+      if (st->sets[WIFI_SET_ENABLED].known)
         {
           wifi_message(s, NULL);
-          if (setting_set_bool(&st->watch, 0, !wifi_on(st), wifi_set_done,
-                               s) < 0)
+          if (setting_set_bool(&st->watch, WIFI_SET_ENABLED,
+                               !wifi_enabled(st), wifi_set_done, s) < 0)
             {
               wifi_message(s, UI_T_WIFI_FAILED);
             }
@@ -847,7 +875,7 @@ static void wifi_open(FAR struct screen_s *s)
     }
 }
 
-/* wifi.enabled read, or changed: the scan follows it */
+/* wifi.enabled or airplane mode read, or changed: the scan follows them */
 
 static void wifi_setting(FAR void *arg, int index)
 {
@@ -895,10 +923,12 @@ static void wifi_build(FAR struct screen_s *s)
 
   st->seen_state = dev->wifi.state;
   strlcpy(st->seen_name, dev->wifi.name, sizeof(st->seen_name));
-  st->enabled.owner = "wifi";
-  st->enabled.key   = "enabled";
-  st->watch_open = setting_open(&st->watch, s->ui->module.loop,
-                                &st->enabled, 1, wifi_setting, s) >= 0;
+  st->sets[WIFI_SET_AIRPLANE].owner = "board";
+  st->sets[WIFI_SET_AIRPLANE].key   = "airplane";
+  st->sets[WIFI_SET_ENABLED].owner  = "wifi";
+  st->sets[WIFI_SET_ENABLED].key    = "enabled";
+  st->watch_open = setting_open(&st->watch, s->ui->module.loop, st->sets,
+                                WIFI_SETS, wifi_setting, s) >= 0;
 
   wifi_read_known(s);
   wifi_show(s);
@@ -950,6 +980,10 @@ static void wifi_status(FAR struct screen_s *s, uint8_t what)
 {
   FAR struct wifi_scr_s *st = s->state;
   FAR const struct ui_status_s *dev = &s->ui->status;
+  bool back = (what & UI_WIFI_SERVICE) != 0 ||
+              ((what & STATUS_WIFI) != 0 &&
+               st->seen_state == PNUT_WIFI_INFO_STATE_OFF &&
+               dev->wifi.state != PNUT_WIFI_INFO_STATE_OFF);
 
   /* Wi-Fi's service back, or its state changed (a join elsewhere): the
    * known networks again
@@ -965,9 +999,11 @@ static void wifi_status(FAR struct screen_s *s, uint8_t what)
       wifi_read_known(s);
     }
 
-  /* The service back: the scan it could not make */
+  /* The service back, or Wi-Fi on again, as after airplane mode, whose end
+   * this page may hear before Wi-Fi does: the scan it could not make
+   */
 
-  if ((what & UI_WIFI_SERVICE) != 0 && wifi_on(st) && !st->scanning &&
+  if (back && wifi_on(st) && !st->scanning &&
       (st->scan_failed || !st->scanned))
     {
       wifi_scan(s);

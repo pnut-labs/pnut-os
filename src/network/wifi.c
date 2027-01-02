@@ -25,6 +25,16 @@
  * driver cannot tell a wrong passphrase from a network out of reach.  One
  * joined on its own that fails is tried less and less often, up to every
  * 8 minutes, others in reach meanwhile (RFC 0031).
+ *
+ * Airplane mode, which Board announces (RFC 0024), takes Wi-Fi off the air
+ * whatever wifi.enabled says: to everyone it is off then, a scan or a join
+ * under way is ended, and the radio, its interface with it, goes down.  Not
+ * even a scan brings it up, as one does while Wi-Fi is only turned off.
+ * The setting is the owner's and is never written here, so that the end of
+ * airplane mode brings back what they had set: on, and a known network
+ * joined, unless they had left it.  Until Board has said whether airplane
+ * mode is on, which it does once its settings are read, Wi-Fi is off the
+ * air too: for as long as that takes, the log saying so after a while.
  */
 
 /****************************************************************************
@@ -56,6 +66,7 @@
 #define WIFI_AGAIN_MAX_MS 480000  /* 8 minutes (RFC 0031) */
 #define WIFI_IDLE_MS      60000
 #define WIFI_KICK_MS      1000    /* A job the worker would not take */
+#define WIFI_MODE_MS      5000    /* For Board to say the airplane mode */
 #define WIFI_SAVE_MS      1000    /* A write's failed call, again: the */
 #define WIFI_SAVE_MAX_MS  60000   /* wait doubled up to a minute */
 
@@ -416,6 +427,21 @@ static void wifi_join_answer(FAR struct wifi_s *wifi, uint32_t code)
                 code == PNUT_WIFI_ERROR_CODE_CANCELLED ?
                 "left before it joined" : "the join failed");
     }
+}
+
+/* Whether the radio may go on the air: airplane mode known to be off; and
+ * why Wi-Fi is off, to whoever asks it for something
+ */
+
+static bool wifi_air(FAR struct wifi_s *wifi)
+{
+  return wifi->airplane_known && !wifi->airplane;
+}
+
+static FAR const char *wifi_why_off(FAR struct wifi_s *wifi)
+{
+  return !wifi->airplane_known ? "airplane mode not known yet" :
+         wifi->airplane ? "airplane mode" : "Wi-Fi is off";
 }
 
 /* Whether a join runs on the worker now */
@@ -1321,7 +1347,18 @@ static void wifi_done(FAR struct pnut_loop_s *loop, FAR void *arg)
 
         wifi->pushed  = 0;
         wifi->scanned = wifi->scan.open;
-        if (w->ret < 0)
+        if (w->ret == -ECANCELED)
+          {
+            /* Given up for airplane mode, its stream ended then: one open
+             * now came after it, and has its own scan.  Nor is it a look
+             * that found no known network: if airplane mode has ended
+             * since, another is due already.
+             */
+
+            wifi->scanned = false;
+            wifi->seeking = false;
+          }
+        else if (w->ret < 0)
           {
             pnut_log(&wifi->module, PNUT_LOG_WARNING, "A scan failed: %d",
                      w->ret);
@@ -1351,8 +1388,8 @@ static void wifi_done(FAR struct pnut_loop_s *loop, FAR void *arg)
 
       case WIFI_JOB_JOIN:
 
-        /* Wi-Fi turned off, or left, while it ran: the request is told,
-         * and the radio goes down next
+        /* Wi-Fi turned off, by its setting or airplane mode, or left,
+         * while it ran: the request is told, and the radio goes down next
          */
 
         cancelled = !wifi->enabled || wifi->leave_wanted;
@@ -1638,6 +1675,13 @@ static void wifi_do_scan(FAR struct wifi_s *wifi,
 {
   int ret;
 
+  if (!wifi_air(wifi))
+    {
+      wifi_fail(wifi, req, PNUT_STATUS_UNAVAILABLE, PNUT_WIFI_ERROR_CODE_OFF,
+                wifi_why_off(wifi));
+      return;
+    }
+
   if (wifi->scan.open)
     {
       wifi_fail(wifi, req, PNUT_STATUS_BUSY, PNUT_WIFI_ERROR_CODE_NONE,
@@ -1667,7 +1711,7 @@ static void wifi_do_join(FAR struct wifi_s *wifi,
   if (!wifi->enabled)
     {
       wifi_fail(wifi, req, PNUT_STATUS_UNAVAILABLE, PNUT_WIFI_ERROR_CODE_OFF,
-                "Wi-Fi is off");
+                wifi_why_off(wifi));
       return;
     }
 
@@ -2036,40 +2080,25 @@ static const struct pnut_wifi_handlers_s g_wifi_handlers =
 };
 
 /****************************************************************************
- * Name: wifi_settings
+ * Name: wifi_follow
  *
  * Description:
- *   The settings were read, or one changed: the radio follows
- *   wifi.enabled.
+ *   wifi.enabled or airplane mode may have changed: Wi-Fi on, or off, and
+ *   the radio after it.
  *
  ****************************************************************************/
 
-static void wifi_settings(FAR struct pnut_settings_cache_s *cache,
-                          int index, FAR void *arg)
+static void wifi_follow(FAR struct wifi_s *wifi)
 {
-  FAR struct wifi_s *wifi = arg;
-  bool enabled = wifi->settings.values.enabled;
+  bool enabled = wifi->setting && wifi_air(wifi);
 
-  /* The slots are Wi-Fi's: read once, as it starts, and changed only by
-   * its own writes, whose changes come back here
-   */
-
-  if (index == PNUT_SETTINGS_CACHE_ALL && !wifi->known_loaded)
-    {
-      wifi_load(wifi);
-      wifi->seek_wanted = true;
-    }
-
-  if ((index != PNUT_SETTINGS_CACHE_ALL &&
-       index != PNUT_WIFI_SETTINGS_ENABLED) || enabled == wifi->enabled)
+  if (enabled == wifi->enabled)
     {
       wifi_next(wifi);
       return;
     }
 
   wifi->enabled = enabled;
-  pnut_log(&wifi->module, PNUT_LOG_INFO, "Wi-Fi %s",
-           enabled ? "on" : "off");
   if (!enabled)
     {
       /* Off on the topic at once, for its readers: the radio goes down
@@ -2095,7 +2124,7 @@ static void wifi_settings(FAR struct pnut_settings_cache_s *cache,
   else
     {
       wifi->radio_failed = false;   /* Off and on: tried again */
-      wifi->held         = false;   /* And known networks looked for */
+      wifi->seek_wanted  = true;    /* And known networks looked for */
 
       /* On again before the radio went down */
 
@@ -2106,6 +2135,114 @@ static void wifi_settings(FAR struct pnut_settings_cache_s *cache,
     }
 
   wifi_next(wifi);
+}
+
+/****************************************************************************
+ * Name: wifi_settings
+ *
+ * Description:
+ *   The settings were read, or one changed: Wi-Fi follows wifi.enabled.
+ *
+ ****************************************************************************/
+
+static void wifi_settings(FAR struct pnut_settings_cache_s *cache,
+                          int index, FAR void *arg)
+{
+  FAR struct wifi_s *wifi = arg;
+  bool setting = wifi->settings.values.enabled;
+
+  /* The slots are Wi-Fi's: read once, as it starts, and changed only by
+   * its own writes, whose changes come back here
+   */
+
+  if (index == PNUT_SETTINGS_CACHE_ALL && !wifi->known_loaded)
+    {
+      wifi_load(wifi);
+      wifi->seek_wanted = true;
+    }
+
+  if ((index == PNUT_SETTINGS_CACHE_ALL ||
+       index == PNUT_WIFI_SETTINGS_ENABLED) && setting != wifi->setting)
+    {
+      wifi->setting = setting;
+      pnut_log(&wifi->module, PNUT_LOG_INFO, "Wi-Fi %s%s",
+               setting ? "on" : "off",
+               setting && !wifi->airplane_known ?
+               ", once airplane mode is known to be off" :
+               setting && wifi->airplane ? ", once airplane mode ends" : "");
+
+      /* Turned on: a network left is joined again (RFC 0031).  Not so at
+       * the end of airplane mode: the owner left it, and it stays left.
+       */
+
+      if (setting)
+        {
+          wifi->held = false;
+        }
+    }
+
+  wifi_follow(wifi);
+}
+
+/****************************************************************************
+ * Name: wifi_airplane, wifi_mode_timer
+ *
+ * Description:
+ *   Airplane mode, as Board announces it: first once Board's settings are
+ *   read, then at each change.  On, whoever waits for a scan or a join is
+ *   told at once, the work on the radio is given up, and the radio goes
+ *   down; off, Wi-Fi is as wifi.enabled says again.  Board not heard after
+ *   a while: said in the log, Wi-Fi off the air until it is.
+ *
+ ****************************************************************************/
+
+static void wifi_airplane(FAR struct pnut_airplane_mode_reader_s *reader,
+                          FAR const pnut_airplane_mode_t *msg, FAR void *arg)
+{
+  FAR struct wifi_s *wifi = arg;
+
+  if (wifi->airplane_known && msg->on == wifi->airplane)
+    {
+      return;
+    }
+
+  if (wifi->airplane_known || msg->on)
+    {
+      pnut_log(&wifi->module, PNUT_LOG_INFO, "Airplane mode %s",
+               msg->on ? "on: off the air" : "off");
+    }
+
+  wifi->airplane_known = true;
+  wifi->airplane       = msg->on;
+  wifi_cancel(wifi, &wifi->unsaid);
+  if (wifi->config.ops != NULL)
+    {
+      wifi->config.ops->hold(wifi->config.arg, msg->on);
+    }
+
+  if (msg->on)
+    {
+      /* The radio does not wait for the scan's caller to take its networks,
+       * as it does when Wi-Fi is only turned off
+       */
+
+      wifi->scan_wanted = false;
+      wifi->scanned     = false;
+      pnut_stream_end(&wifi->scan, PNUT_STATUS_UNAVAILABLE);
+    }
+
+  wifi_follow(wifi);
+}
+
+static void wifi_mode_timer(FAR struct pnut_loop_s *loop,
+                            FAR struct pnut_timer_s *timer, FAR void *arg)
+{
+  FAR struct wifi_s *wifi = arg;
+
+  wifi->unsaid = NULL;
+  pnut_log(&wifi->module, PNUT_LOG_WARNING,
+           "Board has not said whether airplane mode is on: off the air "
+           "until it does");
 }
 
 /****************************************************************************
@@ -2152,6 +2289,26 @@ static int wifi_start(FAR struct pnut_module_s *module,
         }
     }
 
+  /* Board has announced airplane mode already, or will once its settings
+   * are read: until then nothing goes on the air, whatever wifi.enabled
+   * says
+   */
+
+  ret = pnut_airplane_mode_subscribe(loop, wifi_airplane, wifi,
+                                     &wifi->airplanes);
+  if (ret < 0)
+    {
+      pnut_log(module, PNUT_LOG_ERROR,
+               "No airplane_mode topic: %d; Wi-Fi off the air", ret);
+    }
+  else
+    {
+      wifi->airplanes_open = true;
+      wifi_timer(wifi, &wifi->unsaid,
+                 wifi_ms(wifi->config.mode_ms, WIFI_MODE_MS),
+                 wifi_mode_timer);
+    }
+
   ret = pnut_wifi_settings_open(module, wifi_settings, wifi,
                                 &wifi->settings);
   if (ret < 0)
@@ -2184,6 +2341,13 @@ static void wifi_stop(FAR struct pnut_module_s *module,
   wifi_cancel(wifi, &wifi->kick);
   wifi_cancel(wifi, &wifi->idle);
   wifi_cancel(wifi, &wifi->save_timer);
+  wifi_cancel(wifi, &wifi->unsaid);
+
+  if (wifi->airplanes_open)
+    {
+      pnut_airplane_mode_unsubscribe(&wifi->airplanes);
+      wifi->airplanes_open = false;
+    }
 
   if (wifi->settings_open)
     {
