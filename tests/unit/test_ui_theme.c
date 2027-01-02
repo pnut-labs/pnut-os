@@ -615,6 +615,82 @@ static void test_theme_icon_unknown(void **state)
   assert_null(app_icon(NULL));
 }
 
+/* The mark of what failed is a solid disc with its "!" cut out, at every
+ * size: down its middle ink, the "!"'s stroke, ink, its dot, ink, the
+ * stroke the longer; across the stroke, ink on both sides, from the edge
+ * to it.  As a ring it loses its dot at the small sizes, and is the clock.
+ */
+
+static void check_alert(const lv_font_t *font, int size)
+{
+  lv_font_glyph_dsc_t dsc;
+  lv_draw_buf_t *buf;
+  const uint8_t *px;
+  uint32_t stride;
+  int from[6];                    /* Where each run down the middle begins */
+  int ink = 0;
+  int runs = 0;
+  int x;
+  int y;
+
+  memset(&dsc, 0, sizeof(dsc));
+  assert_true(lv_font_get_glyph_dsc(font, &dsc, icon_cp(UI_ICON_ALERT), 0));
+  buf = lv_draw_buf_create(dsc.box_w, dsc.box_h, LV_COLOR_FORMAT_A8,
+                           LV_STRIDE_AUTO);
+  assert_non_null(buf);
+  assert_ptr_equal(lv_font_get_glyph_bitmap(&dsc, buf), buf);
+  px = buf->data;
+  stride = lv_draw_buf_width_to_stride(dsc.box_w, LV_COLOR_FORMAT_A8);
+
+  x = dsc.box_w / 2;
+  for (y = 0; y < dsc.box_h; y++)
+    {
+      if (y == 0 || (px[y * stride + x] != 0) !=
+                    (px[(y - 1) * stride + x] != 0))
+        {
+          assert_true(runs < 5);
+          from[runs++] = y;
+        }
+    }
+
+  from[runs] = dsc.box_h;
+  if (runs != 5 || from[2] - from[1] <= from[4] - from[3])
+    {
+      print_message("%d px: no \"!\" in it\n", size);
+      fail();
+    }
+
+  y = (from[1] + from[2]) / 2;
+  runs = 0;
+  for (x = 0; x < dsc.box_w; x++)
+    {
+      ink  += px[y * stride + x] != 0;
+      runs += px[y * stride + x] != 0 &&
+              (x == 0 || px[y * stride + x - 1] == 0);
+    }
+
+  if (runs != 2 || ink * 3 < dsc.box_w * 2)
+    {
+      print_message("%d px: not solid\n", size);
+      fail();
+    }
+
+  lv_draw_buf_destroy(buf);
+}
+
+static void test_theme_icon_alert(void **state)
+{
+  size_t i;
+
+  lv_init();
+  for (i = 0; i < sizeof(g_icons) / sizeof(g_icons[0]); i++)
+    {
+      check_alert(g_icons[i], g_icon_sizes[i]);
+    }
+
+  lv_deinit();
+}
+
 /* Whether cp may leave font's cell (Small's comma-below letters) */
 
 static bool may_leave(const lv_font_t *font, uint32_t cp)
@@ -868,6 +944,7 @@ int main(void)
     cmocka_unit_test(test_theme_icons),
     cmocka_unit_test(test_theme_icon_names),
     cmocka_unit_test(test_theme_icon_unknown),
+    cmocka_unit_test(test_theme_icon_alert),
     cmocka_unit_test(test_theme_cells),
     cmocka_unit_test(test_theme_counters),
     cmocka_unit_test(test_theme_glyphs_decode),

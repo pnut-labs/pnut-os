@@ -41,8 +41,31 @@
 #define OPT_STEER   43
 
 /****************************************************************************
+ * Private Types
+ ****************************************************************************/
+
+/* A row of the list at New Year */
+
+struct greeting_s
+{
+  FAR const char *who;
+  FAR const char *what;
+  int ago;                        /* In days */
+};
+
+/****************************************************************************
  * Private Data
  ****************************************************************************/
+
+static const struct greeting_s g_greetings[6] =
+{
+  { "Ola", "Happy new year!", 0 },
+  { "Tomek", "See you at midnight", 1 },
+  { "Ada Example", "The cake was good", 7 },
+  { "Ridge hut", "Closed from Monday", 60 },
+  { "Ben Example", "Back at work", 364 },
+  { "Cy Example", "All the best for 2026", 365 }
+};
 
 static const int g_all[] =
 {
@@ -646,6 +669,93 @@ static void test_list_time(void **state)
   assert_int_equal(g_app.status, PNUT_STATUS_OK);
   assert_string_equal(g_value0, "13:52");   /* FAKE_NOW: 14:07 */
   assert_string_equal(g_value1, "Sat");     /* ... a Tuesday */
+}
+
+/****************************************************************************
+ * Name: test_list_new_year
+ *
+ * Description:
+ *   On New Year's day: the day before by its weekday, then the days of the
+ *   year that ended by their date, and only today's date a year ago, and
+ *   what is older, by their year.
+ ****************************************************************************/
+
+#define NEW_YEAR  1798808820      /* Fri 1 Jan 2027, 14:07 in Warsaw */
+
+static char g_values[6][16];
+
+static void show_new_year(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_row_t *row;
+  int i;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = INBOX;
+  strcpy(in.title, "Messages");
+  in.which_content = PNUT_UI_SHOW_REQUEST_LIST_TAG;
+  in.content.list.count = 6;
+  in.content.list.rows_count = 6;
+  for (i = 0; i < 6; i++)
+    {
+      row = &in.content.list.rows[i];
+      row->id = i + 1;
+      strlcpy(row->lead, "messages", sizeof(row->lead));
+      strlcpy(row->title, g_greetings[i].who, sizeof(row->title));
+      strlcpy(row->detail, g_greetings[i].what, sizeof(row->detail));
+      row->which_value = PNUT_UI_ROW_AT_TAG;
+      row->value.at = NEW_YEAR - g_greetings[i].ago * 24 * 3600;
+    }
+
+  app_send_show(&g_app, &in);
+}
+
+static void new_year_look(void)
+{
+  FAR struct app_scr_s *st = ui_top(&g_ui)->state;
+  int i;
+
+  for (i = 0; i < 6; i++)
+    {
+      strlcpy(g_values[i], block_row_value(st->t.list.rows[i]),
+              sizeof(g_values[i]));
+    }
+
+  save("app-list-new-year");
+}
+
+static int new_year(void **state)
+{
+  g_now = NEW_YEAR;
+  return fake_setup(state);
+}
+
+static int new_year_over(void **state)
+{
+  g_now = FAKE_NOW;
+  return fake_teardown(state);
+}
+
+static void test_list_new_year(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_new_year },
+    { 400, new_year_look },
+    { 500, NULL },
+  };
+
+  write_manifest(FAKE_NOTES, "messages", 5, g_all);
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_values[0], "14:07");
+  assert_string_equal(g_values[1], "Thu");
+  assert_string_equal(g_values[2], "25 Dec");
+  assert_string_equal(g_values[3], "2 Nov");
+  assert_string_equal(g_values[4], "2 Jan");
+  assert_string_equal(g_values[5], "2026");
 }
 
 /****************************************************************************
@@ -1989,6 +2099,8 @@ int main(void)
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_list_time, fake_setup,
                                     fake_teardown),
+    cmocka_unit_test_setup_teardown(test_list_new_year, new_year,
+                                    new_year_over),
     cmocka_unit_test_setup_teardown(test_list_text, fake_setup,
                                     fake_teardown),
     cmocka_unit_test_setup_teardown(test_list_invalid, fake_setup,

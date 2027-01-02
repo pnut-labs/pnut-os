@@ -1,4 +1,8 @@
-<!-- A circled "!" in the canvas's style (Msg-Spec: not sent) -->
+<!-- Not sent (Msg-Spec), and what has to be looked at: a solid disc, its "!"
+     cut out.  Its mass tells it from the clock of a message on its way,
+     whose ring is the same size.  The "!" is as wide as it is so as not to
+     be a hairline at 16 and 18 px -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
-  <circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>
+  <circle cx="12" cy="12" r="9" fill="#000"/>
+  <path d="M10.3 6.1h3.4v7.8h-3.4zM10.3 15.7h3.4v2.4h-3.4z" fill="#fff" stroke="none"/>
 </svg>

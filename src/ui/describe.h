@@ -170,8 +170,10 @@ int describe_weekday_of(unsigned int year, unsigned int month,
 size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
                       FAR char *buf, size_t size);
 
-/* As that, for a message in a thread: on one of the six days before today
- * its weekday and clock ("Mon 18:20"), by describe_when()'s rule
+/* As that, for a message in a thread, by describe_when()'s rule: on one of
+ * the six days before today its weekday and clock ("Mon 18:20"), then its
+ * day and clock for the last twelve months ("25 Dec 18:20"), over New Year
+ * too, and its date only when it is older
  */
 
 size_t describe_stamp_week(FAR const struct tm *now,
@@ -185,9 +187,13 @@ size_t describe_stamp_week(FAR const struct tm *now,
 size_t describe_at(FAR const struct tm *now, FAR const struct tm *at,
                    FAR char *buf, size_t size);
 
-/* As that, for a list's column (Cat-Rows): on one of the six days before
- * today its weekday ("Mon"), over New Year too.  A time to come, and one
- * taken or read before the clock was set (before 2024), gets no weekday.
+/* As that, for a list's column (Cat-Rows; RFC 0037, the time in a row): on
+ * one of the six days before today its weekday ("Mon"), then its day for
+ * the last twelve months ("25 Dec"), both over New Year too, and its year
+ * only when it is older.  Each says one day: a week ago has today's
+ * weekday, so it gets its date, and today's date a year ago gets its year.
+ * A time to come, and one taken or read before the clock was set (before
+ * 2024), is as describe_at() writes it.
  */
 
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,

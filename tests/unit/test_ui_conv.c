@@ -76,7 +76,7 @@ static void bubble(FAR pnut_ui_bubble_t *b, uint32_t id, bool out,
   b->id = id;
   b->out = out;
   strlcpy(b->text, text, sizeof(b->text));
-  b->at = FAKE_NOW - minutes * 60;
+  b->at = g_now - minutes * 60;
   strcpy(b->icon, "messages");
   b->mark = mark;
 }
@@ -327,7 +327,7 @@ static void show_days(void)
   app_send_show(&g_app, &in);
 }
 
-static void days_look(void)
+static void whens_look(void)
 {
   FAR struct app_scr_s *st = ui_top(&g_ui)->state;
   FAR lv_obj_t *meta;
@@ -341,7 +341,11 @@ static void days_look(void)
       strlcpy(g_whens[i], lv_label_get_text(lv_obj_get_child(meta, 1)),
               sizeof(g_whens[i]));
     }
+}
 
+static void days_look(void)
+{
+  whens_look();
   save("app-conversation-days");
 }
 
@@ -361,6 +365,79 @@ static void test_conv_days(void **state)
   assert_string_equal(g_whens[0], "15 Sep 13:52");
   assert_string_equal(g_whens[1], "Wed 14:02");
   assert_string_equal(g_whens[2], "Mon 18:07");
+  assert_string_equal(g_whens[3], "13:55");
+}
+
+/****************************************************************************
+ * Name: test_conv_new_year
+ *
+ * Description:
+ *   ... on New Year's day: a day of the year that ended by its date and its
+ *   clock, one more than twelve months ago by its date and its year.
+ ****************************************************************************/
+
+#define NEW_YEAR  1798808820      /* Fri 1 Jan 2027, 14:07 in Warsaw */
+
+static void show_new_year(void)
+{
+  static pnut_ui_show_request_t in;
+  FAR pnut_ui_conversation_t *c = &in.content.conversation;
+
+  memset(&in, 0, sizeof(in));
+  in.screen = THREAD;
+  strcpy(in.title, "Ola");
+  strcpy(in.middle, "Send");
+  in.which_content = PNUT_UI_SHOW_REQUEST_CONVERSATION_TAG;
+  c->bubbles_count = 4;
+  bubble(&c->bubbles[0], 1, false, "The hut is closed this week",
+         371 * 24 * 60, PNUT_UI_BUBBLE_MARK_NONE);
+  bubble(&c->bubbles[1], 2, true, "Is the hut open this year?",
+         7 * 24 * 60 + 5, PNUT_UI_BUBBLE_MARK_DELIVERED);
+  bubble(&c->bubbles[2], 3, false, "Yes, until Sunday", 15 * 60,
+         PNUT_UI_BUBBLE_MARK_NONE);
+  bubble(&c->bubbles[3], 4, true, "Happy new year!", 12,
+         PNUT_UI_BUBBLE_MARK_DELIVERED);
+  c->has_field = true;
+  strcpy(c->field.placeholder, "Message");
+  strcpy(c->field.via, "SMS");
+  strcpy(c->field.via_icon, "messages");
+  app_send_show(&g_app, &in);
+}
+
+static void new_year_look(void)
+{
+  whens_look();
+  save("app-conversation-new-year");
+}
+
+static int new_year(void **state)
+{
+  g_now = NEW_YEAR;
+  return setup(state);
+}
+
+static int new_year_over(void **state)
+{
+  g_now = FAKE_NOW;
+  return teardown(state);
+}
+
+static void test_conv_new_year(void **state)
+{
+  static const struct step_s steps[] =
+  {
+    { 20, connect_app },
+    { 60, open_app },
+    { 200, show_new_year },
+    { 300, new_year_look },
+    { 400, NULL },
+  };
+
+  run(steps, 5);
+  assert_int_equal(g_app.status, PNUT_STATUS_OK);
+  assert_string_equal(g_whens[0], "26 Dec 2025");
+  assert_string_equal(g_whens[1], "25 Dec 14:02");
+  assert_string_equal(g_whens[2], "Thu 23:07");
   assert_string_equal(g_whens[3], "13:55");
 }
 
@@ -1505,6 +1582,8 @@ int main(void)
   {
     cmocka_unit_test_setup_teardown(test_conv_shown, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_days, setup, teardown),
+    cmocka_unit_test_setup_teardown(test_conv_new_year, new_year,
+                                    new_year_over),
     cmocka_unit_test_setup_teardown(test_conv_send, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_live, setup, teardown),
     cmocka_unit_test_setup_teardown(test_conv_echo_drops, setup,
