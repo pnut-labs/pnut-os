@@ -95,6 +95,48 @@ static bool describe_week(FAR const struct tm *now, FAR const struct tm *at)
   return days >= 1 && days <= 6;
 }
 
+/* Whether a time was in the year before now's and less than twelve months
+ * ago, so that its day and month alone say which day it was; today's own
+ * date, a year ago, would read as today.  The month and the day are
+ * compared, never the day of the year, which a 29 February moves by one.
+ */
+
+static bool describe_past_year(FAR const struct tm *now,
+                               FAR const struct tm *at)
+{
+  if (at->tm_year < DESCRIBE_YEAR || now->tm_year - at->tm_year != 1)
+    {
+      return false;
+    }
+
+  return at->tm_mon > now->tm_mon ||
+         (at->tm_mon == now->tm_mon && at->tm_mday > now->tm_mday);
+}
+
+/* A day without its year, with its clock ("25 Dec 23:59") and without
+ * ("25 Dec")
+ */
+
+static size_t describe_day_clock(FAR const struct tm *at, FAR char *buf,
+                                 size_t size)
+{
+  int n;
+
+  n = snprintf(buf, size, UI_T_STAMP_TIME, at->tm_mday,
+               describe_month(at->tm_mon), at->tm_hour, at->tm_min);
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
+static size_t describe_day_month(FAR const struct tm *at, FAR char *buf,
+                                 size_t size)
+{
+  int n;
+
+  n = snprintf(buf, size, UI_T_DAY, at->tm_mday,
+               describe_month(at->tm_mon));
+  return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
+}
+
 static FAR const char *describe_data(pnut_telephony_info_data_t data)
 {
   switch (data)
@@ -703,19 +745,17 @@ size_t describe_day(unsigned int year, unsigned int month, unsigned int day,
 size_t describe_stamp(FAR const struct tm *now, FAR const struct tm *at,
                       FAR char *buf, size_t size)
 {
-  FAR const char *month = describe_month(at->tm_mon);
   int n;
 
-  if (at->tm_year == now->tm_year && at->tm_yday == now->tm_yday)
+  if (at->tm_year == now->tm_year)
     {
-      return describe_clock(at, buf, size);
+      return at->tm_yday == now->tm_yday ?
+             describe_clock(at, buf, size) :
+             describe_day_clock(at, buf, size);
     }
 
-  n = at->tm_year == now->tm_year ?
-      snprintf(buf, size, UI_T_STAMP_TIME, at->tm_mday, month,
-               at->tm_hour, at->tm_min) :
-      snprintf(buf, size, UI_T_STAMP_YEAR, at->tm_mday, month,
-               at->tm_year + 1900);
+  n = snprintf(buf, size, UI_T_STAMP_YEAR, at->tm_mday,
+               describe_month(at->tm_mon), at->tm_year + 1900);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
@@ -727,7 +767,9 @@ size_t describe_stamp_week(FAR const struct tm *now,
 
   if (!describe_week(now, at))
     {
-      return describe_stamp(now, at, buf, size);
+      return describe_past_year(now, at) ?
+             describe_day_clock(at, buf, size) :
+             describe_stamp(now, at, buf, size);
     }
 
   n = snprintf(buf, size, UI_T_STAMP_WEEKDAY, describe_weekday(at->tm_wday),
@@ -740,24 +782,28 @@ size_t describe_at(FAR const struct tm *now, FAR const struct tm *at,
 {
   int n;
 
-  if (at->tm_year == now->tm_year && at->tm_yday == now->tm_yday)
+  if (at->tm_year == now->tm_year)
     {
-      return describe_clock(at, buf, size);
+      return at->tm_yday == now->tm_yday ?
+             describe_clock(at, buf, size) :
+             describe_day_month(at, buf, size);
     }
 
-  n = at->tm_year == now->tm_year ?
-      snprintf(buf, size, UI_T_DAY, at->tm_mday,
-               describe_month(at->tm_mon)) :
-      snprintf(buf, size, "%d", at->tm_year + 1900);
+  n = snprintf(buf, size, "%d", at->tm_year + 1900);
   return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
 
 size_t describe_when(FAR const struct tm *now, FAR const struct tm *at,
                      FAR char *buf, size_t size)
 {
-  return describe_week(now, at) ?
-         describe_put(buf, size, describe_weekday(at->tm_wday), NULL,
-                      NULL) :
+  if (describe_week(now, at))
+    {
+      return describe_put(buf, size, describe_weekday(at->tm_wday), NULL,
+                          NULL);
+    }
+
+  return describe_past_year(now, at) ?
+         describe_day_month(at, buf, size) :
          describe_at(now, at, buf, size);
 }
 

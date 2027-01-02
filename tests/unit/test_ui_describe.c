@@ -661,8 +661,9 @@ static void test_describe_sim_state(void **state)
   assert_string_equal(describe_sim_state(&t), "\xe2\x80\x94");
 }
 
-/* When a message was: the clock today; its day and clock this year, in a
- * headline its day alone, in a list its weekday; its date before
+/* When a thing was: the clock today; its day and clock this year, in a
+ * headline its day alone, in a list its weekday; its date before.  A
+ * headline and a header's tag go by the year, over New Year too.
  */
 
 static void test_describe_stamp(void **state)
@@ -705,6 +706,16 @@ static void test_describe_stamp(void **state)
   assert_string_equal(buf, "3 Mar 2025");
   describe_when(&now, &at, buf, sizeof(buf));
   assert_string_equal(buf, "2025");
+
+  at.tm_yday = 352;
+  at.tm_mon  = 11;
+  at.tm_mday = 19;
+  describe_stamp(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "19 Dec 2025");
+  describe_at(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "2025");
+  describe_when(&now, &at, buf, sizeof(buf));
+  assert_string_equal(buf, "19 Dec");
 }
 
 /* An instant, from its wall time in DAYS_RULE's zone (the first of the two
@@ -757,8 +768,8 @@ static FAR const char *said(time_t now, time_t at)
 }
 
 /* A list's days: today the clock, the six days before it their weekday,
- * older the date.  Days are the calendar's: one begins at midnight,
- * whatever the hours since.
+ * then the day and the month, past twelve months the year.  Days are the
+ * calendar's: one begins at midnight, whatever the hours since.
  */
 
 static void test_describe_when_days(void **state)
@@ -804,21 +815,82 @@ static void test_describe_when_years(void **state)
 
   assert_string_equal(when(now, wall(2026, 12, 31, 23, 55)), "Thu");
   assert_string_equal(when(now, wall(2026, 12, 26, 0, 0)), "Sat");
-  assert_string_equal(when(now, wall(2026, 12, 25, 23, 59)), "2026");
+  assert_string_equal(when(now, wall(2026, 12, 25, 23, 59)), "25 Dec");
 
   now = wall(2027, 1, 6, 12, 0);
   assert_string_equal(when(now, wall(2026, 12, 31, 12, 0)), "Thu");
-  assert_string_equal(when(now, wall(2026, 12, 30, 12, 0)), "2026");
+  assert_string_equal(when(now, wall(2026, 12, 30, 12, 0)), "30 Dec");
   assert_string_equal(when(now, wall(2025, 12, 31, 12, 0)), "2025");
 
   now = wall(2025, 1, 2, 12, 0);                /* After 2024's 366 */
   assert_string_equal(when(now, wall(2024, 12, 27, 0, 0)), "Fri");
-  assert_string_equal(when(now, wall(2024, 12, 26, 23, 59)), "2024");
+  assert_string_equal(when(now, wall(2024, 12, 26, 23, 59)), "26 Dec");
 
   now = wall(2028, 3, 3, 12, 0);
   assert_string_equal(when(now, wall(2028, 2, 29, 12, 0)), "Tue");
   assert_string_equal(when(now, wall(2028, 2, 26, 0, 0)), "Sat");
   assert_string_equal(when(now, wall(2028, 2, 25, 23, 59)), "25 Feb");
+}
+
+/* The day and the month for the last twelve months, over New Year too: as
+ * with the weekday, each says one day only, so today's own date, a year
+ * ago, is the year alone, whatever the hour.
+ */
+
+static void test_describe_when_months(void **state)
+{
+  time_t now = wall(2026, 11, 17, 14, 7);
+
+  assert_string_equal(when(now, wall(2026, 1, 1, 0, 0)), "1 Jan");
+  assert_string_equal(when(now, wall(2025, 12, 31, 23, 59)), "31 Dec");
+  assert_string_equal(when(now, wall(2025, 11, 18, 0, 0)), "18 Nov");
+  assert_string_equal(when(now, wall(2025, 11, 17, 23, 59)), "2025");
+  assert_string_equal(when(now, wall(2025, 11, 17, 14, 7)), "2025");
+  assert_string_equal(when(now, wall(2025, 11, 17, 0, 0)), "2025");
+  assert_string_equal(when(now, wall(2025, 11, 16, 23, 59)), "2025");
+  assert_string_equal(when(now, wall(2024, 12, 31, 12, 0)), "2024");
+
+  /* On New Year's day, and on the day before it */
+
+  now = wall(2027, 1, 1, 12, 0);
+  assert_string_equal(when(now, wall(2026, 11, 30, 12, 0)), "30 Nov");
+  assert_string_equal(when(now, wall(2026, 1, 2, 0, 0)), "2 Jan");
+  assert_string_equal(when(now, wall(2026, 1, 1, 23, 59)), "2026");
+  assert_string_equal(when(now, wall(2025, 12, 31, 12, 0)), "2025");
+
+  now = wall(2026, 12, 31, 12, 0);
+  assert_string_equal(when(now, wall(2026, 1, 1, 0, 0)), "1 Jan");
+  assert_string_equal(when(now, wall(2025, 12, 31, 23, 59)), "2025");
+}
+
+/* ... about a 29 February: the month and the day are compared, never the
+ * day of the year, one more from March on in a leap year
+ */
+
+static void test_describe_when_leap(void **state)
+{
+  time_t now = wall(2028, 2, 29, 12, 0);
+
+  assert_string_equal(when(now, wall(2027, 3, 1, 0, 0)), "1 Mar");
+  assert_string_equal(when(now, wall(2027, 2, 28, 23, 59)), "2027");
+
+  now = wall(2028, 2, 28, 12, 0);
+  assert_string_equal(when(now, wall(2027, 3, 1, 0, 0)), "1 Mar");
+  assert_string_equal(when(now, wall(2027, 2, 28, 23, 59)), "2027");
+
+  now = wall(2029, 2, 28, 12, 0);
+  assert_string_equal(when(now, wall(2028, 3, 1, 12, 0)), "1 Mar");
+  assert_string_equal(when(now, wall(2028, 2, 29, 0, 0)), "29 Feb");
+  assert_string_equal(when(now, wall(2028, 2, 28, 23, 59)), "2028");
+
+  now = wall(2029, 3, 1, 12, 0);
+  assert_string_equal(when(now, wall(2028, 3, 2, 0, 0)), "2 Mar");
+  assert_string_equal(when(now, wall(2028, 3, 1, 23, 59)), "2028");
+  assert_string_equal(when(now, wall(2028, 2, 29, 12, 0)), "2028");
+
+  now = wall(2028, 3, 1, 12, 0);
+  assert_string_equal(when(now, wall(2027, 3, 2, 0, 0)), "2 Mar");
+  assert_string_equal(when(now, wall(2027, 3, 1, 23, 59)), "2027");
 }
 
 /* ... over a change of the clocks: a day of 23 hours and one of 25 are a
@@ -843,9 +915,9 @@ static void test_describe_when_clocks(void **state)
   assert_string_equal(when(now, wall(2026, 10, 19, 23, 59)), "19 Oct");
 }
 
-/* No weekday where it would mislead: a time to come (the clock was wrong
- * then, or is now) reads as its date, and so does one taken before the
- * clock was set, or read while it is not
+/* Nothing that would mislead: a time to come (the clock was wrong then, or
+ * is now) reads as its date, in another year its year, and so does one
+ * taken before the clock was set, or read while it is not
  */
 
 static void test_describe_when_misled(void **state)
@@ -866,14 +938,22 @@ static void test_describe_when_misled(void **state)
   assert_string_equal(when(now, 3600), "1970");
   assert_string_equal(when(3 * 86400, now), "2026");
   assert_string_equal(when(3 * 86400, 86400), "2 Jan");
+  assert_string_equal(when(368 * 86400, 360 * 86400), "1970");
   assert_string_equal(when(wall(2011, 1, 4, 12, 0),
                            wall(2011, 1, 2, 12, 0)), "2 Jan");
+  assert_string_equal(when(wall(2012, 1, 20, 12, 0),
+                           wall(2011, 12, 31, 12, 0)), "2011");
   assert_string_equal(when(wall(2024, 1, 2, 12, 0),
                            wall(2023, 12, 31, 12, 0)), "2023");
+  assert_string_equal(when(wall(2024, 1, 20, 12, 0),
+                           wall(2023, 12, 1, 12, 0)), "2023");
+  assert_string_equal(when(wall(2025, 1, 20, 12, 0),
+                           wall(2024, 12, 1, 12, 0)), "1 Dec");
 }
 
-/* A message in a thread: the clock on any day of this year, after the
- * weekday on the six days before today, after the date before them
+/* A message in a thread: its clock on any day of the last twelve months,
+ * after the weekday on the six days before today, after the day and the
+ * month before them; older its whole date
  */
 
 static void test_describe_stamp_week(void **state)
@@ -886,13 +966,19 @@ static void test_describe_stamp_week(void **state)
   assert_string_equal(said(now, wall(2026, 11, 10, 23, 59)),
                       "10 Nov 23:59");
   assert_string_equal(said(now, wall(2026, 11, 18, 9, 5)), "18 Nov 09:05");
+  assert_string_equal(said(now, wall(2025, 11, 18, 0, 0)),
+                      "18 Nov 00:00");
+  assert_string_equal(said(now, wall(2025, 11, 17, 23, 59)),
+                      "17 Nov 2025");
   assert_string_equal(said(now, wall(2025, 9, 14, 9, 5)), "14 Sep 2025");
+  assert_string_equal(said(now, wall(2027, 1, 1, 9, 5)), "1 Jan 2027");
   assert_string_equal(said(3 * 86400, 86400), "2 Jan 01:00");
 
   now = wall(2027, 1, 1, 0, 5);
   assert_string_equal(said(now, wall(2026, 12, 31, 23, 55)), "Thu 23:55");
   assert_string_equal(said(now, wall(2026, 12, 25, 23, 59)),
-                      "25 Dec 2026");
+                      "25 Dec 23:59");
+  assert_string_equal(said(now, wall(2026, 1, 1, 23, 59)), "1 Jan 2026");
 }
 
 /* ... in Polish and in French, the library's short names */
@@ -912,6 +998,10 @@ static void test_describe_when_languages(void **state)
                            wall(2026, 12, 31, 9, 5)), "czw.");
   assert_string_equal(said(now, wall(2026, 11, 16, 9, 5)), "pon. 09:05");
   assert_string_equal(said(now, wall(2026, 11, 10, 9, 5)), "10 lis 09:05");
+  assert_string_equal(when(now, wall(2025, 12, 25, 9, 5)), "25 gru");
+  assert_string_equal(said(now, wall(2025, 12, 25, 9, 5)), "25 gru 09:05");
+  assert_string_equal(when(now, wall(2025, 11, 17, 9, 5)), "2025");
+  assert_string_equal(said(now, wall(2025, 11, 17, 9, 5)), "17 lis 2025");
 
   slot("fr");
   assert_string_equal(when(now, wall(2026, 11, 17, 9, 5)), "09:05");
@@ -924,6 +1014,13 @@ static void test_describe_when_languages(void **state)
   assert_string_equal(said(now, wall(2026, 11, 16, 9, 5)), "lun. 09:05");
   assert_string_equal(said(now, wall(2026, 11, 10, 9, 5)),
                       "10 nov. 09:05");
+  assert_string_equal(when(now, wall(2025, 12, 25, 9, 5)),
+                      "25 d\xc3\xa9" "c.");
+  assert_string_equal(said(now, wall(2025, 12, 25, 9, 5)),
+                      "25 d\xc3\xa9" "c. 09:05");
+  assert_string_equal(when(now, wall(2025, 11, 17, 9, 5)), "2025");
+  assert_string_equal(said(now, wall(2025, 11, 17, 9, 5)),
+                      "17 nov. 2025");
 }
 
 /* English again, whether the test passed or not */
@@ -1133,6 +1230,8 @@ int main(void)
     cmocka_unit_test(test_describe_stamp),
     cmocka_unit_test(test_describe_when_days),
     cmocka_unit_test(test_describe_when_years),
+    cmocka_unit_test(test_describe_when_months),
+    cmocka_unit_test(test_describe_when_leap),
     cmocka_unit_test(test_describe_when_clocks),
     cmocka_unit_test(test_describe_when_misled),
     cmocka_unit_test(test_describe_stamp_week),

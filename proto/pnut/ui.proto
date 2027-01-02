@@ -644,9 +644,12 @@ message UiRow {
   string detail = 5 [(nanopb).max_size = 49];
 
   // At the right: text, or a typed value the system UI formats (RFC
-  // 0037): a time, UTC seconds ("13:52" today, "Mon" on one of the six
-  // days before, over New Year too; otherwise "14 Sep" in this year, and
-  // only the year in another); others join it as other members
+  // 0037): a time, UTC seconds, as short as it can be: "13:52" today,
+  // "Mon" on one of the six days before, then "25 Dec" for the last twelve
+  // months, both over New Year too, and only the year for what is older;
+  // each names one day, so today's date a year ago is its year.  A time to
+  // come is its day in this year ("25 Dec"), its year in another.  Others
+  // join it as other members
   oneof value {
     string text = 6 [(nanopb).max_size = 17];
     int64 at = 9;
@@ -1006,10 +1009,10 @@ message UiEmpty {
 // A message in a Conversation (Cat-Conversation): the owner's on the
 // right, framed solid, others' on the left, dotted; a sender's name over
 // it in a group (Msg-Thread-Quiet); under it the network's icon, its time
-// (formatted by the system UI: "13:52" today, "Mon 18:20" on one of the
-// six days before, over New Year too; otherwise "14 Sep 18:20" in this
-// year, "14 Sep 2025" in another), a few words more ("1 hop"), and for the
-// owner's the mark of how it went
+// (formatted by the system UI as a row's, with its clock: "13:52" today,
+// "Mon 18:20" on one of the six days before, then "25 Dec 18:20" for the
+// last twelve months, and "14 Sep 2025" for what is older), a few words
+// more ("1 hop"), and for the owner's the mark of how it went
 message UiBubble {
   enum Mark {
     NONE = 0;

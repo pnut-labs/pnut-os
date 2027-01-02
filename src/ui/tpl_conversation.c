@@ -109,7 +109,7 @@ static void conv_dotted(FAR lv_event_t *e)
   lv_draw_line(layer, &dsc);
 }
 
-/* The mark's icon: Msg-Spec's clock, tick, two ticks, circled "!" */
+/* The mark's icon: Msg-Spec's clock, tick, two ticks, a disc with a "!" */
 
 static FAR const char *conv_mark(int mark)
 {
